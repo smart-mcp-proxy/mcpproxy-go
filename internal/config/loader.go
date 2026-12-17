@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/viper"
 	"github.com/tailscale/hujson"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/replacefile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secureenv"
 )
 
@@ -560,7 +561,7 @@ func atomicWriteFileMode(path string, data []byte, perm os.FileMode, exactMode b
 	noteSupersededConfig(path)
 
 	// Atomic rename (POSIX guarantees atomicity, Windows is best-effort)
-	if err := renameReplacing(tmpPath, path); err != nil {
+	if err := replacefile.Rename(tmpPath, path); err != nil {
 		os.Remove(tmpPath) // Clean up on rename failure
 		return fmt.Errorf("failed to rename temp file: %w", err)
 	}

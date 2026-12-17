@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/replacefile"
 )
 
 // backupNow is the clock seam for backup naming (overridden in tests to force
@@ -143,7 +145,7 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode, preRename func(
 		}
 	}
 
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := replacefile.Rename(tmpName, path); err != nil {
 		return fmt.Errorf("rename temp to target: %w", err)
 	}
 

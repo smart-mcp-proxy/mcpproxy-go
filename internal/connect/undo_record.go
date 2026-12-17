@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/replacefile"
 )
 
 // Write provenance for Undo (Spec 132 PR-3). Replaying a connect cannot tell
@@ -130,7 +132,7 @@ func (r *stagedRecord) publish() (string, error) {
 	if r == nil {
 		return "", nil
 	}
-	if err := os.Rename(r.tmp, r.final); err != nil {
+	if err := replacefile.Rename(r.tmp, r.final); err != nil {
 		_ = os.Remove(r.tmp)
 		return "", fmt.Errorf("publish undo record: %w", err)
 	}

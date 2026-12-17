@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/replacefile"
 )
 
 // Per-config undo state (Spec 132 PR-3).
@@ -291,7 +293,7 @@ func writeSidecar(cfgPath, path string, raw []byte, perm os.FileMode, write func
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := replacefile.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("publish: %w", err)
 	}

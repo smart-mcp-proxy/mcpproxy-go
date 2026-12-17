@@ -1,6 +1,6 @@
 //go:build windows
 
-package config
+package replacefile
 
 import (
 	"os"
@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A config save must survive a reader that has the file open for a moment.
-func TestRenameReplacing_WaitsForAReader(t *testing.T) {
+// A save must survive a reader that has the file open for a moment.
+func TestRename_WaitsForAReader(t *testing.T) {
 	dir := t.TempDir()
 	from, to := filepath.Join(dir, "new"), filepath.Join(dir, "config")
 	require.NoError(t, os.WriteFile(from, []byte("new"), 0o600))
@@ -26,7 +26,7 @@ func TestRenameReplacing_WaitsForAReader(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		closed <- reader.Close()
 	}()
-	require.NoError(t, renameReplacing(from, to))
+	require.NoError(t, Rename(from, to))
 	require.NoError(t, <-closed)
 	b, err := os.ReadFile(to)
 	require.NoError(t, err)
@@ -35,7 +35,7 @@ func TestRenameReplacing_WaitsForAReader(t *testing.T) {
 
 // When the open handle turns out to be an editor saving the file, the save is
 // refused rather than written over that edit.
-func TestRenameReplacing_DoesNotOverwriteAnEditMadeWhileWaiting(t *testing.T) {
+func TestRename_DoesNotOverwriteAnEditMadeWhileWaiting(t *testing.T) {
 	dir := t.TempDir()
 	from, to := filepath.Join(dir, "new"), filepath.Join(dir, "config")
 	require.NoError(t, os.WriteFile(from, []byte("new"), 0o600))
@@ -56,7 +56,7 @@ func TestRenameReplacing_DoesNotOverwriteAnEditMadeWhileWaiting(t *testing.T) {
 		}
 		edited <- err
 	}()
-	require.Error(t, renameReplacing(from, to))
+	require.Error(t, Rename(from, to))
 	require.NoError(t, <-edited)
 	b, err := os.ReadFile(to)
 	require.NoError(t, err)

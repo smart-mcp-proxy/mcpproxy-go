@@ -1,6 +1,7 @@
 //go:build windows
 
-package config
+// Package replacefile moves a finished temp file over the file it replaces.
+package replacefile
 
 import (
 	"errors"
@@ -10,23 +11,23 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// renameRetryTimeout bounds the retries of renameReplacing.
-const renameRetryTimeout = 2 * time.Second
+// retryTimeout bounds the retries of Rename.
+const retryTimeout = 2 * time.Second
 
-// renameReplacing is os.Rename, repeated while Windows refuses to replace a
-// file that is open: the config watcher, a reload or a virus scanner reading
-// the config at that moment would otherwise fail the save. A refusal that
+// Rename is os.Rename, repeated while Windows refuses to replace a file that is
+// open: a file watcher, a reload or a virus scanner reading the file at that
+// moment would otherwise fail the save. A refusal that
 // lasts (a read-only file or directory) is returned after the timeout.
 //
 // The wait ends with the refusal as soon as the target changes: the open
 // handle was then an editor saving the file, and from was prepared from the
 // contents before that edit.
-func renameReplacing(from, to string) error {
+func Rename(from, to string) error {
 	before, _ := os.Stat(to) // nil on the first save
-	deadline := time.Now().Add(renameRetryTimeout)
+	deadline := time.Now().Add(retryTimeout)
 	for delay := time.Millisecond; ; delay = min(2*delay, 100*time.Millisecond) {
 		err := os.Rename(from, to)
-		if err == nil || !renameBlockedByReader(err) || time.Now().After(deadline) {
+		if err == nil || !blockedByReader(err) || time.Now().After(deadline) {
 			return err
 		}
 		time.Sleep(delay)
@@ -44,6 +45,6 @@ func sameUnchangedFile(a, b os.FileInfo) bool {
 	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
-func renameBlockedByReader(err error) bool {
+func blockedByReader(err error) bool {
 	return errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }
