@@ -758,8 +758,9 @@ func TestConnect_Cursor_SSEType(t *testing.T) {
 
 	servers := data["mcpServers"].(map[string]interface{})
 	entry := servers["mcpproxy"].(map[string]interface{})
-	if entry["type"] != "sse" {
-		t.Errorf("Expected type=sse for Cursor, got %v", entry["type"])
+	// mcpproxy serves Streamable HTTP only; "sse" makes Cursor hang on GET /mcp.
+	if entry["type"] != "http" {
+		t.Errorf("Expected type=http for Cursor, got %v", entry["type"])
 	}
 }
 

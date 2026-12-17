@@ -660,10 +660,14 @@ func buildServerEntry(clientID string, p serverEntryParams) map[string]interface
 			"args":    args,
 		}
 	case "cursor":
-		// Cursor mcp.json remote entries support a "headers" object.
+		// Cursor mcp.json remote entries support a "headers" object. mcpproxy
+		// serves Streamable HTTP on /mcp (no legacy SSE endpoint): "type":"sse"
+		// made Cursor open a GET /mcp and wait 40-80 s for an `endpoint` event
+		// that never comes, stalling `cursor-agent mcp list` and every other
+		// server behind it. "http" lists in about a second.
 		return withAPIKeyHeader(map[string]interface{}{
 			"url":  p.baseURL,
-			"type": "sse",
+			"type": "http",
 		}, p.credential)
 	case "windsurf":
 		// Windsurf mcp_config.json serverUrl entries support a "headers" object.
