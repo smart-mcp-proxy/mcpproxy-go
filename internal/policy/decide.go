@@ -29,6 +29,13 @@ const (
 	ReasonAllowConditionsFailed = "allow_conditions_failed"
 	ReasonRuleUnevaluable       = "rule_unevaluable"
 	ReasonRateLimited           = "rate_limited"
+	// ReasonApprovalDenied: an ask rule applied and the person did not
+	// approve (declined, cancelled, accepted without approve: true, or did
+	// not answer in time), or the answer could not be matched to the call.
+	ReasonApprovalDenied = "approval_denied"
+	// ReasonApprovalUnavailable: an ask rule applied and nobody can be asked
+	// on this session (FR-052).
+	ReasonApprovalUnavailable = "approval_unavailable"
 )
 
 // MatcherKindWhen is RuleRef.MatcherKind when the reported part of a rule's
@@ -93,6 +100,10 @@ type Decision struct {
 	// RetryAfterSeconds is set with ReasonRateLimited: whole seconds (at
 	// least 1) until every spent limit rule of the call has a unit again.
 	RetryAfterSeconds int
+	// Ask is the ask rule a person must approve before the admitted call is
+	// dispatched (step 7, FR-050): the first by id whose conditions hold.
+	// nil when no ask rule applies. Step 7 itself (asking) is the door's.
+	Ask *RuleRef
 
 	// reservation holds the limit units an admitted call took (WithBudget).
 	reservation *Reservation
@@ -269,12 +280,12 @@ func ref(profileName string, r *CompiledRule, argPath, kind string) *RuleRef {
 	return &RuleRef{Profile: profileName, ID: r.ID, Effect: r.Effect, ArgPath: argPath, MatcherKind: kind, Conditional: r.Conditional}
 }
 
-// DecideCall decides one tool call under the compiled policy: steps 2 to 6
+// DecideCall decides one tool call under the compiled policy: steps 2 to 7
 // of spec "How a call is decided" (FR-010). Step 1 (resolving the effective
-// profile) is the caller's; step 7 (ask) belongs to slice 7. This build
-// accepts no ask rule (an unsupported feature, so Compile refuses such a
-// document); should one ever reach here it refuses the call (fail closed)
-// instead of being skipped.
+// profile) is the caller's. For step 7 it only finds the ask rule: an
+// admitted decision whose Ask is set must be approved by a person before
+// the door dispatches it (the door asks, FR-050). An ask rule whose
+// conditions cannot be evaluated refuses (FR-013).
 //
 // Step 6 (limit) takes one unit from the caller's budget of every matching
 // limit rule in one atomic step (FR-055); it needs WithBudget, or
@@ -399,12 +410,24 @@ func DecideCall(c *Compiled, in CallInput, opts ...DecideOption) Decision {
 		return refuse(StepLimit, refusal.Reason, refusal.Rule)
 	}
 
-	// Step 7 is not part of this build (see above): fail closed, and give
-	// the limit units back (a call that does not go on to dispatch).
+	// Step 7: ask. The first ask rule by id whose conditions hold names the
+	// approval. Any ask rule that cannot be evaluated refuses (FR-013), also
+	// when an earlier one holds, and gives the limit units back: the call is
+	// not dispatched.
 	for i := range cp.Ask {
-		if r := &cp.Ask[i]; r.selects(identity, tier) {
+		r := &cp.Ask[i]
+		if !r.selects(identity, tier) {
+			continue
+		}
+		switch o, p, k := r.conditions(ce); o {
+		case Holds:
+			if d.Ask == nil {
+				d.Ask = ref(cp.Name, r, p, k)
+			}
+		case Unevaluable:
+			d.Ask = nil
 			res.Release()
-			return refuse(StepAsk, ReasonRuleUnevaluable, ref(cp.Name, r, "", ""))
+			return refuse(StepAsk, ReasonRuleUnevaluable, ref(cp.Name, r, p, k))
 		}
 	}
 

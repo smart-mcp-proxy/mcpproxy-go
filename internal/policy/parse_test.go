@@ -72,7 +72,7 @@ func TestLoad_VersionAndRequires(t *testing.T) {
 	if !hasIssue(errs, "/profiles/a/rules/0/args", CodeUnlistedFeature) {
 		t.Errorf("unlisted requires entry: %+v", errs)
 	}
-	_, errs, _ = Load([]byte("version: mcpproxy.policy/v1\nrequires: [ask]\nprofiles:\n  a:\n    servers: [x]\n    rules:\n      - {id: r, effect: ask, tools: ['x:y']}\n"), nil)
+	_, errs, _ = Load([]byte("version: mcpproxy.policy/v1\nrequires: [users]\nprofiles:\n  a:\n    servers: [x]\nbindings:\n  - {subject: {user: alice}, profile: a}\n"), nil)
 	if !hasIssue(errs, "/requires/0", CodeUnsupportedFeature) {
 		t.Errorf("listed but unimplemented feature: %+v", errs)
 	}

@@ -19,7 +19,7 @@
     <p v-else-if="missing" class="text-xs opacity-80" role="status" data-test="rule-ref-not-kept">{{ missing }}</p>
     <p v-else-if="loadError" class="text-xs text-error" role="alert" data-test="rule-ref-error">{{ loadError }}</p>
     <template v-else-if="view">
-      <p v-if="!view.current" class="text-xs text-warning" role="status" data-test="rule-ref-differs">The current policy differs: this is the rule as it was in revision {{ view.revision }}, when the call was refused.</p>
+      <p v-if="!view.current" class="text-xs text-warning" role="status" data-test="rule-ref-differs">The current policy differs: this is the rule as it was in revision {{ view.revision }}, when the call was decided.</p>
       <PolicySource
         :source="view.yaml"
         :first-line="view.lines.start || 1"
@@ -28,7 +28,7 @@
         max-height="max-h-48"
       />
     </template>
-    <p v-if="!refusal.args_complete" class="text-xs opacity-80" data-test="rule-ref-args-incomplete">The stored arguments are not the whole call (masked or cut), so no fix can be computed from them.</p>
+    <p v-if="canFix && !refusal.args_complete" class="text-xs opacity-80" data-test="rule-ref-args-incomplete">The stored arguments are not the whole call (masked or cut), so no fix can be computed from them.</p>
 
     <div class="flex flex-wrap items-center gap-2">
       <router-link class="btn btn-xs btn-outline" :to="ruleLinkFor(refusal)" data-test="rule-ref-link">Open the rule in profile {{ refusal.profile }}</router-link>

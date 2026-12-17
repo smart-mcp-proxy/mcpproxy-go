@@ -23,6 +23,9 @@ func fullLedger(status string) []qapilot.Check {
 		"security-approve/table": "QP-04", "review-binding/stale-hash": "QP-17", "incarnation/server-replaced": "QP-18",
 	}
 	reqFor["policy/scoped-reader"] = "QP-28"
+	for _, sc := range qapilot.AskScenarios {
+		reqFor["policy/ask/"+sc.ID] = sc.Requirements[0]
+	}
 	for _, sc := range qapilot.PolicyScenarios {
 		reqFor["policy/"+sc.ID] = sc.Requirements[0]
 	}

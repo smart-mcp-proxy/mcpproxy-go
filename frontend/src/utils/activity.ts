@@ -145,7 +145,10 @@ const statusLabels: Record<string, string> = {
   'error': 'Error',
   'blocked': 'Blocked',
   // Spec 093: shed by a concurrency limit before reaching the upstream.
-  'rejected': 'Rejected'
+  'rejected': 'Rejected',
+  // Spec 149 FR-050: the rows of an ask rule's approval prompt.
+  'approval_requested': 'Approval requested',
+  'approved': 'Approved'
 }
 
 // Status badge CSS classes (DaisyUI)

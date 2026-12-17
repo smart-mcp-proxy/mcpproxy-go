@@ -3,6 +3,12 @@
 // asks the connected person (a) a plain confirm with an empty schema and (b) the
 // form the policy `ask` effect will use, and appends what happened to a JSON
 // Lines log: declared capability, protocol version, action, content, timing.
+//
+// Two delivery forms (--form): `elicitation_create`-style server requests
+// (protocol 2025-06-18 / 2025-11-25) and the multi round-trip form of
+// 2026-07-28, where the tool returns `resultType: input_required` and the
+// client retries with `inputResponses`. `auto` (default) picks by the
+// session's protocol, as mcpproxy's `ask` does (slice 7b).
 package main
 
 import (
@@ -21,6 +27,13 @@ import (
 
 const toolName = "elicit_probe"
 
+// Delivery forms.
+const (
+	formAuto          = "auto"
+	formLegacy        = "legacy"
+	formInputRequired = "input_required"
+)
+
 // approveSchema is the requested schema of contracts/cli-and-mcp.md.
 func approveSchema() map[string]any {
 	return map[string]any{
@@ -37,6 +50,7 @@ type probe struct {
 	calls   atomic.Int64
 	logFile *os.File
 	timeout time.Duration
+	form    string
 	srv     *server.MCPServer
 }
 
@@ -58,8 +72,8 @@ func (p *probe) log(event string, fields map[string]any) error {
 	return err
 }
 
-func newServer(logFile *os.File, timeout time.Duration, legacy bool) *server.MCPServer {
-	p := &probe{logFile: logFile, timeout: timeout}
+func newServer(logFile *os.File, timeout time.Duration, legacy bool, form string) *server.MCPServer {
+	p := &probe{logFile: logFile, timeout: timeout, form: form}
 	hooks := &server.Hooks{}
 	hooks.AddAfterInitialize(func(ctx context.Context, _ any, req *mcp.InitializeRequest, res *mcp.InitializeResult) {
 		var elic any
@@ -120,17 +134,18 @@ func (p *probe) handle(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallT
 			return mcp.NewToolResultError("log write failed: " + err.Error()), nil
 		}
 	}
-	type step struct {
-		name   string
-		schema any
-		msg    string
-	}
-	var steps []step
+	var steps []promptStep
 	if scenario == "both" || scenario == "confirm" {
-		steps = append(steps, step{"confirm", map[string]any{"type": "object", "properties": map[string]any{}}, "elicitation-compat (1/2): plain confirm, empty schema. Choose accept, decline or cancel."})
+		steps = append(steps, promptStep{"confirm", map[string]any{"type": "object", "properties": map[string]any{}}, "elicitation-compat (1/2): plain confirm, empty schema. Choose accept, decline or cancel."})
 	}
 	if scenario == "both" || scenario == "form" {
-		steps = append(steps, step{"form", approveSchema(), "mcpproxy policy: approve this call?\nTool: probe:test_call\nArguments: {\"amount\": 1}\nRule: compat-check"})
+		steps = append(steps, promptStep{"form", approveSchema(), "mcpproxy policy: approve this call?\nTool: probe:test_call\nArguments: {\"amount\": 1}\nRule: compat-check"})
+	}
+	if len(steps) == 0 {
+		return mcp.NewToolResultError("unknown scenario"), nil
+	}
+	if p.form == formInputRequired || (p.form == formAuto && mcp.IsModernProtocol(server.RequestProtocolVersion(ctx))) {
+		return p.inputRequired(req, steps, with)
 	}
 	var out []string
 	for _, st := range steps {
@@ -147,19 +162,61 @@ func (p *probe) handle(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallT
 			if cctx.Err() == context.DeadlineExceeded {
 				kind = "timeout"
 			}
-			if lerr := p.log("elicit", with(map[string]any{"step": st.name, "outcome": kind, "error": err.Error(), "ms": ms})); lerr != nil {
+			if lerr := p.log("elicit", with(map[string]any{"step": st.name, "delivery": "elicitation_create", "outcome": kind, "error": err.Error(), "ms": ms})); lerr != nil {
 				return mcp.NewToolResultError("log write failed: " + lerr.Error()), nil
 			}
 			out = append(out, fmt.Sprintf("%s: %s (%v)", st.name, kind, err))
 		default:
-			if lerr := p.log("elicit", with(map[string]any{"step": st.name, "outcome": "response", "action": string(res.Action), "content": res.Content, "ms": ms})); lerr != nil {
+			if lerr := p.log("elicit", with(map[string]any{"step": st.name, "delivery": "elicitation_create", "outcome": "response", "action": string(res.Action), "content": res.Content, "ms": ms})); lerr != nil {
 				return mcp.NewToolResultError("log write failed: " + lerr.Error()), nil
 			}
 			out = append(out, fmt.Sprintf("%s: action=%s content=%v ms=%d", st.name, res.Action, res.Content, ms))
 		}
 	}
-	if len(steps) == 0 {
-		return mcp.NewToolResultError("unknown scenario"), nil
+	return mcp.NewToolResultText(fmt.Sprintf("%v", out)), nil
+}
+
+// promptStep is one question of the probe.
+type promptStep struct {
+	name   string
+	schema any
+	msg    string
+}
+
+// inputRequired is the 2026-07-28 form: the first call returns the questions
+// as an input_required result; the retry carries the answers, keyed by step
+// name, and the request state echoed back.
+func (p *probe) inputRequired(req mcp.CallToolRequest, steps []promptStep, with func(map[string]any) map[string]any) (*mcp.CallToolResult, error) {
+	rt := req.Params.MultiRoundTripParams
+	if len(rt.InputResponses) == 0 {
+		state := fmt.Sprintf("probe-%v", with(map[string]any{})["call_id"])
+		b := server.NewInputRequestBuilder(state)
+		names := make([]string, 0, len(steps))
+		for _, st := range steps {
+			b.Elicit(st.name, mcp.ElicitationParams{Mode: mcp.ElicitationModeForm, Message: st.msg, RequestedSchema: st.schema})
+			names = append(names, st.name)
+		}
+		if err := p.log("input_required", with(map[string]any{"delivery": formInputRequired, "steps": names, "request_state": state})); err != nil {
+			return mcp.NewToolResultError("log write failed: " + err.Error()), nil
+		}
+		return b.ToolResult(), nil
+	}
+	var out []string
+	for _, st := range steps {
+		resp, ok := rt.InputResponses[st.name]
+		fields := map[string]any{"step": st.name, "delivery": formInputRequired, "request_state": rt.RequestState}
+		var line string
+		if ok && resp.DecodeFor(mcp.MethodElicitationCreate) == nil && resp.Elicitation != nil {
+			fields["outcome"], fields["action"], fields["content"] = "response", string(resp.Elicitation.Action), resp.Elicitation.Content
+			line = fmt.Sprintf("%s: action=%s content=%v", st.name, resp.Elicitation.Action, resp.Elicitation.Content)
+		} else {
+			fields["outcome"] = "missing"
+			line = st.name + ": no answer in inputResponses"
+		}
+		if err := p.log("elicit", with(fields)); err != nil {
+			return mcp.NewToolResultError("log write failed: " + err.Error()), nil
+		}
+		out = append(out, line)
 	}
 	return mcp.NewToolResultText(fmt.Sprintf("%v", out)), nil
 }
@@ -169,7 +226,8 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:18149", "listen address for http")
 	logPath := flag.String("log", "elicitation-compat.jsonl", "JSON Lines log file")
 	timeout := flag.Duration("timeout", 120*time.Second, "how long to wait for each answer")
-	legacy := flag.Bool("legacy-requests", true, "send elicitation/create even to clients on the modern (2026-07-28+) protocol; false = mcp-go refuses and the tool reports the refusal")
+	legacy := flag.Bool("legacy-requests", true, "with --form legacy: send elicitation/create even to clients on the modern (2026-07-28+) protocol; false = mcp-go refuses and the tool reports the refusal")
+	form := flag.String("form", formAuto, "auto (by the session's protocol), legacy (elicitation/create) or input_required (2026-07-28 multi round-trip)")
 	flag.Parse()
 
 	f, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
@@ -178,7 +236,13 @@ func main() {
 		os.Exit(1)
 	}
 	defer f.Close()
-	s := newServer(f, *timeout, *legacy)
+	switch *form {
+	case formAuto, formLegacy, formInputRequired:
+	default:
+		fmt.Fprintln(os.Stderr, "unknown --form", *form)
+		os.Exit(2)
+	}
+	s := newServer(f, *timeout, *legacy, *form)
 	switch *transport {
 	case "stdio":
 		err = server.ServeStdio(s)

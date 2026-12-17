@@ -1520,7 +1520,7 @@
                 <div class="flex flex-col gap-2 w-full">
                   <div class="flex items-center gap-2">
                     <span class="font-semibold">Decision:</span>
-                    <span class="badge badge-warning">{{ selectedActivity.metadata?.decision || selectedActivity.status || 'Blocked' }}</span>
+                    <span class="badge badge-warning" data-test="activity-policy-decision">{{ policyDecisionLabel(selectedActivity.metadata?.decision || selectedActivity.status) }}</span>
                   </div>
                   <div v-if="selectedActivity.metadata?.reason" class="flex flex-col gap-1">
                     <span class="font-semibold">Reason:</span>
@@ -1540,7 +1540,7 @@
                    leaves it out for a reader that may not see the rule. -->
               <div v-if="selectedActivity.policy_rule" class="mt-3 rounded-box border border-base-300 p-3">
                 <h5 class="font-semibold text-sm mb-2">Policy rule</h5>
-                <RuleReference :key="selectedActivity.id" :refusal="selectedActivity.policy_rule" :decision-id="selectedActivity.id" :can-fix="true" />
+                <RuleReference :key="selectedActivity.id" :refusal="selectedActivity.policy_rule" :decision-id="selectedActivity.id" :can-fix="isPolicyRefusal(selectedActivity.status)" />
               </div>
             </div>
 
@@ -1671,7 +1671,7 @@ import { useRoute } from 'vue-router'
 import { useSystemStore } from '@/stores/system'
 import { useAuthStore } from '@/stores/auth'
 import RuleReference from '@/components/policy/RuleReference.vue'
-import { policyChangeLinks, policyChangeOutcomeText, policyChangeSummary } from '@/utils/policyActivity'
+import { isPolicyRefusal, policyChangeLinks, policyChangeOutcomeText, policyChangeSummary, policyDecisionLabel } from '@/utils/policyActivity'
 import { LABEL_TEXT, summaryText as policyChangeSummaryRaw } from '@/utils/policySave'
 import type { PolicySummary } from '@/types/policy'
 import type { ActivityPolicyChange } from '@/types/api'

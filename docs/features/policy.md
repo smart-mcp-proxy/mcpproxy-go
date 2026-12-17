@@ -50,7 +50,7 @@ YAML and JSON are both accepted. Unknown fields are errors, never ignored.
 
 ### What this version accepts
 
-A document may use unconditional `allow` and `deny` rules selected by `tools` (what profiles could already express), argument and CEL conditions on `allow`, `deny` and `require` rules, and `limit` rules. A document that uses them must name each such feature in a top-level `requires` list: `args` for argument matchers, `cel` for `when`, `limit` for `limit` rules. This version rejects `ask` and `users` in `requires`, because it cannot enforce them yet.
+A document may use unconditional `allow` and `deny` rules selected by `tools` (what profiles could already express), argument and CEL conditions on `allow`, `deny` and `require` rules, `limit` rules and `ask` rules. A document that uses them must name each such feature in a top-level `requires` list: `args` for argument matchers, `cel` for `when`, `limit` for `limit` rules. `ask` for `ask` rules (see [Ask a person](#ask-a-person-ask-rules)). This version rejects `users` in `requires`, because it cannot enforce it yet.
 
 ### Rule conditions
 
@@ -116,7 +116,7 @@ A call refused by a rule never reaches the upstream server. The agent gets one t
  "policy_revision": 42, "decision_id": "act_01JF…"}
 ```
 
-`reason` is `denied_by_rule`, `requirement_failed`, `allow_conditions_failed` or `rule_unevaluable`. The refusal never names the profile or an argument value. `decision_id` is the id of the `policy_decision` activity row, written before the refusal is returned: `mcpproxy activity show <decision_id>`.
+`reason` is `denied_by_rule`, `requirement_failed`, `allow_conditions_failed`, `rate_limited`, `approval_denied`, `approval_unavailable` or `rule_unevaluable`. The refusal never names the profile or an argument value. `decision_id` is the id of the `policy_decision` activity row, written before the refusal is returned: `mcpproxy activity show <decision_id>`.
 
 ### Fixes from a refusal
 
@@ -161,6 +161,42 @@ profiles:
 - **Explain and suggestions charge nothing.** `policy explain` with sample arguments and the verification of `policy suggest` candidates read the live budgets (a spent budget explains as `rate_limited`) without taking a unit. A caller that explains its own call sees its own budget.
 - **Binding guard.** A profile reachable without a credential counts as wider than the bound one unless it has every `limit` rule of the bound profile with the same conditions and the same limit; a lower limit is not the same limit.
 - **Fix this.** A call refused by a spent limit gets a candidate that doubles the limit (same unit, up to 10,000), checked against the calls already counted, besides removing the rule.
+
+### Ask a person (`ask` rules)
+
+An `ask` rule lets a matching call through only after a person approves it in the MCP client, through MCP elicitation. List `ask` in `requires` to use it.
+
+```yaml
+requires: [ask]
+profiles:
+  dev:
+    servers: [github]
+    rules:
+      - id: merge-needs-a-human
+        effect: ask
+        tools: ["github:merge_pull_request"]
+```
+
+- **When it is asked.** Last, after every other step (server, `deny`, `require`, admission, `limit`) has let the call through. A call refused earlier is never asked about. When several `ask` rules match, one prompt is shown and names the first by id. An `ask` rule may carry `args` and `when` conditions; a call whose conditions do not hold is not asked about, and a call whose conditions cannot be evaluated is refused (`rule_unevaluable`).
+- **The prompt.** The client shows `mcpproxy policy: approve this call?` with the tool, the arguments as JSON and the rule id, and one field, **Approve this call** (a boolean that starts unchecked). Only an answer that accepts with the box checked approves. Declining, cancelling, accepting with the box unchecked, no answer within 120 seconds, or a client error refuses the call with `approval_denied`.
+- **Which sessions can be asked.** A session that signed in with a client's own credential (a Spec 108 client credential, or a browser sign-in of Spec 132) of a client on `policy_ask_clients`, and that declares form elicitation. The default list is `claude-code` and `codex`, the two clients whose prompts were seen to work (see the table below); a `policy_ask_clients` list replaces it. Every other caller is refused with `approval_unavailable` and the reason: an administrator API key, an agent token, an anonymous caller, REST replay, a client not on the list, or a client that does not declare form elicitation. An approval never comes from anywhere but the client's prompt: there is no approval in the tray or the Web UI.
+- **Protocol forms.** mcpproxy's client-facing surfaces serve protocol 2025-06-18 and 2025-11-25 today, so every client gets the first form; the second engages when 2026-07-28 is served. On a 2025-06-18 or 2025-11-25 session the proxy sends `elicitation/create` while the call waits. On a 2026-07-28 session the call returns a result with `resultType: input_required`; the client shows the prompt and calls the tool again with the answer in `inputResponses`. That answer counts only for the prompt this proxy issued for the same credential, door, tool, exact arguments, rule and policy revision, once, within 120 seconds; the client's `requestState` is only a lookup key. Anything else (unknown, used, forged, expired, other arguments, no answer) refuses with `approval_denied` and sends nothing upstream.
+- **Inside `code_execution`.** On a 2025-06-18 or 2025-11-25 session a call made inside a script is asked about like a direct call while the script waits. On a 2026-07-28 session it is refused with `approval_unavailable` (the script cannot be paused and resumed); call the tool directly instead.
+- **After the approval.** The credential is checked again and the call is decided again against the policy in force. A call that is now refused (a revoked credential, a new `deny`, a spent `limit`) is refused with that reason; when the policy changed in a way that names another `ask` rule or revision the call is refused with `approval_denied` ("the policy changed while the prompt was open; call again"). A `limit` unit is taken only when the call is sent upstream, so a call waiting for a person holds no unit.
+- **How many at a time.** One prompt per session is shown at a time; up to four more calls wait for it, and a further call is refused with `approval_unavailable`. On 2026-07-28 sessions at most five prompts may be open per credential (one plus four, as on a session).
+- **Arguments.** Arguments are shown whole. A call whose arguments are longer than 4 KiB as JSON is refused with `approval_unavailable`, because the person could not read them.
+- **Activity.** Each prompt writes a `policy_decision` row with status `approval_requested`, an approval writes one with `approved`, and a refusal writes the usual `blocked` row with `approval_denied` or `approval_unavailable`. These rows carry the rule but never the arguments. Only the `blocked` rows count as refused attempts; the Web UI offers **Fix this** only on them.
+- **What it does not protect against.** `ask` puts a person in front of a model working through a supported client. A program that holds the client's credential can answer the prompt itself, so `ask` is not a control against a hostile client or a stolen credential; use `deny` and `require` for that.
+- **Upstream elicitation.** An upstream server's own elicitation (relayed when the server's `client_features` lists `elicitation`) still reaches the client, with the server's name in brackets before its message; its answers go to that server and never count as an approval, and an approval answer is never sent to an upstream.
+
+Clients tested on 2026-12-16 and 2026-12-17 (see `specs/149-policy-language/elicitation-compat.md`):
+
+| Client | Result |
+|--------|--------|
+| Claude Code 2.1.318, interactive | Prompt shown in both protocol forms; approves only with a person's answer. `claude -p` cancels without a prompt |
+| Codex CLI 0.178.0, interactive | Prompt shown in both protocol forms; approves only with a person's answer. `codex exec` cancels without a prompt |
+| Cursor CLI 2026.12.15 | Declares elicitation but declines without showing a prompt: not on the default list |
+| VS Code with Copilot, Grok Build, Claude Desktop, Windsurf, Gemini CLI, opencode | Not tested, or no elicitation: not on the default list |
 
 ### Limits
 

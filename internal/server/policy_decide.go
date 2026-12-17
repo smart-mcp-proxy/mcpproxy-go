@@ -44,6 +44,14 @@ type callPolicyRequest struct {
 	// Companion marks a door whose refusal also writes a tool_call row for
 	// the attempt (nested code_execution calls, Spec 124 D2).
 	Companion bool
+	// RoundTrip is the request's multi round-trip answer (2026-07-28:
+	// inputResponses and requestState), read only by step 7 (policy_ask.go).
+	RoundTrip mcp.MultiRoundTripParams
+
+	// omitArgs and askWhy are set on the refusals of step 7: the row stores
+	// no arguments and the text says why the call was not approved.
+	omitArgs bool
+	askWhy   string
 }
 
 // callPolicyResult is the outcome of decideCallPolicy.
@@ -65,6 +73,11 @@ type callPolicyResult struct {
 	// Recorded is true when decideCallPolicy wrote the refusal's activity
 	// row and audit line: the door must not write another.
 	Recorded bool
+
+	// req is the request decided (step 7 asks about it and runs it again).
+	req callPolicyRequest
+	// inputRequired is the 2026-07-28 prompt of step 7 (askModern).
+	inputRequired *mcp.CallToolResult
 
 	dispatched bool
 	// now is the budget clock (policy_limit.go); nil = no limit unit taken.
@@ -130,6 +143,9 @@ func (r *callPolicyResult) Release() {
 // toolResult renders a refusal as an MCP tool result: the text, and the
 // machine-readable body as structuredContent when a rule decided.
 func (r *callPolicyResult) toolResult() *mcp.CallToolResult {
+	if r.inputRequired != nil {
+		return r.inputRequired
+	}
 	res := mcp.NewToolResultError(r.Message)
 	if r.Body != nil {
 		res.StructuredContent = r.Body.asMap()
@@ -212,7 +228,7 @@ func (p *MCPProxyServer) policyDecideOptions(_ context.Context, now time.Time) [
 // refusal is emitted as before. The caller returns the refusal without
 // writing another row (Recorded).
 func (p *MCPProxyServer) decideCallPolicy(ctx context.Context, req callPolicyRequest) *callPolicyResult {
-	res := &callPolicyResult{now: p.policyLimits.clock}
+	res := &callPolicyResult{now: p.policyLimits.clock, req: req}
 	legacy := req.Resolution.Policy
 	if legacy == nil {
 		return res
@@ -320,9 +336,13 @@ func (p *MCPProxyServer) refuseByRule(ctx context.Context, req callPolicyRequest
 func (p *MCPProxyServer) recordRuleRefusal(ctx context.Context, req callPolicyRequest, res *callPolicyResult, d policydoc.Decision) {
 	res.Recorded = true
 	ruleText := res.Message == ""
+	render := func(id string) string { return policyRuleRefusalText(req.Server, req.Tool, d, id) }
+	if req.askWhy != "" {
+		render = func(id string) string { return policyAskRefusalText(req.Server, req.Tool, d, req.askWhy, id) }
+	}
 	if ruleText {
 		// Text first without the id (for the row), then with it.
-		res.Message = policyRuleRefusalText(req.Server, req.Tool, d, "")
+		res.Message = render("")
 	}
 	ref := storage.PolicyRuleRef{
 		Profile:  d.Rule.Profile,
@@ -347,6 +367,7 @@ func (p *MCPProxyServer) recordRuleRefusal(ctx context.Context, req callPolicyRe
 			Args:        req.Args,
 			Rule:        ref,
 			Companion:   req.Companion,
+			OmitArgs:    req.omitArgs || d.Step == policydoc.StepAsk,
 		}, attr)
 		if err != nil {
 			p.logger.Warn("policy: refusal row not written", zap.Error(err), zap.String("rule_id", ref.RuleID))
@@ -355,7 +376,7 @@ func (p *MCPProxyServer) recordRuleRefusal(ctx context.Context, req callPolicyRe
 		}
 	}
 	if ruleText && res.DecisionID != "" {
-		res.Message = policyRuleRefusalText(req.Server, req.Tool, d, res.DecisionID)
+		res.Message = render(res.DecisionID)
 	}
 	res.Body = newPolicyRefusalBody(d, res.DecisionID)
 	if req.Companion {
@@ -382,13 +403,4 @@ func withCallPolicyResult(ctx context.Context, r *callPolicyResult) context.Cont
 func callPolicyResultFrom(ctx context.Context) *callPolicyResult {
 	r, _ := ctx.Value(callPolicyResultKey{}).(*callPolicyResult)
 	return r
-}
-
-// askBeforeDispatch is step 7 (ask): it runs after every other gate of the
-// door, right before the upstream call, so a person is never asked about a
-// call another gate refuses. The `ask` effect is not part of this build
-// (validation rejects it and DecideCall refuses a call an ask rule matches),
-// so it admits. A non-nil result is the refusal to return.
-func (p *MCPProxyServer) askBeforeDispatch(_ context.Context, _ *callPolicyResult) *callPolicyResult {
-	return nil
 }

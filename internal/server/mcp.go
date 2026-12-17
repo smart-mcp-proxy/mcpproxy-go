@@ -120,6 +120,9 @@ type MCPProxyServer struct {
 	// policyLimits is the core's budget store for Spec 149 `limit` rules
 	// (policy_limit.go).
 	policyLimits policyLimitState
+	// policyAsk is the core's step-7 state for Spec 149 `ask` rules
+	// (policy_ask.go): pending 2026-07-28 prompts and per-session queues.
+	policyAsk policyAskState
 	// skillsCatalogOverride replaces the runtime as the source of skills for
 	// the three agent tools (Spec 125 PR-3). Unit tests inject a fake; nil in
 	// production, where skills() resolves to the runtime.
@@ -835,6 +838,11 @@ func NewMCPProxyServer(
 
 		// Store/update session information with capabilities
 		sessionStore.SetSession(sessionID, clientName, clientVersion, hasRoots, hasSampling, experimental)
+		negotiated := request.Params.ProtocolVersion
+		if result != nil && result.ProtocolVersion != "" {
+			negotiated = result.ProtocolVersion
+		}
+		sessionStore.SetSessionElicitation(sessionID, formElicitation(&capabilities), negotiated)
 
 		// Spec 108 FR-028 (plan D23): record which credential authenticated
 		// this session and which server instance serves it, so a binding
@@ -3611,6 +3619,7 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		Door: storage.PolicyDoorCallTool, Resolution: profileResolution, Index: profileIdx,
 		Server: serverName, Tool: actualToolName, Annotations: annotations, AnnotationsFound: annotationsFound,
 		Args: args, SessionID: getSessionID(), RequestID: requestID,
+		RoundTrip: request.Params.MultiRoundTripParams,
 	})
 	if callDecision.Refused {
 		return callDecision.toolResult(), nil

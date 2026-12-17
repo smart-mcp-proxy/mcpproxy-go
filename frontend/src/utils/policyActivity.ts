@@ -12,11 +12,32 @@ const REASONS: Record<string, string> = {
   rate_limited: 'A limit rule had no calls left in its window.',
   approval_denied: 'An ask rule needed a person to confirm the call, and the call was declined.',
   approval_unavailable: 'An ask rule needed a person to confirm the call, but the client could not ask.',
+  approval_requested: 'An ask rule matched the call, so the client was asked for a person\'s approval.',
+  approved: 'An ask rule matched the call, and a person approved it in the client.',
   rule_unevaluable: 'A rule could not be evaluated for this call (for example its condition failed at run time), so the call was refused.',
 }
 
 export function refusalReasonText(reason: string): string {
   return REASONS[reason] ?? reason
+}
+
+// Spec 149 FR-050: the statuses of the rows the ask step writes beside its
+// refusals. Neither is a refusal, so neither offers a fix.
+const DECISION_LABELS: Record<string, string> = {
+  blocked: 'Blocked',
+  approval_requested: 'Approval requested',
+  approved: 'Approved by a person',
+}
+
+/** The words for a policy_decision row's decision. */
+export function policyDecisionLabel(decision: string | undefined): string {
+  if (!decision) return 'Blocked'
+  return DECISION_LABELS[decision] ?? decision
+}
+
+/** Whether a policy_decision row is a refusal (only a refusal offers a fix). */
+export function isPolicyRefusal(status: string | undefined): boolean {
+  return status === 'blocked'
 }
 
 /** The profile editor opened at the rule, as it was at the refusal's revision. */

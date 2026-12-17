@@ -77,6 +77,10 @@ func policyBlockReason(d policydoc.Decision) profile.BlockReason {
 		return profile.BlockReasonPolicyRateLimit
 	case policydoc.ReasonRuleUnevaluable:
 		return profile.BlockReasonPolicyUnevaluable
+	case policydoc.ReasonApprovalDenied:
+		return profile.BlockReasonPolicyApprovalDenied
+	case policydoc.ReasonApprovalUnavailable:
+		return profile.BlockReasonPolicyApprovalUnavailable
 	case policydoc.ReasonDeniedByRule:
 		if d.Rule != nil && !d.Rule.Conditional {
 			return profile.BlockReasonRule
@@ -122,6 +126,10 @@ func policyRuleRefusalText(server, tool string, d policydoc.Decision, decisionID
 		what = fmt.Sprintf("the conditions of rule %q could not be evaluated for this call", ruleID)
 	case policydoc.ReasonRateLimited:
 		what = fmt.Sprintf("rule %q allows no more calls now; retry in %d s", ruleID, d.RetryAfterSeconds)
+	case policydoc.ReasonApprovalDenied:
+		what = fmt.Sprintf("rule %q needs a person's approval and the call was not approved", ruleID)
+	case policydoc.ReasonApprovalUnavailable:
+		what = fmt.Sprintf("rule %q needs a person's approval and nobody can be asked on this session", ruleID)
 	default:
 		what = fmt.Sprintf("the call is denied by rule %q", ruleID)
 	}
@@ -138,4 +146,24 @@ func policyRuleRefusalText(server, tool string, d policydoc.Decision, decisionID
 		ids += ", decision " + decisionID
 	}
 	return fmt.Sprintf("blocked by policy: %s:%s: %s%s [%s]", server, tool, what, detail, ids)
+}
+
+// policyAskRefusalText is the refusal of a call at step 7: the rule text and
+// why the call was not approved (never an argument value).
+func policyAskRefusalText(server, tool string, d policydoc.Decision, why, decisionID string) string {
+	ruleID := ""
+	if d.Rule != nil {
+		ruleID = d.Rule.ID
+	}
+	var what string
+	if d.Reason == policydoc.ReasonApprovalUnavailable {
+		what = fmt.Sprintf("rule %q needs a person's approval and nobody can be asked on this session: %s", ruleID, why)
+	} else {
+		what = fmt.Sprintf("rule %q needs a person's approval and the call was not approved: %s", ruleID, why)
+	}
+	ids := fmt.Sprintf("policy revision %d", d.Revision)
+	if decisionID != "" {
+		ids += ", decision " + decisionID
+	}
+	return fmt.Sprintf("blocked by policy: %s:%s: %s [%s]", server, tool, what, ids)
 }

@@ -252,26 +252,26 @@
 
 ### Part A — compatibility test (its own PR)
 
-- [ ] T137 [US9] Test tool `cmd/elicitation-compat/main.go`: a stand-alone MCP server with one tool that sends (1) a plain confirm with an empty schema and (2) the form with the required `approve` boolean, and logs capability, protocol generation, action, content and timing
-- [ ] T138 [US9] Run it against Claude Code, Claude Desktop, Cursor, VS Code with Copilot, Codex CLI, Windsurf and Gemini CLI; for each record in `specs/149-policy-language/elicitation-compat.md`: client version, capability declared, prompt shown to a person, whether the model can answer without a person, behaviour on decline / cancel / timeout, modern-protocol or not
-- [ ] T139 [US9] Derive the supported-client list from the table (a client where the model can answer is unsupported)
-- [ ] T140 [US9] **Stop point**: report the table to the maintainer and wait for the decision to proceed with part B
+- [X] T137 [US9] Test tool `cmd/elicitation-compat/main.go`: a stand-alone MCP server with one tool that sends (1) a plain confirm with an empty schema and (2) the form with the required `approve` boolean, and logs capability, protocol generation, action, content and timing
+- [X] T138 [US9] Run it against Claude Code, Claude Desktop, Cursor, VS Code with Copilot, Codex CLI, Windsurf and Gemini CLI; for each record in `specs/149-policy-language/elicitation-compat.md`: client version, capability declared, prompt shown to a person, whether the model can answer without a person, behaviour on decline / cancel / timeout, modern-protocol or not. *Done 2026-12-17 for Claude Code 2.1.318, Codex CLI 0.178.0 and Cursor CLI 2026.12.15 (plus opencode and Gemini CLI handshakes). Not run: Claude Desktop, VS Code with Copilot, Cursor / Grok Build app (need a person in a GUI), Windsurf (not installed); Gemini CLI never reached a model. The maintainer decided 2026-12-17 to proceed; untested clients are unsupported.*
+- [X] T139 [US9] Derive the supported-client list from the table (a client where the model can answer is unsupported)
+- [X] T140 [US9] **Stop point**: report the table to the maintainer and wait for the decision to proceed with part B (decided 2026-12-17: proceed with Claude Code and Codex CLI)
 
 ### Part B — `ask`
 
-- [ ] T141 [P] [US9] Tests in `internal/server/policy_ask_test.go` with fixture clients: supported client accepts with `approve: true` → dispatched once; accept with `approve: false`, decline, cancel, 120 s timeout → `approval_denied`; no elicitation capability, unsupported client, regular agent token reporting a supported name, anonymous, admin key, REST replay → `approval_unavailable` and nothing sent
-- [ ] T142 [P] [US9] Re-check tests: token revoked, `deny` rule added, or limit spent while the prompt is open → the accepted call is refused; the limit unit is charged at dispatch time (FR-050)
-- [ ] T143 [P] [US9] Tests: rendered arguments over 4 KiB → `approval_unavailable`; nested `code_execution` call prompts on the originating session; one prompt per session with a queue of 4
-- [ ] T144 [P] [US9] Validation test: `ask` rejected unless the gate is open; activity rows for request and answer carry no argument values
-- [ ] T145 [US9] `SessionInfo` elicitation capability and protocol generation in `internal/server/session_store.go` and the initialize capture in `internal/server/mcp.go`
-- [ ] T146 [US9] Config `policy_ask_clients` (five wiring points) with the default list from T139
-- [ ] T147 [US9] `internal/server/policy_ask.go`: supported-session check by client credential, prompt (form of `contracts/cli-and-mcp.md`), wait, per-session queue
-- [ ] T148 [US9] Step 7 in `internal/server/policy_decide.go`: release the limit unit while waiting, re-run the credential check and steps 1–6 after acceptance
-- [ ] T149 [US9] Open the `ask` feature in `internal/policy/validate.go`; mirror rule (an `ask` rule denies its tools in the mirror); guard and classifier cases
-- [ ] T150 [P] [US9] Rule form for `ask` and the approval rows in `Activity.vue`, with vitest
-- [ ] T151 [P] [US9] qapilot scenarios for `approval_denied` and `approval_unavailable`
-- [ ] T152 [P] [US9] Docs: `docs/features/policy.md` "Ask a person" including what it does not protect against (FR-053) and the supported-client table
-- [ ] T153 [US9] End-to-end run with one real supported client; attach a recording to the PR
+- [X] T141 [P] [US9] Tests in `internal/server/policy_ask_test.go` with fixture clients: supported client accepts with `approve: true` → dispatched once; accept with `approve: false`, decline, cancel, 120 s timeout → `approval_denied`; no elicitation capability, unsupported client, regular agent token reporting a supported name, anonymous, admin key, REST replay → `approval_unavailable` and nothing sent
+- [X] T142 [P] [US9] Re-check tests: token revoked, `deny` rule added, or limit spent while the prompt is open → the accepted call is refused; the limit unit is charged at dispatch time (FR-050)
+- [X] T143 [P] [US9] Tests: rendered arguments over 4 KiB → `approval_unavailable`; nested `code_execution` call prompts on the originating session; one prompt per session with a queue of 4
+- [X] T144 [P] [US9] Validation test: `ask` rejected unless the gate is open; activity rows for request and answer carry no argument values
+- [X] T145 [US9] `SessionInfo` elicitation capability and protocol generation in `internal/server/session_store.go` and the initialize capture in `internal/server/mcp.go`
+- [X] T146 [US9] Config `policy_ask_clients` (five wiring points) with the default list from T139
+- [X] T147 [US9] `internal/server/policy_ask.go`: supported-session check by client credential, prompt (form of `contracts/cli-and-mcp.md`), wait, per-session queue
+- [X] T148 [US9] Step 7 in `internal/server/policy_decide.go`: release the limit unit while waiting, re-run the credential check and steps 1–6 after acceptance
+- [X] T149 [US9] Open the `ask` feature in `internal/policy/validate.go`; mirror rule (an `ask` rule denies its tools in the mirror); guard and classifier cases
+- [X] T150 [P] [US9] Rule form for `ask` and the approval rows in `Activity.vue`, with vitest
+- [X] T151 [P] [US9] qapilot scenarios for `approval_denied` and `approval_unavailable`
+- [X] T152 [P] [US9] Docs: `docs/features/policy.md` "Ask a person" including what it does not protect against (FR-053) and the supported-client table
+- [X] T153 [US9] End-to-end run with one real supported client; attach a recording to the PR. *Done 2026-12-17: isolated core (scratch data dir, port 18393) with fixture clients over HTTP (approve, decline, approve false, cancel, unsupported client, no elicitation, `/mcp/s/<server>`, `code_execution`, upstream elicitation relay), and Claude Code 2.1.318 interactive in a private tmux server (one approval, one decline; terminal captures in the PR). The client-facing surfaces serve only 2025-06-18 / 2025-11-25 (Spec 058 FR-028), so the 2026-07-28 form is covered by in-process tests only. Codex CLI was not driven.*
 
 **Checkpoint**: PR 7b.
 
