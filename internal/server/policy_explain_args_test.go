@@ -289,7 +289,7 @@ func TestPolicyExplain_NamesTheRuleOfTheRealRefusal(t *testing.T) {
 	text, isErr := suggestCall(t, f, ctx, "github:list_issues", args)
 	require.True(t, isErr, text)
 	assert.Contains(t, text, `"acme-only"`)
-	assert.Contains(t, text, fmt.Sprintf("policy revision %d", f.head()))
+	assert.Contains(t, text, fmt.Sprintf("policy revision %d,", f.head()))
 
 	code, out := f.req(http.MethodPost, "/api/v1/policy/explain", restV3AdminKey, "",
 		map[string]any{"subject": "profile:work-full", "tool": "github:list_issues", "arguments": args}, "")

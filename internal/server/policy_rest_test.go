@@ -450,9 +450,9 @@ func TestPolicyREST_ExistingDoorRefusalLeavesOneRow(t *testing.T) {
 		code, out := f.req(http.MethodPut, "/api/v1/profiles/work-full", restV3AdminKey, ifMatch, cur, "")
 		require.GreaterOrEqual(t, code, 400, "%s: %v", name, out)
 		assert.Equal(t, before+1, countPolicyRows(t, f), "%s: one policy_change row for the rejected attempt", name)
+		rows, _, err := f.rt.StorageManager().ListActivities(storage.ActivityFilter{Types: []string{string(storage.ActivityTypePolicyChange)}, Limit: 1})
+		require.NoError(t, err)
+		require.NotEmpty(t, rows)
+		assert.Equal(t, storage.PolicyChangeRejected, rows[0].PolicyChange.Outcome, name)
 	}
-	rows, _, err := f.rt.StorageManager().ListActivities(storage.ActivityFilter{Types: []string{string(storage.ActivityTypePolicyChange)}, Limit: 1})
-	require.NoError(t, err)
-	require.NotEmpty(t, rows)
-	assert.Equal(t, storage.PolicyChangeRejected, rows[0].PolicyChange.Outcome)
 }
