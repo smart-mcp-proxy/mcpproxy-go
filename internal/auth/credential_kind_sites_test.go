@@ -32,6 +32,10 @@ var credentialKindAgentTokenSites = map[string]struct{ class, reason string }{
 		"re-validates a STORED token before a resources list_changed delivery; a browser login has its own CredentialKindOAuth branch (grant check) in the same switch"},
 	"internal/runtime/clients_service.go#ActorFromContext": {"api_key_only",
 		"fallback label for a REST context that never stamped a credential kind; the browser-login context always stamps oauth, so this branch is unreachable for it"},
+	"internal/server/policy_ask.go#askClientCredential": {"api_key_only",
+		"accepts a STORED client credential (KindClient) for an ask approval; a browser login has its own CredentialKindOAuth branch in the same switch"},
+	"internal/server/policy_ask.go#revalidatedAskContext": {"api_key_only",
+		"re-reads a STORED client credential before an approved call runs; a browser login has its own CredentialKindOAuth branch (grant check) in the same switch"},
 }
 
 func TestCredentialKindAgentTokenSitesClassified(t *testing.T) {
