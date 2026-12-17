@@ -5,6 +5,7 @@ package launcher
 import (
 	"context"
 	"os/exec"
+	"syscall"
 	"testing"
 	"time"
 
@@ -50,5 +51,41 @@ func TestOrphanRecord_KillsOnlyAnOrphanedGroup(t *testing.T) {
 	case <-h.Done():
 	case <-time.After(10 * time.Second):
 		t.Fatal("the orphaned group was not killed")
+	}
+}
+
+// A member forked while the kernel walks the group for the first signal
+// survives that signal, so one kill is not enough (#2258). Here the first
+// signal reaches only the leader, which leaves its child running.
+func TestOrphanRecord_KillsAMemberTheFirstSignalMissed(t *testing.T) {
+	h, err := Spawn(context.Background(), &Spec{Cmd: exec.Command("/bin/sh", "-c", "sleep 300 & wait"),
+		Name: "orphan-late-fork", StopGrace: 200 * time.Millisecond}, zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = h.Kill() })
+	require.Eventually(t, func() bool {
+		others, err := groupHasOtherMember(h.Pid(), h.Pid())
+		return err == nil && others
+	}, 10*time.Second, 5*time.Millisecond, "the child never started")
+
+	signals := 0
+	orig := signalOrphanGroup
+	t.Cleanup(func() { signalOrphanGroup = orig })
+	signalOrphanGroup = func(pgid int) error {
+		if signals++; signals == 1 {
+			return syscall.Kill(pgid, syscall.SIGKILL)
+		}
+		return orig(pgid)
+	}
+
+	rec, ok := RecordFor(h.Pid())
+	require.True(t, ok)
+	rec.Owner, rec.OwnerStart = -1, 0
+	killed, spent := rec.Reap()
+	require.True(t, killed)
+	assert.True(t, spent)
+	select {
+	case <-h.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the member the first signal missed is still running")
 	}
 }

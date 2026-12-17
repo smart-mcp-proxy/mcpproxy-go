@@ -560,7 +560,7 @@ func atomicWriteFileMode(path string, data []byte, perm os.FileMode, exactMode b
 	noteSupersededConfig(path)
 
 	// Atomic rename (POSIX guarantees atomicity, Windows is best-effort)
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := renameReplacing(tmpPath, path); err != nil {
 		os.Remove(tmpPath) // Clean up on rename failure
 		return fmt.Errorf("failed to rename temp file: %w", err)
 	}

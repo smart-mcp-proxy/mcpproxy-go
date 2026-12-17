@@ -511,8 +511,10 @@ jobs:
     strategy:
       matrix:
         # On PRs: build only on ubuntu-latest
-        # On main/push: build on all platforms
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+        # On main/push: Windows too. macOS is left out: the macOS unit and E2E
+        # jobs compile the same package, and hosted macOS runners are scarce
+        # enough that queued jobs get cancelled, which turns main red (#2258).
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
 
     steps:
       - name: Checkout code
