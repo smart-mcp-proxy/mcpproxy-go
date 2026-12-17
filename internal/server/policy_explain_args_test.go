@@ -246,3 +246,29 @@ func TestPolicyExplain_AskRuleTokenUnavailable(t *testing.T) {
 	assert.Equal(t, policydoc.ReasonApprovalUnavailable, call["reason"])
 	assert.Equal(t, "a-human-looks", call["rule"].(map[string]any)["id"])
 }
+
+// A listed client with no live stored credential connects keyless or with
+// the admin key and is never asked (codex review round 2).
+func TestExplainSubjectAskable(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	p := f.proxy
+	client := func(id string, st profile.CredentialState) profile.AccessSubject {
+		return profile.AccessSubject{Kind: profile.AccessSubjectClient, ClientID: id, CredentialState: st}
+	}
+	assert.False(t, p.explainSubjectAskable(client("codex", "")), "no credential record")
+	assert.True(t, p.explainSubjectAskable(profile.AccessSubject{Kind: profile.AccessSubjectProfile, Profile: "work-full"}))
+	assert.False(t, p.explainSubjectAskable(profile.AccessSubject{Kind: profile.AccessSubjectToken, TokenName: "x"}))
+	assert.False(t, p.explainSubjectAskable(profile.AccessSubject{Kind: profile.AccessSubjectAnonymous}))
+	assert.False(t, p.explainSubjectAskable(client("codex", profile.CredentialStateAdminKey)))
+	assert.False(t, p.explainSubjectAskable(client("cursor", profile.CredentialStateClient)), "not on the list")
+	assert.True(t, p.explainSubjectAskable(client("codex", profile.CredentialStateClient)))
+
+	raw, err := auth.GenerateClientToken()
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	require.NoError(t, f.rt.StorageManager().CreateAgentToken(auth.AgentToken{
+		Name: auth.ClientTokenName("codex"), Kind: auth.KindClient, ClientID: "codex", ProfileMode: auth.ProfileModeLocked, AllowedServers: []string{"*"},
+		Permissions: []string{auth.PermRead}, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}, raw, []byte("0123456789abcdef0123456789abcdef")))
+	assert.True(t, p.explainSubjectAskable(client("codex", "")), "live credential record")
+}

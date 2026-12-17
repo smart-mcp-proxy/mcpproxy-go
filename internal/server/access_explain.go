@@ -396,10 +396,20 @@ func (p *MCPProxyServer) explainSubjectAskable(s profile.AccessSubject) bool {
 	case profile.AccessSubjectProfile:
 		return true
 	case profile.AccessSubjectClient:
-		if s.CredentialState != "" && s.CredentialState != profile.CredentialStateClient {
+		if !slices.Contains(p.currentConfig().EffectivePolicyAskClients(), s.ClientID) {
 			return false
 		}
-		return slices.Contains(p.currentConfig().EffectivePolicyAskClients(), s.ClientID)
+		if s.CredentialState != "" {
+			return s.CredentialState == profile.CredentialStateClient
+		}
+		// Unset: the client's own credential record decides. A client with
+		// no live credential connects keyless or with the admin key, and is
+		// never asked.
+		if p.storage == nil {
+			return false
+		}
+		rec, err := p.storage.GetAgentTokenByName(auth.ClientTokenName(s.ClientID))
+		return err == nil && rec != nil && !rec.IsRevoked() && !rec.IsExpired()
 	}
 	return false
 }
