@@ -1888,15 +1888,16 @@ func printReleaseState(w io.Writer, client *cliclient.Client, ctx context.Contex
 		switch {
 		case quarantined && byScan:
 			// The release follows the scan by a few seconds, and is refused for a
-			// server that was approved once and quarantined again.
-			fmt.Fprintf(w, "\n%s is still quarantined. Its trust mode is scan: if this is its first review and the scan is\n", serverName)
-			fmt.Fprintln(w, "clean, mcpproxy releases it in a few seconds without your approval.")
+			// server that was approved once and quarantined again, and while the
+			// signature bundle runs with degraded coverage.
+			fmt.Fprintf(w, "\n%s is still quarantined. Its trust mode is scan: if it was never approved before, a clean\n", serverName)
+			fmt.Fprintln(w, "offline baseline scan releases it in a few seconds without your approval.")
 			fmt.Fprintf(w, "Check it with: mcpproxy review show %s\n", serverName)
 		case quarantined:
 			fmt.Fprintf(w, "\n%s is still quarantined: a scan does not release it.\n", serverName)
 			fmt.Fprintf(w, "Approve it with: mcpproxy review approve %s --yes\n", serverName)
 		case byScan:
-			fmt.Fprintf(w, "\n%s is not quarantined. Its trust mode is scan: a clean first scan releases it without your approval.\n", serverName)
+			fmt.Fprintf(w, "\n%s is not quarantined. Its trust mode is scan: a clean offline baseline scan releases a new server without your approval.\n", serverName)
 		}
 		return
 	}

@@ -182,7 +182,7 @@ func TestPrintReleaseState(t *testing.T) {
 	for _, tc := range []struct{ name, row, want string }{
 		{"default, quarantined", `{"name":"fx","quarantined":true}`, "a scan does not release it"},
 		{"manual, quarantined", `{"name":"fx","quarantined":true,"trust_mode":"manual"}`, "a scan does not release it"},
-		{"scan, not released yet", `{"name":"fx","quarantined":true,"trust_mode":"scan"}`, "releases it in a few seconds"},
+		{"scan, not released yet", `{"name":"fx","quarantined":true,"trust_mode":"scan"}`, "if it was never approved before"},
 		{"scan, released", `{"name":"fx","quarantined":false,"trust_mode":"scan"}`, "is not quarantined"},
 		{"default, approved", `{"name":"fx","quarantined":false}`, ""},
 		{"not listed", `{"name":"other","quarantined":true}`, ""},

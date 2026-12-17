@@ -105,8 +105,8 @@ without leaving the CLI:
   mcpproxy review approve <name> --yes   # admit it ('mcpproxy security approve <name>' is an alias)
 
 A clean scan does not release the server, unless you add it with
---trust-mode scan: mcpproxy then scans it and releases it on a clean scan,
-without asking you.
+--trust-mode scan: the daemon then scans it by itself and releases it when the
+offline baseline scan is clean, without asking you.
 
 The Web UI and macOS app offer the same review screen.`,
 		RunE: runUpstreamAdd,
@@ -439,7 +439,7 @@ func init() {
 	upstreamAddCmd.Flags().StringVar(&upstreamAddTransport, "transport", "", "Transport type: http or stdio (auto-detected if not specified)")
 	upstreamAddCmd.Flags().BoolVar(&upstreamAddIfNotExists, "if-not-exists", false, "Don't error if server already exists")
 	upstreamAddCmd.Flags().BoolVar(&upstreamAddNoQuarantine, "no-quarantine", false, "Don't quarantine the new server (use with caution)")
-	upstreamAddCmd.Flags().StringVar(&upstreamAddTrustMode, "trust-mode", "", "Per-server trust tier governing admission AND tool-change approval: auto (approve without scanning), scan (new tools and changed tools are auto-approved only when the offline TPA scan is clean; findings are held for review), manual (human reviews every change). Unset uses scan for tool changes, but the server itself stays quarantined until you approve it: only --trust-mode scan, set on the server, lets a clean scan release it")
+	upstreamAddCmd.Flags().StringVar(&upstreamAddTrustMode, "trust-mode", "", "Per-server trust tier governing admission AND tool-change approval: auto (approve without scanning), scan (new tools and changed tools are auto-approved only when the offline TPA scan is clean; findings are held for review), manual (human reviews every change). Unset uses scan for tool changes, but a clean scan does not release a quarantined server: only --trust-mode scan, set on the server, allows that")
 	upstreamAddCmd.Flags().StringArrayVar(&upstreamAddSecretEnvs, "secret-env", nil, "Environment variable to store in the OS keyring instead of the config, in KEY=value format (repeatable, FR-065)")
 	upstreamAddCmd.Flags().StringArrayVar(&upstreamAddSecretHeaders, "secret-header", nil, "HTTP header to store in the OS keyring instead of the config, in 'Name: value' format (repeatable, FR-065)")
 
@@ -1791,8 +1791,8 @@ func daemonServerNeedsReview(ctx context.Context, client *cliclient.Client, name
 // the server and releases it on a clean scan, so the text says that (#2297).
 func printQuarantineNextSteps(w io.Writer, name string, daemonRunning, releasedByScan bool) {
 	if releasedByScan {
-		fmt.Fprintf(w, "   ⚠️  '%s' is quarantined while mcpproxy scans it. Its trust mode is scan: a clean scan\n", name)
-		fmt.Fprintln(w, "      releases it without your approval. If the scan finds something or cannot finish, it waits for you.")
+		fmt.Fprintf(w, "   ⚠️  '%s' is quarantined. Its trust mode is scan: the daemon scans it by itself, and a clean\n", name)
+		fmt.Fprintln(w, "      offline baseline scan releases it without your approval. Otherwise it waits for you.")
 		fmt.Fprintln(w, "      To decide yourself, add servers without --trust-mode scan.")
 	} else {
 		fmt.Fprintf(w, "   ⚠️  '%s' is quarantined: its tools stay hidden and uncallable until you approve it.\n", name)
