@@ -12,6 +12,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 )
 
@@ -266,7 +267,7 @@ func NewService(listenAddr, apiKey string) *Service {
 	return &Service{
 		listenAddr: listenAddr,
 		apiKey:     apiKey,
-		readFile:   os.ReadFile,
+		readFile:   config.ReadFileWaiting,
 	}
 }
 
@@ -276,7 +277,7 @@ func NewServiceWithHome(listenAddr, apiKey, homeDir string) *Service {
 		listenAddr: listenAddr,
 		apiKey:     apiKey,
 		homeDir:    homeDir,
-		readFile:   os.ReadFile,
+		readFile:   config.ReadFileWaiting,
 	}
 }
 
@@ -314,7 +315,7 @@ func (s *Service) read(path string) ([]byte, error) {
 	if s.readFile != nil {
 		return s.readFile(path)
 	}
-	return os.ReadFile(path)
+	return config.ReadFileWaiting(path)
 }
 
 // baseURL builds the credential-free MCPProxy MCP endpoint URL. This is the

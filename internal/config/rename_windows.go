@@ -21,7 +21,11 @@ const renameRetryTimeout = 2 * time.Second
 // The wait ends with the refusal as soon as the target changes: the open
 // handle was then an editor saving the file, and from was prepared from the
 // contents before that edit.
-func renameReplacing(from, to string) error {
+func renameReplacing(from, to string) error { return RenameReplacing(from, to) }
+
+// RenameReplacing is renameReplacing for other packages that replace a file
+// other programs read (the Connect wizard's client configs).
+func RenameReplacing(from, to string) error {
 	before, _ := os.Stat(to) // nil on the first save
 	deadline := time.Now().Add(renameRetryTimeout)
 	for delay := time.Millisecond; ; delay = min(2*delay, 100*time.Millisecond) {
@@ -46,4 +50,20 @@ func sameUnchangedFile(a, b os.FileInfo) bool {
 
 func renameBlockedByReader(err error) bool {
 	return errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+}
+
+// ReadFileWaiting is os.ReadFile, repeated for up to renameRetryTimeout while
+// Windows refuses to open the file because another program (a virus scanner,
+// the indexer, the client itself) holds it without sharing. A refusal that
+// lasts is returned unchanged, so a file that is really unreadable is still
+// reported with its own error.
+func ReadFileWaiting(path string) ([]byte, error) {
+	deadline := time.Now().Add(renameRetryTimeout)
+	for delay := time.Millisecond; ; delay = min(2*delay, 100*time.Millisecond) {
+		b, err := os.ReadFile(path)
+		if err == nil || !renameBlockedByReader(err) || time.Now().After(deadline) {
+			return b, err
+		}
+		time.Sleep(delay)
+	}
 }
