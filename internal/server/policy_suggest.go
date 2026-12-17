@@ -61,6 +61,9 @@ func (p *MCPProxyServer) SuggestFromRefusal(ctx context.Context, decisionID stri
 		ev.budgetCaller = suggestionCaller(row)
 		ce := ev.EvaluateCall(view.Compiled, row.ServerName, row.ToolName, args)
 		switch {
+		case ce.Callable && ce.Decision != nil && ce.Decision.Ask != nil:
+			// The call would pass, but an ask rule still applies (R16).
+			return policydoc.Verdict{Passes: true, Ask: ce.Decision.Ask}
 		case ce.Callable:
 			return policydoc.Verdict{Passes: true}
 		case ce.Gate == CallGatePolicy && ce.Decision != nil && ce.Decision.Rule != nil:

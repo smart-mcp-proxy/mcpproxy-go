@@ -165,7 +165,12 @@ func (p *MCPProxyServer) explainCall(ctx context.Context, ev *AccessEvaluator, c
 	decided := ""
 	if d := ce.Decision; d != nil {
 		view.Step, view.Reason = d.Step, d.Reason
-		if d.Rule != nil {
+		if ce.Callable && d.Ask != nil {
+			// Callable after a person approves: step 7 names the ask rule.
+			view.Step = policydoc.StepAsk
+			decided = d.Ask.ID
+			view.Rule = &runtime.ExplainRuleView{ID: d.Ask.ID, Effect: d.Ask.Effect, Argument: d.Ask.ArgPath, Matcher: d.Ask.MatcherKind}
+		} else if d.Rule != nil {
 			decided = d.Rule.ID
 			view.Rule = &runtime.ExplainRuleView{ID: d.Rule.ID, Effect: d.Rule.Effect, Argument: d.Rule.ArgPath, Matcher: d.Rule.MatcherKind}
 		}

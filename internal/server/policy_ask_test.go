@@ -13,6 +13,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -755,4 +756,19 @@ func TestPolicyAsk_ActivityRowsCarryNoArguments(t *testing.T) {
 		require.False(t, storage.AttemptRoleOf(r).Counted && r.Status != storage.ActivityStatusBlocked, "a prompt row counts as an attempt")
 	}
 	require.Equal(t, map[string]int{runtime.PolicyApprovalRequested: 2, runtime.PolicyApprovalApproved: 1, storage.ActivityStatusBlocked: 1}, statuses)
+}
+
+// T145: the session store keeps the form elicitation capability and the
+// negotiated protocol version of a legacy session.
+func TestSessionStore_Elicitation(t *testing.T) {
+	s := NewSessionStore(zap.NewNop())
+	s.SetSession("e1", "claude-code", "2.1", false, false, nil)
+	s.SetSessionElicitation("e1", true, "2025-11-25")
+	got := s.GetSession("e1")
+	require.True(t, got.Elicitation)
+	require.Equal(t, "2025-11-25", got.ProtocolVersion)
+	s.SetSessionElicitation("missing", true, "x") // no entry: nothing happens
+	require.Nil(t, s.GetSession("missing"))
+	require.True(t, formElicitation(&mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapability{}}), "an empty capability object means form")
+	require.False(t, formElicitation(&mcp.ClientCapabilities{}))
 }

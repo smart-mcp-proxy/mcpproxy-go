@@ -186,3 +186,28 @@ func TestPolicyExplain_UnconditionalDenyUnknownToolAndGates(t *testing.T) {
 	assert.Equal(t, string(profile.StepToolApproval), d["step"])
 	assert.Nil(t, d["rule"])
 }
+
+// Spec 149 slice 7b: explain names the ask rule of a call that is callable
+// once a person approves it.
+func TestPolicyExplain_AskRule(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	indexEnforcementMatrixFixtureTools(t, f.proxy)
+	_, err := f.rt.MutatePolicy(context.Background(), runtime.Actor{Kind: "api_key"}, runtime.PolicySourceREST, f.head(),
+		func(doc *policydoc.Document) (runtime.ChangeHint, error) {
+			doc.Requires = []string{policydoc.FeatureAsk}
+			p := doc.Profiles["work-full"]
+			p.Rules = &[]policydoc.Rule{{ID: "a-human-looks", Effect: policydoc.EffectAsk, Tools: []string{"github:list_issues"}}}
+			doc.Profiles["work-full"] = p
+			return runtime.ChangeHint{Kind: profile.ChangeUpdate, Profile: "work-full"}, nil
+		})
+	require.NoError(t, err)
+	f.proxy.mainServer.profileIndexes.warmCurrent(f.rt.Config())
+	code, out := f.req(http.MethodPost, "/api/v1/policy/explain", restV3AdminKey, "",
+		map[string]any{"subject": "profile:work-full", "tool": "github:list_issues", "arguments": map[string]any{}}, "")
+	require.Equal(t, http.StatusOK, code, out)
+	call := dataOf(out)["call"].(map[string]any)
+	assert.Equal(t, "allowed", call["decision"])
+	assert.Equal(t, policydoc.StepAsk, call["step"])
+	assert.Equal(t, "a-human-looks", call["rule"].(map[string]any)["id"])
+	assert.Equal(t, policydoc.EffectAsk, call["rule"].(map[string]any)["effect"])
+}

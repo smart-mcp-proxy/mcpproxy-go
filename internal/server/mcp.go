@@ -838,6 +838,11 @@ func NewMCPProxyServer(
 
 		// Store/update session information with capabilities
 		sessionStore.SetSession(sessionID, clientName, clientVersion, hasRoots, hasSampling, experimental)
+		negotiated := request.Params.ProtocolVersion
+		if result != nil && result.ProtocolVersion != "" {
+			negotiated = result.ProtocolVersion
+		}
+		sessionStore.SetSessionElicitation(sessionID, formElicitation(&capabilities), negotiated)
 
 		// Spec 108 FR-028 (plan D23): record which credential authenticated
 		// this session and which server instance serves it, so a binding
