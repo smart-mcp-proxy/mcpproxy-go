@@ -64,7 +64,7 @@ var validateCases = []validateCase{
 	{name: "regex valid only once wrapped", doc: "version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: allow, tools: ['github:x'], args: {env: {matches: 'dev)|(?:prod'}}}\n", path: "/profiles/a/rules/0/args/env/matches", code: CodeInvalidRegex},
 	{name: "CEL regex pattern from the arguments", doc: "version: mcpproxy.policy/v1\nrequires: [cel]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: deny, tools: ['github:x'], when: 'args.s.matches(args.p)'}\n", path: "/profiles/a/rules/0/when", code: CodeInvalidCEL},
 	{name: "number operand past 2^53", doc: "version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: allow, tools: ['github:x'], args: {id: {equals: 9007199254740993}}}\n", path: "/profiles/a/rules/0/args/id/equals", code: CodeInvalidMatcher},
-	{name: "feature not implemented by this build", doc: "version: mcpproxy.policy/v1\nrequires: [ask]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: ask, tools: ['github:*']}\n", path: "/requires/0", code: CodeUnsupportedFeature},
+	{name: "feature not implemented by this build", doc: "version: mcpproxy.policy/v1\nrequires: [users]\nprofiles:\n  a:\n    servers: [github]\nbindings:\n  - {subject: {user: alice}, profile: a}\n", path: "/requires/0", code: CodeUnsupportedFeature},
 	{name: "unlisted feature args", doc: "version: mcpproxy.policy/v1\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - id: r\n        effect: deny\n        tools: ['github:push']\n        args: {force: {equals: true}}\n", path: "/profiles/a/rules/0/args", code: CodeUnlistedFeature},
 	{name: "unlisted feature cel", doc: "version: mcpproxy.policy/v1\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: deny, tools: ['github:push'], when: 'true'}\n", path: "/profiles/a/rules/0/when", code: CodeUnlistedFeature},
 	{name: "unlisted feature ask", doc: "version: mcpproxy.policy/v1\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: ask, tools: ['github:push']}\n", path: "/profiles/a/rules/0/effect", code: CodeUnlistedFeature},
@@ -232,18 +232,18 @@ func TestRequiredFeatures(t *testing.T) {
 		t.Fatalf("RequiredFeatures = %s", got)
 	}
 	// FR-004: every door enforces args and cel (slice 4b) and charges and
-	// releases limit budgets (slice 6b).
-	if got := strings.Join(ImplementedFeatures(), ","); got != "args,cel,limit" {
-		t.Fatalf("ImplementedFeatures = %v, want args,cel,limit", got)
+	// releases limit budgets (slice 6b), and asks or refuses (slice 7b).
+	if got := strings.Join(ImplementedFeatures(), ","); got != "args,ask,cel,limit" {
+		t.Fatalf("ImplementedFeatures = %v, want args,ask,cel,limit", got)
 	}
-	if got := strings.Join(DecidableFeatures(), ","); got != "args,cel,limit" {
-		t.Fatalf("DecideCall implements args, cel and limit, got %v", got)
+	if got := strings.Join(DecidableFeatures(), ","); got != "args,ask,cel,limit" {
+		t.Fatalf("DecideCall implements args, ask, cel and limit, got %v", got)
 	}
 }
 
 // TestValidate_DecidableButNotEnforced pins the fail-closed gate: args and
 // cel are enforced on every door since slice 4b and limit since slice 6b,
-// so Validate accepts them; ask is in neither set.
+// so Validate accepts them; ask since slice 7b; users is in neither set.
 func TestValidate_DecidableButNotEnforced(t *testing.T) {
 	src := "version: mcpproxy.policy/v1\nrequires: [args, cel]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: deny, tools: ['github:push'], args: {force: {equals: true}}, when: 'args.n > 1'}\n"
 	doc, errs, _ := Load([]byte(src), nil)
@@ -262,9 +262,9 @@ func TestValidate_DecidableButNotEnforced(t *testing.T) {
 	if _, err := Compile(limitDoc, 1, ""); err != nil {
 		t.Fatalf("Compile must accept limit: %v", err)
 	}
-	// ask stays rejected by Compile too.
-	askDoc, _ := Parse([]byte("version: mcpproxy.policy/v1\nrequires: [ask]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: ask, tools: ['github:push']}\n"))
-	if _, err := Compile(askDoc, 1, ""); err == nil {
-		t.Fatal("Compile accepted an ask rule")
+	// users stays rejected by Compile too.
+	usersDoc, _ := Parse([]byte("version: mcpproxy.policy/v1\nrequires: [users]\nprofiles:\n  a:\n    servers: [x]\nbindings:\n  - {subject: {user: alice}, profile: a}\n"))
+	if _, err := Compile(usersDoc, 1, ""); err == nil {
+		t.Fatal("Compile accepted the users feature")
 	}
 }
