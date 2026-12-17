@@ -22,21 +22,25 @@ const renameRetryTimeout = 2 * time.Second
 // handle was then an editor saving the file, and from was prepared from the
 // contents before that edit.
 func renameReplacing(from, to string) error {
-	before, statErr := os.Stat(to)
+	before, _ := os.Stat(to) // nil on the first save
 	deadline := time.Now().Add(renameRetryTimeout)
 	for delay := time.Millisecond; ; delay = min(2*delay, 100*time.Millisecond) {
 		err := os.Rename(from, to)
-		if err == nil || !renameBlockedByReader(err) || statErr != nil || time.Now().After(deadline) {
+		if err == nil || !renameBlockedByReader(err) || time.Now().After(deadline) {
 			return err
 		}
 		time.Sleep(delay)
-		if now, err2 := os.Stat(to); err2 != nil || !sameUnchangedFile(before, now) {
+		if now, _ := os.Stat(to); !sameUnchangedFile(before, now) {
 			return err
 		}
 	}
 }
 
+// sameUnchangedFile compares two os.Stat results; nil means no such file.
 func sameUnchangedFile(a, b os.FileInfo) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
 	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
