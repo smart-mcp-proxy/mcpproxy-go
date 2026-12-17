@@ -434,7 +434,7 @@ func TestPolicyArgumentRules_RefusalAndExplainNameTheSameRule(t *testing.T) {
 		out := door.call(t, f, i, c)
 		require.True(t, out.refused, "case %q", c.Name)
 		require.Contains(t, out.text, fmt.Sprintf("%q", c.rule(i)), "refusal names the rule")
-		require.Contains(t, out.text, fmt.Sprintf("policy revision %d", snap.Revision), "refusal names the revision")
+		require.Contains(t, out.text, fmt.Sprintf("policy revision %d,", snap.Revision), "refusal names the revision")
 
 		var args map[string]any
 		require.NoError(t, json.Unmarshal(c.rawArgs(), &args))

@@ -81,13 +81,13 @@ func (s *Server) policyRevisionMiddleware(next http.Handler) http.Handler {
 		if r.Header.Get("If-Match") != "" {
 			base, err := policyIfMatch(r)
 			if err != nil {
-				s.writePolicyError(w, r, err)
+				s.refusePolicyWrite(w, r, err)
 				return
 			}
 			// Checked again under the binding-write lock by the config funnel
 			// (profiles, anonymous_profile); a binding door is checked here.
 			if base != snap.Revision {
-				s.writePolicyError(w, r, &internalRuntime.PolicyConflictError{Base: base, Current: snap.Revision})
+				s.refusePolicyWrite(w, r, &internalRuntime.PolicyConflictError{Base: base, Current: snap.Revision})
 				return
 			}
 			r = r.WithContext(internalRuntime.WithPolicyBase(r.Context(), base))

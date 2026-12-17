@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -271,4 +272,31 @@ func TestExplainSubjectAskable(t *testing.T) {
 		Permissions: []string{auth.PermRead}, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 	}, raw, []byte("0123456789abcdef0123456789abcdef")))
 	assert.True(t, p.explainSubjectAskable(client("codex", "")), "live credential record")
+}
+
+// Spec 149 T154 (SC-008): the refusal a caller gets names the rule and the
+// revision, and POST /policy/explain with the same arguments names the same
+// rule and revision. Real call through a token, real explain route.
+func TestPolicyExplain_NamesTheRuleOfTheRealRefusal(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	indexEnforcementMatrixFixtureTools(t, f.proxy)
+	addRequireRule(t, f, "work-full", "acme-only", []string{"github:list_issues"}, "repo", `{"glob": "acme/*"}`)
+	f.mint("caller", "work-full")
+	f.proxy.mainServer.profileIndexes.warmCurrent(f.rt.Config())
+	ctx := f.tokenDispatchCtx(t, "caller")
+	args := map[string]any{"repo": "other/x"}
+
+	text, isErr := suggestCall(t, f, ctx, "github:list_issues", args)
+	require.True(t, isErr, text)
+	assert.Contains(t, text, `"acme-only"`)
+	assert.Contains(t, text, fmt.Sprintf("policy revision %d", f.head()))
+
+	code, out := f.req(http.MethodPost, "/api/v1/policy/explain", restV3AdminKey, "",
+		map[string]any{"subject": "profile:work-full", "tool": "github:list_issues", "arguments": args}, "")
+	require.Equal(t, http.StatusOK, code, out)
+	call, ok := dataOf(out)["call"].(map[string]any)
+	require.True(t, ok, out)
+	assert.Equal(t, "refused", call["decision"])
+	assert.Equal(t, "acme-only", call["rule"].(map[string]any)["id"])
+	assert.EqualValues(t, f.head(), call["revision"])
 }
