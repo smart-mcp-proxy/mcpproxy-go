@@ -7,6 +7,6 @@ package launcher
 // recorded and nothing is reaped.
 func processStartTime(int) (uint64, bool) { return 0, false }
 
-func killGroup(int) error { return nil }
+func (r OrphanRecord) killOrphanGroup() bool { return false }
 
 func bootID() string { return "" }

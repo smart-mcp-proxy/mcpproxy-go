@@ -48,7 +48,7 @@ func TestRelay_RootsChangedDuringSessionReinit(t *testing.T) {
 
 	// The notifications still reach the upstream, which asks for the roots
 	// again each time ("rootsseen" counts how often).
-	require.Eventually(t, func() bool { return rootsFetches(c) > 0 }, 10*time.Second, 50*time.Millisecond,
+	require.Eventually(t, func() bool { return rootsFetches(t, c) > 0 }, 10*time.Second, 50*time.Millisecond,
 		"roots/list_changed reached the upstream")
 }
 
@@ -91,18 +91,20 @@ func TestRelay_RootsChangedWaitsForSessionReinit(t *testing.T) {
 	require.Zero(t, held, "nothing is sent while the session is re-initialized")
 	require.Eventually(t, func() bool { return notified.Load() > 0 }, 10*time.Second, 20*time.Millisecond,
 		"the notification is sent after the re-initialize")
-	require.Eventually(t, func() bool { return rootsFetches(c) > 0 }, 10*time.Second, 50*time.Millisecond,
+	require.Eventually(t, func() bool { return rootsFetches(t, c) > 0 }, 10*time.Second, 50*time.Millisecond,
 		"and the upstream asks for the roots again")
 }
 
 // rootsFetches returns how often the upstream asked for roots after a
 // roots/list_changed, or -1 when the probe fails. It is safe to call from
-// require.Eventually's goroutine.
-func rootsFetches(c *Client) int {
+// require.Eventually's goroutine. Each miss is logged, so that a failed wait
+// says whether the request was lost or the probe failed (#2258).
+func rootsFetches(t *testing.T, c *Client) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	res, err := c.CallTool(ctx, "rootsseen", nil)
 	if err != nil || len(res.Content) != 1 {
+		t.Logf("rootsseen probe failed: err=%v result=%+v", err, res)
 		return -1
 	}
 	tc, ok := res.Content[0].(mcp.TextContent)
@@ -112,6 +114,9 @@ func rootsFetches(c *Client) int {
 	n, err := strconv.Atoi(strings.SplitN(tc.Text, ":", 2)[0])
 	if err != nil {
 		return -1
+	}
+	if n == 0 {
+		t.Logf("rootsseen: no finished roots request yet (%q)", tc.Text)
 	}
 	return n
 }

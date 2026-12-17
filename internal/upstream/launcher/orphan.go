@@ -50,5 +50,5 @@ func (r OrphanRecord) Reap() (killed, spent bool) {
 	if start, ok := processStartTime(r.PID); !ok || start != r.Start {
 		return false, true
 	}
-	return killGroup(r.PID) == nil, true
+	return r.killOrphanGroup(), true
 }

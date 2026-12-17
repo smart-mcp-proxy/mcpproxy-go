@@ -325,7 +325,7 @@ func TestSelfCheckVacuousCorpusFailsClosed(t *testing.T) {
 // TestSelfCheckChecksFailedRejects: a candidate check that panics under the
 // engine leaves coverage degraded, and a degraded scorecard must not activate.
 func TestSelfCheckChecksFailedRejects(t *testing.T) {
-	broken := &BundleCheck{rules: []compiledRule{{id: "TPA-2099-0002", detector: "d0"}}} // nil regexp: Inspect panics
+	broken := &BundleCheck{rules: []compiledRule{{id: "TPA-2099-0002", detector: "d0"}}} // no compiled pattern: Inspect panics
 	err := activationSelfCheck(broken)
 	require.Error(t, err)
 	assert.Contains(t, strings.ToLower(err.Error()), "check")
