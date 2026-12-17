@@ -267,3 +267,15 @@ func TestPolicyBlockReason_Table(t *testing.T) {
 		t.Fatal("a matched allow and an unmatched deny dispatch")
 	}
 }
+
+func TestAskBlockReason_Table(t *testing.T) {
+	for _, sc := range AskScenarios {
+		got := AskBlockReason(sc)
+		if (sc.Answer == AskApprove) != (got == "") {
+			t.Fatalf("%s: only an approval dispatches, got %q", sc.ID, got)
+		}
+		if sc.Answer == AskNoPromptShown && got != BlockPolicyApprovalUnavailable {
+			t.Fatalf("%s: a session that cannot be asked is unavailable, got %q", sc.ID, got)
+		}
+	}
+}

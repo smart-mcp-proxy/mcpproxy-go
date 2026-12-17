@@ -295,7 +295,7 @@ type Config struct {
 	// PolicyAskClients lists the connect client ids (Spec 108 client
 	// credentials, Spec 132 browser logins) whose sessions may be asked to
 	// approve a call an `ask` policy rule matches (Spec 149 FR-052). Unset
-	// means the tested default, claude-code and codex; a list replaces it.
+	// means the tested default, claude-code and codex; an empty list is unset; a list replaces it.
 	// Every other session gets approval_unavailable. Read on every call.
 	PolicyAskClients []string `json:"policy_ask_clients,omitempty" mapstructure:"policy-ask-clients"`
 	// Deprecated: TopK is superseded by ToolsLimit and has no runtime effect. Kept for backward compatibility.
@@ -4241,7 +4241,9 @@ var DefaultPolicyAskClients = []string{"claude-code", "codex"}
 
 // EffectivePolicyAskClients is PolicyAskClients, or the default when unset.
 func (c *Config) EffectivePolicyAskClients() []string {
-	if c == nil || c.PolicyAskClients == nil {
+	// An empty list is unset too: omitempty drops it when the file is written,
+	// so treating it otherwise would change meaning on the next save.
+	if c == nil || len(c.PolicyAskClients) == 0 {
 		return DefaultPolicyAskClients
 	}
 	return c.PolicyAskClients

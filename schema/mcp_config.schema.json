@@ -646,6 +646,16 @@
       },
       "description": "PolicyMirror marks Profiles and AnonymousProfile as a generated mirror of PolicyFile for older releases (Spec 149 R6). It is written by the core; a hand edit of the mirrored keys is reported and rewritten. Releases before Spec 149 ignore this key and policy_file."
     },
+    "policy_ask_clients": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "description": "PolicyAskClients lists the connect client ids (Spec 108 client credentials, Spec 132 browser logins) whose sessions may be asked to approve a call an `ask` policy rule matches (Spec 149 FR-052). Unset means the tested default, claude-code and codex; an empty list is unset; a list replaces it. Every other session gets approval_unavailable. Read on every call."
+    },
     "top_k": {
       "type": "integer",
       "description": "Deprecated: TopK is superseded by ToolsLimit and has no runtime effect. Kept for backward compatibility."

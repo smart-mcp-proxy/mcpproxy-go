@@ -84,3 +84,79 @@ var PolicyScenarios = []PolicyScenario{
 	{ID: "P07", Title: "a condition that cannot be evaluated refuses with policy_unevaluable", Requirements: []string{"QP-27"},
 		Effect: "require", Path: "amount", Matcher: `{"max": 100}`, ToolTier: "read", Args: `{"amount": "lots"}`, Outcome: PolicyUnevaluable},
 }
+
+// Spec 149 slice 7b (T151): `ask` rules, encoded from FR-050 to FR-052, never
+// from the implementation. TestQAPilot_AskScenarios (internal/server) runs
+// each on a real proxy with fixture clients in both protocol forms.
+
+// Block reasons of the ask step (FR-016).
+const (
+	BlockPolicyApprovalDenied      = "policy_approval_denied"
+	BlockPolicyApprovalUnavailable = "policy_approval_unavailable"
+)
+
+// AskAnswer is what the person (or the client) answered.
+type AskAnswer string
+
+const (
+	AskApprove       AskAnswer = "accept_true"
+	AskAcceptFalse   AskAnswer = "accept_false"
+	AskDecline       AskAnswer = "decline"
+	AskCancel        AskAnswer = "cancel"
+	AskNoPromptShown AskAnswer = "" // the session cannot be asked
+)
+
+// AskScenario is one call under an `ask` rule.
+type AskScenario struct {
+	ID           string
+	Title        string
+	Requirements []string
+	// Client is the connect client id of the session's credential; "" is a
+	// regular agent token that reports a supported client's name.
+	Client string
+	// Elicitation: the session declared form elicitation.
+	Elicitation bool
+	// Modern: a 2026-07-28 session (input_required and a retry).
+	Modern bool
+	Answer AskAnswer
+}
+
+// AskSupportedDefault is the default supported-client list of FR-052.
+var AskSupportedDefault = []string{"claude-code", "codex"}
+
+// AskBlockReason is the model's answer: "" means the call is dispatched once.
+func AskBlockReason(sc AskScenario) string {
+	supported := false
+	for _, c := range AskSupportedDefault {
+		if sc.Client == c {
+			supported = true
+		}
+	}
+	if !supported || !sc.Elicitation {
+		return BlockPolicyApprovalUnavailable
+	}
+	if sc.Answer == AskApprove {
+		return ""
+	}
+	return BlockPolicyApprovalDenied
+}
+
+// AskScenarios is the mandatory ask inventory.
+var AskScenarios = []AskScenario{
+	{ID: "A01", Title: "a supported client approves on a legacy session: dispatched once", Requirements: []string{"QP-29"},
+		Client: "claude-code", Elicitation: true, Answer: AskApprove},
+	{ID: "A02", Title: "a supported client approves on a 2026-07-28 session: dispatched once on the retry", Requirements: []string{"QP-29"},
+		Client: "codex", Elicitation: true, Modern: true, Answer: AskApprove},
+	{ID: "A03", Title: "accept with approve false refuses with policy_approval_denied", Requirements: []string{"QP-29"},
+		Client: "claude-code", Elicitation: true, Answer: AskAcceptFalse},
+	{ID: "A04", Title: "decline refuses with policy_approval_denied", Requirements: []string{"QP-29"},
+		Client: "codex", Elicitation: true, Modern: true, Answer: AskDecline},
+	{ID: "A05", Title: "cancel refuses with policy_approval_denied", Requirements: []string{"QP-29"},
+		Client: "claude-code", Elicitation: true, Answer: AskCancel},
+	{ID: "A06", Title: "a client not on the supported list refuses with policy_approval_unavailable", Requirements: []string{"QP-29"},
+		Client: "cursor", Elicitation: true, Answer: AskNoPromptShown},
+	{ID: "A07", Title: "a session without elicitation refuses with policy_approval_unavailable", Requirements: []string{"QP-29"},
+		Client: "claude-code", Elicitation: false, Answer: AskNoPromptShown},
+	{ID: "A08", Title: "a regular agent token reporting a supported name refuses with policy_approval_unavailable", Requirements: []string{"QP-29"},
+		Client: "", Elicitation: true, Answer: AskNoPromptShown},
+}

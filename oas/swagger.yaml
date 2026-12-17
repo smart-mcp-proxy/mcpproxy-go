@@ -374,6 +374,17 @@ components:
           $ref: '#/components/schemas/config.OutputSanitisationConfig'
         output_validation:
           $ref: '#/components/schemas/config.OutputValidationConfig'
+        policy_ask_clients:
+          description: |-
+            PolicyAskClients lists the connect client ids (Spec 108 client
+            credentials, Spec 132 browser logins) whose sessions may be asked to
+            approve a call an `ask` policy rule matches (Spec 149 FR-052). Unset
+            means the tested default, claude-code and codex; an empty list is unset; a list replaces it.
+            Every other session gets approval_unavailable. Read on every call.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         policy_file:
           description: |-
             PolicyFile is the policy document (Spec 149, mcpproxy.policy/v1) that

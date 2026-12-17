@@ -334,7 +334,7 @@ A refund above 500 pauses. The MCP client shows the person the tool, the argumen
 2. **Given** they decline, cancel or do not answer in 120 seconds, **Then** the call is refused with `approval_denied`.
 3. **Given** a session that does not declare elicitation, or is not authenticated with a supported client's credential (for example a regular agent token that reports a supported client's name), or a door with no session (REST replay), **Then** the call is refused with `approval_unavailable` and the rule id, and nothing is sent to the client.
 6. **Given** an open prompt, **When** the token is revoked or a `deny` rule for the call is added before the person accepts, **Then** the accepted call is refused.
-4. **Given** a nested call from `code_execution` matches an `ask` rule, **Then** the request goes to the session that started the script, and the script waits.
+4. **Given** a nested call from `code_execution` matches an `ask` rule, **Then** the request goes to the session that started the script, and the script waits. On a 2026-07-28 session, where the prompt is returned as an `input_required` result and the call is retried, the script cannot be paused and resumed, so the nested call is refused with `approval_unavailable` (call the tool directly).
 5. **Given** a document that uses `ask` on a build where the gate of FR-051 is not open, **Then** validation rejects it.
 
 ### Edge Cases
@@ -426,7 +426,7 @@ A refund above 500 pauses. The MCP client shows the person the tool, the argumen
 **Ask (gated, D4)**
 
 - **FR-050**: For a matching `ask` rule the proxy MUST send an elicitation request on the calling session with the tool, the argument values and the rule id, wait at most 120 seconds, dispatch only on acceptance, and record request and answer (without argument values) in the activity log. One acceptance covers one call with exactly the arguments shown. After an acceptance and before dispatch, the proxy MUST check the credential again and run steps 1 to 6 against the revision then in force; a refusal there wins over the acceptance. The rate-limit unit of such a call is charged in this second run, at the time of dispatch, not when the prompt opened.
-- **FR-051**: `ask` MUST NOT be accepted by validation until a compatibility test is recorded in this spec directory for Claude Code, Claude Desktop, Cursor, VS Code with Copilot, Codex CLI, Windsurf and Gemini CLI. For each client it records: whether elicitation is declared, whether the prompt is shown to a person, whether the model can answer it without a person, and what the user sees on decline and on timeout. A client where the model can answer is unsupported.
+- **FR-051**: `ask` MUST NOT be accepted by validation until a compatibility test is recorded in this spec directory for Claude Code, Claude Desktop, Cursor, VS Code with Copilot, Codex CLI, Windsurf and Gemini CLI. For each client it records: whether elicitation is declared, whether the prompt is shown to a person, whether the model can answer it without a person, and what the user sees on decline and on timeout. A client where the model can answer is unsupported. *Amended 2026-12-17 (maintainer decision)*: `ask` opens with the clients whose test passed (Claude Code and Codex CLI, interactive, both protocol forms). A client that was not tested, or whose prompt never reaches a person, is treated as unsupported (`approval_unavailable`); the table in `elicitation-compat.md` names which clients were not run.
 - **FR-052**: The proxy MUST keep a supported-client list derived from FR-051, overridable in config. A session counts as a supported client only when it authenticated with a client credential (Spec 108, minted by connect for that client) whose client id is on the list, and declared the elicitation capability. The client's self-reported name is never used. For every other session (a regular agent token, an anonymous caller, an administrator key, no session at all) an `ask` rule MUST refuse with `approval_unavailable`.
 - **FR-053**: The docs MUST state what `ask` does and does not protect against: it puts a person in front of a model working through a supported client. A program that holds the client's credential can answer the prompt itself, so `ask` is not a control against a hostile client; `deny` and `require` are.
 
@@ -472,7 +472,7 @@ A refund above 500 pauses. The MCP client shows the person the tool, the argumen
 - **SC-013**: From a row refused by a rule in the Web UI an administrator reaches the deciding rule's source in one click, and applies a suggested fix in at most three more (choose, review diff, save). An agent goes from a refusal to a submitted change in two calls (`suggest`, `submit`).
 - **SC-009**: Decision overhead stays within FR-016.
 - **SC-010**: The Web UI editor loses no function of the current Profiles page (function inventory, checked item by item).
-- **SC-011**: `ask` ships only with a recorded result for all seven clients of FR-051.
+- **SC-011**: `ask` ships only with a recorded result for all seven clients of FR-051. *Amended 2026-12-17*: it ships with the clients whose result passed; the untested ones are recorded as not run and get `approval_unavailable`.
 
 ## Delivery order
 

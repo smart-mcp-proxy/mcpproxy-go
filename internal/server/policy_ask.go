@@ -544,9 +544,8 @@ func (p *MCPProxyServer) recordAskEvent(ctx context.Context, req callPolicyReque
 		Revision: d.Revision, Door: req.Door, ArgPath: d.Ask.ArgPath, MatcherKind: d.Ask.MatcherKind,
 		CallerKind: policyIdentityOf(auth.AuthContextFromContext(ctx)).Kind,
 	}
-	if status == runtime.PolicyApprovalApproved {
-		ref.Reason = "approved"
-	}
+	// The row's reason names what happened: the request or the approval.
+	ref.Reason = status
 	if _, err := p.mainServer.runtime.RecordPolicyApproval(runtime.PolicyApprovalEvent{
 		ServerName: req.Server, ToolName: req.Tool, SessionID: req.SessionID, RequestID: req.RequestID,
 		Status: status, Message: msg, Rule: ref, Companion: req.Companion,

@@ -49,7 +49,19 @@ const CHANGE_REJECTED = {
   timestamp: '2026-12-16T10:04:00Z',
   policy_change: { door: 'rest', outcome: 'rejected', base: 5, error: 'policy_invalid: /profiles/dev/rules/0/when: undeclared reference' },
 }
-const ALL = [RULE_ROW, HIDDEN_ROW, CHANGE_APPLIED, CHANGE_PROPOSED, CHANGE_REJECTED]
+// Spec 149 FR-050: the rows an ask rule writes when it asks and when a person
+// approves. Neither is a refusal, so neither offers Fix this.
+const ASK_ROW = {
+  id: 'act_ask',
+  type: 'policy_decision',
+  status: 'approval_requested',
+  timestamp: '2026-12-16T10:05:00Z',
+  server_name: 'github',
+  tool_name: 'merge_pull_request',
+  policy_rule: { profile: 'dev', rule_id: 'merge-needs-a-human', effect: 'ask', step: 'ask', reason: 'approval_requested', revision: 4, args_complete: false, door: 'call_tool' },
+}
+const APPROVED_ROW = { ...ASK_ROW, id: 'act_ok', status: 'approved', tool_name: 'close_issue', timestamp: '2026-12-16T10:06:00Z', policy_rule: { ...ASK_ROW.policy_rule, reason: 'approved' } }
+const ALL = [RULE_ROW, HIDDEN_ROW, CHANGE_APPLIED, CHANGE_PROPOSED, CHANGE_REJECTED, ASK_ROW, APPROVED_ROW]
 
 vi.mock('@/services/api', () => {
   const ok = (data: unknown) => Promise.resolve({ success: true, data })
@@ -117,6 +129,24 @@ describe('Activity: policy rule refusals and policy changes (Spec 149 US7)', () 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await flushPromises()
     expect(w.find('[data-test="rule-ref"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('an approval request names its ask rule, says what happened and offers no fix', async () => {
+    const w = await mountActivity()
+    await open(w, 'merge_pull_request')
+    const ref = w.get('[data-test="rule-ref"]')
+    expect(ref.get('[data-test="rule-ref-id"]').text()).toBe('merge-needs-a-human')
+    expect(ref.find('[data-test="rule-ref-fix"]').exists()).toBe(false)
+    expect(w.get('[data-test="activity-policy-decision"]').text()).toBe('Approval requested')
+    w.unmount()
+  })
+
+  it('an approved row says a person approved it and offers no fix', async () => {
+    const w = await mountActivity()
+    await open(w, 'close_issue')
+    expect(w.get('[data-test="activity-policy-decision"]').text()).toBe('Approved by a person')
+    expect(w.find('[data-test="rule-ref-fix"]').exists()).toBe(false)
     w.unmount()
   })
 

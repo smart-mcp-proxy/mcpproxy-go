@@ -1025,6 +1025,14 @@ A profile is a named view over your upstream servers with a tool policy. The ful
 
 A profile that sets only `name` and `servers` behaves exactly as before: no cap, unannotated tools count as read, no rules. Invalid input (an unknown tier or `unannotated` value, a malformed pattern, `switchable_to` naming the profile itself, a negative `tool_response_limit`) is refused with the same message on every surface. Both `profiles` and `anonymous_profile` are **live**: an edit takes effect without a restart, and `PATCH /api/v1/config` reports them in `changed_fields`.
 
+### `policy_ask_clients`
+
+Connect client ids (`claude-code`, `codex`, …) whose sessions may be asked to approve a call that an `ask` policy rule matches. Unset means the tested default, `["claude-code", "codex"]`; a non-empty list replaces the default (an empty list `[]` is the same as unset, so to stop asking remove the `ask` rules). Every other client's calls under an `ask` rule are refused with `approval_unavailable`. Read on every call, so an edit takes effect without a restart. See [Ask a person](features/policy.md#ask-a-person-ask-rules).
+
+```json
+{ "policy_ask_clients": ["claude-code", "codex"] }
+```
+
 With `require_mcp_auth` off, a change that would let a client bound to a profile escape it by omitting its credential is refused with `409 binding_bypassable_without_auth` (see [Profiles, the binding guard](features/profiles.md#the-binding-guard)). **Before downgrading to a pre-profiles-v3 binary, turn `require_mcp_auth` on**; the older binary does not know client credentials or `anonymous_profile`.
 
 ---

@@ -27,7 +27,7 @@ func run(t *testing.T, h client.ElicitationHandler) (string, string) {
 	if h != nil {
 		opts = append(opts, client.WithElicitationHandler(h))
 	}
-	c, err := client.NewInProcessClientWithOptions(newServer(f, 5*time.Second, true), opts...)
+	c, err := client.NewInProcessClientWithOptions(newServer(f, 5*time.Second, true, formLegacy), opts...)
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -113,7 +113,7 @@ func TestLogWriteFailureFailsCall(t *testing.T) {
 	f, err := os.CreateTemp(t.TempDir(), "log")
 	require.NoError(t, err)
 	require.NoError(t, f.Close()) // writes now fail
-	c, err := client.NewInProcessClientWithOptions(newServer(f, time.Second, true),
+	c, err := client.NewInProcessClientWithOptions(newServer(f, time.Second, true, formLegacy),
 		client.WithElicitationHandler(answer(mcp.ElicitationResponseActionAccept, map[string]any{"approve": true})))
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -125,4 +125,68 @@ func TestLogWriteFailureFailsCall(t *testing.T) {
 	res, err := c.CallTool(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{Name: toolName}})
 	require.NoError(t, err)
 	require.True(t, res.IsError)
+}
+
+// runWith calls the probe from a client pinned to protocol version (empty =
+// the newest, 2026-07-28) with the probe answering in form.
+func runWith(t *testing.T, form, version string, h client.ElicitationHandler) (string, string) {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "log")
+	require.NoError(t, err)
+	defer f.Close()
+	opts := []client.ClientOption{client.WithElicitationHandler(h)}
+	if version != "" {
+		opts = append(opts, client.WithProtocolVersion(version))
+	}
+	c, err := client.NewInProcessClientWithOptions(newServer(f, 5*time.Second, false, form), opts...)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	t.Cleanup(func() { _ = c.Close() })
+	require.NoError(t, c.Start(ctx))
+	_, err = c.Initialize(ctx, mcp.InitializeRequest{})
+	require.NoError(t, err)
+	res, err := c.CallTool(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{Name: toolName, Arguments: map[string]any{"scenario": "form"}}})
+	require.NoError(t, err)
+	txt := ""
+	for _, ct := range res.Content {
+		if tc, ok := ct.(mcp.TextContent); ok {
+			txt += tc.Text
+		}
+	}
+	b, err := os.ReadFile(f.Name())
+	require.NoError(t, err)
+	return txt, string(b)
+}
+
+// Spec 149 slice 7b: a 2026-07-28 client gets the prompt as an
+// input_required result and answers it on the retry; the probe logs the form
+// it used and the answer.
+func TestInputRequiredForm(t *testing.T) {
+	var msgs []string
+	h := handler(func(r mcp.ElicitationRequest) *mcp.ElicitationResult {
+		msgs = append(msgs, r.Params.Message)
+		return &mcp.ElicitationResult{ElicitationResponse: mcp.ElicitationResponse{Action: mcp.ElicitationResponseActionAccept, Content: map[string]any{"approve": true}}}
+	})
+	for _, form := range []string{formAuto, formInputRequired} {
+		msgs = nil
+		txt, log := runWith(t, form, "", h)
+		require.Len(t, msgs, 1, form)
+		require.Contains(t, msgs[0], "approve this call")
+		require.Contains(t, txt, "form: action=accept")
+		require.Contains(t, log, `"event":"input_required"`)
+		require.Contains(t, log, `"delivery":"input_required"`)
+		require.Contains(t, log, `"action":"accept"`)
+	}
+	txt, log := runWith(t, formInputRequired, "", answer(mcp.ElicitationResponseActionDecline, nil))
+	require.Contains(t, txt, "form: action=decline")
+	require.Contains(t, log, `"action":"decline"`)
+}
+
+// auto sends elicitation/create to a 2025-11-25 client.
+func TestAutoFormLegacySession(t *testing.T) {
+	txt, log := runWith(t, formAuto, "2025-11-25", answer(mcp.ElicitationResponseActionAccept, map[string]any{"approve": false}))
+	require.Contains(t, txt, "form: action=accept")
+	require.Contains(t, log, `"delivery":"elicitation_create"`)
+	require.NotContains(t, log, `"event":"input_required"`)
 }

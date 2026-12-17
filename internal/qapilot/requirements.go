@@ -79,6 +79,8 @@ var Requirements = []Requirement{
 		Sources: []string{"specs/149-policy-language/spec.md FR-010, FR-011, FR-013, FR-014, FR-016"}},
 	{ID: "QP-28", Mandatory: true, Title: "A scoped reader that may not see the deciding rule reads blocked_by_policy and no rule id; the administrator reads the rule and its revision",
 		Sources: []string{"specs/149-policy-language/spec.md FR-019", "specs/149-policy-language/contracts/rest-api.md 'Activity'"}},
+	{ID: "QP-29", Mandatory: true, Title: "A call under an ask rule is dispatched once only after a supported client's person accepts with approve true, in either protocol form; any other answer is policy_approval_denied, and a session that cannot be asked is policy_approval_unavailable; a refused call reaches the upstream zero times",
+		Sources: []string{"specs/149-policy-language/spec.md FR-050, FR-051, FR-052"}},
 }
 
 // RequirementByID looks a requirement up.
@@ -109,6 +111,9 @@ func MandatoryCheckIDs() []string {
 	}
 	for _, sc := range PolicyScenarios {
 		ids = append(ids, "policy/"+sc.ID)
+	}
+	for _, sc := range AskScenarios {
+		ids = append(ids, "policy/ask/"+sc.ID)
 	}
 	for _, c := range ClassifyCells() {
 		ids = append(ids, c.ID)
