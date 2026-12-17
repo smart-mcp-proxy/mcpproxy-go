@@ -143,8 +143,9 @@ func TestPolicyDoorInventory(t *testing.T) {
 			t.Errorf("door %s: %s does not call askBeforeDispatch", door.door, door.askIn)
 		}
 	}
-	// Every caller of decideCallPolicy is a listed door.
-	listed := map[string]bool{}
+	// Every caller of decideCallPolicy is a listed door, or step 7's second
+	// run after an acceptance (FR-050), which only askBeforeDispatch reaches.
+	listed := map[string]bool{"policy_ask.go recheckAfterApproval": true}
 	for _, door := range policyCallDoors {
 		listed[door.decideIn] = true
 	}

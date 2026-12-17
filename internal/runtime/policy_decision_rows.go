@@ -40,6 +40,9 @@ type PolicyRuleRefusal struct {
 	Rule storage.PolicyRuleRef
 	// Companion marks a refusal next to a tool_call row of the same attempt.
 	Companion bool
+	// OmitArgs stores no arguments (Spec 149 FR-050: the rows of the ask
+	// step record request and answer without argument values).
+	OmitArgs bool
 }
 
 // RecordPolicyRuleRefusal writes the policy_decision row of a rule refusal
@@ -112,6 +115,9 @@ func (s *ActivityService) recordPolicyRuleRefusal(in PolicyRuleRefusal, attr Act
 	defer s.workersWG.Done()
 
 	args, complete := policyRefusalArgs(s.detector, in.Args)
+	if in.OmitArgs {
+		args, complete = nil, false
+	}
 	ref := in.Rule
 	ref.ArgsComplete = complete
 	metadata := map[string]interface{}{
@@ -212,4 +218,78 @@ func significantDigits(lit string) int {
 	lit = strings.TrimLeft(lit, "0")
 	lit = strings.TrimRight(lit, "0")
 	return len(lit)
+}
+
+// Statuses of the policy_decision rows of the ask step (Spec 149 FR-050).
+// Neither is a blocking decision (storage.AttemptRoleOf): the attempt is
+// counted by its tool_call row, or by the refusal row when the person did
+// not approve.
+const (
+	PolicyApprovalRequested = "approval_requested"
+	PolicyApprovalApproved  = "approved"
+)
+
+// PolicyApprovalEvent is a prompt sent for an ask rule, or its approval.
+type PolicyApprovalEvent struct {
+	ServerName, ToolName string
+	SessionID, RequestID string
+	// Status is PolicyApprovalRequested or PolicyApprovalApproved.
+	Status string
+	// Message describes the event; it never carries an argument value.
+	Message string
+	Rule    storage.PolicyRuleRef
+	// Companion marks a row next to a tool_call row of the same attempt.
+	Companion bool
+}
+
+// RecordPolicyApproval writes the policy_decision row of an approval prompt
+// or of its approval synchronously and returns its id. The row stores no
+// arguments (FR-050).
+func (r *Runtime) RecordPolicyApproval(in PolicyApprovalEvent, attr ActivityAttribution) (string, error) {
+	if r == nil || r.activityService == nil {
+		return "", ErrActivityUnavailable
+	}
+	s := r.activityService
+	if s.storage == nil || !s.enterWrite() {
+		return "", ErrActivityUnavailable
+	}
+	defer s.workersWG.Done()
+	ref := in.Rule
+	ref.ArgsComplete = false
+	rec := &storage.ActivityRecord{
+		Type:          storage.ActivityTypePolicyDecision,
+		ServerName:    in.ServerName,
+		ToolName:      in.ToolName,
+		Status:        in.Status,
+		Metadata:      s.withClientInfo(map[string]interface{}{"decision": in.Status, "reason": in.Message}, in.SessionID),
+		SessionID:     in.SessionID,
+		RequestID:     in.RequestID,
+		WorkSessionID: s.resolveWorkSession(in.SessionID),
+		PolicyRule:    &ref,
+	}
+	attr.Companion = in.Companion
+	applyAttribution(rec, attr)
+	if err := s.storage.SaveActivity(rec); err != nil {
+		s.logger.Error("Failed to save policy approval row", zap.Error(err), zap.String("rule_id", in.Rule.RuleID))
+		return "", err
+	}
+	payload := map[string]any{
+		"id":                 rec.ID,
+		"server_name":        rec.ServerName,
+		"tool_name":          rec.ToolName,
+		"session_id":         rec.SessionID,
+		"request_id":         rec.RequestID,
+		"decision":           rec.Status,
+		"reason":             in.Message,
+		payloadKeyPersisted:  true,
+		payloadKeyPolicyRule: policyRulePayload(rec.PolicyRule),
+	}
+	if in.Companion {
+		payload["companion"] = true
+	}
+	if a := attr.payload(); a != nil {
+		payload[attributionPayloadKey] = a
+	}
+	r.publishEvent(newEvent(EventTypeActivityPolicyDecision, payload))
+	return rec.ID, nil
 }

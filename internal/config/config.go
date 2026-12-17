@@ -292,6 +292,12 @@ type Config struct {
 	// core; a hand edit of the mirrored keys is reported and rewritten.
 	// Releases before Spec 149 ignore this key and policy_file.
 	PolicyMirror *PolicyMirror `json:"policy_mirror,omitempty" mapstructure:"policy-mirror"`
+	// PolicyAskClients lists the connect client ids (Spec 108 client
+	// credentials, Spec 132 browser logins) whose sessions may be asked to
+	// approve a call an `ask` policy rule matches (Spec 149 FR-052). Unset
+	// means the tested default, claude-code and codex; a list replaces it.
+	// Every other session gets approval_unavailable. Read on every call.
+	PolicyAskClients []string `json:"policy_ask_clients,omitempty" mapstructure:"policy-ask-clients"`
 	// Deprecated: TopK is superseded by ToolsLimit and has no runtime effect. Kept for backward compatibility.
 	TopK              int      `json:"top_k,omitempty" mapstructure:"top-k"`
 	ToolsLimit        int      `json:"tools_limit" mapstructure:"tools-limit"`                                  // Maximum number of tools retrieve_tools returns per request (1-1000)
@@ -4226,4 +4232,17 @@ func ApplyDocumentDefaultTrueBools(raw []byte, cfg *Config) {
 	}
 	cfg.EnablePrompts = v.EnablePrompts
 	cfg.EnableSkills = v.EnableSkills
+}
+
+// DefaultPolicyAskClients are the clients whose elicitation prompt was seen
+// to reach a person, and never answered without one, in the Spec 149
+// compatibility runs (specs/149-policy-language/elicitation-compat.md).
+var DefaultPolicyAskClients = []string{"claude-code", "codex"}
+
+// EffectivePolicyAskClients is PolicyAskClients, or the default when unset.
+func (c *Config) EffectivePolicyAskClients() []string {
+	if c == nil || c.PolicyAskClients == nil {
+		return DefaultPolicyAskClients
+	}
+	return c.PolicyAskClients
 }

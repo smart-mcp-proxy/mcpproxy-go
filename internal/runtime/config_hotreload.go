@@ -648,7 +648,7 @@ var undiffedHotConfigFields = []string{
 	"ToolCallMaxResponseSize", "ToolCallMaxRecordsPerServer",
 	"IntentDeclaration", "SensitiveDataDetection", "OutputValidation",
 	"OutputSanitisation", "Telemetry",
-	"QuarantineEnabled", "RevealSecretHeaders", "AgentTokenRateLimit",
+	"QuarantineEnabled", "RevealSecretHeaders", "AgentTokenRateLimit", "PolicyAskClients",
 }
 
 // restartGatedConfigFields are bound once at startup; see pinRestartGated.

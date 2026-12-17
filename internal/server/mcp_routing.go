@@ -679,6 +679,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 			Door: door, Resolution: profileResolution, Index: profileIndex,
 			Server: serverName, Tool: toolName, Annotations: annotations, AnnotationsFound: true,
 			Args: args, SessionID: sessionID, RequestID: requestID,
+			RoundTrip: request.Params.MultiRoundTripParams,
 		})
 		if callDecision.Refused {
 			return callDecision.toolResult(), nil
