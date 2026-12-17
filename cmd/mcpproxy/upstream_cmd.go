@@ -1792,7 +1792,7 @@ func daemonServerNeedsReview(ctx context.Context, client *cliclient.Client, name
 func printQuarantineNextSteps(w io.Writer, name string, daemonRunning, releasedByScan bool) {
 	if releasedByScan {
 		fmt.Fprintf(w, "   ⚠️  '%s' is quarantined. Its trust mode is scan: the daemon scans it by itself, and a clean\n", name)
-		fmt.Fprintln(w, "      offline baseline scan releases it without your approval. Otherwise it waits for you.")
+		fmt.Fprintln(w, "      offline baseline scan releases it without your approval. Until then you can approve it yourself.")
 		fmt.Fprintln(w, "      To decide yourself, add servers without --trust-mode scan.")
 	} else {
 		fmt.Fprintf(w, "   ⚠️  '%s' is quarantined: its tools stay hidden and uncallable until you approve it.\n", name)

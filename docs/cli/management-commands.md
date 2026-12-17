@@ -101,7 +101,7 @@ A successful add prints the next commands, so you can review and admit the serve
 
 When the daemon is not running (the server was written to the config file only), the output starts with `mcpproxy serve`, because the review commands talk to the daemon. The same list is in `mcpproxy upstream add --help`.
 
-With `--trust-mode scan` you do not have to approve the server yourself: the daemon scans it by itself, as soon as it runs, and releases it when the offline baseline scan is clean. Otherwise the server stays quarantined until you approve it. Findings of optional deep scanners do not stop this release; use `--trust-mode manual` if you want to read them first. Without `--trust-mode`, a clean scan does not release a quarantined server.
+With `--trust-mode scan` you do not have to approve the server yourself: the daemon scans it by itself, as soon as it runs, and releases it when the offline baseline scan is clean. Otherwise the server stays quarantined until you approve it or a later scan is clean. Findings of optional deep scanners do not stop this release; use `--trust-mode manual` if you want to read them first. Without `--trust-mode`, a clean scan does not release a quarantined server.
 
 ### Review and Approve
 
