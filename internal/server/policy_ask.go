@@ -125,7 +125,7 @@ func (s *policyAskState) wait() time.Duration {
 }
 
 // issue records a pending prompt and returns its handle. It refuses when
-// the credential already has askQueueDepth+1 prompts open.
+// the credential already has askQueueDepth+1 prompts open (one shown plus askQueueDepth waiting, as on a legacy session).
 func (s *policyAskState) issue(b askBinding) (string, bool) {
 	now := s.clock()
 	s.mu.Lock()
@@ -466,6 +466,14 @@ func (p *MCPProxyServer) recheckAfterApproval(ctx context.Context, decision *cal
 	if ac := auth.AuthContextFromContext(fresh); ac == nil || askCredentialKey(ac) != b.Credential {
 		rerun.Release()
 		return p.refuseAsk(ctx, req, d, policydoc.ReasonApprovalDenied, "the credential changed while the prompt was open")
+	}
+	// The door's own gates ran before the prompt opened; a server quarantined
+	// or disabled, or a tool held or blocked, while the person was reading
+	// must not be dispatched to.
+	if g := p.evaluateExactToolGate(req.Server, req.Tool); g.serverQuarantined() ||
+		g.lockStatus == storage.ToolApprovalStatusPending || g.lockStatus == storage.ToolApprovalStatusChanged || !g.callable() {
+		rerun.Release()
+		return p.refuseAsk(ctx, req, d, policydoc.ReasonApprovalDenied, "the tool or its server was blocked while the prompt was open")
 	}
 	*decision = *rerun
 	p.recordAskEvent(ctx, req, d, runtime.PolicyApprovalApproved, "approved by a person")

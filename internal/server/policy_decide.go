@@ -367,7 +367,7 @@ func (p *MCPProxyServer) recordRuleRefusal(ctx context.Context, req callPolicyRe
 			Args:        req.Args,
 			Rule:        ref,
 			Companion:   req.Companion,
-			OmitArgs:    req.omitArgs,
+			OmitArgs:    req.omitArgs || d.Step == policydoc.StepAsk,
 		}, attr)
 		if err != nil {
 			p.logger.Warn("policy: refusal row not written", zap.Error(err), zap.String("rule_id", ref.RuleID))

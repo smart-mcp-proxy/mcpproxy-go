@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
@@ -170,6 +171,11 @@ func (p *MCPProxyServer) explainCall(ctx context.Context, ev *AccessEvaluator, c
 			view.Step = policydoc.StepAsk
 			decided = d.Ask.ID
 			view.Rule = &runtime.ExplainRuleView{ID: d.Ask.ID, Effect: d.Ask.Effect, Argument: d.Ask.ArgPath, Matcher: d.Ask.MatcherKind}
+			if !p.explainSubjectAskable(ev.subject) {
+				// FR-052: this subject can never be asked, so the call is
+				// refused at step 7 whatever the session.
+				view.Decision, view.Reason = "refused", policydoc.ReasonApprovalUnavailable
+			}
 		} else if d.Rule != nil {
 			decided = d.Rule.ID
 			view.Rule = &runtime.ExplainRuleView{ID: d.Rule.ID, Effect: d.Rule.Effect, Argument: d.Rule.ArgPath, Matcher: d.Rule.MatcherKind}
@@ -378,4 +384,22 @@ func stepDetail(v profile.AccessVerdict, step profile.ExplainStep) string {
 		}
 	}
 	return ""
+}
+
+// explainSubjectAskable reports whether an explain subject could be asked to
+// approve a call (FR-052): a client on policy_ask_clients whose connection
+// carries its own client credential. A profile subject is a profile's reach
+// with no caller, so it is reported as askable (the outcome then depends on
+// who calls). Tokens, anonymous callers and an administrator key never are.
+func (p *MCPProxyServer) explainSubjectAskable(s profile.AccessSubject) bool {
+	switch s.Kind {
+	case profile.AccessSubjectProfile:
+		return true
+	case profile.AccessSubjectClient:
+		if s.CredentialState != "" && s.CredentialState != profile.CredentialStateClient {
+			return false
+		}
+		return slices.Contains(p.currentConfig().EffectivePolicyAskClients(), s.ClientID)
+	}
+	return false
 }

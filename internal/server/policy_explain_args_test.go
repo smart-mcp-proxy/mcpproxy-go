@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
@@ -210,4 +212,37 @@ func TestPolicyExplain_AskRule(t *testing.T) {
 	assert.Equal(t, policydoc.StepAsk, call["step"])
 	assert.Equal(t, "a-human-looks", call["rule"].(map[string]any)["id"])
 	assert.Equal(t, policydoc.EffectAsk, call["rule"].(map[string]any)["effect"])
+}
+
+// A regular agent token can never be asked (FR-052): explain says the call
+// is refused with approval_unavailable at step ask, not allowed.
+func TestPolicyExplain_AskRuleTokenUnavailable(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	indexEnforcementMatrixFixtureTools(t, f.proxy)
+	raw, err := auth.GenerateToken()
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	require.NoError(t, f.rt.StorageManager().CreateAgentToken(auth.AgentToken{
+		Name: "ask-bot", ProfilePin: "work-full", AllowedServers: []string{"*"}, Permissions: []string{auth.PermRead},
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}, raw, []byte("0123456789abcdef0123456789abcdef")))
+	_, err = f.rt.MutatePolicy(context.Background(), runtime.Actor{Kind: "api_key"}, runtime.PolicySourceREST, f.head(),
+		func(doc *policydoc.Document) (runtime.ChangeHint, error) {
+			doc.Requires = []string{policydoc.FeatureAsk}
+			p := doc.Profiles["work-full"]
+			p.Rules = &[]policydoc.Rule{{ID: "a-human-looks", Effect: policydoc.EffectAsk, Tools: []string{"github:list_issues"}}}
+			doc.Profiles["work-full"] = p
+			doc.Bindings = append(doc.Bindings, policydoc.Binding{Subject: policydoc.Subject{Token: "ask-bot"}, Profile: "work-full"})
+			return runtime.ChangeHint{Kind: profile.ChangeUpdate, Profile: "work-full"}, nil
+		})
+	require.NoError(t, err)
+	f.proxy.mainServer.profileIndexes.warmCurrent(f.rt.Config())
+	code, out := f.req(http.MethodPost, "/api/v1/policy/explain", restV3AdminKey, "",
+		map[string]any{"subject": "token:ask-bot", "tool": "github:list_issues", "arguments": map[string]any{}}, "")
+	require.Equal(t, http.StatusOK, code, out)
+	call := dataOf(out)["call"].(map[string]any)
+	assert.Equal(t, "refused", call["decision"], out)
+	assert.Equal(t, policydoc.StepAsk, call["step"])
+	assert.Equal(t, policydoc.ReasonApprovalUnavailable, call["reason"])
+	assert.Equal(t, "a-human-looks", call["rule"].(map[string]any)["id"])
 }

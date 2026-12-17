@@ -78,7 +78,7 @@ func (f *askFixture) setRules(t *testing.T, extra []policydoc.Rule) {
 	snap := f.rt.PolicySnapshot()
 	_, err := f.rt.MutatePolicy(context.Background(), runtime.Actor{Kind: "api_key"}, runtime.PolicySourceREST, snap.Revision,
 		func(doc *policydoc.Document) (runtime.ChangeHint, error) {
-			doc.Requires = []string{policydoc.FeatureAsk, policydoc.FeatureLimit}
+			doc.Requires = []string{policydoc.FeatureArgs, policydoc.FeatureAsk, policydoc.FeatureLimit}
 			p := doc.Profiles[askProfile]
 			rules := []policydoc.Rule{
 				{ID: askRule, Effect: policydoc.EffectAsk, Tools: []string{"github:act"}},
@@ -574,6 +574,33 @@ func TestPolicyAsk_RecheckAfterAcceptance(t *testing.T) {
 		require.Contains(t, askText(res), "credential")
 		require.Zero(t, f.upCalls("act"))
 	})
+	t.Run("server quarantined while the prompt is open", func(t *testing.T) {
+		f := newAskFixture(t)
+		sess := &fakeElicitSession{id: "r9", name: "claude-code", caps: formCaps(), answer: func(context.Context, mcp.ElicitationRequest) (*mcp.ElicitationResult, error) {
+			cur, err := f.proxy.storage.GetUpstreamServer("github")
+			require.NoError(t, err)
+			cur.Quarantined = true
+			require.NoError(t, f.proxy.storage.UpdateUpstream("github", cur))
+			return approveTrue, nil
+		}}
+		res := f.askCall(t, legacy(f.clientCtx(t, "claude-code"), sess), "act", map[string]any{"amount": 1}, mcp.MultiRoundTripParams{})
+		requireAskRefusal(t, res, policydoc.ReasonApprovalDenied, askRule)
+		require.Contains(t, askText(res), "blocked while the prompt was open")
+		require.Zero(t, f.upCalls("act"))
+	})
+	t.Run("tool disabled while the prompt is open", func(t *testing.T) {
+		f := newAskFixture(t)
+		sess := &fakeElicitSession{id: "r10", name: "claude-code", caps: formCaps(), answer: func(context.Context, mcp.ElicitationRequest) (*mcp.ElicitationResult, error) {
+			cur, err := f.proxy.storage.GetUpstreamServer("github")
+			require.NoError(t, err)
+			cur.Enabled = false
+			require.NoError(t, f.proxy.storage.UpdateUpstream("github", cur))
+			return approveTrue, nil
+		}}
+		res := f.askCall(t, legacy(f.clientCtx(t, "claude-code"), sess), "act", map[string]any{"amount": 1}, mcp.MultiRoundTripParams{})
+		require.True(t, res.IsError, askText(res))
+		require.Zero(t, f.upCalls("act"))
+	})
 	t.Run("deny rule added while the prompt is open", func(t *testing.T) {
 		f := newAskFixture(t)
 		sess := &fakeElicitSession{id: "r2", name: "claude-code", caps: formCaps(), answer: func(context.Context, mcp.ElicitationRequest) (*mcp.ElicitationResult, error) {
@@ -756,6 +783,28 @@ func TestPolicyAsk_ActivityRowsCarryNoArguments(t *testing.T) {
 		require.False(t, storage.AttemptRoleOf(r).Counted && r.Status != storage.ActivityStatusBlocked, "a prompt row counts as an attempt")
 	}
 	require.Equal(t, map[string]int{runtime.PolicyApprovalRequested: 2, runtime.PolicyApprovalApproved: 1, storage.ActivityStatusBlocked: 1}, statuses)
+}
+
+// An ask rule whose condition cannot be evaluated refuses before any prompt;
+// its row carries the rule but no argument values either.
+func TestPolicyAsk_UnevaluableRowCarriesNoArguments(t *testing.T) {
+	f := newAskFixture(t)
+	hundred := 100.0
+	f.setRules(t, []policydoc.Rule{{ID: "free-small", Effect: policydoc.EffectAsk, Tools: []string{"github:free"},
+		Args: map[string]policydoc.Matcher{"amount": {Max: &hundred}}}})
+	sess := &fakeElicitSession{id: "unev", name: "claude-code", caps: formCaps(), answer: answering(approveTrue)}
+	secret := "acct-73142"
+	res := f.askCall(t, legacy(f.clientCtx(t, "claude-code"), sess), "free", map[string]any{"amount": "lots", "account": secret}, mcp.MultiRoundTripParams{})
+	require.True(t, res.IsError, askText(res))
+	require.Zero(t, sess.promptCount())
+	require.Zero(t, f.upCalls("free"))
+	rec, err := f.rt.StorageManager().GetActivity(decisionIDFromText(askText(res)))
+	require.NoError(t, err)
+	require.Equal(t, "free-small", rec.PolicyRule.RuleID)
+	require.Equal(t, policydoc.ReasonRuleUnevaluable, rec.PolicyRule.Reason)
+	require.Empty(t, rec.Arguments)
+	raw, _ := json.Marshal(rec)
+	require.NotContains(t, string(raw), secret)
 }
 
 // T145: the session store keeps the form elicitation capability and the
