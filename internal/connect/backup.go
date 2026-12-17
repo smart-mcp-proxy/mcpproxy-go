@@ -47,11 +47,10 @@ func backupFileAvoiding(path string, taken func(backupPath string) bool) (string
 		return "", fmt.Errorf("stat %s: %w", path, err)
 	}
 
-	src, err := os.Open(path)
+	src, err := config.ReadFileWaiting(path)
 	if err != nil {
 		return "", fmt.Errorf("open source for backup: %w", err)
 	}
-	defer src.Close()
 
 	// Uniqueness on same-second collision: O_EXCL guarantees a fresh file, so an
 	// existing backup is never truncated even under a create/create race.
@@ -77,7 +76,7 @@ func backupFileAvoiding(path string, taken func(backupPath string) bool) (string
 	}
 	defer dst.Close()
 
-	if _, err := io.Copy(dst, src); err != nil {
+	if _, err := dst.Write(src); err != nil {
 		return "", fmt.Errorf("copy to backup: %w", err)
 	}
 
