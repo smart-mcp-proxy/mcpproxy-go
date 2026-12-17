@@ -271,7 +271,7 @@
 - [X] T150 [P] [US9] Rule form for `ask` and the approval rows in `Activity.vue`, with vitest
 - [X] T151 [P] [US9] qapilot scenarios for `approval_denied` and `approval_unavailable`
 - [X] T152 [P] [US9] Docs: `docs/features/policy.md` "Ask a person" including what it does not protect against (FR-053) and the supported-client table
-- [ ] T153 [US9] End-to-end run with one real supported client; attach a recording to the PR
+- [X] T153 [US9] End-to-end run with one real supported client; attach a recording to the PR. *Done 2026-12-17: isolated core (scratch data dir, port 18393) with fixture clients over HTTP (approve, decline, approve false, cancel, unsupported client, no elicitation, `/mcp/s/<server>`, `code_execution`, upstream elicitation relay), and Claude Code 2.1.318 interactive in a private tmux server (one approval, one decline; terminal captures in the PR). The client-facing surfaces serve only 2025-06-18 / 2025-11-25 (Spec 058 FR-028), so the 2026-07-28 form is covered by in-process tests only. Codex CLI was not driven.*
 
 **Checkpoint**: PR 7b.
 
