@@ -3,8 +3,6 @@
 package launcher
 
 import (
-	"syscall"
-
 	"golang.org/x/sys/unix"
 )
 
@@ -18,8 +16,6 @@ func processStartTime(pid int) (uint64, bool) {
 	t := kp.Proc.P_starttime
 	return uint64(t.Sec)*1e6 + uint64(t.Usec), true
 }
-
-func killGroup(pgid int) error { return syscall.Kill(-pgid, syscall.SIGKILL) }
 
 // bootID is empty: start times here are absolute, so a reboot cannot make an
 // unrelated process match a record.

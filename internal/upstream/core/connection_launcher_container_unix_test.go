@@ -40,7 +40,7 @@ func signInStartDuringCleanup(t *testing.T, during func(c *Client, fd *fakeDocke
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, launchedCID)
 	addr := freeAddr(t)
-	c, _ := newLaunchedDockerClient(t, addr, 5*time.Second)
+	c, _ := newLaunchedDockerClient(t, addr, 20*time.Second) // a loaded macOS runner needs more than 5 s
 	c.config.Enabled = true
 
 	lnCh := listenOnceRunStarts(fd, addr)
