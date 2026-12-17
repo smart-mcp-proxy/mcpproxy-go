@@ -28,15 +28,26 @@ func (r OrphanRecord) killOrphanGroup() bool {
 	if signalOrphanGroup(r.PID) != nil {
 		return false
 	}
+	empty := 0
 	deadline := time.Now().Add(orphanKillTimeout)
 	for delay := 5 * time.Millisecond; time.Now().Before(deadline); delay = min(2*delay, 100*time.Millisecond) {
 		time.Sleep(delay)
 		if start, ok := processStartTime(r.PID); ok && start != r.Start {
 			break
 		}
-		if others, err := groupHasOtherMember(r.PID, r.PID); err != nil || !others {
+		others, err := groupHasOtherMember(r.PID, r.PID)
+		if err != nil {
 			break
 		}
+		if !others {
+			// The listing is not atomic with a fork, so only a second empty
+			// one in a row counts.
+			if empty++; empty == 2 {
+				break
+			}
+			continue
+		}
+		empty = 0
 		_ = signalOrphanGroup(r.PID)
 	}
 	return true

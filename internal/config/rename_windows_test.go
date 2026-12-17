@@ -32,3 +32,33 @@ func TestRenameReplacing_WaitsForAReader(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "new", string(b))
 }
+
+// When the open handle turns out to be an editor saving the file, the save is
+// refused rather than written over that edit.
+func TestRenameReplacing_DoesNotOverwriteAnEditMadeWhileWaiting(t *testing.T) {
+	dir := t.TempDir()
+	from, to := filepath.Join(dir, "new"), filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(from, []byte("new"), 0o600))
+	require.NoError(t, os.WriteFile(to, []byte("old"), 0o600))
+	editor, err := os.OpenFile(to, os.O_RDWR, 0)
+	require.NoError(t, err)
+
+	edited := make(chan error, 1)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_, err := editor.WriteAt([]byte("edited by hand"), 0)
+		if err == nil {
+			err = editor.Sync()
+		}
+		time.Sleep(300 * time.Millisecond) // longer than one retry delay
+		if cerr := editor.Close(); err == nil {
+			err = cerr
+		}
+		edited <- err
+	}()
+	require.Error(t, renameReplacing(from, to))
+	require.NoError(t, <-edited)
+	b, err := os.ReadFile(to)
+	require.NoError(t, err)
+	require.Equal(t, "edited by hand", string(b))
+}
