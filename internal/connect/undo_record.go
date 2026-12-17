@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
 // Write provenance for Undo (Spec 132 PR-3). Replaying a connect cannot tell
@@ -130,7 +132,7 @@ func (r *stagedRecord) publish() (string, error) {
 	if r == nil {
 		return "", nil
 	}
-	if err := os.Rename(r.tmp, r.final); err != nil {
+	if err := config.RenameReplacing(r.tmp, r.final); err != nil {
 		_ = os.Remove(r.tmp)
 		return "", fmt.Errorf("publish undo record: %w", err)
 	}
@@ -246,7 +248,7 @@ func readStateGate(cfgPath string) stateGate {
 }
 
 func checkUndoRecordFile(path, backupPath, clientID, serverName string, current []byte, gate stateGate) (undoVerdict, string) {
-	raw, err := os.ReadFile(path)
+	raw, err := config.ReadFileWaiting(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return undoLegacy, ""
 	}
@@ -323,7 +325,7 @@ func (e *listError) Unwrap() error { return e.error }
 // bound to clientID's entry serverName. A record that is malformed counts as
 // existing and not belonging to the caller. Only "does not exist" is absence.
 func inspectRecord(path, clientID, serverName string) (exists, belongs bool, err error) {
-	raw, err := os.ReadFile(path)
+	raw, err := config.ReadFileWaiting(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, false, nil
 	}
@@ -350,7 +352,7 @@ func removeCreatedFileRecords(cfgPath, clientID, serverName, keep string) error 
 		if m == keep {
 			continue
 		}
-		raw, err := os.ReadFile(m)
+		raw, err := config.ReadFileWaiting(m)
 		if err != nil {
 			continue
 		}
@@ -432,7 +434,7 @@ func removeUndoRecords(cfgPath, clientID, serverName string) error {
 	}
 	var firstErr error
 	for _, m := range files {
-		raw, err := os.ReadFile(m)
+		raw, err := config.ReadFileWaiting(m)
 		if err != nil {
 			continue
 		}

@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
 // Per-config undo state (Spec 132 PR-3).
@@ -196,7 +198,7 @@ func lockConfig(cfgPath string) (func(), error) {
 // readUndoStateRaw returns the state file's bytes. Only "does not exist" is
 // absence; any other failure is an error.
 func readUndoStateRaw(cfgPath string) (raw []byte, exists bool, err error) {
-	raw, err = os.ReadFile(undoStatePath(cfgPath))
+	raw, err = config.ReadFileWaiting(undoStatePath(cfgPath))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}
@@ -291,7 +293,7 @@ func writeSidecar(cfgPath, path string, raw []byte, perm os.FileMode, write func
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := config.RenameReplacing(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("publish: %w", err)
 	}
