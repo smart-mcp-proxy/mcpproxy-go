@@ -5700,15 +5700,17 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 			}
 		}
 
-		if canonical := runtimeHealth[server.Name]; canonical != nil {
-			// Keep the MCP visibility/redaction boundary: copy only health, never
-			// the runtime's secret-bearing config fields or an out-of-scope server.
-			serverMap["health"] = mcpListHealth(canonical, revealHeaders, scopedCaller)
-		} else {
+		// Keep the MCP visibility/redaction boundary: copy only health, never
+		// the runtime's secret-bearing config fields or an out-of-scope server.
+		canonical := runtimeHealth[server.Name]
+		if canonical == nil {
 			// During startup (or in a standalone proxy) no runtime snapshot may
-			// exist yet. Preserve the conservative connection-based fallback.
-			serverMap["health"] = health.CalculateHealth(healthInput, health.DefaultHealthConfig())
+			// exist yet. Preserve the conservative connection-based fallback. It
+			// goes through the same projection: its input carries the service
+			// wait and the last error too.
+			canonical = health.CalculateHealth(healthInput, health.DefaultHealthConfig())
 		}
+		serverMap["health"] = mcpListHealth(canonical, revealHeaders, scopedCaller)
 
 		// Add Docker isolation information
 		dockerInfo := map[string]interface{}{

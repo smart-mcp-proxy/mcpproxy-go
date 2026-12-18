@@ -5171,6 +5171,8 @@ func (s *Server) handleSSEEvents(w http.ResponseWriter, r *http.Request) {
 //     coalescing window, and only when reveal_secret_headers is on.
 func (s *Server) renderEventPayloadForCaller(ctx context.Context, evt internalRuntime.Event) map[string]interface{} {
 	payload := renderActivityAttributionForCaller(ctx, evt.Type, renderPolicyRuleForCaller(ctx, evt.Type, evt.Payload))
+	// activity.config_change carries a depends_on edit's service names.
+	payload = withoutServiceNames(ctx, payload)
 	if evt.Type == internalRuntime.EventTypeAttentionChanged {
 		return renderAttentionChangedForCaller(ctx, payload)
 	}

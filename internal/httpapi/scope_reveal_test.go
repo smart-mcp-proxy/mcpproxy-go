@@ -16,6 +16,8 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
+	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
@@ -516,4 +518,50 @@ func TestScopedCallers_NeverSeeAServiceName(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, "%s: %s", door, rec.Body.String())
 		assert.Contains(t, rec.Body.String(), "Waiting for service searxng", "%s: administrator", door)
 	}
+}
+
+// A config_change row of a server the caller can see records what changed. A
+// change to depends_on would carry the service names, old and new, to a scoped
+// caller: on the activity doors and live on /events. The stored values are not
+// changed in place.
+func TestScopedCallers_NoServiceNameInAConfigChange(t *testing.T) {
+	values := func() map[string]interface{} {
+		return map[string]interface{}{
+			"changed_fields":  []string{"depends_on", "enabled"},
+			"previous_values": map[string]interface{}{"depends_on": []string{"searxng"}, "enabled": false},
+			"new_values":      map[string]interface{}{"depends_on": []string{"qdrant"}, "enabled": true},
+		}
+	}
+	agent := auth.WithAuthContext(t.Context(), &auth.AuthContext{Type: auth.AuthTypeAgent, AllowedServers: []string{"alpha"}})
+	check := func(t *testing.T, got map[string]interface{}) {
+		t.Helper()
+		raw, err := json.Marshal(got)
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), "searxng")
+		assert.NotContains(t, string(raw), "qdrant")
+		assert.Equal(t, map[string]interface{}{"enabled": false}, got["previous_values"])
+		assert.Equal(t, map[string]interface{}{"enabled": true}, got["new_values"])
+	}
+
+	t.Run("activity row", func(t *testing.T) {
+		stored := &storage.ActivityRecord{ServerName: "alpha", Metadata: values()}
+		record := contracts.ActivityRecord{Metadata: stored.Metadata}
+		redactForeignIdentity(agent, stored, &record)
+		check(t, record.Metadata)
+		assert.Contains(t, stored.Metadata["new_values"], "depends_on", "the stored row is untouched")
+
+		admin := contracts.ActivityRecord{Metadata: stored.Metadata}
+		redactForeignIdentity(t.Context(), stored, &admin)
+		assert.Contains(t, admin.Metadata["new_values"], "depends_on")
+	})
+
+	t.Run("event", func(t *testing.T) {
+		srv := NewServer(&scopeParamsController{}, zap.NewNop().Sugar(), nil)
+		payload := values()
+		payload["server_name"] = "alpha"
+		evt := internalRuntime.Event{Type: internalRuntime.EventTypeActivityConfigChange, Payload: payload}
+		check(t, srv.renderEventPayloadForCaller(agent, evt))
+		assert.Contains(t, payload["new_values"], "depends_on", "the shared payload is untouched")
+		assert.Contains(t, srv.renderEventPayloadForCaller(t.Context(), evt)["new_values"], "depends_on")
+	})
 }

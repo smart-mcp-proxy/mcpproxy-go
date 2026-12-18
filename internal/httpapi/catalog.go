@@ -198,7 +198,16 @@ func (s *Server) getVisibleServersForCatalog(ctx context.Context) ([]contracts.S
 		}
 		servers = contracts.ConvertGenericServersToTyped(generic)
 	}
-	return visibleServers(ctx, servers), nil
+	// Scoped by name only, not through visibleServers: the "added" match
+	// reads depends_on (a recipe counts as added only with its services),
+	// which visibleServers withholds. Nothing of a row but its name leaves.
+	visible := make([]contracts.Server, 0, len(servers))
+	for i := range servers {
+		if canSeeServer(ctx, servers[i].Name) {
+			visible = append(visible, servers[i])
+		}
+	}
+	return visible, nil
 }
 
 // catalogInstallTargetForServer computes the same install-target key as
