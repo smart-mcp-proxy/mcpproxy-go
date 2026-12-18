@@ -107,8 +107,15 @@ func TestStartLauncherForSignIn_DisconnectForReconnectDuringCleanupRelaunches(t 
 		require.NoError(t, c.DisconnectForReconnect())
 		lnCh = listenOnceRunsStart(fd, addr, 2)
 	})
-	if ln := <-lnCh; ln != nil {
+	ln := <-lnCh
+	if ln != nil {
 		t.Cleanup(func() { _ = ln.Close() })
+	}
+	if err != nil {
+		// Seen on macOS runners with a 5 s and a 20 s wait alike (#2258), so
+		// not a slow start: say whether the second run began and whether the
+		// test's listener came up.
+		t.Logf("relaunch failed; test listener up: %v; docker invocations:\n%s", ln != nil, strings.Join(fd.invocations(t), "\n"))
 	}
 	require.NoError(t, err)
 	assert.Equal(t, 2, runCount(t, fd))
