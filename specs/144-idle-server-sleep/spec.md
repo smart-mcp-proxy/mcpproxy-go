@@ -7,7 +7,7 @@
 
 **Scope approved by the owner**: the basic idle timer only. The issue's optional "smart timers" step is out of scope (see [Out of scope](#out-of-scope)).
 
-**Related**: #354 / #363 (`reconnect_on_use`), #608 / #609 (ping liveness, discovery intervals, spec 074), #1013 (reconnect backoff, slow probes), #1910 / #1911 (fewer upstream requests; scale-to-zero remotes), Spec 032 / 117 / 120 (tool-level quarantine, capture-ordered inventories, structural change gate), Spec 105 (tool identity certified per connection generation), Spec 124 (activity attempts, `upstream_event` rows), Spec 125 (skills), Spec 139 (upstream resources), Spec 126 (telemetry schema 17).
+**Related**: services and `depends_on` (#2230, #2141; see "Servers that depend on a service"), #354 / #363 (`reconnect_on_use`), #608 / #609 (ping liveness, discovery intervals, spec 074), #1013 (reconnect backoff, slow probes), #1910 / #1911 (fewer upstream requests; scale-to-zero remotes), Spec 032 / 117 / 120 (tool-level quarantine, capture-ordered inventories, structural change gate), Spec 105 (tool identity certified per connection generation), Spec 124 (activity attempts, `upstream_event` rows), Spec 125 (skills), Spec 139 (upstream resources), Spec 126 (telemetry schema 17).
 
 Code references are to `origin/main` at `47c747b28`.
 
@@ -59,6 +59,39 @@ v1 ships with sleep off. A later release may turn it on by default (the contribu
 - **FR-039 — Default-flip test.** A test sets three servers: one unset with the global setting unset, one unset with the global setting set, and one explicitly off. It resolves each server with the built-in default at off and again with it changed to on (for example a 1 h window). The first server follows the built-in default. The second follows the global setting. The explicitly-off server stays off. The test then saves the config and checks the file the same way.
 
 `reconnect_on_use` is not part of this. Waking does not depend on it (see "Kept for v1"), so v1 leaves its type, its default and how it is written unchanged.
+
+### Servers that depend on a service (added 2026-12-18)
+
+Services landed after this spec was written (#2230, #2141, `docs/features/services.md`). A service is a helper process or container that MCPProxy keeps running for a server, for example a SearXNG container for `mcp-searxng`. A server names its services in `depends_on`. Code references in this section are to `origin/main` at `549f62386`.
+
+What main does today:
+
+- A service runs while it is `always_on`, or while an enabled server that is not quarantined depends on it, or while another running service depends on it (`wantedServices`, `internal/services/supervisor.go:185-216`). The rule reads the config. It does not read connection state.
+- A server whose service is not ready is held at the connect gate (`Manager.ServiceWait`, `internal/upstream/manager.go:3856-3880`). Its health reads `healthy`, "Waiting for service <name>", `usable: false`, no action (`internal/health/calculator.go:432-446`).
+- When a service stops being ready, each dependent server is disconnected. When it becomes ready again, each dependent is connected through `RetryConnection` (`onServiceStateChange`, `connectReleasedServer`, `internal/runtime/services.go:86-120`).
+- A server with a `command` and a `url` (MCPProxy launches an HTTP server) is not a service. FR-005 already excludes it from sleep.
+
+v1 rules:
+
+- **FR-040 — A dependent server can sleep.** A stdio server with `depends_on` is eligible under FR-005 and FR-006 like any other. A server held at the service gate is not `Ready`, so it cannot sleep (FR-006).
+- **FR-041 — Sleep never stops a service.** A sleeping server stays enabled, so it still counts as a dependent and `wantedServices` is unchanged. Its services keep running while it sleeps. The docs say so plainly: sleep frees the server's own process, not its service's memory.
+- **FR-042 — A service change never starts a sleeper.** `connectReleasedServer` is one more background path under FR-015. When a service becomes ready, a sleeping dependent stays `Sleeping` and no process is started for it. When a service stops, the disconnect of a sleeping dependent is a no-op: the server stays `Sleeping`, its retained lists stay published (FR-014), and no loss row is written.
+- **FR-043 — The wake passes the service gate first.** After the front-door checks (FR-018) and before anything is launched, the wake asks the service gate about the server's current `depends_on`.
+  - Every service ready: the wake goes on as for any server.
+  - A service not ready: nothing is launched and the server stays `Sleeping`. It does not move to `error` and no backoff starts, because the server itself did not fail. Each waiting caller is refused at once with "<server> is waiting for a service; retry". The wake does not wait for a service to start in v1.
+  - The refusal text names the service only for an administrator. Service names are administrator-only (`internal/runtime/services.go:104`).
+- **FR-044 — Health precedence.** Quarantined and disabled win over everything, as in FR-025. Then "Waiting for service" wins over `sleeping`: a sleeping server whose service is not ready reads `healthy`, `status: connecting`, "Waiting for service <name>", `usable: false`, exactly as a held server reads today. When the service is ready again the server reads `sleeping` again, with no connect in between (FR-042).
+- **FR-045 — Service traffic is not activity.** A service's readiness probes, health checks, restarts and state changes are not requests to the server. They do not advance the idle clock and do not keep a server awake (FR-009).
+- **FR-046 — A service that stops under an awake server is not a sleep.** The server is disconnected and reconnected as today. Its idle clock starts again when its lists are published on the new connection (FR-011).
+- **FR-047 — `depends_on` edited on a sleeper.** The services follow the config at once, as today. The server stays `Sleeping`, and its next wake reads the `depends_on` of that moment (the v1 config rule, "Kept for v1" and FR-021b).
+- **FR-048 — Tests.** With a stdio fixture server that depends on a fixture service:
+  1. the server sleeps and the service process is still running after the sleep;
+  2. the service is restarted while the server sleeps: zero server processes start, the state stays `Sleeping`, and no `connection_lost` or `connection_restored` row is written;
+  3. the service is stopped and a tool is called: zero server launches, the caller gets the FR-043 refusal, the server stays `Sleeping`; a scoped caller's refusal carries no service name;
+  4. the service is ready again and the tool is called: exactly one wake, and the call returns its result;
+  5. the health payload follows FR-044 in both directions.
+
+Out of v1: stopping a service when every server that depends on it sleeps, and starting it again inside the wake. That would add the service's start time (a container pull and its health check) to the first call, and it needs a rule for a service shared by an awake server. It needs its own short design. Until then, a user who wants a service's memory back disables the servers that depend on it.
 
 ---
 
@@ -205,6 +238,7 @@ The activity log shows a row when a server goes to sleep, when it wakes and why,
 - **Scan requested by a person** (`mcpproxy security scan <server>`, Web UI "Scan", and Web UI "Scan all"): wakes the server. A batch scan carries the person's wake authority into each queued job. Scheduled and automatic scans skip sleeping servers or use the cached tool contracts.
 - **Server slow to publish at start**: a server whose first discovery after start is slow or fails cannot sleep. A server sleeps only after its lists for the current connection have been published (FR-011).
 - **Upstream notifications** (log messages, `list_changed`, progress) do not keep a server awake. A chatty server would otherwise never sleep.
+- **Server that depends on a service** (`depends_on`): it can sleep, its service keeps running, a service restart does not wake it, and a call made while the service is down is refused without starting the server (FR-040 to FR-048).
 - **Server edition**: works the same for shared servers. Per-user upstream connections (Spec 129) are out of scope.
 
 ## Requirements *(mandatory)*
