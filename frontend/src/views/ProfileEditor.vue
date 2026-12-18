@@ -598,7 +598,7 @@ const focusServerMissing = computed(() => {
   const key = focusKey.value
   if (!key.includes(':')) return ''
   const server = key.slice(0, key.indexOf(':'))
-  return saved.value && !allServers.value && !draft.servers.includes(server) ? server : ''
+  return saved.value && server !== ALL_SERVERS && !allServers.value && !draft.servers.includes(server) ? server : ''
 })
 watch([focusKey, tools], () => {
   if (focusKey.value && tools.value?.tools.some(row => `${row.server}:${row.tool}` === focusKey.value)) announcement.value = `Focused ${focusKey.value}`
@@ -1048,7 +1048,8 @@ function removeClassification(key: string) {
   delete next[key]
   draft.classify = next
 }
-function addServer(name: string) { if (!allServers.value && !draft.servers.includes(name)) draft.servers.push(name) }
+// "*" is never added as a name: in servers it is the all-servers scope (#2315).
+function addServer(name: string) { if (name !== ALL_SERVERS && !allServers.value && !draft.servers.includes(name)) draft.servers.push(name) }
 
 async function unassign(clientId: string) {
   assignError.value = ''

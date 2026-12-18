@@ -47,13 +47,13 @@ describe('all-servers helpers', () => {
   })
 })
 
-async function mountEditor() {
+async function mountEditor(path = '/profiles/work-ro') {
   const stub = { template: '<div />' }
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/profiles', name: 'profiles', component: stub },
     { path: '/profiles/:name', name: 'profile-editor', component: ProfileEditor, props: true },
   ] })
-  await router.push('/profiles/work-ro')
+  await router.push(path)
   await router.isReady()
   const wrapper = mount(ProfileEditor, { props: { name: 'work-ro' }, global: { plugins: [router] }, attachTo: document.body })
   await flushPromises()
@@ -96,6 +96,14 @@ describe('profile editor: All servers (Spec 108 doors)', () => {
     await flushPromises()
     const calls = (api.updateProfile as any).mock.calls
     expect(calls[calls.length - 1][1].servers).toEqual(['*'])
+  })
+
+  it('offers no "Add *" for a focus link on a server literally named "*"', async () => {
+    baseMocks(makeProfile('work-ro', { servers: ['github'], effective_servers: ['github'], max_tier: 'read' }))
+    const wrapper = await mountEditor('/profiles/work-ro?focus=' + encodeURIComponent('*:list'))
+    expect(wrapper.find('[data-test="profile-focus-add-server"]').exists()).toBe(false)
+    const other = await mountEditor('/profiles/work-ro?focus=notion:list')
+    expect(other.find('[data-test="profile-focus-add-server"]').exists()).toBe(true)
   })
 
   it('shows a stored ["*"] profile as All servers, with no "*" server choice', async () => {
