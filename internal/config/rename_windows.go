@@ -48,6 +48,10 @@ func sameUnchangedFile(a, b os.FileInfo) bool {
 	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
+// BlockedByReader reports whether err is a refusal caused by another program
+// holding the file (the errors RenameReplacing and ReadFileWaiting wait out).
+func BlockedByReader(err error) bool { return renameBlockedByReader(err) }
+
 func renameBlockedByReader(err error) bool {
 	return errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }

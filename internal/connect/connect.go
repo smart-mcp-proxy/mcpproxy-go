@@ -1059,6 +1059,9 @@ func guardJsoncCommentsBytes(cfgPath string, raw []byte) error {
 	return nil
 }
 
+// readBlockedByAnotherProgram is a seam for tests; true only on Windows.
+var readBlockedByAnotherProgram = config.BlockedByReader
+
 // refuseIfServersSectionRaced re-reads cfgPath and reports whether client's
 // servers section (following serversMapPath for a nested-schema client like
 // ZCode, or the flat client.ServerKey lookup otherwise — the same resolution
@@ -1104,6 +1107,12 @@ func guardJsoncCommentsBytes(cfgPath string, raw []byte) error {
 func (s *Service) refuseIfServersSectionRaced(client *ClientDef, cfgPath string) error {
 	raw, err := s.read(cfgPath)
 	if err != nil {
+		// A file another program holds (Windows) cannot be checked, and the
+		// rename would wait for that program and then replace what it saved:
+		// refuse, as the bare rename did while the file was held.
+		if readBlockedByAnotherProgram(err) {
+			return fmt.Errorf("%s: cannot check the config before writing it: %w", cfgPath, err)
+		}
 		return nil
 	}
 	var data map[string]interface{}
