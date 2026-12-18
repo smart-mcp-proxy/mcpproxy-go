@@ -18,7 +18,9 @@ func TestSealOpenRoundTrip(t *testing.T) {
 	if !envelopeRE.Match(env) {
 		t.Fatalf("envelope shape wrong: %q", env)
 	}
-	if bytes.Contains(env, []byte("abc")) || bytes.Contains(env, []byte("access_token")) {
+	// Not the 3-byte token value: random base64 of this length holds any
+	// given 3 characters about once in 2,500 runs.
+	if bytes.Contains(env, []byte(`"abc"`)) || bytes.Contains(env, []byte("access_token")) {
 		t.Fatalf("plaintext leaked into envelope")
 	}
 	got, err := k.Open("oauth_tokens", "srv_0123456789abcdef", env)
