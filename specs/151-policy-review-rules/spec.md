@@ -83,7 +83,7 @@ profiles:
 ```
 
 - A document with no `review` section means: review on, default mode `scan`, no entries. That is today's default.
-- **No entry is not the same as an entry with `scan`.** Today a server with no `trust_mode` is released only by a person, while a server with an explicit `trust_mode: scan` is released automatically on a clean scan. The document keeps this: a new server without an entry waits for a person under a `scan` or `manual` default; a server with an entry `mode: scan` is released on a clean scan unless `new_servers` is held. Adding an explicit `scan` entry for a server that has none is therefore a looser change.
+- **No entry is not the same as an entry with `scan`.** Today a server with no `trust_mode` is released only by a person, while a server with an explicit `trust_mode: scan` is released automatically on a clean scan. The document keeps this: a new server without an entry waits for a person under a `scan` or `manual` default; a server with an entry `mode: scan` is released on a clean scan unless `new_servers` is held. Adding an explicit `scan` entry is therefore looser for a server that inherited `scan` or `manual`, and stricter for one that inherited `auto`. All of this applies while review is on; with review off a new server is admitted as today.
 - `hold` lists kinds that wait for a person even when the scan is clean. It only has an effect under `scan`. Under `manual` everything waits already. A `hold` in a server's own entry under `auto` is a contradiction and a validation error. The top-level `hold` applies to `scan` servers only, so an `auto` server beside it is valid.
 - An entry for a server that is not configured is kept, with a warning. It applies when a server of that name is added.
 
@@ -99,7 +99,7 @@ A user has three servers: one on `manual`, one on the default, one with the lega
 
 **Acceptance Scenarios**:
 
-1. **Given** servers with every combination of `trust_mode`, `auto_approve_tool_changes` and `skip_quarantine`, **When** the new build starts first, **Then** the policy document gets a `review` section whose effective mode per server equals the mode the previous release resolved, a server with no `trust_mode` gets no entry, and one `policy_change` row records the migration.
+1. **Given** servers with every combination of `trust_mode`, `auto_approve_tool_changes` and `skip_quarantine`, **When** the new build starts first, **Then** the policy document gets a `review` section whose effective mode per server equals the mode the previous release resolved, a server whose old fields resolve to what a server without an entry gets (no `trust_mode` and no legacy flag) gets no entry, every other server gets an entry with its resolved mode (so a legacy `auto_approve_tool_changes: false` becomes `mode: manual`), and one `policy_change` row records the migration.
 6. **Given** a quarantined server with no `trust_mode`, **When** migrated and scanned clean, **Then** it stays quarantined until a person releases it, as before.
 7. **Given** a policy file that already has a `review` section when this build first starts, **Then** the section is kept as written, nothing is taken from the old fields, and every server whose old fields differ from it is reported once.
 2. **Given** `quarantine_enabled: false`, **When** migrated, **Then** `review.enabled` is `false` and nothing is held that was not held before.
@@ -158,10 +158,10 @@ A user changes a server's trust mode in the Web UI, with `mcpproxy upstream add 
 **Acceptance Scenarios**:
 
 1. **Given** each existing door that writes a trust mode, **When** an administrator uses it, **Then** the policy document's entry for that server changes in a new revision and the door's answer has the same shape as today.
-2. **Given** each existing door that reads a trust mode, **When** read, **Then** it shows the effective mode from the document, in the same field and to the same callers as today.
+2. **Given** each existing door that reads a trust mode, **When** read, **Then** it shows, in the same field and to the same callers as today, the value the door would show today for the equivalent old fields: the entry's mode for a server with an entry, and what it shows today for an unset trust mode for a server without one. The default mode is never put into that field.
 3. **Given** a server added by editing the configuration file with a `trust_mode` in its entry and no entry in the document, **When** it is first seen, **Then** that mode is taken into the document once, as a change by actor `file`.
 4. **Given** a migrated install, **When** `quarantine_enabled`, or a mirrored field of a server the document already covers, is edited by hand in the configuration file, **Then** the edit has no effect, and health, `doctor` and the log say so and name the policy command or file to use instead, as for mirrored profiles in Spec 149.
-5. **Given** a server is renamed, **When** the rename commits, **Then** its review entry moves to the new name in the same operation, on every door, and the move is not a review change (it is not labelled and makes no proposal); **When** a server is removed, **Then** its entry stays and a warning says it names no configured server.
+5. **Given** a server is renamed, **When** the rename commits, **Then** its review entry moves to the new name in the same operation, on every door, and the move is not a review change (it is not labelled and makes no proposal). **When** the new name already has an entry that differs from the server's own, **Then** the rename is refused and names the entry to change or remove first; **When** a server is removed, **Then** its entry stays and a warning says it names no configured server.
 
 ---
 
@@ -205,7 +205,7 @@ A user sees a held tool, or a tool that was admitted without them, and wants to 
 ### Edge Cases
 
 - The policy file is invalid and a last accepted revision is stored: that revision's review settings stay in force. When that revision was written before this feature and so has none, the old fields decide exactly as in the previous release.
-- The policy file is invalid and no revision is stored: review is on and every server is treated as `manual`.
+- The policy file is invalid and no revision holding review settings was ever accepted: the old fields decide as in the previous release. Such a revision was accepted before but cannot be read now: review is on and every server is treated as `manual`.
 - A whole-document replace omits the `review` section: the effective settings become the defaults; every server that was `manual` becomes `scan`, so the change is labelled looser, and every server that was `auto` becomes `scan`, which is stricter. The label is looser when any server gets looser.
 - `default_mode` changes: the label compares the effective mode of every configured server without an entry, and of servers added later (a looser default is looser even when no server is affected today).
 - A mode gets stricter: nothing already approved is held again. A mode gets looser: items already held follow today's behaviour for a change of trust mode; this spec adds no retroactive release.
@@ -229,7 +229,7 @@ A user sees a held tool, or a tool that was admitted without them, and wants to 
 - **FR-003**: A document without the section MUST mean: review on, default mode `scan`, no entries, no kind holds.
 - **FR-004**: The kinds MUST cover everything review covers today: new servers, new tools, changed tools, prompts, skills, tool titles and server instructions. A new kind of reviewed content added later MUST get a kind name before it ships.
 - **FR-005**: A kind hold MUST make content of that kind on a `scan` server wait for a person when today's rules would have admitted it, on every path that approves automatically, including the automatic release of a server that today approves its first tools in the same step. It MUST NOT admit anything today's rules hold.
-- **FR-005a**: A new server without an entry MUST wait for a person under a `scan` or `manual` default. A new server with an entry `mode: scan` MUST be released on a clean scan unless `new_servers` is held for it.
+- **FR-005a**: While review is on, a new server without an entry MUST wait for a person under a `scan` or `manual` default, and a new server with an entry `mode: scan` MUST be released on a clean scan unless `new_servers` is held for it. With review off, a new server MUST be admitted as today.
 - **FR-006**: A kind hold in the entry of a server whose mode is `auto` MUST be a validation error. The top-level kind holds MUST apply to `scan` servers only.
 - **FR-007**: An entry for a server that is not configured MUST be accepted with a warning and MUST apply when a server of that name exists.
 - **FR-008**: The section MUST NOT appear inside a profile, and no profile field or rule MUST change a review decision.
@@ -237,9 +237,9 @@ A user sees a held tool, or a tool that was admitted without them, and wants to 
 #### Source of truth and migration
 
 - **FR-009**: Once a revision that holds review settings (written by the migration or already present) is accepted, the document MUST be the only source of review settings read by this build. Until then the old fields MUST decide exactly as in the previous release.
-- **FR-010**: On first start, the build MUST write the section from `quarantine_enabled`, `trust_mode`, `auto_approve_tool_changes` and `skip_quarantine`, such that every server's effective mode equals the mode the previous release resolved, including the legacy precedence between those fields and the difference between no `trust_mode` (no entry) and an explicit one (an entry). It MUST run once. When the document already has a `review` section, the migration MUST leave it as written, take nothing from the old fields, and report each server whose old fields differ.
+- **FR-010**: On first start, the build MUST write the section from `quarantine_enabled`, `trust_mode`, `auto_approve_tool_changes` and `skip_quarantine`, such that every server's effective mode equals the mode the previous release resolved, including the legacy precedence between those fields and server release: a server gets no entry only when its old fields resolve to exactly what a server without an entry gets, and an entry with its resolved mode otherwise. It MUST run once. When the document already has a `review` section, the migration MUST leave it as written, take nothing from the old fields, and report each server whose old fields differ.
 - **FR-011**: The migration MUST back up the configuration file as Spec 149 does and MUST write one `policy_change` row.
-- **FR-012**: After migration the four fields in the configuration file MUST be kept as a generated mirror for older builds. The mirror MUST never state a looser mode than the document; where the old fields cannot express a setting, the mirror MUST state the stricter mode.
+- **FR-012**: After migration the four fields in the configuration file MUST be kept as a generated mirror for older builds. The mirror MUST make the previous release decide the same or more strictly than the document for every kind, server release included: a server without an entry under a `scan` default is mirrored with no `trust_mode`, so that its release stays with a person. Where the old fields cannot express a setting, the mirror MUST state the stricter one.
 - **FR-013**: A hand edit of `quarantine_enabled`, or of a mirrored field of a server the document covers (by an entry or by the default after its first sighting), MUST have no effect and MUST be reported in health, `doctor` and the log, with the command or file to use instead. The documentation of those fields MUST say so.
 - **FR-014**: A `trust_mode` in the configuration-file entry of a server first seen by this build, with no entry in the document, MUST be taken into the document once, as a change by actor `file`.
 - **FR-015**: Starting the previous release on a migrated install MUST run every server under the same or a stricter mode. This MUST be pinned by a test that runs that release against migrated data directories.
@@ -248,19 +248,19 @@ A user sees a held tool, or a tool that was admitted without them, and wants to 
 #### Fail closed
 
 - **FR-016**: With an invalid policy file and a stored last accepted revision, that revision's review settings MUST stay in force. When that revision holds none because it predates this feature, the old fields MUST decide as in the previous release, not the defaults of FR-003.
-- **FR-017**: With an invalid policy file and no stored revision, review MUST be on and every server MUST be treated as `manual`.
+- **FR-017**: When no revision holding review settings was ever accepted (the first policy file is invalid, or the migration has not run), the old fields MUST decide as in the previous release (FR-009). When such a revision was accepted before and none can be read now, review MUST be on and every server MUST be treated as `manual`.
 - **FR-018**: No state of the policy file, the mirror or the database MUST make this build treat a server more loosely than the last accepted document states.
 
 #### Changing the settings
 
 - **FR-019**: Every change to the section MUST go through the Spec 149 write path: revision check, validation, diff, history, rollback and one `policy_change` row that names each server and kind whose effective setting changed, with the old and new value.
-- **FR-020**: A change MUST be labelled looser when the effective setting of any configured server or of servers added later gets looser, and stricter otherwise. Adding an explicit `scan` entry for a server without one is looser (FR-005a). A change that also touches profiles or bindings is one change: it applies at once only when its review part is not looser and its other part is narrowing under Spec 149; otherwise all of it is treated as widening.
+- **FR-020**: A change MUST be labelled looser when the effective setting of any configured server or of servers added later gets looser, and stricter otherwise. The comparison is made per kind on the behaviour before and after, so an explicit `scan` entry is looser for a server that inherited `scan` or `manual` (its release no longer needs a person) and stricter for one that inherited `auto`. A change that also touches profiles or bindings is one change. Over MCP it applies at once only when its review part is not looser and its other part is narrowing under Spec 149; otherwise all of it becomes one proposal. On the CLI, the Web UI, REST and the file, an administrator applies any change directly after the diff, as in Spec 149.
 - **FR-021**: A looser change over any MCP door MUST NOT take effect and MUST become a proposal, whatever the credential. This MUST hold for the `policy` tool and for every other MCP tool that can set a trust mode.
 - **FR-022**: A caller that is not an administrator MUST NOT change the section and MUST NOT create a proposal for it. The right to propose on one's own profile MUST NOT extend to the section.
 - **FR-023**: A change from an administrator that is stricter in review and widens nothing else MUST apply at once on every door.
 - **FR-024**: An MCP call that adds a server and asks for a mode looser than the one in force for that name (its existing entry, else the default) MUST add the server under the mode in force, MUST decide its quarantined state from that mode and not from the requested one, MUST create a proposal for the looser mode, and MUST say so in its answer.
 - **FR-025**: Every existing door that reads or writes a trust mode or the global switch MUST keep working with the same request and answer shapes, MUST write the document, and MUST read the effective setting from it.
-- **FR-026**: Renaming a server MUST move its entry in the same operation on every door. The move MUST NOT be labelled as a review change and MUST NOT create a proposal, although a later server with the old name falls under the default.
+- **FR-026**: Renaming a server MUST move its entry in the same operation on every door. The move MUST NOT be labelled as a review change and MUST NOT create a proposal, although a later server with the old name falls under the default. A rename to a name that already has a different entry MUST be refused with a message that names that entry.
 - **FR-027**: A change of settings MUST NOT by itself approve, release, block or re-hold any existing review record beyond what changing the corresponding old field does today.
 
 #### The gate
