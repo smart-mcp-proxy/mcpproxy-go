@@ -197,6 +197,25 @@ func TestClearOAuthTokenForLogoutOf_ReturnsTheResolvedInstancesToken(t *testing.
 	assert.Equal(t, "refresh-B2", taken.Record.RefreshToken)
 }
 
+// The token store keys on the URL with its references resolved: a logout
+// finds, and revokes, the token of a server whose URL holds one.
+func TestTriggerOAuthLogout_RevokesTheTokenOfAURLWithAReference(t *testing.T) {
+	t.Setenv("REVOKE_RT_TENANT", "team-a")
+	rt := newStaleTokenRuntime(t)
+	as := newLogoutAS(t)
+	sc := as.serverConfig("url-ref")
+	sc.URL = as.srv.URL + "/${env:REVOKE_RT_TENANT}/mcp"
+	key := oauth.GenerateServerKey(sc.Name, as.srv.URL+"/team-a/mcp")
+	saveLiveToken(t, rt, key, sc.Name, "access-A", "refresh-A")
+	require.NoError(t, rt.upstreamManager.AddServerConfig(sc.Name, sc))
+
+	rev, err := rt.TriggerOAuthLogout(sc.Name)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.TokenRevocationRevoked, rev.Status)
+	assert.Equal(t, []string{"refresh-A", "access-A"}, as.revoked())
+	assert.Nil(t, storedToken(t, rt, key))
+}
+
 // Spec 123: a row that cannot be decoded is cleared as before and reported
 // as not revocable.
 func TestTriggerOAuthLogout_UndecryptableRowStillLogsOut(t *testing.T) {

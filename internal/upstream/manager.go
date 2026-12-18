@@ -3802,9 +3802,12 @@ func (m *Manager) ClearOAuthTokenForLogoutOf(serverName string, instance *manage
 		// handed back for revocation. A key left by an earlier URL of the
 		// same name belongs to another authorization server and is only
 		// deleted.
+		// The store keys on the URL with its ${env:...} references resolved,
+		// as the core client holds it: the configured text would name no
+		// record, and the token would be deleted without being revoked.
 		serverKey := ""
-		if serverConfig != nil {
-			serverKey = oauth.GenerateServerKey(serverName, serverConfig.URL)
+		if keyConfig := logoutKeyConfig(client); keyConfig != nil {
+			serverKey = oauth.GenerateServerKey(serverName, keyConfig.URL)
 		}
 		// The clear succeeds when there is nothing to clear, so an error
 		// means the token and the registered client are still on disk: report
@@ -3826,7 +3829,7 @@ func (m *Manager) ClearOAuthTokenForLogoutOf(serverName string, instance *manage
 	// The tokens of a replacement are deleted too, so its state goes as well.
 	forgotten := ""
 	for _, c := range []*managed.Client{client, current} {
-		cfg := c.GetConfig()
+		cfg := logoutKeyConfig(c)
 		if cfg == nil {
 			continue
 		}
@@ -3845,6 +3848,15 @@ func (m *Manager) ClearOAuthTokenForLogoutOf(serverName string, instance *manage
 		zap.Bool("has_explicit_oauth", hasExplicitOAuth))
 
 	return taken, nil
+}
+
+// logoutKeyConfig is the configuration whose URL keys c's stored OAuth token:
+// the core client's resolved copy, or the configured one when there is none.
+func logoutKeyConfig(c *managed.Client) *config.ServerConfig {
+	if cfg := c.ResolvedConfig(); cfg != nil {
+		return cfg
+	}
+	return c.GetConfig()
 }
 
 // SetServiceGate installs the function that says whether a server must wait
