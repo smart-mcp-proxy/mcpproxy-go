@@ -47,7 +47,7 @@ In scope:
 - List, show, preview and apply over the CLI, REST, the MCP `policy` tool and the Web UI.
 - A drift report: how the live server's tools differ from the ones the template was written against.
 - A record of which template was applied where, and a suggested diff when a newer template exists.
-- One language addition, if the plan confirms it is needed: a way for a profile to set a tool's tier that is stricter than the tool's own annotations, and to refuse tools of a server that the profile does not name (see "The annotation gap").
+- One language addition: a per-server restriction inside a profile (see "The server restriction"). It carries a stated tier per tool, a cap for that server and the refusal of tools it does not name.
 - A repeatable check that compares each template with the current release of its server.
 
 Out of scope:
@@ -61,23 +61,30 @@ Out of scope:
 ## Definitions
 
 - **Template**: a reviewed description of one MCP server's tools for policy purposes. It is data. It is not part of the policy until applied.
-- **Preset**: a named level inside a template. Every template has `read-only`. A template may add `guarded-write` (reads plus writes behind argument rules) and others. A preset says which tiers are reachable and which rules are added.
+- **Preset**: a named level inside a template. Every template has `read-only`. A template may add `guarded-write` (reads plus writes behind argument rules) and others. A preset says the cap for the server and which rules are added.
 - **Parameter**: a blank in a template that the user fills in when applying, such as the allowed repositories or directory prefixes.
-- **Fragment**: what a template adds to one profile for one server: tier entries and rules. A fragment never replaces the profile.
+- **Fragment**: what a template adds to one profile for one server: one server restriction and rules that select only that server's tools. A fragment never replaces the profile and never changes what the profile allows on another server.
 - **Reviewed tool set**: the tool definitions (name and hash) the template author looked at, with the server release they came from and the review date.
 - **Drift**: a difference between the reviewed tool set and the tools the user's server offers now: a tool the template does not know, a tool that is gone, or a tool whose definition changed.
-- **Provenance**: the record that a rule or tier entry in the policy came from a template, with the template id, version and preset.
+- **Provenance**: the record that a fragment in the policy came from a template: the template id, version and preset, the parameter values given, and the reviewed tool set of that version.
 
-### The annotation gap
+### The server restriction
 
-Today a profile's `classify` entry applies only to a tool that has no annotations; for an annotated tool the annotations decide the tier. A tool unknown to the profile that carries annotations is admitted or hidden by those annotations alone. So with today's language a template cannot fulfil D3: a server that marks a deleting tool as read-only would pass a `read-only` preset.
+Three facts about today's language stop a template from doing its job:
 
-This spec therefore requires two behaviours, and leaves the form to the plan:
+- A profile's `classify` entry applies only to a tool that has no annotations; for an annotated tool the annotations decide the tier. A server that marks a deleting tool as read-only passes a read cap.
+- `max_tier` is one cap for the whole profile. A read-only GitHub fragment cannot lower it without also cutting Slack writes in the same profile.
+- An `allow` rule lifts the cap. A profile that already has `allow gh:*` would keep every GitHub write reachable after a read-only fragment.
 
-1. **Stricter tier wins.** When a profile states a tier for a tool, and the tool's annotations imply a different tier, the higher-risk of the two applies. A profile statement can raise a tool's tier above its annotations; it never lowers it.
-2. **Unknown tools of a templated server are refused by default.** A profile can say that, for a named server, a tool it does not name is refused whatever its annotations say.
+This spec therefore adds one thing to a profile: a **server restriction**, at most one per server. The plan fixes its form and field names. Its behaviour is fixed here:
 
-Both are new language features and are listed in `requires`, so an older build refuses the document (Spec 149 FR for unknown features).
+1. **Stated tiers, stricter wins.** The restriction states a tier for named tools. A tool's **effective tier** is the higher-risk of the stated tier and the tier its annotations imply. A statement can raise a tool's tier; it never lowers it. The effective tier is the tool's tier everywhere a tier is used: profile admission, the token-permission check, the `call_tool_read|write|destructive` variant, listing, `match: {tier}` selectors and `tool.tier` in conditions.
+2. **Unnamed tools are refused.** A tool of that server that the restriction does not name is refused, whatever its annotations say.
+3. **A cap for that server.** The restriction has its own highest tier. A tool whose effective tier is above it is refused. The profile's `max_tier` still applies as well; the lower of the two decides.
+4. **It only refuses.** Points 2 and 3 are checked in the refusing step, with `deny` and `require`, before any `allow` rule is looked at. No `allow` rule, conditional or not, admits a call the restriction refuses. A restriction never admits a call another gate refuses.
+5. **No restriction, no change.** A profile without a restriction for a server treats that server exactly as today.
+
+The restriction is a feature named in `requires`, so an older build that knows policy files refuses the document.
 
 ### What a template looks like
 
@@ -96,17 +103,18 @@ identity:                       # hints for suggesting this template; never appl
 parameters:
   repos: {type: string_list, required_by: [guarded-write], example: ["acme/app"],
           description: "Repositories the agent may change, as owner/name"}
+hash_version: 4                 # the tool-approval hash algorithm the hashes below use
 tools:                          # every tool the author reviewed, with its tier and reviewed hash
   search_code:      {tier: read,        hash: "sha256:…"}
   create_issue:     {tier: write,       hash: "sha256:…"}
   delete_repository: {tier: destructive, hash: "sha256:…"}
 presets:
   read-only:
-    max_tier: read
+    server_cap: read
   guarded-write:
-    max_tier: write
+    server_cap: write
     rules:
-      - {id: repos-only, effect: require, tools: ["{server}:*"], match_tier: write,
+      - {id: repos-only, effect: require, tools: ["{server}:create_issue", "{server}:push_files"],
          args: {repo: {one_of: "{repos}"}}}
       - {id: no-force-push, effect: deny, tools: ["{server}:push_files"], args: {force: {equals: true}}}
 notes:
@@ -145,9 +153,11 @@ A user wants an agent to read GitHub and nothing else, without sorting the tools
 1. **Given** a profile and a matching server, **When** the user previews the `read-only` preset, **Then** they see the exact change to the policy as a diff, whether it widens or narrows, and the drift report, and nothing is written.
 2. **Given** the preview, **When** an administrator applies it from the CLI or the Web UI, **Then** the policy gets a new revision that contains the fragment, and the change is in the activity log as a policy change that names the template, version and preset.
 3. **Given** the applied preset, **When** an agent calls a tool the template lists as `read`, **Then** the call goes through; **When** it calls one listed as `write` or `destructive`, **Then** it is refused before reaching the server.
-4. **Given** a server whose tool `purge_all` is annotated read-only but the template lists it as `destructive`, **When** an agent calls it under the `read-only` preset, **Then** it is refused.
+4. **Given** a server whose tool `purge_all` is annotated read-only but the template lists it as `destructive`, **When** an agent calls it under the `read-only` preset, **Then** it is refused, also when the profile has an `allow` rule that selects it.
 5. **Given** a server that offers a tool the template does not know, annotated read-only, **When** an agent calls it under the preset, **Then** it is refused, and the drift report lists that tool as unknown.
-6. **Given** an agent with permission to propose, **When** it applies a preset that widens its profile, **Then** nothing changes and a proposal is created that names the template; **When** an administrator approves it, **Then** it applies on the revision it was made against.
+6. **Given** an agent with permission to propose, **When** it applies a preset to its own profile and any part of the change widens, **Then** nothing changes, no part is applied, and one proposal is created that names the template; **When** an administrator approves it, **Then** the whole change applies on the revision it was made against.
+7. **Given** a profile that lets Slack writes through and a GitHub server in the same profile, **When** the GitHub `read-only` preset is applied, **Then** GitHub writes are refused and Slack writes go through as before.
+8. **Given** a token limited to read calls and a `guarded-write` preset, **When** the token calls a tool the template lists as `write` and the server annotates as read-only, **Then** the call is refused by the token's permission.
 
 ---
 
@@ -165,7 +175,7 @@ A user wants an agent to write to two repositories and one directory, and nowher
 2. **Given** a value that would make a rule meaningless (an empty list, the root directory `/`, a pattern that matches everything), **When** the user applies it, **Then** it is refused with the reason.
 3. **Given** valid values, **When** the preset is applied, **Then** the rules in the policy contain those values as literals, and the policy file reads as if written by hand.
 4. **Given** the applied preset, **When** an agent writes outside the given values, **Then** the refusal names the rule id, and "Fix this" and `policy suggest` work on it as on any rule.
-5. **Given** the filesystem template and a directory parameter, **When** applied, **Then** every tool that takes a path is covered by a path rule, including tools with a differently named path argument (source and destination of a move).
+5. **Given** the filesystem template and a directory parameter, **When** applied, **Then** every tool that takes a path is covered by a path rule, including tools with a differently named path argument (source and destination of a move). The template's notes say that paths are compared as text and that symlinks are the server's to confine (Spec 149).
 
 ---
 
@@ -179,8 +189,8 @@ A server update adds, removes or changes tools. The user wants to know what thei
 
 **Acceptance Scenarios**:
 
-1. **Given** an applied template, **When** the server adds a tool, **Then** the tool is refused under the profile, and the drift report and the server's attention state list it as "not covered by the template".
-2. **Given** an applied template, **When** a tool's definition changes, **Then** the tier from the template still applies under the stricter-tier rule, the drift report lists it as "changed since review", and the existing tool-approval review (Spec 032) is unaffected.
+1. **Given** an applied template, **When** the server adds a tool, also after an upgrade to a build whose newer template knows that tool, **Then** the tool is refused under the profile, and the drift report and the server's attention state list it as "not covered by the template".
+2. **Given** an applied template, **When** a tool's definition changes, **Then** the stated tier still applies under the stricter-tier rule and the drift report lists it as "changed since review". The report says that this is not a hold: whether the changed tool is callable is decided by the tool-approval review (Spec 032) as today.
 3. **Given** an applied template, **When** a tool is removed from the server, **Then** the drift report lists the entry as unused and nothing is refused because of it.
 4. **Given** no drift, **When** the user asks for the report, **Then** it says the server's tools match the reviewed set and gives the review date.
 5. **Given** a template whose reviewed tool set matches less than half of the live server's tools, **When** the user previews it, **Then** the preview warns that this is probably a different server or a much newer release, and applying needs an explicit confirmation.
@@ -199,7 +209,8 @@ After an upgrade, mcpproxy ships version 4 of the GitHub template. The user appl
 
 1. **Given** an applied template and a newer built-in version, **When** the user lists templates or opens the profile, **Then** an update is offered and nothing has changed in the policy.
 2. **Given** the offer, **When** the user opens it, **Then** they see a diff from their current policy to the new fragment, with each part marked as narrowing or widening, and their hand-edited rules marked as theirs.
-3. **Given** a rule the user edited or deleted, **When** they accept the update, **Then** that rule keeps the user's version unless they choose the template's for that rule.
+3. **Given** a rule, a stated tier or the server cap that the user edited or deleted, **When** they accept the update, **Then** it keeps the user's version unless they choose the template's for that item.
+6. **Given** the user deleted the only rule that held a parameter's value, **When** the newer version needs that parameter, **Then** the value given at apply time is offered from provenance, and when provenance is gone the user is asked.
 4. **Given** the offer, **When** the user dismisses it, **Then** it is not offered again for that version.
 5. **Given** an update, **When** an agent accepts it and any part widens, **Then** it becomes a proposal.
 
@@ -233,7 +244,8 @@ An agent asked to "lock down my GitHub access" finds the template and proposes i
 **Acceptance Scenarios**:
 
 1. **Given** an agent with the right to read policy, **When** it lists templates, **Then** it gets the same list and suggestions as the CLI, limited to the servers it can see.
-2. **Given** an agent with the right to propose on its own profile, **When** it submits a template for that profile, **Then** narrowing parts apply and widening parts wait as a proposal, as for any change in Spec 149.
+2. **Given** an agent with the right to propose on its own profile, **When** it submits a template for that profile, **Then** the change is taken as a whole: it applies at once only when every part narrows, and otherwise all of it waits as one proposal.
+4. **Given** an agent with the right to propose, **When** it previews a template for a profile that is not its own, **Then** it is refused.
 3. **Given** an agent without those rights, **When** it tries to apply, **Then** it is refused as for any policy write.
 
 ---
@@ -260,15 +272,15 @@ The maintainer wants to learn that the Slack server changed its tools without ch
 - One server matches two templates (a fork with the same package name): both are suggested and none is preferred; the user picks.
 - The same template is applied twice to the same server in one profile: the second apply is shown as an update of the first, not as duplicate rules.
 - A template rule id collides with a rule the user already has: apply refuses and names the id; nothing is renamed silently.
-- The profile already has a `max_tier` lower than the preset's: the preset never raises it without showing that as a widening change.
+- The profile's `max_tier` is lower than the preset's cap: applying never raises `max_tier`. The preview says that the profile's cap keeps the preset's higher tiers out of reach.
+- The profile has `allow` rules that select the templated server's tools: the preview lists them and says which calls they no longer admit.
 - The profile's server list does not contain the server: the preview shows adding it as a widening change.
 - The profile uses the "all servers" scope (issue #2315): a template fragment applies to its one server only.
-- The user's build is older than the policy file's `requires` features (downgrade after applying): the build refuses the policy as Spec 149 defines; templates add no weaker path.
+- Downgrade after applying: a build that knows policy files but not this feature refuses the policy as Spec 149 defines. A build from before policy files reads the mirror in the configuration file; FR-015a keeps that mirror from admitting more.
 - The server is disconnected or quarantined when applying: preview works from the reviewed set and says that drift could not be checked; apply is allowed and states the same.
 - A template lists a tool as `read` and the server annotates it `destructive`: the tool is treated as `destructive` and the drift report says the two disagree.
 - The policy file is edited by hand and provenance is removed: the rules keep working; only update offers stop.
 - A parameter value contains characters with a meaning in YAML or in patterns: it is written as a literal and never interpreted as a pattern unless the parameter is declared as one.
-- A template has no preset the user's existing cap allows (profile capped at `read`, user asks for `guarded-write`): preview shows the cap change.
 - The built-in template set changes between builds and a template is removed: applied fragments stay; the list shows "no longer shipped" for that provenance.
 
 ## Requirements *(mandatory)*
@@ -279,7 +291,7 @@ The maintainer wants to learn that the Slack server changed its tools without ch
 
 - **FR-001**: A template MUST describe exactly one MCP server product and MUST carry an id, a version that increases with every published change, a title, a review date and the server release it was reviewed against.
 - **FR-002**: A template MUST state a tier (`read`, `write` or `destructive`) for every tool in its reviewed tool set. A template with a tool that has no tier MUST fail validation.
-- **FR-003**: A template MUST record, for every reviewed tool, the hash of the reviewed definition, computed the same way the tool-approval review computes it, so the two can be compared.
+- **FR-003**: A template MUST record, for every reviewed tool, the hash of the reviewed definition, computed the same way the tool-approval review computes it, and the version of that hash algorithm, so a later build can still compare.
 - **FR-004**: A template MUST have a `read-only` preset. It MAY have more. Each preset MUST state the highest tier it lets through and the rules it adds.
 - **FR-005**: Template rules MUST use only the rule kinds and matchers of the policy language in force. A template MUST NOT contain anything the policy document cannot express.
 - **FR-006**: A template MAY declare parameters with a name, a type, a description and an example. A parameter MUST NOT have a default value that makes a rule match everything.
@@ -288,13 +300,17 @@ The maintainer wants to learn that the Slack server changed its tools without ch
 - **FR-009**: A template MUST NOT contain a server name. The server name comes from the user's configuration at apply time.
 - **FR-010**: The template format MUST carry its own format version, and a build MUST refuse a template whose format version it does not know.
 
-#### Tier pinning (the annotation gap)
+#### The server restriction
 
-- **FR-011**: When a profile states a tier for a tool and the tool's annotations imply another, the higher-risk tier MUST apply on every door that lists or dispatches the tool.
-- **FR-012**: A profile MUST be able to say, per server, that a tool it does not name is refused whatever the tool's annotations say. Every template preset MUST use this.
-- **FR-013**: FR-011 and FR-012 MUST be features named in `requires`. A document that uses them without naming them MUST fail validation with a message that names the feature. A build that does not know the feature MUST refuse the document.
-- **FR-014**: A profile that does not use these features MUST behave exactly as before.
-- **FR-015**: `policy explain`, the refusal and the activity row for a call refused under FR-011 or FR-012 MUST say which of the two applied and MUST NOT disclose more than Spec 149 allows to the caller.
+- **FR-011**: A profile MUST be able to carry at most one server restriction per server, with a tier stated per named tool, a cap for that server, and the refusal of tools it does not name. A restriction for a server outside the profile's servers MUST be a validation error.
+- **FR-012**: A tool's effective tier MUST be the higher-risk of the stated tier and the tier its annotations imply, and MUST be used by every reader of a tool's tier: profile admission, the token-permission check, the call-variant check, listing and search, `match: {tier}` selectors, `tool.tier` in conditions, `policy explain` and the effective-tools view.
+- **FR-013**: A tool the restriction does not name, and a tool whose effective tier is above the restriction's cap, MUST be refused in the refusing step, before any `allow` rule is considered, on every door that lists or dispatches a tool. No `allow` rule MUST admit such a call.
+- **FR-014**: The restriction MUST be a feature named in `requires`. A document that uses it without naming it MUST fail validation with a message that names the feature. A build that does not know the feature MUST refuse the document.
+- **FR-015**: A profile without a restriction for a server MUST decide every call to that server exactly as before.
+- **FR-015a**: The mirror of the policy written into the configuration file for builds from before policy files MUST NOT let through a call the restriction refuses. Where the old format cannot express a restriction, the server MUST be left out of the mirrored profile.
+- **FR-015b**: The binding guard MUST treat a profile reachable without a credential as wider than a bound profile when the bound profile has a server restriction that the other lacks or has in a weaker form (a higher cap, a lower stated tier, or a named tool the bound one does not name).
+- **FR-015c**: Adding a restriction, lowering its cap, raising a stated tier or removing a named tool MUST be labelled narrowing. The opposite changes and removing a restriction MUST be labelled widening.
+- **FR-015d**: `policy explain`, the refusal and the activity row for a call refused by a restriction MUST say whether the tool was unnamed or above the server's cap, and MUST NOT disclose more to the caller than Spec 149 allows.
 
 #### Listing, showing, preview
 
@@ -302,18 +318,19 @@ The maintainer wants to learn that the Slack server changed its tools without ch
 - **FR-017**: Users MUST be able to show a template in full (FR-001 to FR-008) without a matching server configured.
 - **FR-018**: Users MUST be able to preview applying a preset to a profile and server. The preview MUST show the policy diff, the label narrowing or widening for each part, the drift report, the notes and the starting-point statement, and MUST write nothing.
 - **FR-019**: List, show and preview MUST be available on the CLI, REST, the MCP `policy` tool and the Web UI with the same content.
-- **FR-020**: A caller MUST see suggestions and drift only for servers it is allowed to see.
+- **FR-020**: A caller that is not an administrator MUST be able to preview and read drift only for its own profile, MUST see suggestions only for servers in that profile, and MUST have every tool name in the answer filtered to the tools it can see under that profile. Tools left out MUST be given as a count only.
 
 #### Applying
 
-- **FR-021**: Applying MUST go through the same write path as any policy change: revision check, validation, activity row, and for a non-administrator or any MCP caller the proposal rule for widening changes.
-- **FR-022**: Applying MUST add a fragment to one named profile for one named server. It MUST NOT change other profiles, other servers' rules, or bindings.
+- **FR-021**: Applying MUST go through the same write path as any policy change: revision check, validation, activity row, and for a non-administrator or any MCP caller the proposal rule for widening changes. One apply is one change: it is applied whole or becomes one proposal, never partly applied.
+- **FR-021a**: Applying a template MUST be its own operation for a caller that may only propose. Such a caller MAY submit it for its own profile only, although it contains a server restriction, which that caller cannot otherwise write. The right to submit it MUST be the existing right to propose; no new right is added.
+- **FR-022**: Applying MUST add a fragment to one named profile for one named server. It MUST NOT change other profiles, bindings, the profile's `max_tier`, its handling of unannotated tools, its capabilities, or any rule that selects another server's tools. Fragment rules MUST select only tools of the named server.
 - **FR-023**: Applying MUST refuse when a required parameter is missing, when a value has the wrong type, or when a value makes a rule match everything, and MUST say which.
 - **FR-024**: Applied rules MUST be ordinary rules: readable in the file, editable by every door, explainable and suggestible like hand-written ones.
 - **FR-025**: Rule ids from a template MUST be stable across versions of that template and MUST be unique within the profile for that server, so two servers using the same template in one profile do not collide.
-- **FR-026**: Applying MUST record provenance: template id, version, preset and server, for the fragment. Losing provenance MUST NOT change enforcement.
+- **FR-026**: Applying MUST record provenance for the fragment: template id, version, preset, server, the parameter values given and the reviewed tool set (names and hashes) of the applied version. Losing provenance MUST NOT change enforcement.
 - **FR-027**: The activity row for an apply MUST name the template, version and preset, and MUST NOT contain parameter values that Spec 149 would not put in a policy-change row.
-- **FR-028**: Applying a preset that would raise a profile's cap, add a server to it or change an existing tier downward MUST show each as a widening part.
+- **FR-028**: A preview MUST show as a widening part: adding the server to the profile, and replacing an existing restriction by a weaker one. It MUST list existing `allow` rules that select the server's tools and say that the restriction takes precedence over them.
 - **FR-029**: Nothing MUST apply a template or a template update without a request from a caller.
 
 #### The built-in set
@@ -325,19 +342,20 @@ The maintainer wants to learn that the Slack server changed its tools without ch
 
 #### Drift
 
+- **FR-034a**: After applying, drift MUST be measured against the reviewed tool set stored in provenance and the tools the policy's restriction names, not against the template the current build ships. A tool that only a newer shipped template knows MUST be reported as not covered, with the newer template named as the fix.
 - **FR-034**: The drift report MUST list, for a template and a live server: tools the template does not know, reviewed tools the server does not offer, tools whose definition differs from the reviewed one, and tools where the template's tier and the annotations disagree.
 - **FR-035**: The drift report MUST be available before applying (in the preview) and at any time after, on all four surfaces.
 - **FR-036**: A tool not covered by an applied template MUST be visible to an administrator as needing attention, with the action "review and classify" or "take the newer template".
 - **FR-037**: When fewer than half of the live server's tools are in the reviewed set, preview and apply MUST warn that the template probably does not fit, and apply MUST need an explicit confirmation.
-- **FR-038**: Drift MUST NOT change enforcement by itself. Unknown tools are refused by FR-012; changed tools keep the stricter tier by FR-011.
+- **FR-038**: Drift MUST NOT change enforcement by itself, and a drift entry is not a review hold. Unknown tools are refused by FR-013; changed tools keep the effective tier of FR-012; whether a changed tool is callable stays with the tool-approval review.
 
 #### Updates to an applied template
 
 - **FR-039**: When a build ships a newer version of an applied template, the system MUST offer it and MUST NOT change the policy.
 - **FR-040**: The offer MUST show a diff from the current policy, mark parts as narrowing or widening, and mark rules the user edited or removed since applying.
-- **FR-041**: Accepting an update MUST keep the user's version of an edited or removed rule unless the user chooses the template's for that rule.
+- **FR-041**: Accepting an update MUST keep the user's version of every edited or removed rule, stated tier and server cap unless the user chooses the template's for that item. An update MUST NOT lower a stated tier or raise a cap that the user changed.
 - **FR-042**: The user MUST be able to dismiss an offer for a version; it MUST NOT return for that version.
-- **FR-043**: Parameter values given at apply time MUST be reused for the update preview, read from the policy's current rules, so the user is not asked again unless a new parameter exists.
+- **FR-043**: Parameter values given at apply time MUST be reused for the update preview, read from provenance. The user MUST be asked for a value when the parameter is new or provenance does not hold it.
 
 #### Honest labelling
 
@@ -356,8 +374,9 @@ The maintainer wants to learn that the Slack server changed its tools without ch
 - **Reviewed tool**: tool name, tier, reviewed definition hash.
 - **Preset**: name, highest tier let through, rules.
 - **Parameter**: name, type, description, example, the presets that need it.
-- **Fragment**: the tier entries and rules a preset yields for one profile and one server after parameters are filled in.
-- **Provenance record**: profile, server, template id, version, preset, time applied, dismissed update versions.
+- **Fragment**: the server restriction and rules a preset yields for one profile and one server after parameters are filled in.
+- **Provenance record**: profile, server, template id, version, preset, parameter values, reviewed tool set of the applied version, time applied, dismissed update versions.
+- **Server restriction**: per profile and server: stated tier per named tool, cap for the server.
 - **Drift report**: per template and server: unknown, missing, changed and disagreeing tools, and whether the live tool list could be read.
 
 ## Success Criteria *(mandatory)*
@@ -365,18 +384,18 @@ The maintainer wants to learn that the Slack server changed its tools without ch
 ### Measurable Outcomes
 
 - **SC-001**: A user with a matching server reaches an enforced read-only profile for it in under two minutes and with at most three commands or one Web UI flow, without opening the policy file.
-- **SC-002**: Under every preset of every built-in template, a test server that marks all its tools as read-only gets no call through that the template lists above the preset's tier (0 of N).
+- **SC-002**: Under every preset of every built-in template, a test server that marks all its tools as read-only gets no call through that the template lists above the preset's cap (0 of N), also when the profile holds an `allow` rule for every tool of that server and the caller's token is limited to read calls.
 - **SC-003**: Under every preset, 100% of calls to a tool the template does not name are refused, whatever the tool's annotations.
 - **SC-004**: For each built-in template, at least 90% of the tools of the reviewed server release have a tier in the template at release time, and 100% of the reviewed tools do.
 - **SC-005**: After an update is accepted, 100% of the rules the user edited or removed keep the user's version unless the user chose otherwise.
-- **SC-006**: Within 60 days of the release, the share of installs with at least one policy that has template provenance is measurable from existing anonymous telemetry counts, and the figure is reported in the tracking issue. (No threshold: the research gives no baseline.)
+- **SC-006**: Within 60 days of the release, the share of installs with at least one policy that has template provenance is measurable from anonymous telemetry, and the figure is reported in the tracking issue. This needs one new count (policies with template provenance, per template id, no parameters or rule content) among installs that have telemetry on. (No threshold: the research gives no baseline.)
 - **SC-007**: A change in a server's tool list is reported by the scheduled check within 7 days of the server's release.
 - **SC-008**: A person who has not used policies before applies the filesystem `guarded-write` preset to one directory using only the documentation, and a write outside that directory is refused.
 - **SC-009**: A profile that uses no template and none of the new features decides every call of the Spec 149 enforcement matrix as before (0 differences).
 
 ## Delivery order
 
-1. Language addition (FR-011 to FR-015) with its `requires` features, enforcement on every door, explain and refusals.
+1. The server restriction (FR-011 to FR-015d) with its `requires` feature: enforcement on every door, effective tier in every reader, the mirror, the binding guard, explain and refusals.
 2. Template format, validation, loading of the built-in set, list and show on CLI and REST.
 3. Preview and apply with parameters, provenance and the drift report (CLI, REST, MCP).
 4. The six templates, each with its review record, and the template tests.
@@ -392,12 +411,11 @@ Slices 2 and 4 can start beside slice 1. Slice 3 needs slice 1.
 - Server identity hints from URL host, package name and image name cover the six first servers. Where a server has several distributions with different tool sets (GitHub local and remote), each distribution is its own template.
 - An administrator on the CLI or Web UI applies directly after the diff, as for any Spec 149 change; the proposal rule applies to agents and to every MCP caller.
 - Provenance can be stored without making the policy file unreadable to a build that does not know templates. The plan decides whether it lives in the document or beside it.
-- Existing anonymous telemetry can count policies with provenance without sending template parameters or rule content.
 - Issue #2315 ("all servers" scope) lands independently; this spec depends on it only for the edge case named above.
 
 ## Open Questions for the Plan
 
-1. The form of the language addition: a per-tool tier entry that is honoured for annotated tools when stricter, and a per-server "refuse unnamed tools" switch, or another shape with the same two behaviours. Its `requires` feature names.
+1. The form and field names of the server restriction and its `requires` feature name.
 2. Where provenance lives: inside the policy document (a new field, which older builds refuse) or in a record beside it.
 3. Whether template rule ids carry a fixed prefix and how the server name enters them.
 4. Which GitHub, Slack, Notion and Postgres server distributions are reviewed first, by the popularity ranking.

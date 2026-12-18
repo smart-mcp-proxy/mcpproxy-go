@@ -32,4 +32,4 @@
 ## Notes
 
 - The three unticked items are deliberate, as in Spec 149: the readers are developers and operators, and the spec names the policy document's fields, the CLI, REST and the MCP tool because the feature is an addition to that language. The template example is marked as illustration; field names are left to the plan.
-- "The annotation gap" records a constraint found in the current product (`classify` is ignored for annotated tools). FR-011 to FR-015 state the needed behaviour and leave the form to the plan.
+- "The server restriction" records three constraints found in the current product (`classify` is ignored for annotated tools, `max_tier` is profile-wide, `allow` lifts the cap). FR-011 to FR-015d state the needed behaviour and leave the form to the plan.
