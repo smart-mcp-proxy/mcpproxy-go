@@ -56,7 +56,7 @@ Common:
 }
 ```
 
-`retry_after_seconds` only for `rate_limited`. The human-readable text follows `specs/108-profiles-v3/contracts/refusals.md` and never names the profile.
+`retry_after_seconds` only for `rate_limited`. `server_scope: "all_servers"` only when the server was in reach through the profile's all-servers scope (`servers: ["*"]`, #2315). The human-readable text follows `specs/108-profiles-v3/contracts/refusals.md` and never names the profile.
 
 ## Health
 

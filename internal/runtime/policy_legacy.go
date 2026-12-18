@@ -246,6 +246,7 @@ func patchDocFromConfig(head *policy.Document, desired *config.Config, tokens To
 		Requires: append([]string(nil), head.Requires...),
 		Profiles: make(map[string]policy.Profile, len(conv.Profiles)),
 	}
+
 	byName := make(map[string]config.ProfileConfig, len(desired.Profiles))
 	for _, p := range desired.Profiles {
 		byName[p.Name] = p
@@ -287,6 +288,10 @@ func patchDocFromConfig(head *policy.Document, desired *config.Config, tokens To
 			out.Bindings = append(out.Bindings, b)
 		}
 	}
+	// A Spec 108 door cannot write `requires`: a profile it puts on ["*"]
+	// lists the all-servers feature for it (issue #2315; a widening change,
+	// so an agent's write becomes a proposal like any other).
+	out.Requires = policy.WithAllServersFeature(out.Requires, out)
 	return out
 }
 
@@ -391,7 +396,9 @@ func (r *Runtime) adoptPolicyIfNeededLocked() {
 		}
 		return
 	}
-	if err := r.migratePolicy(cloneCommitConfig(cfg)); err != nil {
+	// The profiles were just written through a Spec 108 door of this build:
+	// ["*"] is the all-servers scope (not legacy).
+	if err := r.migratePolicy(cloneCommitConfig(cfg), false); err != nil {
 		r.logger.Error("policy could not be created from the profile configuration; the configuration stays in force",
 			zap.Error(err))
 	}

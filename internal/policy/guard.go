@@ -36,7 +36,7 @@ func RulesWider(a, b *CompiledProfile, t GuardTool) bool {
 	if a == nil || a.Call == nil {
 		return false
 	}
-	if _, ok := a.Call.Servers[t.Server]; !ok {
+	if !a.Call.HasServer(t.Server) {
 		return false
 	}
 	if b == nil || b.Call == nil {
@@ -173,7 +173,7 @@ func RulesBypassable(anonymous, bound []*CompiledProfile, tools []GuardTool) boo
 			continue // a dangling anonymous-reachable profile is deny-all
 		}
 		for _, t := range tools {
-			if _, ok := a.Call.Servers[t.Server]; !ok {
+			if !a.Call.HasServer(t.Server) {
 				continue
 			}
 			contained := false

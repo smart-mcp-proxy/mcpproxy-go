@@ -774,8 +774,10 @@ func (r *Runtime) PolicyMigrationPreview() (*policy.Document, []policy.Issue, er
 	if err != nil {
 		return nil, nil, err
 	}
-	doc, w2 := policy.FromConfig(cfg.Profiles, cfg.AnonymousProfile, creds)
-	return doc, append(warns, w2...), nil
+	// The same input as RunPolicyMigration (a legacy "*" is dropped, #2315).
+	profiles, lw := policy.LegacyProfilesBeforeAllServers(cfg.Profiles)
+	doc, w2 := policy.FromConfig(profiles, cfg.AnonymousProfile, creds)
+	return doc, append(append(warns, lw...), w2...), nil
 }
 
 // RunPolicyMigration runs the first-start migration when no revision exists
@@ -793,7 +795,7 @@ func (r *Runtime) RunPolicyMigration() (*PolicySnapshot, error) {
 	if cfg == nil {
 		return nil, ErrConfigUnavailable
 	}
-	if err := r.migratePolicy(cloneCommitConfig(cfg)); err != nil {
+	if err := r.migratePolicy(cloneCommitConfig(cfg), true); err != nil {
 		return nil, err
 	}
 	return r.policy.Snapshot(), nil

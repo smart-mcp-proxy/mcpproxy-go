@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -65,6 +66,11 @@ func RequiredFeatures(doc *Document) []string {
 			case EffectLimit:
 				set[FeatureLimit] = struct{}{}
 			}
+		}
+	}
+	for _, p := range doc.Profiles {
+		if slices.Contains(p.Servers, AllServers) {
+			set[FeatureAllServers] = struct{}{}
 		}
 	}
 	for _, b := range doc.Bindings {
@@ -133,7 +139,7 @@ func validate(doc *Document, env *Env, accept map[string]struct{}) (errs, warns 
 	for i, f := range doc.Requires {
 		v.listed[f] = true
 		if _, known := knownFeatures[f]; !known {
-			v.err(ptr("/requires", i), CodeUnknownFeature, "unknown feature %q; the v1 features are args, cel, ask, limit and users", f)
+			v.err(ptr("/requires", i), CodeUnknownFeature, "unknown feature %q; the v1 features are args, cel, ask, limit, users and all_servers", f)
 			continue
 		}
 		if _, ok := v.accept[f]; !ok {
@@ -187,12 +193,13 @@ func (v *validator) serverKnown(s string) bool {
 
 // toolPatternWarnings emits the Spec 108 "outside the profile" warning and
 // the unknown-tool warning for one "server:tool" pattern or exact identity.
+// inProfile nil is the all-servers scope: no server is outside it.
 func (v *validator) toolPatternWarnings(path, profileName string, inProfile map[string]struct{}, pattern string) {
 	server, literal := config.ProfilePatternServer(pattern)
 	if !literal {
 		return
 	}
-	if _, ok := inProfile[server]; !ok {
+	if _, ok := inProfile[server]; !ok && inProfile != nil {
 		v.warnf(path, CodeServerOutsideProfile, "profile %q: %q names server %q outside the profile; ignored", profileName, pattern, server)
 		return
 	}
@@ -235,8 +242,25 @@ func (v *validator) profile(name string, p Profile) {
 	if len(p.Servers) == 0 {
 		v.warnf(base+"/servers", CodeNoServers, "profile %q has no servers; it exposes no tools (deny-all placeholder)", name)
 	}
+	// The all-servers scope (#2315): "*" alone, with the feature listed.
+	allServers := p.CoversAllServers()
+	if allServers {
+		inProfile = nil
+		if !v.listed[FeatureAllServers] {
+			v.err(ptr(base, "servers", 0), CodeUnlistedFeature, "profile %q uses the all-servers scope %q: list %q in `requires`", name, AllServers, FeatureAllServers)
+		}
+	} else if slices.Contains(p.Servers, AllServers) {
+		v.err(base+"/servers", CodeAllServersMixed, "profile %q: %q (all servers) must be the only entry in servers, alone; it cannot be mixed with server names", name, AllServers)
+	}
 	for i, s := range p.Servers {
+		if allServers || s == AllServers {
+			continue
+		}
 		inProfile[s] = struct{}{}
+		if strings.ContainsAny(s, "*?[") {
+			v.warnf(ptr(base, "servers", i), CodeServerPattern, "profile %q: server %q is an exact name, not a pattern; use [%q] alone for every server", name, s, AllServers)
+			continue
+		}
 		if !v.serverKnown(s) {
 			v.warnf(ptr(base, "servers", i), CodeUnknownServer, "profile %q references unknown server %q; it will be skipped", name, s)
 		}

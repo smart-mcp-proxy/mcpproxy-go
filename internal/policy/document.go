@@ -10,11 +10,18 @@ const (
 	FeatureAsk   = "ask"
 	FeatureLimit = "limit"
 	FeatureUsers = "users"
+	// FeatureAllServers: a profile's `servers` is ["*"], every server
+	// present and future (issue #2315).
+	FeatureAllServers = "all_servers"
 )
+
+// AllServers is the one `servers` entry meaning every server
+// (config.ProfileAllServers). It must be the only entry.
+const AllServers = "*"
 
 // knownFeatures is every feature name of the v1 format, implemented or not.
 var knownFeatures = map[string]struct{}{
-	FeatureArgs: {}, FeatureCEL: {}, FeatureAsk: {}, FeatureLimit: {}, FeatureUsers: {},
+	FeatureArgs: {}, FeatureCEL: {}, FeatureAsk: {}, FeatureLimit: {}, FeatureUsers: {}, FeatureAllServers: {},
 }
 
 // implementedFeatures is the set this build enforces on EVERY dispatching
@@ -26,15 +33,17 @@ var knownFeatures = map[string]struct{}{
 // call that is not dispatched, so `limit` is enforced too.
 // Slice 7b gave every door step 7 (askBeforeDispatch: an elicitation on a
 // supported client's session, approval_unavailable everywhere else), so
-// `ask` is enforced too.
-var implementedFeatures = map[string]struct{}{FeatureArgs: {}, FeatureCEL: {}, FeatureLimit: {}, FeatureAsk: {}}
+// `ask` is enforced too. The all-servers scope (issue #2315) is read by every
+// reader of a profile's servers through config.ProfileConfig.AllServers /
+// EffectiveServers and profile.CompiledPolicy.HasServer.
+var implementedFeatures = map[string]struct{}{FeatureArgs: {}, FeatureCEL: {}, FeatureLimit: {}, FeatureAsk: {}, FeatureAllServers: {}}
 
 // decidableFeatures is the set DecideCall can decide: argument matchers and
 // CEL conditions (slice 4a) and limit rules (slice 6a, with a Budgets
 // store). Compile accepts them, so the decision library can be built and
 // tested; Validate, the gate for every document that can be put in force,
 // accepts only those in implementedFeatures. `users` is in neither.
-var decidableFeatures = map[string]struct{}{FeatureArgs: {}, FeatureCEL: {}, FeatureLimit: {}, FeatureAsk: {}}
+var decidableFeatures = map[string]struct{}{FeatureArgs: {}, FeatureCEL: {}, FeatureLimit: {}, FeatureAsk: {}, FeatureAllServers: {}}
 
 // DecidableFeatures returns the features DecideCall implements, sorted.
 func DecidableFeatures() []string { return sortedKeys(decidableFeatures) }
@@ -87,6 +96,12 @@ type Profile struct {
 	// empty = `rules: []` (the Spec 108 `tools: {}`), which makes a profile
 	// non-legacy. A pointer so that difference survives both encoders.
 	Rules *[]Rule `json:"rules,omitempty" yaml:"rules,omitempty"`
+}
+
+// CoversAllServers reports whether the profile's servers is the all-servers
+// scope, exactly [AllServers] (issue #2315).
+func (p Profile) CoversAllServers() bool {
+	return len(p.Servers) == 1 && p.Servers[0] == AllServers
 }
 
 // RuleList returns the profile's rules (nil when absent).

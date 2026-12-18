@@ -7,7 +7,7 @@ Go types live in `internal/policy`. JSON and YAML use the same snake_case field 
 ```go
 type Document struct {
     Version  string             `json:"version"`            // "mcpproxy.policy/v1"
-    Requires []string           `json:"requires,omitempty"` // args | cel | ask | limit | users
+    Requires []string           `json:"requires,omitempty"` // args | cel | ask | limit | all_servers | users
     Profiles map[string]Profile `json:"profiles"`           // key = slug (Spec 057 rules)
     Bindings []Binding          `json:"bindings,omitempty"`
 }
@@ -72,13 +72,14 @@ type Subject struct {                                      // exactly one set
 | `cel` | any rule has `when` |
 | `ask` | any rule has effect `ask` |
 | `limit` | any rule has effect `limit` |
+| `all_servers` | any profile has `servers: ["*"]`: every server, present and future (#2315). `"*"` must be the only entry; the scope widens reach only, quarantine, tool approval, `max_tier`, `unannotated`, `capabilities` and rules still apply |
 | `users` | any binding has a `user` or `group` subject (not implemented in v1: always rejected) |
 
 `require` with conditions needs `args` and/or `cel`. A document that uses only Spec 108 constructs (unconditional `allow` / `deny`) needs no `requires`.
 
 ### Validation (one function, `policy.Validate(doc, env) ([]Issue, []Issue)`)
 
-Errors: unknown field, unknown version, unknown or unlisted feature, duplicate rule id, bad slug, both or neither of `tools` / `match`, `match` on any `allow` rule or on an unconditional `deny` (use `max_tier` or `tools`), bad glob, `require` without conditions, `limit` block on a non-limit rule or missing on a limit rule, `deny` / `allow` / `ask` with a `limit` block, zero or several kinds in a matcher, more than 64 list values, path longer than 8 segments, `path_prefix` entry not absolute, regex that does not compile under RE2 or is longer than 512 characters, CEL that does not compile, is not boolean, exceeds 2,048 characters or the static cost bound, two bindings for one subject, `mode` on the anonymous binding, every Spec 108 FR-007 error. Size limits of the spec's Edge Cases.
+Errors: unknown field, unknown version, unknown or unlisted feature, `"*"` mixed with server names in `servers` (`all_servers_mixed`), duplicate rule id, bad slug, both or neither of `tools` / `match`, `match` on any `allow` rule or on an unconditional `deny` (use `max_tier` or `tools`), bad glob, `require` without conditions, `limit` block on a non-limit rule or missing on a limit rule, `deny` / `allow` / `ask` with a `limit` block, zero or several kinds in a matcher, more than 64 list values, path longer than 8 segments, `path_prefix` entry not absolute, regex that does not compile under RE2 or is longer than 512 characters, CEL that does not compile, is not boolean, exceeds 2,048 characters or the static cost bound, two bindings for one subject, `mode` on the anonymous binding, every Spec 108 FR-007 error. Size limits of the spec's Edge Cases.
 
 Warnings: rule or binding naming an unknown server, tool, token, client or profile (a binding to a missing profile is a warning; the subject resolves to deny-all); conditional `allow` on a tool the cap already admits; two `require` rules pinning one path to disjoint `equals` / `one_of`; every Spec 108 FR-007 warning.
 

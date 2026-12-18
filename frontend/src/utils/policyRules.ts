@@ -442,10 +442,23 @@ export function ruleFeatures(rule: PolicyRule): string[] {
   return out
 }
 
+/** The one `servers` entry meaning every server, present and future (issue #2315). */
+export const ALL_SERVERS = '*'
+/** The feature a profile on the all-servers scope needs in `requires`. */
+export const FEATURE_ALL_SERVERS = 'all_servers'
+
+/** Whether a servers list is the all-servers scope: exactly ["*"]. */
+export function isAllServers(servers: readonly string[] | null | undefined): boolean {
+  return Array.isArray(servers) && servers.length === 1 && servers[0] === ALL_SERVERS
+}
+
 /** withRequires lists every feature the document uses; it never removes an entry. */
 export function withRequires(doc: PolicyDocument): PolicyDocument {
   const needed = new Set<string>()
-  for (const p of Object.values(doc.profiles ?? {})) for (const r of p.rules ?? []) ruleFeatures(r).forEach(f => needed.add(f))
+  for (const p of Object.values(doc.profiles ?? {})) {
+    for (const r of p.rules ?? []) ruleFeatures(r).forEach(f => needed.add(f))
+    if ((p.servers ?? []).includes(ALL_SERVERS)) needed.add(FEATURE_ALL_SERVERS)
+  }
   const have = doc.requires ?? []
   const missing = [...needed].filter(f => !have.includes(f)).sort()
   if (!missing.length) return doc

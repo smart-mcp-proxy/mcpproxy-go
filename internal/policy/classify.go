@@ -167,7 +167,12 @@ func classifyProfile(name string, b, a Profile) []string {
 	if b.Description != a.Description {
 		add("description changed")
 	}
-	if !subset(a.Servers, b.Servers) {
+	switch {
+	case b.CoversAllServers():
+		// Every scope is inside all servers: never wider.
+	case a.CoversAllServers():
+		add("servers widened to all servers")
+	case !subset(a.Servers, b.Servers):
 		add("server added")
 	}
 	if b.MaxTier != a.MaxTier {

@@ -21,7 +21,8 @@
           "cel",
           "ask",
           "limit",
-          "users"
+          "users",
+          "all_servers"
         ]
       }
     },
@@ -83,6 +84,7 @@
           "maxLength": 500
         },
         "servers": {
+          "description": "Server names, or [\"*\"] alone for every server present and future (needs the all_servers feature).",
           "type": "array",
           "maxItems": 64,
           "items": {

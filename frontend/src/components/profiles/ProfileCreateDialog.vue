@@ -14,7 +14,12 @@
       </div>
       <fieldset class="form-control" :class="fieldError('servers') && 'border border-error rounded p-2'">
         <legend class="label-text font-medium mb-1">Servers</legend>
-        <div class="max-h-40 overflow-y-auto space-y-1 border border-base-300 rounded-lg p-2" data-test="profile-create-servers">
+        <label class="flex items-center gap-2 cursor-pointer px-1 mb-1">
+          <input v-model="form.allServers" type="checkbox" class="checkbox checkbox-sm checkbox-primary" data-test="profile-create-servers-all" />
+          <span class="text-sm font-medium">All servers</span>
+          <span class="text-xs opacity-70">including servers added later</span>
+        </label>
+        <div v-if="!form.allServers" class="max-h-40 overflow-y-auto space-y-1 border border-base-300 rounded-lg p-2" data-test="profile-create-servers">
           <p v-if="!serverNames.length" class="text-sm opacity-70 text-center py-1">No servers configured</p>
           <label v-for="name in serverNames" :key="name" class="flex items-center gap-2 cursor-pointer px-1">
             <input v-model="form.servers" type="checkbox" class="checkbox checkbox-sm" :value="name" :data-test="`profile-create-server-${name}`" />
@@ -50,6 +55,7 @@ import GuardRefusal from '@/components/GuardRefusal.vue'
 import api from '@/services/api'
 import { useServersStore } from '@/stores/servers'
 import { describeError, isGuardRefusal } from '@/utils/profiles'
+import { ALL_SERVERS } from '@/utils/policyRules'
 import type { ProfileConfig } from '@/types/api'
 import type { ApiError } from '@/services/api'
 
@@ -68,13 +74,13 @@ const emit = defineEmits<{ (e: 'close'): void; (e: 'created', name: string): voi
 const serversStore = useServersStore()
 const busy = ref(false)
 const error = ref<ApiError | null>(null)
-const form = reactive({ name: '', title: '', servers: [] as string[], start: 'read' as (typeof STARTING_POINTS)[number]['id'] })
+const form = reactive({ name: '', title: '', servers: [] as string[], allServers: false, start: 'read' as (typeof STARTING_POINTS)[number]['id'] })
 
 const serverNames = computed(() => serversStore.servers.map(server => server.name).sort((a, b) => a.localeCompare(b)))
 
 watch(() => props.open, open => {
   if (!open) return
-  Object.assign(form, { name: '', title: '', servers: [], start: 'read' })
+  Object.assign(form, { name: '', title: '', servers: [], allServers: false, start: 'read' })
   error.value = null
   busy.value = false
   if (!serversStore.servers.length) void serversStore.fetchServers()
@@ -88,7 +94,8 @@ async function submit() {
   busy.value = true
   error.value = null
   try {
-    const cfg: ProfileConfig = { name: form.name, servers: [...form.servers] }
+    // Issue #2315: every server, present and future, is servers: ["*"].
+    const cfg: ProfileConfig = { name: form.name, servers: form.allServers ? [ALL_SERVERS] : [...form.servers] }
     if (form.title.trim()) cfg.title = form.title.trim()
     const tier = STARTING_POINTS.find(option => option.id === form.start)?.tier
     if (tier) cfg.max_tier = tier

@@ -10,7 +10,14 @@ import "strings"
 func ProfileVisibleTo(p Profile, visible func(server string) bool) Profile {
 	out := p
 	out.Servers = nil
+	if p.CoversAllServers() {
+		// The all-servers scope names no server: nothing to hide.
+		out.Servers = []string{AllServers}
+	}
 	for _, s := range p.Servers {
+		if p.CoversAllServers() {
+			break
+		}
 		if visible(s) {
 			out.Servers = append(out.Servers, s)
 		}
