@@ -189,7 +189,7 @@ A server update adds, removes or changes tools. The user wants to know what thei
 
 **Acceptance Scenarios**:
 
-1. **Given** an applied template, **When** the server adds a tool, also after an upgrade to a build whose newer template knows that tool, **Then** the tool is refused under the profile, and the drift report and the server's attention state list it as "not covered by the template".
+1. **Given** an applied template, **When** the server adds a tool, also after an upgrade to a build whose newer template knows that tool, **Then** the tool is refused under the profile, and the drift report and the server's attention state list it to an administrator as "not covered by the template".
 2. **Given** an applied template, **When** a tool's definition changes, **Then** the stated tier still applies under the stricter-tier rule and the drift report lists it as "changed since review". The report says that this is not a hold: whether the changed tool is callable is decided by the tool-approval review (Spec 032) as today.
 3. **Given** an applied template, **When** a tool is removed from the server, **Then** the drift report lists the entry as unused and nothing is refused because of it.
 4. **Given** no drift, **When** the user asks for the report, **Then** it says the server's tools match the reviewed set and gives the review date.
@@ -308,8 +308,8 @@ The maintainer wants to learn that the Slack server changed its tools without ch
 - **FR-014**: The restriction MUST be a feature named in `requires`. A document that uses it without naming it MUST fail validation with a message that names the feature. A build that does not know the feature MUST refuse the document.
 - **FR-015**: A profile without a restriction for a server MUST decide every call to that server exactly as before.
 - **FR-015a**: The mirror of the policy written into the configuration file for builds from before policy files MUST NOT let through a call the restriction refuses. Where the old format cannot express a restriction, the server MUST be left out of the mirrored profile.
-- **FR-015b**: The binding guard MUST treat a profile reachable without a credential as wider than a bound profile when the bound profile has a server restriction that the other lacks or has in a weaker form (a higher cap, a lower stated tier, or a named tool the bound one does not name).
-- **FR-015c**: Adding a restriction, lowering its cap, raising a stated tier or removing a named tool MUST be labelled narrowing. The opposite changes and removing a restriction MUST be labelled widening.
+- **FR-015b**: For each server that both profiles can reach, the binding guard MUST treat a profile reachable without a credential as wider than a bound profile when the bound profile has a server restriction that the other lacks or has in a weaker form (a higher cap, a lower stated tier, or a named tool the bound one does not name). A server the unauthenticated profile cannot reach MUST NOT count.
+- **FR-015c**: Lowering a restriction's cap or removing a named tool MUST be labelled narrowing. Raising a cap, naming a further tool and removing a restriction MUST be labelled widening. Adding a restriction or changing a stated tier changes effective tiers, which other rules may read; it MUST be labelled narrowing only when no rule of the profile that can select a tool of that server selects by tier (`match: {tier}`) or reads `tool.tier` in a condition, and widening otherwise. Lowering a stated tier MUST always be labelled widening.
 - **FR-015d**: `policy explain`, the refusal and the activity row for a call refused by a restriction MUST say whether the tool was unnamed or above the server's cap, and MUST NOT disclose more to the caller than Spec 149 allows.
 
 #### Listing, showing, preview
@@ -318,7 +318,7 @@ The maintainer wants to learn that the Slack server changed its tools without ch
 - **FR-017**: Users MUST be able to show a template in full (FR-001 to FR-008) without a matching server configured.
 - **FR-018**: Users MUST be able to preview applying a preset to a profile and server. The preview MUST show the policy diff, the label narrowing or widening for each part, the drift report, the notes and the starting-point statement, and MUST write nothing.
 - **FR-019**: List, show and preview MUST be available on the CLI, REST, the MCP `policy` tool and the Web UI with the same content.
-- **FR-020**: A caller that is not an administrator MUST be able to preview and read drift only for its own profile, MUST see suggestions only for servers in that profile, and MUST have every tool name in the answer filtered to the tools it can see under that profile. Tools left out MUST be given as a count only.
+- **FR-020**: A caller that is not an administrator MUST be able to preview and read drift only for its own profile and only for a server that both its credential and that profile let it see; for any other server the answer MUST be the same as for a server that does not exist. Its preview MUST show only the fragment it would submit and that change's label, as Spec 149 shows a proposer only the effect of its own operations, and MUST NOT show the profile's existing rules, their ids or their argument values. Its drift report MUST name only tools it can see under that profile and MUST NOT give a count or any other sign of the rest.
 
 #### Applying
 
@@ -328,7 +328,7 @@ The maintainer wants to learn that the Slack server changed its tools without ch
 - **FR-023**: Applying MUST refuse when a required parameter is missing, when a value has the wrong type, or when a value makes a rule match everything, and MUST say which.
 - **FR-024**: Applied rules MUST be ordinary rules: readable in the file, editable by every door, explainable and suggestible like hand-written ones.
 - **FR-025**: Rule ids from a template MUST be stable across versions of that template and MUST be unique within the profile for that server, so two servers using the same template in one profile do not collide.
-- **FR-026**: Applying MUST record provenance for the fragment: template id, version, preset, server, the parameter values given and the reviewed tool set (names and hashes) of the applied version. Losing provenance MUST NOT change enforcement.
+- **FR-026**: Applying MUST record provenance for the fragment: template id, version, preset, server, the parameter values given and the reviewed tool set (names, hashes and the hash algorithm version) of the applied version. Losing provenance MUST NOT change enforcement.
 - **FR-027**: The activity row for an apply MUST name the template, version and preset, and MUST NOT contain parameter values that Spec 149 would not put in a policy-change row.
 - **FR-028**: A preview MUST show as a widening part: adding the server to the profile, and replacing an existing restriction by a weaker one. It MUST list existing `allow` rules that select the server's tools and say that the restriction takes precedence over them.
 - **FR-029**: Nothing MUST apply a template or a template update without a request from a caller.
@@ -353,7 +353,7 @@ The maintainer wants to learn that the Slack server changed its tools without ch
 
 - **FR-039**: When a build ships a newer version of an applied template, the system MUST offer it and MUST NOT change the policy.
 - **FR-040**: The offer MUST show a diff from the current policy, mark parts as narrowing or widening, and mark rules the user edited or removed since applying.
-- **FR-041**: Accepting an update MUST keep the user's version of every edited or removed rule, stated tier and server cap unless the user chooses the template's for that item. An update MUST NOT lower a stated tier or raise a cap that the user changed.
+- **FR-041**: Accepting an update MUST by default keep the user's version of every edited or removed rule, stated tier and server cap. The template's version of such an item MUST be taken only when the user chooses it for that item, and a choice that lowers a stated tier or raises a cap MUST be shown as a widening part.
 - **FR-042**: The user MUST be able to dismiss an offer for a version; it MUST NOT return for that version.
 - **FR-043**: Parameter values given at apply time MUST be reused for the update preview, read from provenance. The user MUST be asked for a value when the parameter is new or provenance does not hold it.
 
@@ -375,7 +375,7 @@ The maintainer wants to learn that the Slack server changed its tools without ch
 - **Preset**: name, highest tier let through, rules.
 - **Parameter**: name, type, description, example, the presets that need it.
 - **Fragment**: the server restriction and rules a preset yields for one profile and one server after parameters are filled in.
-- **Provenance record**: profile, server, template id, version, preset, parameter values, reviewed tool set of the applied version, time applied, dismissed update versions.
+- **Provenance record**: profile, server, template id, version, preset, parameter values, reviewed tool set of the applied version with its hash algorithm version, time applied, dismissed update versions.
 - **Server restriction**: per profile and server: stated tier per named tool, cap for the server.
 - **Drift report**: per template and server: unknown, missing, changed and disagreeing tools, and whether the live tool list could be read.
 
