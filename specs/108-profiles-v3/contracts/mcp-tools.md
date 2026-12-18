@@ -1,5 +1,7 @@
 # Contract: MCP built-in tools (Profiles v3)
 
+> **Spec 149**: the `profiles` tool keeps this contract (widening changes from an agent become proposals) and a `policy` tool is added; see `specs/149-policy-language/contracts/cli-and-mcp.md`.
+
 ## `retrieve_tools` (changed output, no argument change)
 
 When the effective profile is non-legacy (sets any of the six policy fields `max_tier`, `unannotated`, `tools`, `code_execution`, `management_tools`, `switchable_to` — data-model §1 `IsLegacy()`; `title`/`description` do not count), the result object gains:

@@ -1,5 +1,7 @@
 # Contract: REST API (Profiles v3)
 
+> **Spec 149**: these routes keep their contracts; the routes that write a profile or a binding also accept an optional `If-Match` and report `policy_revision`. The policy routes (`/api/v1/policy…`) are in `specs/149-policy-language/contracts/rest-api.md`.
+
 Base `/api/v1`, standard `{success, data, error}` envelope, `X-API-Key` (or socket). **Client credentials (`kind=client`) are rejected on every route below with `403 {"error":"client credentials are valid on MCP endpoints only"}`** (FR-023). "Admin" = passes `requireServerOp(auth.ServerOpConfigWrite)`. First-party surfaces send `X-MCPProxy-Surface: web|macos|cli` so `profile_change` records carry the surface (absent → `api`). `oas/swagger.yaml` is regenerated in the PR that adds each route.
 
 ## Profiles

@@ -435,3 +435,24 @@ func TestPolicyREST_GateRefusalWritesARow(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, code)
 	assert.Equal(t, before+1, countPolicyRows(t, f))
 }
+
+// Spec 149 T154 (SC-012): a rejected attempt on a Spec 108 door has a
+// policy_change row too, also when the door refuses it on a stale or
+// malformed If-Match before the write reaches the runtime.
+func TestPolicyREST_ExistingDoorRefusalLeavesOneRow(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	base := f.head()
+	cur := f.profileByNameREST("work-full")
+	cur["servers"] = []any{cur["servers"].([]any)[0]}
+
+	for name, ifMatch := range map[string]string{"stale": etag(base + 7), "malformed": `"abc"`} {
+		before := countPolicyRows(t, f)
+		code, out := f.req(http.MethodPut, "/api/v1/profiles/work-full", restV3AdminKey, ifMatch, cur, "")
+		require.GreaterOrEqual(t, code, 400, "%s: %v", name, out)
+		assert.Equal(t, before+1, countPolicyRows(t, f), "%s: one policy_change row for the rejected attempt", name)
+		rows, _, err := f.rt.StorageManager().ListActivities(storage.ActivityFilter{Types: []string{string(storage.ActivityTypePolicyChange)}, Limit: 1})
+		require.NoError(t, err)
+		require.NotEmpty(t, rows)
+		assert.Equal(t, storage.PolicyChangeRejected, rows[0].PolicyChange.Outcome, name)
+	}
+}
