@@ -233,11 +233,13 @@ func TestRequiredFeatures(t *testing.T) {
 	}
 	// FR-004: every door enforces args and cel (slice 4b) and charges and
 	// releases limit budgets (slice 6b), and asks or refuses (slice 7b).
-	if got := strings.Join(ImplementedFeatures(), ","); got != "args,ask,cel,limit" {
-		t.Fatalf("ImplementedFeatures = %v, want args,ask,cel,limit", got)
+	// all_servers (issue #2315) is read by every reader of a profile's
+	// servers.
+	if got := strings.Join(ImplementedFeatures(), ","); got != "all_servers,args,ask,cel,limit" {
+		t.Fatalf("ImplementedFeatures = %v, want all_servers,args,ask,cel,limit", got)
 	}
-	if got := strings.Join(DecidableFeatures(), ","); got != "args,ask,cel,limit" {
-		t.Fatalf("DecideCall implements args, ask, cel and limit, got %v", got)
+	if got := strings.Join(DecidableFeatures(), ","); got != "all_servers,args,ask,cel,limit" {
+		t.Fatalf("DecideCall implements all_servers, args, ask, cel and limit, got %v", got)
 	}
 }
 

@@ -1644,7 +1644,9 @@ type ErrorResponse struct {
 	RequestID string `json:"request_id,omitempty"`
 	// Policy is the machine-readable refusal of a call a policy rule
 	// refused (Spec 149 refusal shape: error "blocked_by_policy", reason,
-	// rule, policy_revision, decision_id, retry_after_seconds). Only on a
+	// rule, policy_revision, decision_id, retry_after_seconds, server_scope
+	// "all_servers" when the server was in reach through the all-servers
+	// scope). Only on a
 	// 403 from a dispatching REST door.
 	Policy map[string]interface{} `json:"policy,omitempty" swaggertype:"object"`
 }

@@ -33,6 +33,9 @@ type policyRefusalBody struct {
 	PolicyRevision    uint64             `json:"policy_revision"`
 	DecisionID        string             `json:"decision_id,omitempty"`
 	RetryAfterSeconds int                `json:"retry_after_seconds,omitempty"`
+	// ServerScope is "all_servers" when the server was in reach through the
+	// profile's all-servers scope (#2315).
+	ServerScope string `json:"server_scope,omitempty"`
 }
 
 // asMap renders the body as a JSON object value.
@@ -50,6 +53,9 @@ func (b *policyRefusalBody) asMap() map[string]any {
 	}
 	if b.RetryAfterSeconds > 0 {
 		out["retry_after_seconds"] = b.RetryAfterSeconds
+	}
+	if b.ServerScope != "" {
+		out["server_scope"] = b.ServerScope
 	}
 	if b.Rule != nil {
 		r := map[string]any{"id": b.Rule.ID, "effect": b.Rule.Effect}
@@ -101,6 +107,7 @@ func newPolicyRefusalBody(d policydoc.Decision, decisionID string) *policyRefusa
 	if d.Reason == policydoc.ReasonRateLimited {
 		b.RetryAfterSeconds = d.RetryAfterSeconds
 	}
+	b.ServerScope = d.ServerScope
 	if d.Rule != nil {
 		b.Rule = &policyRefusalRule{ID: d.Rule.ID, Effect: d.Rule.Effect, Argument: d.Rule.ArgPath, Matcher: d.Rule.MatcherKind}
 	}

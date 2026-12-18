@@ -163,6 +163,10 @@ page disagree):
   policy differs; Fix this saves a checked candidate through the diff dialog and
   the same call then passes; the `policy_change` row links to its revision
   diff; Try it with sample arguments names the deciding rule.
+- `profile-all-servers.spec.ts`: issue #2315: the profile editor's All servers
+  choice hides the server list, saves `servers: ["*"]` with `all_servers` in
+  `requires` through the diff dialog, and the profile card shows the All
+  servers badge; turning it off saves the named list again.
 - `clients-tokens-usage-pr7.spec.ts`: Spec 134 PR 7: the Clients table (one row and
   one button per client), the Manage side panel opened by keyboard with its four
   groups, `?focus=` opening it, the agent-tokens table at 1280 px (no horizontal

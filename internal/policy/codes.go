@@ -23,6 +23,8 @@ const (
 	CodeInvalidValue  = "invalid_value"
 	CodeTooLong       = "too_long"
 	CodeSelfReference = "self_reference"
+	// CodeAllServersMixed: "*" (all servers) is not the only servers entry.
+	CodeAllServersMixed = "all_servers_mixed"
 
 	// Rule errors.
 	CodeDuplicateRuleID          = "duplicate_rule_id"
@@ -56,6 +58,7 @@ const (
 	CodeUnknownClient         = "unknown_client"
 	CodeUnknownProfile        = "unknown_profile"
 	CodeNoServers             = "no_servers"
+	CodeServerPattern         = "server_pattern"
 	CodeServerOutsideProfile  = "server_outside_profile"
 	CodeAllowRestrictsNothing = "allow_restricts_nothing"
 	CodeDisjointRequires      = "disjoint_requires"
@@ -64,6 +67,9 @@ const (
 	CodeBindingConflict   = "binding_conflict"
 	CodeOwnedTokenSkipped = "owned_token_skipped"
 	CodeDuplicateProfile  = "duplicate_profile"
+	// CodeAllServersNotMigrated: a pre-#2315 "*" entry dropped by the
+	// migration (it matched no server then).
+	CodeAllServersNotMigrated = "all_servers_not_migrated"
 )
 
 // Limits of the spec's Edge Cases (FR-006).

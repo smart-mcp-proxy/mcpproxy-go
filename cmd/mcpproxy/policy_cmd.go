@@ -385,8 +385,11 @@ func policyBindingSourcesFromCore(cfg *config.Config) ([]auth.AgentToken, []poli
 
 func runPolicyMigrate(cmd *cobra.Command, cfg *config.Config, tokens []auth.AgentToken, oauth []policy.OAuthBindingRecord, source string) error {
 	creds, warns := policy.BindingsFromRecords(tokens, oauth)
-	doc, convWarns := policy.FromConfig(cfg.Profiles, cfg.AnonymousProfile, creds)
-	warns = append(warns, convWarns...)
+	// A config file may predate the all-servers scope (#2315): its "*"
+	// entries matched no server and are dropped, as the core's migration does.
+	profiles, legacyWarns := policy.LegacyProfilesBeforeAllServers(cfg.Profiles)
+	doc, convWarns := policy.FromConfig(profiles, cfg.AnonymousProfile, creds)
+	warns = append(append(warns, legacyWarns...), convWarns...)
 
 	env := &policy.Env{Servers: configuredServers(cfg), Tokens: map[string]struct{}{}, Clients: map[string]struct{}{}}
 	for _, t := range tokens {

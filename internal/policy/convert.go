@@ -2,6 +2,7 @@ package policy
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -133,7 +134,93 @@ func FromConfig(profiles []config.ProfileConfig, anonymous string, creds []Crede
 	if anonymous != "" {
 		doc.Bindings = append(doc.Bindings, Binding{Subject: Subject{Anonymous: true}, Profile: anonymous})
 	}
+	// A Spec 108 profile on ["*"] is the all-servers scope on this build
+	// (issue #2315): the document lists the feature it uses. The first-start
+	// migration of a config written before #2315 calls
+	// LegacyProfilesBeforeAllServers first, so it never widens.
+	doc.Requires = WithAllServersFeature(doc.Requires, doc)
 	return doc, warns
+}
+
+// WithAllServersFeature returns requires with FeatureAllServers added when a
+// profile of doc uses the all-servers scope and requires does not list it.
+func WithAllServersFeature(requires []string, doc *Document) []string {
+	if doc == nil || slices.Contains(requires, FeatureAllServers) {
+		return requires
+	}
+	for _, p := range doc.Profiles {
+		if slices.Contains(p.Servers, AllServers) {
+			return append(append([]string(nil), requires...), FeatureAllServers)
+		}
+	}
+	return requires
+}
+
+// LegacyProfilesBeforeAllServers rewrites the profiles of a configuration
+// written before issue #2315 for the first-start migration: there a "*"
+// servers entry was an exact name and matched no server, so it is dropped
+// (["*"] becomes [], deny-all as before) with a warning, and the migration
+// never widens a profile. The input is not modified.
+func LegacyProfilesBeforeAllServers(profiles []config.ProfileConfig) ([]config.ProfileConfig, []Issue) {
+	var warns []Issue
+	out := make([]config.ProfileConfig, len(profiles))
+	for i := range profiles {
+		out[i] = profiles[i]
+		if !slices.Contains(profiles[i].Servers, AllServers) {
+			continue
+		}
+		kept := make([]string, 0, len(profiles[i].Servers))
+		for _, s := range profiles[i].Servers {
+			if s != AllServers {
+				kept = append(kept, s)
+			}
+		}
+		out[i].Servers = kept
+		warns = append(warns, Issue{
+			Path: ptr("/profiles", profiles[i].Name, "servers"), Code: CodeAllServersNotMigrated,
+			Message: fmt.Sprintf("profile %q listed %q, which matched no server before the all-servers scope existed; it is migrated without it. For every server set servers to [%q] and add %q to `requires`", profiles[i].Name, AllServers, AllServers, FeatureAllServers),
+		})
+	}
+	return out, warns
+}
+
+// LegacyDocumentBeforeAllServers gives a revision stored before issue #2315
+// its meaning of then: when the document does not list FeatureAllServers, a
+// "*" servers entry was an exact name that matched no server, so it is
+// dropped. A document that lists the feature, or holds no "*", is returned
+// as is. The input is not modified; nil on a clone failure.
+func LegacyDocumentBeforeAllServers(doc *Document) *Document {
+	if doc == nil || slices.Contains(doc.Requires, FeatureAllServers) {
+		return doc
+	}
+	legacy := false
+	for _, p := range doc.Profiles {
+		if slices.Contains(p.Servers, AllServers) {
+			legacy = true
+			break
+		}
+	}
+	if !legacy {
+		return doc
+	}
+	out, err := Clone(doc)
+	if err != nil {
+		return nil
+	}
+	for name, p := range out.Profiles {
+		if !slices.Contains(p.Servers, AllServers) {
+			continue
+		}
+		kept := make([]string, 0, len(p.Servers))
+		for _, s := range p.Servers {
+			if s != AllServers {
+				kept = append(kept, s)
+			}
+		}
+		p.Servers = kept
+		out.Profiles[name] = p
+	}
+	return out
 }
 
 func profileFromConfig(pc *config.ProfileConfig) Profile {

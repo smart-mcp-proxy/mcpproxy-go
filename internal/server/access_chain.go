@@ -350,6 +350,9 @@ func (ev *AccessEvaluator) Evaluate(server, tool string) profile.AccessVerdict {
 		record(profile.StepServerInScope, profile.AccessStepFail, profile.AccessReasonServerNotInProfile, "the server is not in the profile")
 	case ev.authCtx != nil && !ev.authCtx.IsAdmin() && !ev.authCtx.CanAccessServer(server):
 		record(profile.StepServerInScope, profile.AccessStepFail, profile.AccessReasonServerInScope, "the server is outside the credential's servers")
+	case ev.res.Policy != nil && ev.res.Policy.AllServers:
+		// Issue #2315: say why the server is in scope.
+		record(profile.StepServerInScope, profile.AccessStepPass, "", profile.AllServersScopeDetail)
 	default:
 		record(profile.StepServerInScope, profile.AccessStepPass, "", "")
 	}

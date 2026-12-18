@@ -178,6 +178,20 @@ func (r *Runtime) policyOverlayCommit(tx *CommitTx) {
 	}
 	snap := ps.Snapshot()
 	if !snap.Active {
+		if ps.blocked() != nil {
+			// The Spec 108 keys are in force with their pre-#2315 meaning
+			// (a failed migration or an unusable store): a "*" servers entry
+			// matched no server, so a reload never makes it the all-servers
+			// scope.
+			if tx.next != nil {
+				tx.next.Profiles, _ = policy.LegacyProfilesBeforeAllServers(tx.next.Profiles)
+			}
+			if tx.desired != nil {
+				d := cloneCommitConfig(tx.desired)
+				d.Profiles, _ = policy.LegacyProfilesBeforeAllServers(d.Profiles)
+				tx.desired = d
+			}
+		}
 		return
 	}
 	next := tx.next

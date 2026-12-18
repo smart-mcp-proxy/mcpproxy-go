@@ -42,6 +42,10 @@ const (
 // conditions is its CEL `when` (ArgPath is then empty).
 const MatcherKindWhen = "when"
 
+// ServerScopeAll is Decision.ServerScope (and a refusal body's
+// server_scope) when the server is in reach through the all-servers scope.
+const ServerScopeAll = "all_servers"
+
 // ToolHints are the tool's reviewed annotation hints, for CEL's
 // tool.annotations. A nil hint is unset and absent from the CEL map (read it
 // with has()).
@@ -104,6 +108,10 @@ type Decision struct {
 	// dispatched (step 7, FR-050): the first by id whose conditions hold.
 	// nil when no ask rule applies. Step 7 itself (asking) is the door's.
 	Ask *RuleRef
+
+	// ServerScope is ServerScopeAll when the server passed step 2 through
+	// the profile's all-servers scope (servers: ["*"], #2315); "" otherwise.
+	ServerScope string
 
 	// reservation holds the limit units an admitted call took (WithBudget).
 	reservation *Reservation
@@ -321,9 +329,12 @@ func DecideCall(c *Compiled, in CallInput, opts ...DecideOption) Decision {
 	d.ProfileTier = tier
 
 	// Step 2: server.
-	if _, ok := cp.Call.Servers[in.Server]; !ok {
+	if !cp.Call.HasServer(in.Server) {
 		d.Step, d.Reason = StepServer, string(profile.ReasonServerNotInProfile)
 		return d
+	}
+	if cp.Call.AllServers {
+		d.ServerScope = ServerScopeAll
 	}
 	identity := in.Server + ":" + in.Tool
 	ce := newCallEval(in, tier)

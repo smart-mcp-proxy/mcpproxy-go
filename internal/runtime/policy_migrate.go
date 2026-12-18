@@ -44,6 +44,8 @@ func bootstrapPolicy(sm *storage.Manager, cfg *config.Config, cfgPath string, lo
 func (r *Runtime) loadPolicyAtStartup(cfg *config.Config) {
 	ps := r.policy
 	if err := ps.sm.EnsurePolicyBuckets(); err != nil {
+		// The Spec 108 keys stay in force with their pre-#2315 meaning.
+		cfg.Profiles, _ = policy.LegacyProfilesBeforeAllServers(cfg.Profiles)
 		ps.setHealth(PolicyStateInvalidFile, "policy storage unavailable: "+err.Error())
 		ps.mu.Lock()
 		ps.writeBlocked = err
@@ -98,9 +100,13 @@ func (r *Runtime) loadPolicyAtStartup(cfg *config.Config) {
 		r.adoptHead(head, headDoc)
 		ps.setHealth(PolicyStateInvalidFile, fmt.Sprintf("the policy file %s is missing; revision %d stays in force and the next policy write recreates the file", ps.path, head.ID))
 	default:
-		if err := r.migratePolicy(cfg); err != nil {
+		if err := r.migratePolicy(cfg, true); err != nil {
 			r.logger.Error("policy migration failed; the existing profile configuration stays in force and policy writes are blocked",
 				zap.Error(err))
+			// The configuration stays in force with its pre-#2315 meaning:
+			// a "*" servers entry matched no server, so it does not become
+			// the all-servers scope here either.
+			cfg.Profiles, _ = policy.LegacyProfilesBeforeAllServers(cfg.Profiles)
 			ps.mu.Lock()
 			ps.writeBlocked = err
 			ps.mu.Unlock()
@@ -180,7 +186,14 @@ func (r *Runtime) recoverPolicyPending() bool {
 // profiles or an anonymous profile, or a credential holds a binding, the
 // config is backed up, the document is written and revision 1 is recorded
 // with source `migration`. With nothing to migrate no file is written.
-func (r *Runtime) migratePolicy(cfg *config.Config) error {
+//
+// legacy is true when cfg was read from a file that may predate the
+// all-servers scope (issue #2315): a "*" servers entry matched no server
+// then, so it is migrated without it (policy.LegacyProfilesBeforeAllServers)
+// and the migration never widens. It is false when the profiles were just
+// written through a Spec 108 door of this build, where ["*"] means every
+// server.
+func (r *Runtime) migratePolicy(cfg *config.Config, legacy bool) error {
 	ps := r.policy
 	creds, warns, err := storeBindings(ps.sm)
 	if err != nil {
@@ -190,7 +203,13 @@ func (r *Runtime) migratePolicy(cfg *config.Config) error {
 		ps.setHealth(PolicyStateNoPolicy, "")
 		return nil
 	}
-	doc, w2 := policy.FromConfig(cfg.Profiles, cfg.AnonymousProfile, creds)
+	profiles := cfg.Profiles
+	if legacy {
+		var lw []policy.Issue
+		profiles, lw = policy.LegacyProfilesBeforeAllServers(profiles)
+		warns = append(warns, lw...)
+	}
+	doc, w2 := policy.FromConfig(profiles, cfg.AnonymousProfile, creds)
 	for _, w := range append(warns, w2...) {
 		r.logger.Warn("policy migration", zap.String("warning", w.String()))
 	}

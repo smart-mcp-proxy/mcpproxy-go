@@ -50,7 +50,33 @@ YAML and JSON are both accepted. Unknown fields are errors, never ignored.
 
 ### What this version accepts
 
-A document may use unconditional `allow` and `deny` rules selected by `tools` (what profiles could already express), argument and CEL conditions on `allow`, `deny` and `require` rules, `limit` rules and `ask` rules. A document that uses them must name each such feature in a top-level `requires` list: `args` for argument matchers, `cel` for `when`, `limit` for `limit` rules. `ask` for `ask` rules (see [Ask a person](#ask-a-person-ask-rules)). This version rejects `users` in `requires`, because it cannot enforce it yet.
+A document may use unconditional `allow` and `deny` rules selected by `tools` (what profiles could already express), argument and CEL conditions on `allow`, `deny` and `require` rules, `limit` rules and `ask` rules. A document that uses them must name each such feature in a top-level `requires` list: `args` for argument matchers, `cel` for `when`, `limit` for `limit` rules, `ask` for `ask` rules (see [Ask a person](#ask-a-person-ask-rules)), and `all_servers` for a profile whose `servers` is `["*"]` (see [Every server](#every-server-servers-)). This version rejects `users` in `requires`, because it cannot enforce it yet.
+
+### Every server: `servers: ["*"]`
+
+A profile whose `servers` list is exactly `["*"]` reaches every server, including servers added after the policy was loaded. The document must list `all_servers` in `requires`. A read-only profile for every server:
+
+```yaml
+version: mcpproxy.policy/v1
+requires: [all_servers]
+
+profiles:
+  read-only:
+    title: "Read-only, every server"
+    servers: ["*"]
+    max_tier: read
+    unannotated: deny
+```
+
+- `"*"` must be the only entry. `["*", github]` is an error (`all_servers_mixed`). There are no other patterns: an entry such as `git*` is a server name, and `validate` warns about it (`server_pattern`). There is no way to exclude a server; list the servers instead.
+- The scope only decides which servers are in reach. Quarantined and disabled servers stay unreachable, tools still need approval, and `max_tier`, `unannotated`, `capabilities` and the rules apply as in any profile.
+- A token's own server allowlist still narrows: a token allowed only `github`, pinned to an all-servers profile, reaches `github` alone.
+- Changing a list to `["*"]` widens access, so an agent's change becomes a proposal. Changing `["*"]` back to a list narrows access while `all_servers` stays in `requires` (any change to `requires` counts as widening).
+- `mcpproxy policy explain` says when a server matched through the all-servers scope, and a refusal by a rule carries `server_scope: "all_servers"` in its machine-readable body (the MCP result's structured content and the REST `policy` object). Refusals by the tier cap or the unannotated handling keep their usual text.
+- A profile created or edited through the Spec 108 doors (`/api/v1/profiles`, `mcpproxy profile …`, the Web UI) with `servers: ["*"]` gets `all_servers` added to `requires` for you.
+- An older build refuses a document that lists `all_servers` (`unsupported_feature`), so it never runs the profile with a different meaning.
+- A server literally named `*` cannot be listed on its own: `*` in `servers` is the all-servers scope.
+- Before this scope existed, `"*"` was a server name that matched nothing, and that meaning is kept wherever it came from: the first-start migration drops the entry (see below), a policy revision stored by an older build is read with the entry dropped, and while a failed migration leaves the `profiles` of `mcp_config.json` in force, a `"*"` there matches no server, also after a reload of the file.
 
 ### Rule conditions
 
@@ -240,7 +266,7 @@ On the first start of this version, when your configuration has `profiles`, an `
 2. writes the converted document to `policy.yaml` (the same document `mcpproxy policy migrate --dry-run` prints);
 3. records it as revision 1 with the source `migration`.
 
-The conversion changes no access decision. It runs once: later starts load the file. A configuration with no profiles and no bindings writes no file; the first profile you create (through any door) creates it. If the migration fails, the existing configuration stays in force and keeps working as before (profiles are still read from `mcp_config.json`), and `mcpproxy doctor` reports why.
+The conversion changes no access decision. Builds before the all-servers scope read `"*"` in a profile's `servers` as a server named `*`, which matched nothing, so the migration drops that entry (a profile with only `"*"` gets `servers: []`) and warns (`all_servers_not_migrated`); add `servers: ["*"]` and `requires: [all_servers]` to `policy.yaml` to opt in. It runs once: later starts load the file. A configuration with no profiles and no bindings writes no file; the first profile you create (through any door) creates it. If the migration fails, the existing configuration stays in force and keeps working as before (profiles are still read from `mcp_config.json`), and `mcpproxy doctor` reports why.
 
 ## Editing the file by hand
 
@@ -299,5 +325,7 @@ Forgetting a credential leaves its binding in the file, so a client that connect
 ## Downgrading
 
 An older binary ignores `policy_file`, `policy_mirror` and `policy.yaml`, and enforces the generated `profiles` and `anonymous_profile` copy in `mcp_config.json`. On the next upgrade the policy file is in force again: profile edits made with the older binary in `mcp_config.json` are discarded and reported as `mirror_edited` (copy them into `policy.yaml` if you want them), and profile bindings of credentials the older binary created or changed are taken into the policy file at that start.
+
+An all-servers profile is copied to `mcp_config.json` as `servers: ["*"]`; an older binary reads that as a server named `*` and reaches no server through the profile, so the copy is closed.
 
 Conditional rules have no equivalent in the older format, so the copy is closed, never wider: a conditional `deny` or `require` becomes an outright deny of the tools it selects, a conditional `allow` grants nothing, and when the anonymous profile carries a conditional rule anonymous callers are held to `mcpproxy-policy-closed`, a profile that reaches nothing.

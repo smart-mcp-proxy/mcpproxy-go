@@ -17,6 +17,8 @@ Open a profile (`/ui/profiles/<name>`). Below the profile's settings:
 - **Show in source** opens **Policy source**, the whole file as saved, read only, with the rule's lines marked.
 - **Save** opens a dialog with the diff, whether the change narrows or widens access, and the backup notice (the previous revision stays in the history). The write carries the revision the page loaded; if the policy changed meanwhile, the save is refused and the dialog offers to reload.
 
+**Servers** has an **All servers** choice ("including servers added later"). It saves `servers: ["*"]` and adds `all_servers` to the document's `requires`; the server list is hidden while it is on, and turning it off brings the list back. The create dialog has the same choice, and a profile card shows an **All servers** badge. See [Every server](../features/policy.md#every-server-servers-).
+
 The Allow and Deny switches in the tool table still work: they add or remove simple rules.
 
 ## Try it

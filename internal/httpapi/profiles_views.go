@@ -142,7 +142,11 @@ func viewerScope(ctx context.Context) internalRuntime.ViewerScope {
 // present.
 func redactProfileView(ctx context.Context, cfg *config.Config, v *internalRuntime.ProfileView) {
 	v.UsedBy = nil
-	v.Servers = keepVisible(ctx, v.Servers)
+	// The all-servers scope ["*"] names no server: it is kept (#2315), and
+	// effective_servers below carries only what the caller may see.
+	if len(v.Servers) != 1 || v.Servers[0] != config.ProfileAllServers {
+		v.Servers = keepVisible(ctx, v.Servers)
+	}
 	v.EffectiveServers = keepVisible(ctx, v.EffectiveServers)
 	if v.Tools != nil {
 		t := *v.Tools

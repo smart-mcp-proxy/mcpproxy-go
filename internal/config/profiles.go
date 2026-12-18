@@ -451,12 +451,30 @@ func ValidateProfilesDetailed(cfg *Config) (warnings []ProfileWarning, err error
 			}
 		}
 
+		// Warning: "*" is the all-servers scope only alone (#2315); mixed
+		// with names it is ignored (it names no server). Not fatal, so a
+		// config written before #2315 still loads; the policy document
+		// refuses it (all_servers_mixed).
+		if !p.AllServers() {
+			for _, srv := range p.Servers {
+				if srv == ProfileAllServers {
+					warnings = append(warnings, ProfileWarning{Profile: p.Name, Message: fmt.Sprintf("profile %q: %q (all servers) must be the only entry in servers, alone; ignored", p.Name, ProfileAllServers)})
+					break
+				}
+			}
+		}
 		// Warning: empty server list (legal deny-all).
 		if len(p.Servers) == 0 {
 			warnings = append(warnings, ProfileWarning{Profile: p.Name, Message: fmt.Sprintf("profile %q has no servers; it will expose zero tools (deny-all placeholder)", p.Name)})
 		}
 		// Warning: unknown server references (warn-and-skip).
 		for _, srv := range p.Servers {
+			if p.AllServers() {
+				break
+			}
+			if srv == ProfileAllServers {
+				continue
+			}
 			if _, ok := known[srv]; !ok {
 				warnings = append(warnings, ProfileWarning{Profile: p.Name, Message: fmt.Sprintf("profile %q references unknown server %q; it will be skipped", p.Name, srv)})
 			}
@@ -470,7 +488,7 @@ func ValidateProfilesDetailed(cfg *Config) (warnings []ProfileWarning, err error
 			}
 			checkRule := func(pat string) {
 				server, literal := ProfilePatternServer(pat)
-				if !literal {
+				if !literal || p.AllServers() {
 					return
 				}
 				if _, ok := inProfile[server]; !ok {
@@ -546,12 +564,59 @@ func (c *Config) ProfileWarnings() []string {
 	return c.profileWarnings
 }
 
+// ProfileAllServers is the one servers entry that scopes a profile to every
+// configured server, present and future (issue #2315). It must be the only
+// entry; "*" mixed with names is refused. It is scope only: quarantine,
+// disabled state, tool approval and the profile's policy fields apply
+// unchanged. In a policy document it needs the `all_servers` feature.
+const ProfileAllServers = "*"
+
+// AllServers reports whether the profile's server list is the all-servers
+// scope (exactly ["*"]).
+func (p ProfileConfig) AllServers() bool {
+	return len(p.Servers) == 1 && p.Servers[0] == ProfileAllServers
+}
+
+// IncludesServer reports whether name is in the profile's declared scope:
+// every non-empty name for an all-servers profile, else an exact entry. It
+// does not check that the server exists (EffectiveServers does).
+func (p ProfileConfig) IncludesServer(name string) bool {
+	if name == "" {
+		return false
+	}
+	if p.AllServers() {
+		return true
+	}
+	for _, s := range p.Servers {
+		if s == name {
+			return true
+		}
+	}
+	return false
+}
+
 // EffectiveServers returns the profile's server list filtered to those that
 // actually exist in cfg (the warn-skip result). Order is preserved and unknown
 // names are dropped. Used by the profile middleware to build the request scope.
+// For an all-servers profile it is every configured server, in config order.
 func (p ProfileConfig) EffectiveServers(cfg *Config) []string {
 	if cfg == nil {
 		return nil
+	}
+	if p.AllServers() {
+		out := make([]string, 0, len(cfg.Servers))
+		seen := make(map[string]struct{}, len(cfg.Servers))
+		for _, s := range cfg.Servers {
+			if s == nil || s.Name == "" {
+				continue
+			}
+			if _, dup := seen[s.Name]; dup {
+				continue
+			}
+			seen[s.Name] = struct{}{}
+			out = append(out, s.Name)
+		}
+		return out
 	}
 	known := make(map[string]struct{}, len(cfg.Servers))
 	for _, s := range cfg.Servers {

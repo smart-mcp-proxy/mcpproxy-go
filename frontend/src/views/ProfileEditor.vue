@@ -66,7 +66,14 @@
 
             <fieldset class="form-control" :class="fieldErrors.servers && 'border border-error rounded p-2'" data-test="profile-servers">
               <legend class="label-text font-medium mb-1">Servers</legend>
-              <div class="max-h-44 overflow-y-auto space-y-1 border border-base-300 rounded-lg p-2">
+              <!-- Issue #2315: every server, present and future, as servers: ["*"]. -->
+              <label class="flex items-center gap-2 cursor-pointer px-1 mb-1">
+                <input v-model="allServers" type="checkbox" class="checkbox checkbox-sm checkbox-primary" data-test="profile-servers-all" />
+                <span class="text-sm font-medium">All servers</span>
+                <span class="text-xs opacity-70">including servers added later</span>
+              </label>
+              <p v-if="allServers" class="text-xs opacity-70 px-1" data-test="profile-servers-all-note">Every server is in scope, now and later. Quarantine, tool approval, the tier cap and the rules below still apply.</p>
+              <div v-else class="max-h-44 overflow-y-auto space-y-1 border border-base-300 rounded-lg p-2">
                 <p v-if="!serverChoices.length" class="text-sm opacity-70 text-center py-1">No servers configured</p>
                 <label v-for="choice in serverChoices" :key="choice.name" class="flex items-center gap-2 cursor-pointer px-1">
                   <input v-model="draft.servers" type="checkbox" class="checkbox checkbox-sm" :value="choice.name" :data-test="`profile-server-${choice.name}`" />
@@ -304,7 +311,7 @@ import PolicySource from '@/components/policy/PolicySource.vue'
 import PolicyDiffDialog from '@/components/policy/PolicyDiffDialog.vue'
 import api from '@/services/api'
 import { POLICY_CHANGED_EVENT } from '@/utils/policyEvents'
-import { documentWith, fieldsFromProfile, issuesByField, pointerSegments, profileFromDraft, ruleToDraft, simpleList, toggleTool, unsafeIntegerPaths, type FormProblem, type ProfileFields, type RuleDraft } from '@/utils/policyRules'
+import { ALL_SERVERS, isAllServers, documentWith, fieldsFromProfile, issuesByField, pointerSegments, profileFromDraft, ruleToDraft, simpleList, toggleTool, unsafeIntegerPaths, type FormProblem, type ProfileFields, type RuleDraft } from '@/utils/policyRules'
 import { profileRange, ruleRange, type LineRange } from '@/utils/policySource'
 import { conflictText, proposalText, savePolicyDocument } from '@/utils/policySave'
 import type { PolicyDocument, PolicyDocumentData, PolicyIssue, PolicyProfile, PolicyRuleView } from '@/types/policy'
@@ -558,11 +565,29 @@ function tristate(_label: string, effective?: boolean, explicit?: boolean): Arra
   return [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }, { value: 'inherit', label: inherit }]
 }
 
+// The all-servers scope (issue #2315): servers: ["*"]. Turning it off brings
+// back the list it replaced (none for a profile that started on it).
+let listBeforeAllServers: string[] = []
+const allServers = computed<boolean>({
+  get: () => isAllServers(draft.servers),
+  set: (on: boolean) => {
+    if (on === isAllServers(draft.servers)) return
+    if (on) {
+      listBeforeAllServers = draft.servers.filter(name => name !== ALL_SERVERS)
+      draft.servers = [ALL_SERVERS]
+    } else {
+      draft.servers = [...listBeforeAllServers]
+    }
+  },
+})
+
 // Configured servers, plus any the profile names that are not configured (a
 // typo or a removed server), flagged.
 const serverChoices = computed(() => {
-  const configured = new Set(serversStore.servers.map(server => server.name))
-  const names = new Set([...configured, ...draft.servers])
+  // A server literally named "*" cannot be picked alone: "*" in servers is
+  // the all-servers scope (#2315), so only "All servers" covers it.
+  const configured = new Set(serversStore.servers.map(server => server.name).filter(name => name !== ALL_SERVERS))
+  const names = new Set([...configured, ...draft.servers.filter(name => name !== ALL_SERVERS)])
   return [...names].sort((a, b) => a.localeCompare(b)).map(name => ({ name, unknown: configured.size > 0 && !configured.has(name) }))
 })
 
@@ -573,7 +598,7 @@ const focusServerMissing = computed(() => {
   const key = focusKey.value
   if (!key.includes(':')) return ''
   const server = key.slice(0, key.indexOf(':'))
-  return saved.value && !draft.servers.includes(server) ? server : ''
+  return saved.value && server !== ALL_SERVERS && !allServers.value && !draft.servers.includes(server) ? server : ''
 })
 watch([focusKey, tools], () => {
   if (focusKey.value && tools.value?.tools.some(row => `${row.server}:${row.tool}` === focusKey.value)) announcement.value = `Focused ${focusKey.value}`
@@ -999,6 +1024,7 @@ async function revealRefusal(mayMoveFocusToField = true) {
 function discard() {
   if (!saved.value) return
   resetDraft()
+  listBeforeAllServers = []
   remoteBase.value = null
   clearErrors()
   savedNote.value = ''
@@ -1022,7 +1048,8 @@ function removeClassification(key: string) {
   delete next[key]
   draft.classify = next
 }
-function addServer(name: string) { if (!draft.servers.includes(name)) draft.servers.push(name) }
+// "*" is never added as a name: in servers it is the all-servers scope (#2315).
+function addServer(name: string) { if (name !== ALL_SERVERS && !allServers.value && !draft.servers.includes(name)) draft.servers.push(name) }
 
 async function unassign(clientId: string) {
   assignError.value = ''
