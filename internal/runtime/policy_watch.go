@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -17,10 +18,16 @@ import (
 // reconcile step a write runs first (reconcilePolicyFileLocked) under the
 // binding-write lock.
 
-var (
-	policyWatchDebounce     = 250 * time.Millisecond
-	policyWatchPollInterval = 2 * time.Second
-)
+// Atomic: a test shortens them while watcher loops of other runtimes in the
+// same process still read them.
+var policyWatchDebounce, policyWatchPollInterval atomic.Int64
+
+func init() { setPolicyWatchTimings(250*time.Millisecond, 2*time.Second) }
+
+func setPolicyWatchTimings(debounce, poll time.Duration) {
+	policyWatchDebounce.Store(int64(debounce))
+	policyWatchPollInterval.Store(int64(poll))
+}
 
 func (r *Runtime) startPolicyFileWatcher(ctx context.Context) {
 	if r.policy == nil || r.policy.path == "" || ctx == nil {
@@ -56,10 +63,10 @@ func (r *Runtime) runPolicyWatchLoop(ctx context.Context, w *fsnotify.Watcher, e
 	if w != nil {
 		defer func() { _ = w.Close() }()
 	}
-	debounce := time.NewTimer(policyWatchDebounce)
+	debounce := time.NewTimer(time.Duration(policyWatchDebounce.Load()))
 	debounce.Stop()
 	defer debounce.Stop()
-	poll := time.NewTicker(policyWatchPollInterval)
+	poll := time.NewTicker(time.Duration(policyWatchPollInterval.Load()))
 	defer poll.Stop()
 	fire := func() {
 		sig := policyFileSignature(abs)
@@ -85,7 +92,7 @@ func (r *Runtime) runPolicyWatchLoop(ctx context.Context, w *fsnotify.Watcher, e
 				continue
 			}
 			if filepath.Clean(ev.Name) == abs && ev.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename|fsnotify.Remove) != 0 {
-				debounce.Reset(policyWatchDebounce)
+				debounce.Reset(time.Duration(policyWatchDebounce.Load()))
 			}
 		case _, ok := <-errs:
 			if !ok {
