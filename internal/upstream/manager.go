@@ -3767,13 +3767,28 @@ func (m *Manager) ClearOAuthToken(serverName string) error {
 // same transaction as the delete (issue #2281), so the caller can revoke
 // exactly that token upstream and never one a later login stored.
 func (m *Manager) ClearOAuthTokenForLogout(serverName string) (storage.LoggedOutOAuthToken, error) {
+	return m.ClearOAuthTokenForLogoutOf(serverName, nil)
+}
+
+// ClearOAuthTokenForLogoutOf is ClearOAuthTokenForLogout for a caller that
+// has already resolved the instance it logs out (nil: the instance that
+// serves serverName now). The record handed back is the one stored under
+// that instance's key, so the caller revokes it with that same instance's
+// configuration: an instance installed under the name meanwhile, with
+// another URL, never has its token sent to the provider of the one it
+// replaced (#2292). Every OAuth key of serverName is deleted either way.
+func (m *Manager) ClearOAuthTokenForLogoutOf(serverName string, instance *managed.Client) (storage.LoggedOutOAuthToken, error) {
 	var taken storage.LoggedOutOAuthToken
 	m.mu.RLock()
-	client, exists := m.clients[serverName]
+	current, exists := m.clients[serverName]
 	m.mu.RUnlock()
 
 	if !exists {
 		return taken, fmt.Errorf("server not found: %s", serverName)
+	}
+	client := instance
+	if client == nil {
+		client = current
 	}
 
 	// Get the server config for logging (but don't require explicit OAuth config)
@@ -3808,8 +3823,17 @@ func (m *Manager) ClearOAuthTokenForLogout(serverName string) (storage.LoggedOut
 	// action on the current state, data-model §3): drop the refresh
 	// coordinator's latch, cooldown and re-registration state of every
 	// binding of the key, so the next sign-in starts clean (Spec 116 PR2b).
-	if serverConfig != nil {
-		oauth.DefaultRefreshCoordinator().ForgetServer(oauth.GenerateServerKey(serverName, serverConfig.URL))
+	// The tokens of a replacement are deleted too, so its state goes as well.
+	forgotten := ""
+	for _, c := range []*managed.Client{client, current} {
+		cfg := c.GetConfig()
+		if cfg == nil {
+			continue
+		}
+		if key := oauth.GenerateServerKey(serverName, cfg.URL); key != forgotten {
+			oauth.DefaultRefreshCoordinator().ForgetServer(key)
+			forgotten = key
+		}
 	}
 
 	// Note: We don't need to clear in-memory OAuth state on the managed client

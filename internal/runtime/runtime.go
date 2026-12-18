@@ -4190,7 +4190,14 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocat
 	// point is never revoked, and a crash after this point leaves the user
 	// signed out locally (at worst with the old token still valid upstream,
 	// as before #2281).
-	taken, err := r.upstreamManager.ClearOAuthTokenForLogout(serverName)
+	// It is the record of the instance resolved above, whose configuration
+	// the revocation below uses (#2292): a replacement installed meanwhile
+	// with another URL has its token deleted, never sent to this provider.
+	var logoutInstance *managed.Client
+	if hasClient {
+		logoutInstance = client
+	}
+	taken, err := r.upstreamManager.ClearOAuthTokenForLogoutOf(serverName, logoutInstance)
 	if err != nil {
 		// The stored credentials are still there and the server stays
 		// connected: a failed logout leaves the instance as it found it, not

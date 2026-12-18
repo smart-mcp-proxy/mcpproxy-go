@@ -130,7 +130,7 @@ var oauthReadPathInventory = []string{
 	// as Unreadable (revocation "skipped", "token_unreadable"), never as "no
 	// token" and never as a failed logout.
 	"internal/upstream/cli/client.go:clearOAuthTokenStandalone",
-	"internal/upstream/manager.go:Manager.ClearOAuthTokenForLogout",
+	"internal/upstream/manager.go:Manager.ClearOAuthTokenForLogoutOf",
 	"internal/upstream/manager.go:Manager.RefreshOAuthToken",
 	"internal/upstream/manager.go:Manager.scanForNewTokens",
 }

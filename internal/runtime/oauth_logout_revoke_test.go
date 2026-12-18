@@ -161,6 +161,42 @@ func TestTriggerOAuthLogout_ConcurrentReloginIsNotRevoked(t *testing.T) {
 	assert.Equal(t, "refresh-B", rec.RefreshToken)
 }
 
+// #2292: the record handed back for revocation is the one of the instance the
+// logout resolved. When the server was given another URL meanwhile, the new
+// URL's token is deleted and never paired with the old instance's provider.
+func TestClearOAuthTokenForLogoutOf_ReturnsTheResolvedInstancesToken(t *testing.T) {
+	rt := newStaleTokenRuntime(t)
+	asA, asB := newLogoutAS(t), newLogoutAS(t)
+	scA, scB := asA.serverConfig("moved-mid-logout"), asB.serverConfig("moved-mid-logout")
+	keyA, keyB := oauth.GenerateServerKey(scA.Name, scA.URL), oauth.GenerateServerKey(scB.Name, scB.URL)
+	require.NotEqual(t, keyA, keyB)
+	require.NoError(t, rt.upstreamManager.AddServerConfig(scA.Name, scA))
+	resolved, ok := rt.upstreamManager.GetClient(scA.Name)
+	require.True(t, ok)
+
+	// The URL changes after the logout resolved its instance.
+	require.NoError(t, rt.upstreamManager.AddServerConfig(scB.Name, scB))
+	now, ok := rt.upstreamManager.GetClient(scB.Name)
+	require.True(t, ok)
+	require.Equal(t, scB.URL, now.GetConfig().URL)
+	saveLiveToken(t, rt, keyA, scA.Name, "access-A", "refresh-A")
+	saveLiveToken(t, rt, keyB, scB.Name, "access-B", "refresh-B")
+
+	taken, err := rt.upstreamManager.ClearOAuthTokenForLogoutOf(scA.Name, resolved)
+	require.NoError(t, err)
+	require.NotNil(t, taken.Record)
+	assert.Equal(t, "refresh-A", taken.Record.RefreshToken, "the token of the instance that is revoked with its own configuration")
+	assert.Nil(t, storedToken(t, rt, keyA))
+	assert.Nil(t, storedToken(t, rt, keyB), "the replacement's token is deleted too")
+
+	// Without a resolved instance the current one is used, as before.
+	saveLiveToken(t, rt, keyB, scB.Name, "access-B2", "refresh-B2")
+	taken, err = rt.upstreamManager.ClearOAuthTokenForLogout(scB.Name)
+	require.NoError(t, err)
+	require.NotNil(t, taken.Record)
+	assert.Equal(t, "refresh-B2", taken.Record.RefreshToken)
+}
+
 // Spec 123: a row that cannot be decoded is cleared as before and reported
 // as not revocable.
 func TestTriggerOAuthLogout_UndecryptableRowStillLogsOut(t *testing.T) {
