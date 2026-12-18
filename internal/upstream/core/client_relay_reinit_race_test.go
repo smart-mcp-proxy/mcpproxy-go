@@ -29,8 +29,7 @@ import (
 // (run with -race).
 func TestRelay_RootsChangedDuringSessionReinit(t *testing.T) {
 	disableOAuthForTest(t)
-	srv := httptest.NewServer(mcpserver.NewStreamableHTTPServer(relayUpstream()))
-	t.Cleanup(srv.Close)
+	srv, notified := countingRelayUpstream(t)
 	cfg := &config.ServerConfig{Name: "relay-reinit", Protocol: "streamable-http", URL: srv.URL, Enabled: true, ClientFeatures: []string{config.ClientFeatureRoots}}
 	c, err := NewClient("relay-reinit", cfg, zap.NewNop(), nil, nil, nil, secret.NewResolver())
 	require.NoError(t, err)
@@ -47,15 +46,22 @@ func TestRelay_RootsChangedDuringSessionReinit(t *testing.T) {
 	}
 	wg.Wait()
 
-	// The notifications still reach the upstream, which asks for the roots
-	// again each time ("rootsseen" counts how often).
-	requireRootsFetched(t, c, "roots/list_changed reached the upstream")
+	// The notifications still reach the upstream. Whether it then gets the
+	// roots is not asserted for these: it asks on the session the notification
+	// came in on, and a re-initialize that follows may replace that session
+	// before the answer (seen on a Windows runner as zero fetches, #2258).
+	require.Eventually(t, func() bool { return notified.Load() > 0 }, 10*time.Second, 20*time.Millisecond,
+		"roots/list_changed reached the upstream")
+
+	// With the session settled, a notification is answered with a roots fetch.
+	c.notifyRootsChanged()
+	requireRootsFetched(t, c, "the upstream asks for the roots after the last re-initialize")
 }
 
-// A notification that waits behind a session re-initialize is sent once it is
-// done: nothing reaches the upstream while the gate is held, and it does after.
-func TestRelay_RootsChangedWaitsForSessionReinit(t *testing.T) {
-	disableOAuthForTest(t)
+// countingRelayUpstream serves relayUpstream and counts the
+// roots/list_changed notifications that arrive.
+func countingRelayUpstream(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
 	var notified atomic.Int32
 	up := mcpserver.NewStreamableHTTPServer(relayUpstream())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +75,14 @@ func TestRelay_RootsChangedWaitsForSessionReinit(t *testing.T) {
 		up.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
+	return srv, &notified
+}
+
+// A notification that waits behind a session re-initialize is sent once it is
+// done: nothing reaches the upstream while the gate is held, and it does after.
+func TestRelay_RootsChangedWaitsForSessionReinit(t *testing.T) {
+	disableOAuthForTest(t)
+	srv, notified := countingRelayUpstream(t)
 	cfg := &config.ServerConfig{Name: "relay-wait", Protocol: "streamable-http", URL: srv.URL, Enabled: true, ClientFeatures: []string{config.ClientFeatureRoots}}
 	c, err := NewClient("relay-wait", cfg, zap.NewNop(), nil, nil, nil, secret.NewResolver())
 	require.NoError(t, err)
