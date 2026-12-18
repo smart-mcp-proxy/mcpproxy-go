@@ -2764,6 +2764,39 @@ func (mc *Client) ResolvedConfig() *config.ServerConfig {
 	return mc.coreClient.GetConfig()
 }
 
+// OAuthKeyURL is the URL this instance's stored OAuth token is keyed on: the
+// core client's resolved URL (references expanded), which is what its token
+// store uses, or the configured URL when there is no core client. The two
+// differ only when the configured URL holds a ${env:...}, ${keyring:...} or
+// ${file:...} reference. It can hold a resolved secret: use it to address
+// the token store, never to show or log.
+func (mc *Client) OAuthKeyURL() string {
+	if mc == nil {
+		return ""
+	}
+	if cfg := mc.ResolvedConfig(); cfg != nil {
+		return cfg.URL
+	}
+	if cfg := mc.GetConfig(); cfg != nil {
+		return cfg.URL
+	}
+	return ""
+}
+
+// OAuthServerKey is the oauth_tokens bucket key of this instance's stored
+// token (oauth.GenerateServerKey over the name and OAuthKeyURL), or "" for a
+// server with no URL. Every reader outside the core client must use it: a
+// key built from the configured URL names no record when that URL holds a
+// reference (issue #2292).
+func (mc *Client) OAuthServerKey() string {
+	cfg := mc.GetConfig()
+	keyURL := mc.OAuthKeyURL()
+	if cfg == nil || keyURL == "" {
+		return ""
+	}
+	return oauth.GenerateServerKey(cfg.Name, keyURL)
+}
+
 // Gate returns the instance's retirement barrier (Spec 116 PR4). The upstream
 // manager shares it with the transient clients of a manual OAuth flow.
 func (mc *Client) Gate() *dialgate.Gate {

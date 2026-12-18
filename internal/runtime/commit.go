@@ -1323,8 +1323,19 @@ func (r *Runtime) commitOAuthClears(set map[string]bool, saves []storage.ServerS
 // commit publishes.
 func (r *Runtime) commitForgetRefreshState(tx *CommitTx, purged map[string]storage.PurgeReport, oauthCleared []string) {
 	forget := func(name string) {
+		configured := ""
 		if prev := baseEntry(tx.base.Config, name); prev != nil {
-			oauth.DefaultRefreshCoordinator().ForgetServer(oauth.GenerateServerKey(name, prev.URL))
+			configured = oauth.GenerateServerKey(name, prev.URL)
+			oauth.DefaultRefreshCoordinator().ForgetServer(configured)
+		}
+		// The old instance registered its state under its resolved URL, which
+		// differs when the configured one holds a reference (issue #2292).
+		if r.upstreamManager != nil {
+			if client, ok := r.upstreamManager.GetClient(name); ok && client != nil {
+				if key := client.OAuthServerKey(); key != "" && key != configured {
+					oauth.DefaultRefreshCoordinator().ForgetServer(key)
+				}
+			}
 		}
 	}
 	for name := range purged {

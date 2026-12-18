@@ -385,3 +385,25 @@ func TestAuthStatusClientMode_EscapesUpstreamText(t *testing.T) {
 	assert.Contains(t, out, `Registered Client ID: client\u001b[2J`)
 	assert.Contains(t, out, `Issuer: https://as.example.invalid\u000d\u000aAction: run this`)
 }
+
+// Issue #2292: the row of a server whose URL holds a reference is stored
+// under the resolved URL, so the pre-flight must read that key.
+func TestPreflightStandalone_FindsTheRowOfAURLWithAReference(t *testing.T) {
+	t.Setenv("PREFLIGHT_TENANT", "team-a")
+	f := newLoginPreflightFixture(t, tokensKeyB64(9)) // not the key the row was sealed with
+	srv := &config.ServerConfig{Name: "beta", URL: "https://beta.example.invalid/${env:PREFLIGHT_TENANT}/mcp", Protocol: "http", Enabled: true}
+	f.cfg.Servers = append(f.cfg.Servers, srv)
+
+	m, err := storage.NewManager(f.cfg.DataDir, zap.NewNop().Sugar(), storage.WithOAuthTokenKey(tokensKey(t, 1)))
+	require.NoError(t, err)
+	require.NoError(t, m.GetBoltDB().SaveOAuthToken(&storage.OAuthTokenRecord{
+		ServerName:  oauth.GenerateServerKey(srv.Name, "https://beta.example.invalid/team-a/mcp"),
+		DisplayName: "beta", AccessToken: tokensAccessMarker, RefreshToken: tokensRefreshMarker,
+	}))
+	require.NoError(t, m.Close())
+
+	var perr error
+	out := captureStderrText(func() { perr = preflightStandaloneOAuthRow(f.cfg, srv) })
+	require.Error(t, perr)
+	assert.Contains(t, out, "MCPX_OAUTH_TOKEN_UNDECRYPTABLE")
+}

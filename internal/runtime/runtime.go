@@ -4092,12 +4092,17 @@ func (r *Runtime) HealthRefreshState(name string, cfg *config.ServerConfig) *oau
 	// not "sign in again".
 	if cfg != nil && cfg.URL != "" {
 		var binding commitview.CredentialBinding
+		// The instance's key: its URL with references resolved (issue #2292).
+		key := oauth.GenerateServerKey(name, cfg.URL)
 		if r.upstreamManager != nil {
 			if client, ok := r.upstreamManager.GetClient(name); ok && client != nil {
 				binding = client.CredentialBinding()
+				if k := client.OAuthServerKey(); k != "" {
+					key = k
+				}
 			}
 		}
-		if st, ok := oauth.DefaultRefreshCoordinator().TransientRefreshStatus(oauth.GenerateServerKey(name, cfg.URL), binding); ok {
+		if st, ok := oauth.DefaultRefreshCoordinator().TransientRefreshStatus(key, binding); ok {
 			out := &oauth.RefreshStateInfo{State: oauth.RefreshStateRetrying, RetryCount: st.Failures, LastError: st.LastError}
 			if info != nil {
 				out.ExpiresAt = info.ExpiresAt
