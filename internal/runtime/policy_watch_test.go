@@ -126,8 +126,8 @@ func TestPolicyStore_ByteOnlyEditMakesARevision(t *testing.T) {
 }
 
 func TestPolicyWatcher_LoadsASavedEdit(t *testing.T) {
-	policyWatchDebounce, policyWatchPollInterval = 20*time.Millisecond, 50*time.Millisecond
-	t.Cleanup(func() { policyWatchDebounce, policyWatchPollInterval = 250*time.Millisecond, 2*time.Second })
+	setPolicyWatchTimings(20*time.Millisecond, 50*time.Millisecond)
+	t.Cleanup(func() { setPolicyWatchTimings(250*time.Millisecond, 2*time.Second) })
 	g := newPolicyRig(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
