@@ -42,7 +42,8 @@ func canSeeServer(ctx context.Context, name string) bool {
 // untouched (see auth.CanEnumerateServer for why absence is unrestricted).
 //
 // A scoped caller never gets a URL sign-in's page or the server's message
-// about it (health.ForScopedCaller).
+// about it, nor the name of a service the server depends on or waits for
+// (health.ForScopedCaller).
 func visibleServers(ctx context.Context, servers []contracts.Server) []contracts.Server {
 	if !auth.IsScopedCaller(ctx) {
 		return servers
@@ -52,6 +53,7 @@ func visibleServers(ctx context.Context, servers []contracts.Server) []contracts
 		if canSeeServer(ctx, servers[i].Name) {
 			srv := servers[i]
 			srv.Health = health.ForScopedCaller(srv.Health)
+			srv.DependsOn = nil // services are administrator-only config
 			out = append(out, srv)
 		}
 	}

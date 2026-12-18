@@ -5419,6 +5419,7 @@ func (p *MCPProxyServer) handleSetToolEnabledByName(request mcp.CallToolRequest,
 // mcpListHealth copies a server's runtime health for upstream_servers list.
 // No MCP tool can open a sign-in page, and the page and its message come from
 // the upstream server, so both stay away from every agent, admin included.
+// A service name is administrator-only config: an agent token gets none.
 func mcpListHealth(canonical *contracts.HealthStatus, revealHeaders, scopedCaller bool) *contracts.HealthStatus {
 	hs := *canonical
 	if !revealHeaders {
@@ -5429,7 +5430,10 @@ func mcpListHealth(canonical *contracts.HealthStatus, revealHeaders, scopedCalle
 		hs.Summary = logs.RedactContainerMentions(hs.Summary)
 		hs.Detail = logs.RedactContainerMentions(hs.Detail)
 	}
-	return health.ForScopedCaller(&hs)
+	if scopedCaller {
+		return health.ForScopedCaller(&hs)
+	}
+	return health.WithoutSignIn(&hs)
 }
 
 func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallToolResult, error) {

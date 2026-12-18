@@ -478,3 +478,42 @@ func TestScopedCallers_NeverSeeASignInPage(t *testing.T) {
 		assert.Contains(t, rec.Body.String(), `"sign_in_url":"`+page+`"`, "%s: administrator", door)
 	}
 }
+
+// Services are administrator-only config: a scoped caller's server row names
+// none, neither in depends_on nor in the "Waiting for service" health.
+func TestScopedCallers_NeverSeeAServiceName(t *testing.T) {
+	servers := func() []contracts.Server {
+		s := scopeFixtureServers()
+		s[0].DependsOn = []string{"searxng"}
+		s[0].Health = &contracts.HealthStatus{Level: "healthy", Status: "connecting", Summary: "Waiting for service searxng", Detail: "waiting for the service redis"}
+		return s
+	}
+
+	agent := auth.WithAuthContext(t.Context(), &auth.AuthContext{Type: auth.AuthTypeAgent, AllowedServers: []string{"alpha"}})
+	input := servers()
+	out := visibleServers(agent, input)
+	require.Len(t, out, 1)
+	assert.Empty(t, out[0].DependsOn)
+	assert.Equal(t, "Waiting for a service", out[0].Health.Summary)
+	assert.Empty(t, out[0].Health.Detail)
+	assert.Equal(t, []string{"searxng"}, input[0].DependsOn, "the shared row is untouched")
+	assert.Equal(t, "Waiting for service searxng", input[0].Health.Summary, "the shared health is untouched")
+
+	admin := visibleServers(t.Context(), servers())
+	assert.Equal(t, []string{"searxng"}, admin[0].DependsOn)
+	assert.Equal(t, "Waiting for service searxng", admin[0].Health.Summary)
+
+	for _, door := range []string{"/api/v1/servers", "/api/v1/servers/alpha/diagnostics"} {
+		ctrl := &scopeController{cfg: scopeFixtureConfig(false), servers: servers(), withManagement: true}
+		srv, token := scopedAgentServer(t, ctrl, []string{"alpha"})
+		rec := scopeGet(t, srv, door, token)
+		require.Equal(t, http.StatusOK, rec.Code, "%s: %s", door, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), "Waiting for a service", "%s: positive control", door)
+		assert.NotContains(t, rec.Body.String(), "searxng", "%s: agent token", door)
+		assert.NotContains(t, rec.Body.String(), "redis", "%s: agent token", door)
+
+		rec = scopeGet(t, srv, door, scopeAdminAPIKey)
+		require.Equal(t, http.StatusOK, rec.Code, "%s: %s", door, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), "Waiting for service searxng", "%s: administrator", door)
+	}
+}
