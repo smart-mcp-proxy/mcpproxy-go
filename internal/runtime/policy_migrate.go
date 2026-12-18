@@ -44,6 +44,8 @@ func bootstrapPolicy(sm *storage.Manager, cfg *config.Config, cfgPath string, lo
 func (r *Runtime) loadPolicyAtStartup(cfg *config.Config) {
 	ps := r.policy
 	if err := ps.sm.EnsurePolicyBuckets(); err != nil {
+		// The Spec 108 keys stay in force with their pre-#2315 meaning.
+		cfg.Profiles, _ = policy.LegacyProfilesBeforeAllServers(cfg.Profiles)
 		ps.setHealth(PolicyStateInvalidFile, "policy storage unavailable: "+err.Error())
 		ps.mu.Lock()
 		ps.writeBlocked = err

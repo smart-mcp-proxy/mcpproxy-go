@@ -775,7 +775,12 @@ func (r *Runtime) PolicyMigrationPreview() (*policy.Document, []policy.Issue, er
 		return nil, nil, err
 	}
 	// The same input as RunPolicyMigration (a legacy "*" is dropped, #2315).
-	profiles, lw := policy.LegacyProfilesBeforeAllServers(cfg.Profiles)
+	// With a policy in force the profiles are its projection, where "*" is
+	// the all-servers scope.
+	profiles, lw := cfg.Profiles, []policy.Issue(nil)
+	if !r.policy.Snapshot().Active {
+		profiles, lw = policy.LegacyProfilesBeforeAllServers(cfg.Profiles)
+	}
 	doc, w2 := policy.FromConfig(profiles, cfg.AnonymousProfile, creds)
 	return doc, append(append(warns, lw...), w2...), nil
 }

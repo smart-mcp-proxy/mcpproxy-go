@@ -76,7 +76,9 @@ const busy = ref(false)
 const error = ref<ApiError | null>(null)
 const form = reactive({ name: '', title: '', servers: [] as string[], allServers: false, start: 'read' as (typeof STARTING_POINTS)[number]['id'] })
 
-const serverNames = computed(() => serversStore.servers.map(server => server.name).sort((a, b) => a.localeCompare(b)))
+// A server literally named "*" is left out: "*" in servers is the
+// all-servers scope (#2315), so only "All servers" covers it.
+const serverNames = computed(() => serversStore.servers.map(server => server.name).filter(name => name !== ALL_SERVERS).sort((a, b) => a.localeCompare(b)))
 
 watch(() => props.open, open => {
   if (!open) return

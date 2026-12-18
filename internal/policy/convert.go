@@ -184,6 +184,45 @@ func LegacyProfilesBeforeAllServers(profiles []config.ProfileConfig) ([]config.P
 	return out, warns
 }
 
+// LegacyDocumentBeforeAllServers gives a revision stored before issue #2315
+// its meaning of then: when the document does not list FeatureAllServers, a
+// "*" servers entry was an exact name that matched no server, so it is
+// dropped. A document that lists the feature, or holds no "*", is returned
+// as is. The input is not modified; nil on a clone failure.
+func LegacyDocumentBeforeAllServers(doc *Document) *Document {
+	if doc == nil || slices.Contains(doc.Requires, FeatureAllServers) {
+		return doc
+	}
+	legacy := false
+	for _, p := range doc.Profiles {
+		if slices.Contains(p.Servers, AllServers) {
+			legacy = true
+			break
+		}
+	}
+	if !legacy {
+		return doc
+	}
+	out, err := Clone(doc)
+	if err != nil {
+		return nil
+	}
+	for name, p := range out.Profiles {
+		if !slices.Contains(p.Servers, AllServers) {
+			continue
+		}
+		kept := make([]string, 0, len(p.Servers))
+		for _, s := range p.Servers {
+			if s != AllServers {
+				kept = append(kept, s)
+			}
+		}
+		p.Servers = kept
+		out.Profiles[name] = p
+	}
+	return out
+}
+
 func profileFromConfig(pc *config.ProfileConfig) Profile {
 	p := Profile{
 		Title:             pc.Title,

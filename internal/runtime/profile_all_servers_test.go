@@ -2,8 +2,12 @@ package runtime
 
 import (
 	"context"
+	"errors"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -91,6 +95,11 @@ func TestPolicyLegacyDoors_AllServersProfile(t *testing.T) {
 			assert.Equal(t, []string{"a", "b"}, p.EffectiveServers(cfg))
 		}
 	}
+	// The migration preview of a migrated install shows the scope as it is.
+	preview, _, err := g.rt.PolicyMigrationPreview()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"*"}, preview.Profiles["everywhere"].Servers)
+	assert.Contains(t, preview.Requires, policy.FeatureAllServers)
 	// A restart keeps it (the file is valid with the feature).
 	g.restart()
 	assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State)
@@ -107,4 +116,82 @@ func TestPolicyLegacyDoors_AgentWideningToAllServersIsAProposal(t *testing.T) {
 	var proposed *PolicyProposedError
 	require.ErrorAs(t, err, &proposed)
 	assert.Equal(t, []string{"a"}, g.rt.PolicySnapshot().Document.Profiles["ro"].Servers, "nothing changed")
+}
+
+// While a failed migration leaves the Spec 108 keys of mcp_config.json in
+// force, a "*" entry keeps its pre-#2315 meaning (no server) at boot AND on a
+// later reload of the config file: an unrelated hand edit must not turn it
+// into the all-servers scope.
+func TestPolicyMigrationFailed_LegacyStarStaysClosedOnReload(t *testing.T) {
+	policyMigrationFault = func(step string) error {
+		if step == "before_commit" {
+			return errors.New("injected")
+		}
+		return nil
+	}
+	t.Cleanup(func() { policyMigrationFault = nil })
+	g := newPolicyRig(t, func(cfg *config.Config) {
+		cfg.Profiles = []config.ProfileConfig{{Name: "star", Servers: []string{"*"}}, {Name: "ro", Servers: []string{"a"}}}
+	})
+	require.False(t, g.rt.PolicySnapshot().Active)
+	reach := func() []string {
+		cfg := g.rt.Config()
+		for _, p := range cfg.Profiles {
+			if p.Name == "star" {
+				return p.EffectiveServers(cfg)
+			}
+		}
+		t.Fatal("profile star missing")
+		return nil
+	}
+	assert.Empty(t, reach(), "boot: the legacy profile reaches nothing")
+
+	// An unrelated hand edit of the config file, then a reload.
+	cfg, err := config.LoadFromFile(g.cfgPath)
+	require.NoError(t, err)
+	require.Equal(t, []string{"*"}, cfg.Profiles[0].Servers, "the file still holds the legacy entry")
+	cfg.Servers = append(cfg.Servers, &config.ServerConfig{Name: "c", Enabled: true})
+	require.NoError(t, config.SaveConfig(cfg, g.cfgPath))
+	require.NoError(t, g.rt.ReloadConfiguration())
+	assert.Empty(t, reach(), "reload: the legacy profile still reaches nothing")
+}
+
+// A revision an older build stored may hold "*" in servers (a server name
+// then, matching nothing) without the all_servers feature. After the upgrade
+// it stays in force with that meaning: the policy is not refused as a whole
+// and the profile does not become the all-servers scope.
+func TestPolicyStoredPreFeatureStarHead_KeepsOldMeaning(t *testing.T) {
+	g := newPolicyRig(t, nil)
+	doc, err := cloneDocument(g.rt.PolicySnapshot().Document)
+	require.NoError(t, err)
+	doc.Profiles["mixed"] = policy.Profile{Servers: []string{"*", "a"}}
+	doc.Profiles["star"] = policy.Profile{Servers: []string{"*"}}
+	yaml, err := policy.CanonicalYAML(doc)
+	require.NoError(t, err)
+	canonical, err := policy.CanonicalJSON(doc)
+	require.NoError(t, err)
+	hash, err := policy.Hash(doc)
+	require.NoError(t, err)
+	_, err = g.rt.StorageManager().StagePolicyRevision(&storage.PolicyPending{Revision: storage.PolicyRevision{
+		Hash: hash, Time: time.Now(), Source: PolicySourceREST, Canonical: canonical, YAML: yaml,
+		FileHash: policyFileHash(yaml),
+	}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(g.policyPath(), yaml, 0o600))
+	g.restart()
+
+	snap := g.rt.PolicySnapshot()
+	require.True(t, snap.Active, "the stored head stays in force: %+v", g.rt.PolicyHealth())
+	assert.False(t, snap.Refuse)
+	cfg := g.rt.Config()
+	for _, p := range cfg.Profiles {
+		switch p.Name {
+		case "mixed":
+			assert.Equal(t, []string{"a"}, p.EffectiveServers(cfg))
+		case "star":
+			assert.Empty(t, p.EffectiveServers(cfg))
+		case "ro":
+			assert.Equal(t, []string{"a"}, p.EffectiveServers(cfg))
+		}
+	}
 }

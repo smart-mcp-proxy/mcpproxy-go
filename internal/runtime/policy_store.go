@@ -354,6 +354,11 @@ func (s *policyStore) headRevision() (*storage.PolicyRevision, *policy.Document,
 	if doc == nil {
 		return rev, nil, fmt.Errorf("stored policy revision %d does not parse", head)
 	}
+	// A revision an older build stored keeps its meaning: a "*" servers
+	// entry without the all_servers feature matched no server (#2315).
+	if legacy := policy.LegacyDocumentBeforeAllServers(doc); legacy != nil {
+		doc = legacy
+	}
 	return rev, doc, nil
 }
 

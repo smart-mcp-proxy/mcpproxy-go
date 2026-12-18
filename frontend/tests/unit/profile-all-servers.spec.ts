@@ -169,4 +169,13 @@ describe('create dialog: All servers', () => {
     await flushPromises()
     expect(api.createProfile).toHaveBeenCalledWith({ name: 'everything-ro', servers: ['*'], max_tier: 'read' })
   })
+
+  it('offers no choice for a server literally named "*": only All servers covers it', async () => {
+    ;(api.getServers as any).mockResolvedValue({ success: true, data: { servers: [{ name: 'github' }, { name: '*' }] } })
+    const wrapper = mount(ProfileCreateDialog, { props: { open: false }, attachTo: document.body })
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="profile-create-server-github"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-test="profile-create-server-*"]')).toBeNull()
+  })
 })

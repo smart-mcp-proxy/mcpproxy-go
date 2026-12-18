@@ -584,7 +584,9 @@ const allServers = computed<boolean>({
 // Configured servers, plus any the profile names that are not configured (a
 // typo or a removed server), flagged.
 const serverChoices = computed(() => {
-  const configured = new Set(serversStore.servers.map(server => server.name))
+  // A server literally named "*" cannot be picked alone: "*" in servers is
+  // the all-servers scope (#2315), so only "All servers" covers it.
+  const configured = new Set(serversStore.servers.map(server => server.name).filter(name => name !== ALL_SERVERS))
   const names = new Set([...configured, ...draft.servers.filter(name => name !== ALL_SERVERS)])
   return [...names].sort((a, b) => a.localeCompare(b)).map(name => ({ name, unknown: configured.size > 0 && !configured.has(name) }))
 })
@@ -1022,6 +1024,7 @@ async function revealRefusal(mayMoveFocusToField = true) {
 function discard() {
   if (!saved.value) return
   resetDraft()
+  listBeforeAllServers = []
   remoteBase.value = null
   clearErrors()
   savedNote.value = ''

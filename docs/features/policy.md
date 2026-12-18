@@ -75,6 +75,8 @@ profiles:
 - `mcpproxy policy explain` says when a server matched through the all-servers scope, and a refusal by a rule carries `server_scope: "all_servers"` in its machine-readable body (the MCP result's structured content and the REST `policy` object). Refusals by the tier cap or the unannotated handling keep their usual text.
 - A profile created or edited through the Spec 108 doors (`/api/v1/profiles`, `mcpproxy profile …`, the Web UI) with `servers: ["*"]` gets `all_servers` added to `requires` for you.
 - An older build refuses a document that lists `all_servers` (`unsupported_feature`), so it never runs the profile with a different meaning.
+- A server literally named `*` cannot be listed on its own: `*` in `servers` is the all-servers scope.
+- Before this scope existed, `"*"` was a server name that matched nothing, and that meaning is kept wherever it came from: the first-start migration drops the entry (see below), a policy revision stored by an older build is read with the entry dropped, and while a failed migration leaves the `profiles` of `mcp_config.json` in force, a `"*"` there matches no server, also after a reload of the file.
 
 ### Rule conditions
 

@@ -312,3 +312,33 @@ func TestAllServers_LegacyMigrationNeverWidens(t *testing.T) {
 		t.Fatalf("nothing uses the feature: %v", doc.Requires)
 	}
 }
+
+// A revision an older build stored keeps its meaning: "*" without the
+// feature matched no server.
+func TestAllServers_LegacyDocument(t *testing.T) {
+	doc := &Document{Version: Version, Profiles: map[string]Profile{
+		"star":  {Servers: []string{AllServers}},
+		"mixed": {Servers: []string{AllServers, "github"}},
+		"plain": {Servers: []string{"github"}},
+	}}
+	out := LegacyDocumentBeforeAllServers(doc)
+	if out == doc {
+		t.Fatal("a legacy document must be rewritten into a copy")
+	}
+	if got := out.Profiles["star"].Servers; len(got) != 0 {
+		t.Fatalf("star: %v", got)
+	}
+	if got := out.Profiles["mixed"].Servers; len(got) != 1 || got[0] != "github" {
+		t.Fatalf("mixed: %v", got)
+	}
+	if doc.Profiles["star"].Servers[0] != AllServers {
+		t.Fatal("the input must not be modified")
+	}
+	if errs, _ := Validate(out, nil); len(errs) != 0 {
+		t.Fatalf("the rewritten document must validate: %v", errs)
+	}
+	withFeature := &Document{Version: Version, Requires: []string{FeatureAllServers}, Profiles: map[string]Profile{"star": {Servers: []string{AllServers}}}}
+	if LegacyDocumentBeforeAllServers(withFeature) != withFeature {
+		t.Fatal("a document that lists the feature is kept")
+	}
+}
