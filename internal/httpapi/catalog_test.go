@@ -192,13 +192,17 @@ func TestCatalogSearch_AddedRecipeNeedsItsServices(t *testing.T) {
 	assert.True(t, ok, "a server that depends on the recipe's service did not mark it added")
 	assert.Equal(t, "searxng", name)
 
-	// An agent token's server rows carry no depends_on (service names are
-	// administrator-only), but the match still reads it: same answer.
-	ok, _ = addedFor(true, own)
-	assert.False(t, ok, "agent token: a server without the recipe's service marked the recipe added")
-	ok, name = addedFor(true, own, recipe)
-	assert.True(t, ok, "agent token: a server that depends on the recipe's service did not mark it added")
-	assert.Equal(t, "searxng", name)
+	// For an agent token the answer must not turn on depends_on: service
+	// names are administrator-only and the recipe's are public, so "added"
+	// would say which services a visible server depends on. The install
+	// target alone decides, with or without the dependency.
+	bare := recipe
+	bare.DependsOn = nil
+	withDep, withDepName := addedFor(true, recipe)
+	withoutDep, withoutDepName := addedFor(true, bare)
+	assert.True(t, withDep)
+	assert.Equal(t, withDep, withoutDep, "agent token: added follows depends_on")
+	assert.Equal(t, withDepName, withoutDepName)
 }
 
 func TestCatalogInstallTargetForServer_PreservesArgumentBoundaries(t *testing.T) {

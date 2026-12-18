@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/registries"
 )
@@ -134,6 +135,7 @@ func (s *Server) catalogAddedResolver(ctx context.Context) (func(registries.Cata
 	// target (contracts/rest-api.md#catalog "added").
 	byRegistryAndTarget := make(map[string][]string, len(servers))
 	byTargetOnly := make(map[string][]string, len(servers))
+	scoped := auth.IsScopedCaller(ctx)
 	dependsOn := make(map[string][]string, len(servers))
 	for _, srv := range servers {
 		dependsOn[srv.Name] = srv.DependsOn
@@ -154,7 +156,13 @@ func (s *Server) catalogAddedResolver(ctx context.Context) (func(registries.Cata
 		target := registries.CatalogInstallTarget(res.Install)
 		names := append([]string(nil), byRegistryAndTarget[h.Source+"\x00"+target]...)
 		names = append(names, byTargetOnly[target]...)
-		names = slices.DeleteFunc(names, func(n string) bool { return !registries.RecipeServicesMet(res, dependsOn[n]) })
+		// A recipe counts as added only for a server that depends on its
+		// services. A scoped caller's answer must not turn on depends_on
+		// (service names are administrator-only, and the recipe's are
+		// public), so for one the install target alone decides.
+		if !scoped {
+			names = slices.DeleteFunc(names, func(n string) bool { return !registries.RecipeServicesMet(res, dependsOn[n]) })
+		}
 		if len(names) == 0 {
 			return false, ""
 		}
@@ -198,16 +206,7 @@ func (s *Server) getVisibleServersForCatalog(ctx context.Context) ([]contracts.S
 		}
 		servers = contracts.ConvertGenericServersToTyped(generic)
 	}
-	// Scoped by name only, not through visibleServers: the "added" match
-	// reads depends_on (a recipe counts as added only with its services),
-	// which visibleServers withholds. Nothing of a row but its name leaves.
-	visible := make([]contracts.Server, 0, len(servers))
-	for i := range servers {
-		if canSeeServer(ctx, servers[i].Name) {
-			visible = append(visible, servers[i])
-		}
-	}
-	return visible, nil
+	return visibleServers(ctx, servers), nil
 }
 
 // catalogInstallTargetForServer computes the same install-target key as
