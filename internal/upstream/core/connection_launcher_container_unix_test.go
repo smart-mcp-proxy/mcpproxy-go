@@ -47,11 +47,19 @@ func signInStartDuringCleanup(t *testing.T, during func(c *Client, fd *fakeDocke
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())
 	h := c.launcherHandle
+	cidFile := c.launcherCIDFile
 	c.launcherKeptForSignIn = true
 	c.mu.Unlock()
 	ln := <-lnCh
 	require.NotNil(t, ln)
 	require.NoError(t, err)
+	// The URL answers as soon as `docker run` has started, which can be
+	// before it has written its --cidfile. Killed in that gap, the child
+	// leaves no container to check and the start relaunches at once (#2258).
+	require.Eventually(t, func() bool {
+		raw, _ := os.ReadFile(cidFile)
+		return len(raw) > 0
+	}, 30*time.Second, 10*time.Millisecond, "docker run never wrote its cidfile")
 
 	require.NoError(t, h.Kill()) // the kept child dies; its container stays
 	<-h.Done()
@@ -112,9 +120,6 @@ func TestStartLauncherForSignIn_DisconnectForReconnectDuringCleanupRelaunches(t 
 		t.Cleanup(func() { _ = ln.Close() })
 	}
 	if err != nil {
-		// Seen on macOS runners with a 5 s and a 20 s wait alike (#2258), so
-		// not a slow start: say whether the second run began and whether the
-		// test's listener came up.
 		t.Logf("relaunch failed; test listener up: %v; docker invocations:\n%s", ln != nil, strings.Join(fd.invocations(t), "\n"))
 	}
 	require.NoError(t, err)
