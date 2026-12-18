@@ -148,3 +148,36 @@ func TestClearOAuthTokenStandalone_ResolvesStaticClientSecret(t *testing.T) {
 	assert.Equal(t, "resolved-secret", lastSecret.Load())
 	assert.Equal(t, "${env:REVOKE_TEST_CLIENT_SECRET}", sc.OAuth.ClientSecret, "the caller's config is not mutated")
 }
+
+// Issue #2292: the login client stores the token under the URL with its
+// references resolved, so the logout must look there. Keyed on the configured
+// text it found nothing, deleted nothing and still reported success.
+func TestClearOAuthTokenStandalone_FindsTheTokenOfAURLWithAReference(t *testing.T) {
+	t.Setenv("STANDALONE_LOGOUT_TENANT", "team-a")
+	dataDir := t.TempDir()
+	srv, revoked := standaloneAS(t, dataDir)
+	cfg, sc := standaloneConfig(dataDir, srv.URL)
+	sc.URL = srv.URL + "/${env:STANDALONE_LOGOUT_TENANT}/mcp"
+	key := oauth.GenerateServerKey(sc.Name, srv.URL+"/team-a/mcp")
+
+	db, err := storage.NewBoltDB(dataDir, zap.NewNop().Sugar())
+	require.NoError(t, err)
+	require.NoError(t, db.SaveOAuthToken(&storage.OAuthTokenRecord{
+		ServerName: key, DisplayName: sc.Name, AccessToken: "access-S", RefreshToken: "refresh-S",
+		ExpiresAt: time.Now().Add(time.Hour), ClientID: "dcr-client",
+	}))
+	require.NoError(t, db.Close())
+	assert.Equal(t, key, StoredOAuthServerKey(cfg, sc))
+
+	rev, err := ClearOAuthTokenStandalone(cfg, sc.Name, zap.NewNop().Sugar())
+	require.NoError(t, err)
+	require.NotNil(t, rev)
+	assert.Equal(t, contracts.TokenRevocationRevoked, rev.Status)
+	assert.Equal(t, []string{"refresh-S", "access-S"}, revoked())
+
+	db, err = storage.NewBoltDB(dataDir, zap.NewNop().Sugar())
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.GetOAuthToken(key)
+	assert.Error(t, err, "the token is deleted")
+}

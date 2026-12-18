@@ -124,12 +124,38 @@ func ClearOAuthTokenStandalone(globalConfig *config.Config, serverName string, l
 	// client does, so a static client secret is sent as its value. A
 	// reference that does not resolve stays literal and the provider refuses
 	// the request: reported as a failed revocation, the logout stands.
+	resolved := resolveServerConfig(globalConfig, serverConfig)
+	revocation := oauth.RevokeLoggedOutToken(oauth.Env{}, resolved, taken, logger.Desugar())
+	return &revocation, nil
+}
+
+// resolveServerConfig returns a copy of serverConfig with its ${env:...} /
+// ${keyring:...} / ${file:...} references resolved, as the login client
+// holds it. A reference that does not resolve stays literal. The copy holds
+// resolved secrets: never show or log it.
+func resolveServerConfig(globalConfig *config.Config, serverConfig *config.ServerConfig) *config.ServerConfig {
 	resolved := config.CopyServerConfig(serverConfig)
 	if resolver := config.BuildSecretResolver(globalConfig, globalConfig.ConfigFilePathForPolicy(), secret.ScopeUpstream); resolver != nil {
 		_ = resolver.ExpandStructSecretsCollectErrors(context.Background(), resolved)
 	}
-	revocation := oauth.RevokeLoggedOutToken(oauth.Env{}, resolved, taken, logger.Desugar())
-	return &revocation, nil
+	return resolved
+}
+
+// StoredOAuthServerKey is the oauth_tokens bucket key a standalone command
+// finds serverConfig's token under: the login client stores it under the URL
+// with its references resolved, so the configured text would name no record
+// when the URL holds one (issue #2292).
+//
+// Only the URL is resolved, and only when it holds a reference: a server
+// with a literal URL reads no secret here (no keychain prompt).
+func StoredOAuthServerKey(globalConfig *config.Config, serverConfig *config.ServerConfig) string {
+	keyURL := struct{ URL string }{serverConfig.URL}
+	if len(secret.FindSecretRefs(keyURL.URL)) > 0 {
+		if resolver := config.BuildSecretResolver(globalConfig, globalConfig.ConfigFilePathForPolicy(), secret.ScopeUpstream); resolver != nil {
+			_ = resolver.ExpandStructSecretsCollectErrors(context.Background(), &keyURL)
+		}
+	}
+	return oauth.GenerateServerKey(serverConfig.Name, keyURL.URL)
 }
 
 func clearOAuthTokenStandalone(globalConfig *config.Config, serverName string, logger *zap.SugaredLogger) (*config.ServerConfig, storage.LoggedOutOAuthToken, error) {
@@ -152,6 +178,8 @@ func clearOAuthTokenStandalone(globalConfig *config.Config, serverName string, l
 	// delete-only use. A key that is present but wrong (both variables set,
 	// a bad reference, an empty or malformed value) is an operator mistake
 	// and still stops with the exit-4 startup error (FR-022).
+	// Before the database is opened: a slow secret read must not hold its lock.
+	serverKey := StoredOAuthServerKey(globalConfig, serverConfig)
 	oauthKey, _, keyErr := config.ResolveOAuthTokenKey(globalConfig)
 	if keyErr != nil {
 		if !config.IsOAuthTokenKeyUnresolvable(keyErr) {
@@ -165,10 +193,10 @@ func clearOAuthTokenStandalone(globalConfig *config.Config, serverName string, l
 		return nil, none, fmt.Errorf("failed to open storage: %w", err)
 	}
 	defer db.Close()
-	// Same key as PersistentTokenStore. Standalone mode only: this process
-	// opened config.db itself, so no daemon instance shares it (Spec 116
-	// PR2b, review R8.3).
-	taken, err := db.ClearOAuthTokenForStandaloneLogout(oauth.GenerateServerKey(serverConfig.Name, serverConfig.URL))
+	// Same key as PersistentTokenStore: the URL with its references
+	// resolved. Standalone mode only: this process opened config.db itself,
+	// so no daemon instance shares it (Spec 116 PR2b, review R8.3).
+	taken, err := db.ClearOAuthTokenForStandaloneLogout(serverKey)
 	if err != nil {
 		return nil, none, err
 	}

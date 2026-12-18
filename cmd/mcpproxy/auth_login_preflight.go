@@ -19,6 +19,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/tokenseal"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/cli"
 )
 
 // Spec 123 PR-3 (US2, FR-031): the login pre-flight.
@@ -109,7 +110,8 @@ func preflightStandaloneOAuthRow(cfg *config.Config, server *config.ServerConfig
 	}
 	defer func() { _ = mgr.Close() }()
 
-	_, err = mgr.GetOAuthToken(oauth.GenerateServerKey(server.Name, server.URL))
+	// The login client's key: the URL with its references resolved (#2292).
+	_, err = mgr.GetOAuthToken(cli.StoredOAuthServerKey(cfg, server))
 	if err == nil || !oauth.IsTokenUndecryptable(err) {
 		return nil
 	}

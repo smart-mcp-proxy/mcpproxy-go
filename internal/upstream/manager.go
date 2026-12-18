@@ -2548,7 +2548,7 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 	var hasToken bool
 	var tokenExpires time.Time
 	if m.storage != nil {
-		ts := oauth.NewBoundPersistentTokenStore(client.GetConfig().Name, client.GetConfig().URL, m.storage, client.CredentialBinding())
+		ts := oauth.NewBoundPersistentTokenStore(client.GetConfig().Name, client.OAuthKeyURL(), m.storage, client.CredentialBinding())
 		if tok, err := ts.GetToken(context.Background()); err == nil && tok != nil {
 			hasToken = true
 			tokenExpires = tok.ExpiresAt
@@ -2999,7 +2999,7 @@ func (m *Manager) scanForNewTokens() {
 		}
 
 		// Check for a persisted token
-		ts := oauth.NewBoundPersistentTokenStore(cfg.Name, cfg.URL, m.storage, c.CredentialBinding())
+		ts := oauth.NewBoundPersistentTokenStore(cfg.Name, c.OAuthKeyURL(), m.storage, c.CredentialBinding())
 		tok, err := ts.GetToken(context.Background())
 		if err != nil || tok == nil {
 			continue
@@ -3018,7 +3018,7 @@ func (m *Manager) scanForNewTokens() {
 		// and for a CLI login that could not persist its completion event, this
 		// scan is the only one left.
 		var writtenAt time.Time
-		if rec, recErr := m.storage.GetOAuthTokenBound(oauth.GenerateServerKey(cfg.Name, cfg.URL), c.CredentialBinding()); recErr == nil && rec != nil {
+		if rec, recErr := m.storage.GetOAuthTokenBound(c.OAuthServerKey(), c.CredentialBinding()); recErr == nil && rec != nil {
 			writtenAt = rec.Updated
 		}
 		fingerprint := tokenFingerprint(tok, writtenAt)
@@ -3805,10 +3805,7 @@ func (m *Manager) ClearOAuthTokenForLogoutOf(serverName string, instance *manage
 		// The store keys on the URL with its ${env:...} references resolved,
 		// as the core client holds it: the configured text would name no
 		// record, and the token would be deleted without being revoked.
-		serverKey := ""
-		if keyConfig := logoutKeyConfig(client); keyConfig != nil {
-			serverKey = oauth.GenerateServerKey(serverName, keyConfig.URL)
-		}
+		serverKey := client.OAuthServerKey()
 		// The clear succeeds when there is nothing to clear, so an error
 		// means the token and the registered client are still on disk: report
 		// it instead of telling the caller the server was signed out.
@@ -3829,11 +3826,7 @@ func (m *Manager) ClearOAuthTokenForLogoutOf(serverName string, instance *manage
 	// The tokens of a replacement are deleted too, so its state goes as well.
 	forgotten := ""
 	for _, c := range []*managed.Client{client, current} {
-		cfg := logoutKeyConfig(c)
-		if cfg == nil {
-			continue
-		}
-		if key := oauth.GenerateServerKey(serverName, cfg.URL); key != forgotten {
+		if key := c.OAuthServerKey(); key != "" && key != forgotten {
 			oauth.DefaultRefreshCoordinator().ForgetServer(key)
 			forgotten = key
 		}
@@ -3848,15 +3841,6 @@ func (m *Manager) ClearOAuthTokenForLogoutOf(serverName string, instance *manage
 		zap.Bool("has_explicit_oauth", hasExplicitOAuth))
 
 	return taken, nil
-}
-
-// logoutKeyConfig is the configuration whose URL keys c's stored OAuth token:
-// the core client's resolved copy, or the configured one when there is none.
-func logoutKeyConfig(c *managed.Client) *config.ServerConfig {
-	if cfg := c.ResolvedConfig(); cfg != nil {
-		return cfg
-	}
-	return c.GetConfig()
 }
 
 // SetServiceGate installs the function that says whether a server must wait
@@ -3972,7 +3956,8 @@ func (m *Manager) RefreshOAuthToken(serverName string) error {
 	if m.storage != nil && serverConfig != nil {
 		// IMPORTANT: Use GenerateServerKey to match how PersistentTokenStore stores tokens.
 		// Tokens are stored with key = SHA256(serverName|serverURL)[:16], not just serverName.
-		serverKey := oauth.GenerateServerKey(serverName, serverConfig.URL)
+		// The instance's key: its URL with references resolved (issue #2292).
+		serverKey := client.OAuthServerKey()
 		token, err := m.storage.GetOAuthTokenBound(serverKey, client.CredentialBinding())
 		if oauth.IsTokenUndecryptable(err) {
 			// Spec 123 FR-031: the row is present but unusable. Report it with
