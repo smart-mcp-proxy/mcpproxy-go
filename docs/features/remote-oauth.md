@@ -177,9 +177,23 @@ trade-off.
 
 ### Kubernetes with a `cloudflared` sidecar
 
-Remote sign-in is personal-edition only, and the published container image is the server
-edition, so build a small image from the Linux release archive (`mcpproxy` binary) and run it
-next to `cloudflared` in one pod. Both containers share the pod's loopback interface.
+Remote sign-in requires the personal edition. Run `ghcr.io/smart-mcp-proxy/mcpproxy-personal:latest`
+next to `cloudflared` in one pod so both containers share the loopback interface.
+The image supports Linux amd64 and arm64. Pin a stable `vX.Y.Z` tag for repeatable deployments.
+
+The container runs as UID and GID `10001`. Before starting the pod, make `/data` and
+`/data/mcp_config.json` writable by that user on the persistent volume. Mounting the
+volume replaces the permissions of the image's `/data` directory.
+
+For stdio servers that need additional runtimes, extend the personal image and switch
+back to the unprivileged user after installing packages. For example:
+
+```dockerfile
+FROM ghcr.io/smart-mcp-proxy/mcpproxy-personal:latest
+USER root
+RUN apk add --no-cache python3
+USER 10001:10001
+```
 
 ```yaml
 apiVersion: apps/v1
@@ -196,7 +210,7 @@ spec:
     spec:
       containers:
         - name: mcpproxy
-          image: registry.example.com/mcpproxy-personal:latest   # your image with the personal binary
+          image: ghcr.io/smart-mcp-proxy/mcpproxy-personal:latest
           # Config and data (logins, the remote-mode marker) both on the volume, so a
           # replaced pod keeps refusing tunnel traffic. The config sets listen 127.0.0.1:8080
           # and remote_oauth.enabled true before the pod is first started.

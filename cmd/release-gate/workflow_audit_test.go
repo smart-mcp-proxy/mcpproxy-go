@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,6 +57,64 @@ func TestPublishJobsGatedOnQAGate(t *testing.T) {
 				t.Errorf("%s: no artifact-publishing job detected — the audit's publish signatures are stale and no longer match this workflow", name)
 			}
 		})
+	}
+}
+
+func TestStableReleaseDockerImages(t *testing.T) {
+	dir := filepath.Join("..", "..", ".github", "workflows")
+	wf := parseWorkflow(t, filepath.Join(dir, "release.yml"))
+	docker := wf.Jobs["build-docker"]
+	if docker.If.Value != "startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')" {
+		t.Fatalf("build-docker must only run for stable tags, got %q", docker.If.Value)
+	}
+	if !wf.transitiveNeeds("build-docker")["build"] {
+		t.Error("build-docker must wait for release archives")
+	}
+
+	downloads := map[string]string{}
+	published := map[string]bool{}
+	for _, s := range docker.Steps {
+		download := strings.HasPrefix(s.Uses, "actions/download-artifact@")
+		if !download && !strings.HasPrefix(s.Uses, "docker/build-push-action@") {
+			continue
+		}
+		var inputs map[string]string
+		if err := s.With.Decode(&inputs); err != nil {
+			t.Fatal(err)
+		}
+		if download {
+			if inputs["run-id"] == "" {
+				downloads[inputs["name"]] = inputs["path"]
+			}
+			continue
+		}
+		if inputs["push"] != "true" || inputs["platforms"] != "linux/amd64,linux/arm64" {
+			continue
+		}
+		edition := "server"
+		switch inputs["file"] {
+		case "", "Dockerfile":
+		case "./Dockerfile.personal":
+			edition = "personal"
+			if inputs["context"] != "./personal-image" {
+				t.Errorf("unexpected personal build context %q", inputs["context"])
+			}
+			for _, arch := range []string{"amd64", "arm64"} {
+				if downloads["versioned-personal-linux-"+arch] != "personal-archives/"+arch {
+					t.Errorf("missing personal Linux %s archive before image build", arch)
+				}
+			}
+		default:
+			continue
+		}
+		image := "ghcr.io/smart-mcp-proxy/mcpproxy-" + edition
+		tags := strings.Split(strings.TrimSpace(inputs["tags"]), "\n")
+		published[edition] = slices.Contains(tags, image+":${{ github.ref_name }}") && slices.Contains(tags, image+":latest")
+	}
+	for _, edition := range []string{"personal", "server"} {
+		if !published[edition] {
+			t.Errorf("missing multi-architecture %s push with release and latest tags", edition)
+		}
 	}
 }
 
