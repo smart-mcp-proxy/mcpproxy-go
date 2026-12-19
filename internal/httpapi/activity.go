@@ -542,6 +542,9 @@ func storageToContractActivity(a *storage.ActivityRecord) contracts.ActivityReco
 // are unique per owner only (another tenant's token can share one), and the
 // 12-char prefix carries just 16 random bits, so neither alone identifies it.
 //
+// For every scoped caller, own row or not, it also drops the service names a
+// config change recorded (withoutServiceNames).
+//
 // It also strips the internal `_auth_*` keys from Arguments, which the bodies
 // export otherwise returns verbatim — the same inventory by another route.
 //
@@ -554,6 +557,9 @@ func redactForeignIdentity(ctx context.Context, stored *storage.ActivityRecord, 
 		return
 	}
 	record.Arguments = security.StripInternalArgs(record.Arguments)
+	// A config_change row of a server the caller can see would otherwise
+	// carry the service names of a depends_on edit.
+	record.Metadata = withoutServiceNames(ctx, record.Metadata)
 	if !callerSeesTransportRequestID(ctx, stored) {
 		record.TransportRequestID = ""
 	}

@@ -1347,7 +1347,7 @@ Administrator-only routes for [services](../features/services.md), the helper pr
 | `GET /api/v1/services/{name}/logs?tail=200` | `{ "lines": [...] }`, the last lines of output, oldest first (at most 500 kept, credentials masked). |
 | `POST /api/v1/services/inspect-image` | Body `{ "image": "…" }`. `{ "ports": ["6333/tcp"], "health_check": "…", "health_check_known": true }`: what the image declares, read from the local image or else its registry without pulling it (the registry doesn't tell the health check, so `health_check_known` is `false`). `400` for something that isn't an image reference, `422` when Docker can't read it. |
 
-A server waiting for a service reports it in its `health`: `summary` "Waiting for service &lt;name&gt;", level `healthy` while the service starts and `degraded` when it is disabled or restarting after a failure. State changes are published on `/events` as `services.changed` (dropped for scoped callers).
+A server waiting for a service reports it in its `health`: `summary` "Waiting for service &lt;name&gt;", level `healthy` while the service starts and `degraded` when it is disabled or restarting after a failure. A scoped caller (an agent token) gets no service name: its `summary` reads "Waiting for a service", `detail` is empty, and the server object carries no `depends_on`. State changes are published on `/events` as `services.changed` (dropped for scoped callers).
 
 #### GET /api/v1/catalog/search
 
