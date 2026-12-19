@@ -73,7 +73,17 @@ func TestStableReleaseDockerImages(t *testing.T) {
 
 	downloads := map[string]string{}
 	published := map[string]bool{}
+	staged := false
 	for _, s := range docker.Steps {
+		// The personal binaries are staged before any push, so a failed
+		// download or extraction cannot leave the server tags half-published.
+		if strings.Contains(s.Run, `tar -xzf "$archive" -C "$dest" mcpproxy`) && strings.Contains(s.Run, `dest="personal-image/${arch}"`) {
+			if published["server"] {
+				t.Error("personal binaries must be staged before the server image is pushed")
+			}
+			staged = s.If == ""
+			continue
+		}
 		download := strings.HasPrefix(s.Uses, "actions/download-artifact@")
 		if !download && !strings.HasPrefix(s.Uses, "docker/build-push-action@") {
 			continue
@@ -83,7 +93,10 @@ func TestStableReleaseDockerImages(t *testing.T) {
 			t.Fatal(err)
 		}
 		if download {
-			if inputs["run-id"] == "" {
+			if published["server"] {
+				t.Errorf("download %q must run before the server image is pushed", inputs["name"])
+			}
+			if s.If == "" && inputs["run-id"] == "" {
 				downloads[inputs["name"]] = inputs["path"]
 			}
 			continue
@@ -96,6 +109,12 @@ func TestStableReleaseDockerImages(t *testing.T) {
 		case "", "Dockerfile":
 		case "./Dockerfile.personal":
 			edition = "personal"
+			if s.If != "" {
+				t.Errorf("personal push must not be conditional, got if: %q", s.If)
+			}
+			if !staged {
+				t.Error("missing unconditional personal binary staging step before the personal push")
+			}
 			if inputs["context"] != "./personal-image" {
 				t.Errorf("unexpected personal build context %q", inputs["context"])
 			}

@@ -195,6 +195,17 @@ RUN apk add --no-cache python3
 USER 10001:10001
 ```
 
+The image listens on `127.0.0.1:8080`, which suits the sidecar pod below but is not
+reachable through Docker's bridge network. For a plain `docker run`, set
+`-e MCPPROXY_LISTEN=0.0.0.0:8080`. The REST API then requires the API key (`X-API-Key`
+header), and you should publish the port on the host's loopback only
+(`-p 127.0.0.1:8080:8080`) unless something in front of it handles authentication:
+
+```bash
+docker run -d -v mcpproxy-data:/data -e MCPPROXY_LISTEN=0.0.0.0:8080 \
+  -p 127.0.0.1:8080:8080 ghcr.io/smart-mcp-proxy/mcpproxy-personal:latest
+```
+
 ```yaml
 apiVersion: apps/v1
 kind: Deployment
