@@ -384,6 +384,22 @@ func TestPromoteGoInstallVersion(t *testing.T) {
 		}
 	})
 
+	t.Run("go install build in a container keeps its version checks", func(t *testing.T) {
+		// A container signal turns the channel into docker; the module
+		// version must still replace "development" or checks are skipped.
+		got := promoteGoInstallVersion("development", ChannelDocker, buildInfo("v0.47.0"))
+		if got != "v0.47.0" {
+			t.Errorf("promoteGoInstallVersion() = %q, want %q", got, "v0.47.0")
+		}
+	})
+
+	t.Run("stamped docker build keeps the ldflags version", func(t *testing.T) {
+		got := promoteGoInstallVersion("v0.47.0", ChannelDocker, buildInfo("v0.46.0"))
+		if got != "v0.47.0" {
+			t.Errorf("promoteGoInstallVersion() = %q, want %q", got, "v0.47.0")
+		}
+	})
+
 	t.Run("other channels keep the ldflags version", func(t *testing.T) {
 		got := promoteGoInstallVersion("v0.47.0", ChannelHomebrew, buildInfo("v0.46.0"))
 		if got != "v0.47.0" {

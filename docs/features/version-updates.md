@@ -208,7 +208,7 @@ order:
    Homebrew prefix (`/opt/homebrew/`, a `Cellar/` path, or
    `/home/linuxbrew/.linuxbrew`).
 2. **Container**: `/.dockerenv` (Docker) or `/run/.containerenv` (Podman)
-   exists, `KUBERNETES_SERVICE_HOST` is set (a Kubernetes pod), or
+   exists, `KUBERNETES_SERVICE_HOST` is non-empty (a Kubernetes pod), or
    `MCPPROXY_INSTALL_CHANNEL=docker` is set, as the published personal-edition
    image does. That variable accepts only the value `docker`; it cannot select
    any other channel.

@@ -177,7 +177,7 @@ func (d *channelDetector) detect() string {
 
 	// (2) Container. /.dockerenv is created by the Docker runtime only;
 	// Podman writes /run/.containerenv, a Kubernetes pod (containerd, CRI-O)
-	// has neither file but always gets KUBERNETES_SERVICE_HOST, and the
+	// has neither file but gets KUBERNETES_SERVICE_HOST from the kubelet, and the
 	// published images set installChannelEnv themselves.
 	if d.inContainer() {
 		return ChannelDocker
@@ -294,8 +294,9 @@ func (d *channelDetector) resolvedExecPath() string {
 // entirely — the go-install channel command would be unreachable. The Go
 // toolchain records the exact module version (tagged or pseudo-version, both
 // valid semver) in build info; promote it so go-install users get real
-// checks. For every other channel, or when build info is unusable, the
-// original version is returned unchanged.
+// checks. The docker channel gets the same promotion when its version is not
+// a semver (a go-install build run in a container). For every other channel,
+// or when build info is unusable, the original version is returned unchanged.
 func promoteGoInstallVersion(version, channel string, readBuildInfo func() (*debug.BuildInfo, bool)) string {
 	return promoteGoInstallVersionImpl(version, channel, readBuildInfo)
 }
@@ -309,7 +310,17 @@ func PromoteGoInstallVersion(version, channel string) string {
 }
 
 func promoteGoInstallVersionImpl(version, channel string, readBuildInfo func() (*debug.BuildInfo, bool)) string {
-	if channel != ChannelGoInstall {
+	switch channel {
+	case ChannelGoInstall:
+	case ChannelDocker:
+		// A `go install` build inside a container resolves to docker (the
+		// container signal comes first in detect). It has the same
+		// "development" ldflags version, so it needs the same promotion; a
+		// stamped image build already has a semver and is left alone.
+		if semver.IsValid(ensureVPrefix(version)) {
+			return version
+		}
+	default:
 		return version
 	}
 	bi, ok := readBuildInfo()
