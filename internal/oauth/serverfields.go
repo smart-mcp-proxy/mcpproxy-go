@@ -290,6 +290,18 @@ var ServerFieldMaskDecisions = map[string]MaskDecision{
 	"source_registry_id":         MaskDecisionNotSecret,
 	"source_registry_provenance": MaskDecisionNotSecret,
 
+	// Spec 144 idle sleep. The mode is a closed enum (""|fixed|adaptive) and
+	// the source names the layer that resolved the timeout (server|global|
+	// default); both are proxy-generated, never operator text. The timeout
+	// leaves are Duration (an int64), so they carry no text and need no row.
+	"idle_sleep_mode":           MaskDecisionNotSecret,
+	"idle_sleep_timeout_source": MaskDecisionNotSecret,
+	// The adaptive-mode warm windows are "HH:MM" wall-clock strings plus an
+	// IANA zone name, validated on write; no credential rides in them.
+	"idle_sleep_warm_windows[].start":    MaskDecisionNotSecret,
+	"idle_sleep_warm_windows[].end":      MaskDecisionNotSecret,
+	"idle_sleep_warm_windows[].timezone": MaskDecisionNotSecret,
+
 	// Docker/sandbox overrides, leaf by leaf. `extra_args` is free text an
 	// operator can put a `-e API_KEY=…` into, and the rest are free-form
 	// strings a credential can be pasted into just as easily; the read doors
