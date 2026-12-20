@@ -104,6 +104,10 @@ without leaving the CLI:
   mcpproxy security report <name>    # read the scan report
   mcpproxy review approve <name> --yes   # admit it ('mcpproxy security approve <name>' is an alias)
 
+A clean scan does not release the server, unless you add it with
+--trust-mode scan: the daemon then scans it by itself and releases it when the
+offline baseline scan is clean, without asking you.
+
 The Web UI and macOS app offer the same review screen.`,
 		RunE: runUpstreamAdd,
 	}
@@ -365,6 +369,7 @@ Examples:
 	upstreamPatchArgs         []string
 	upstreamPatchClearArgs    bool
 	upstreamPatchOAuthJSON    string
+	upstreamPatchIdleSleep    string
 
 	// Import command flags
 	upstreamImportServer       string
@@ -435,7 +440,7 @@ func init() {
 	upstreamAddCmd.Flags().StringVar(&upstreamAddTransport, "transport", "", "Transport type: http or stdio (auto-detected if not specified)")
 	upstreamAddCmd.Flags().BoolVar(&upstreamAddIfNotExists, "if-not-exists", false, "Don't error if server already exists")
 	upstreamAddCmd.Flags().BoolVar(&upstreamAddNoQuarantine, "no-quarantine", false, "Don't quarantine the new server (use with caution)")
-	upstreamAddCmd.Flags().StringVar(&upstreamAddTrustMode, "trust-mode", "", "Per-server trust tier governing admission AND tool-change approval: auto (approve without scanning), scan (new tools and changed tools are auto-approved only when the offline TPA scan is clean; findings are held for review), manual (human reviews every change). Unset inherits the default (scan for tool changes; the server stays quarantined until approved — only an explicit scan releases it on a clean scan)")
+	upstreamAddCmd.Flags().StringVar(&upstreamAddTrustMode, "trust-mode", "", "Per-server trust tier governing admission AND tool-change approval: auto (approve without scanning), scan (new tools and changed tools are auto-approved only when the offline TPA scan is clean; findings are held for review), manual (human reviews every change). Unset uses scan for tool changes, but a clean scan does not release a quarantined server: only --trust-mode scan, set on the server, allows that")
 	upstreamAddCmd.Flags().StringArrayVar(&upstreamAddSecretEnvs, "secret-env", nil, "Environment variable to store in the OS keyring instead of the config, in KEY=value format (repeatable, FR-065)")
 	upstreamAddCmd.Flags().StringArrayVar(&upstreamAddSecretHeaders, "secret-header", nil, "HTTP header to store in the OS keyring instead of the config, in 'Name: value' format (repeatable, FR-065)")
 
@@ -454,6 +459,7 @@ func init() {
 	upstreamPatchCmd.Flags().BoolVar(&upstreamPatchClearArgs, "clear-args", false, "Remove all arguments from a stdio server's command")
 	upstreamPatchCmd.Flags().StringVar(&upstreamPatchOAuthJSON, "oauth-json", "", "OAuth block as a JSON object; REPLACES the stored block (fields it omits are cleared), or null to remove it. The masked client_secret shown by the API keeps the stored secret")
 	upstreamPatchCmd.Flags().StringVar(&upstreamPatchInitTimeout, "init-timeout", "", "MCP initialize handshake deadline as a duration (e.g. '120s', '3m'); raise for upstreams that warm up before responding to initialize")
+	upstreamPatchCmd.Flags().StringVar(&upstreamPatchIdleSleep, "idle-sleep-timeout", "", "Idle-sleep timeout for this server as a duration (e.g. '15m'), '0s' to never sleep, or 'inherit' to clear the override and use the global value")
 
 	// Inspect command flags
 	upstreamInspectCmd.Flags().StringVar(&upstreamInspectTool, "tool", "", "Show details for a specific tool")
@@ -1787,7 +1793,7 @@ func runUpstreamAddDaemonMode(ctx context.Context, client *cliclient.Client, req
 		fmt.Printf("✅ Added server '%s'\n", req.Name)
 		switch needs, known := daemonServerNeedsReview(ctx, client, req.Name, result); {
 		case needs:
-			printQuarantineNextSteps(os.Stdout, req.Name, true)
+			printQuarantineNextSteps(os.Stdout, req.Name, true, admitsOnCleanScan(req.TrustMode))
 		case !known:
 			// The state could not be read back; do not claim it is quarantined
 			// or admitted, only say what to run if it is waiting for review.
@@ -1832,11 +1838,26 @@ func daemonServerNeedsReview(ctx context.Context, client *cliclient.Client, name
 }
 
 // printQuarantineNextSteps tells a terminal user how to review and admit a
-// freshly added (quarantined) server using only CLI commands (ACT-02).
-func printQuarantineNextSteps(w io.Writer, name string, daemonRunning bool) {
-	fmt.Fprintf(w, "   ⚠️  '%s' is quarantined: its tools stay hidden and uncallable until you approve it.\n", name)
+// freshly added (quarantined) server using only CLI commands (ACT-02). With an
+// explicit trust mode scan the approval is not theirs to give: mcpproxy scans
+// the server and releases it on a clean scan, so the text says that (#2297).
+func printQuarantineNextSteps(w io.Writer, name string, daemonRunning, releasedByScan bool) {
+	if releasedByScan {
+		fmt.Fprintf(w, "   ⚠️  '%s' is quarantined. Its trust mode is scan: the daemon scans it by itself, and a clean\n", name)
+		fmt.Fprintln(w, "      offline baseline scan releases it without your approval. Until then you can approve it yourself.")
+		fmt.Fprintln(w, "      To decide yourself, add servers without --trust-mode scan.")
+	} else {
+		fmt.Fprintf(w, "   ⚠️  '%s' is quarantined: its tools stay hidden and uncallable until you approve it.\n", name)
+		fmt.Fprintln(w, "      A clean scan does not release it.")
+	}
 	fmt.Fprintln(w, "   Next steps:")
 	printReviewSteps(w, name, daemonRunning)
+}
+
+// admitsOnCleanScan reports whether a server added with this trust mode is
+// released by a clean scan (config.ServerConfig.AdmitsOnCleanScan).
+func admitsOnCleanScan(trustMode string) bool {
+	return (&config.ServerConfig{TrustMode: trustMode}).AdmitsOnCleanScan()
 }
 
 // printConditionalNextSteps is the guidance for when the server's admission
@@ -1924,7 +1945,7 @@ func runUpstreamAddConfigMode(req *cliclient.AddServerRequest, globalConfig *con
 	// Output success
 	fmt.Printf("✅ Added server '%s' to config\n", req.Name)
 	if quarantined {
-		printQuarantineNextSteps(os.Stdout, req.Name, false)
+		printQuarantineNextSteps(os.Stdout, req.Name, false, admitsOnCleanScan(req.TrustMode))
 	}
 
 	return true, nil
@@ -2826,6 +2847,12 @@ type upstreamPatchInput struct {
 	// OAuthJSONSet is whether --oauth-json was given at all, so an empty
 	// value (an unset shell variable) is refused instead of ignored.
 	OAuthJSONSet bool
+	// IdleSleep is --idle-sleep-timeout: a duration, "0s" for never, or
+	// "inherit" to clear the per-server override (a JSON null).
+	IdleSleep string
+	// IdleSleepSet tells an explicit empty value (an error) from an
+	// omitted flag.
+	IdleSleepSet bool
 }
 
 // splitUpstreamPatchArgs separates the server name from the optional command
@@ -2864,8 +2891,8 @@ func buildUpstreamPatchBody(in upstreamPatchInput) (body map[string]interface{},
 	initTimeout := strings.TrimSpace(in.InitTimeout)
 	if len(in.Headers) == 0 && len(in.HeaderRemove) == 0 &&
 		len(in.Envs) == 0 && len(in.EnvRemove) == 0 && initTimeout == "" &&
-		!in.CommandSet && len(in.Args) == 0 && !in.ClearArgs && len(in.CommandLine) == 0 && !in.OAuthJSONSet {
-		return nil, nil, fmt.Errorf("at least one of --command / --arg / --clear-args / `-- command args...` / --header / --header-remove / --env / --env-remove / --init-timeout / --oauth-json must be specified")
+		!in.CommandSet && len(in.Args) == 0 && !in.ClearArgs && len(in.CommandLine) == 0 && !in.OAuthJSONSet && !in.IdleSleepSet {
+		return nil, nil, fmt.Errorf("at least one of --command / --arg / --clear-args / `-- command args...` / --header / --header-remove / --env / --env-remove / --init-timeout / --oauth-json / --idle-sleep-timeout must be specified")
 	}
 
 	// Validate --init-timeout locally so we fail fast with a clear message
@@ -2877,6 +2904,36 @@ func buildUpstreamPatchBody(in upstreamPatchInput) (body map[string]interface{},
 	}
 
 	body = map[string]interface{}{}
+
+	// Idle sleep (Spec 144 FR-004/FR-037): the per-server override is
+	// tri-state. "inherit" clears it with an explicit JSON null; a duration
+	// sets it; an omitted flag leaves it unchanged.
+	if in.IdleSleepSet {
+		v := strings.TrimSpace(in.IdleSleep)
+		switch {
+		case v == "":
+			return nil, nil, fmt.Errorf("--idle-sleep-timeout needs a value: a duration like '15m' or '0s', or 'inherit'")
+		case strings.EqualFold(v, "inherit"):
+			body["idle_sleep_timeout"] = nil
+			summary = append(summary, "idle-sleep override cleared (inherit)")
+		default:
+			d, derr := time.ParseDuration(v)
+			if derr != nil {
+				return nil, nil, fmt.Errorf("invalid --idle-sleep-timeout %q: %v (expected a duration like '15m', '0s', or 'inherit')", v, derr)
+			}
+			if d < 0 {
+				return nil, nil, fmt.Errorf("--idle-sleep-timeout must not be negative")
+			}
+			if d > 0 && d < time.Minute {
+				return nil, nil, fmt.Errorf("--idle-sleep-timeout minimum is 1m (or '0s' to never sleep)")
+			}
+			if d > 24*time.Hour {
+				return nil, nil, fmt.Errorf("--idle-sleep-timeout maximum is 24h")
+			}
+			body["idle_sleep_timeout"] = v
+			summary = append(summary, "idle-sleep timeout set")
+		}
+	}
 
 	// Command and arguments (issue #2008). `args` REPLACES the stored vector,
 	// so it is sent only when the caller asked for it; an explicit empty array
@@ -3034,6 +3091,8 @@ func runUpstreamPatch(cmd *cobra.Command, args []string) error {
 		CommandLine:  commandLine,
 		OAuthJSON:    upstreamPatchOAuthJSON,
 		OAuthJSONSet: cmd.Flags().Changed("oauth-json"),
+		IdleSleep:    upstreamPatchIdleSleep,
+		IdleSleepSet: cmd.Flags().Changed("idle-sleep-timeout"),
 	})
 	if err != nil {
 		return err

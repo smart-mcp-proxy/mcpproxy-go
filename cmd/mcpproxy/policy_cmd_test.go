@@ -121,9 +121,10 @@ func TestPolicyValidate_WarnsOnUnknownServerFromConfig(t *testing.T) {
 	}
 }
 
-func TestPolicyMigrate_RequiresDryRun(t *testing.T) {
+// Without --dry-run the migration runs on the core, so it needs one.
+func TestPolicyMigrate_WithoutDryRunNeedsTheCore(t *testing.T) {
 	cfgPath, _ := writePolicyTestConfig(t)
-	if _, _, err := runPolicyCLI(t, cfgPath, "", "", "migrate"); err == nil || !strings.Contains(err.Error(), "--dry-run") {
+	if _, _, err := runPolicyCLI(t, cfgPath, "", "", "migrate"); err == nil || !strings.Contains(err.Error(), "requires running daemon") {
 		t.Fatalf("migrate without --dry-run: %v", err)
 	}
 }

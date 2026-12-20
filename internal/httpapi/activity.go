@@ -141,6 +141,13 @@ func parseActivityFilters(r *http.Request) storage.ActivityFilter {
 	if token, _ := scopeTokenParam(q); token != "" {
 		filter.TokenName = token
 	}
+	// Spec 149: refusals a rule decided, by rule id and by revision.
+	filter.RuleID = q.Get("rule_id")
+	if rev := q.Get("policy_revision"); rev != "" {
+		if n, err := strconv.ParseUint(rev, 10, 64); err == nil {
+			filter.PolicyRevision = n
+		}
+	}
 	filter.Profile = q.Get("profile")
 	filter.ClientID = q.Get("client")
 	filter.ClientName = q.Get("client_name")
@@ -180,6 +187,9 @@ func applyActivityScope(ctx context.Context, filter *storage.ActivityFilter) {
 		// an oracle for that token's activity.
 		filter.IdentityOwner = activityIdentityOwner(ctx)
 	}
+	// Spec 149 FR-021: rule filters never match a row whose rule the caller
+	// may not see.
+	filter.PolicyRuleViewer = policyRuleViewer(ctx)
 }
 
 // activityEventViewer is the caller's view of owned upstream events (Spec 124
@@ -273,6 +283,7 @@ func (s *Server) handleListActivity(w http.ResponseWriter, r *http.Request) {
 	excludePayloads := r.URL.Query().Get("exclude_payloads") == "true"
 	contractActivities := make([]contracts.ActivityRecord, len(activities))
 	for i, a := range activities {
+		a = withPolicyRuleView(r.Context(), a)
 		contractActivities[i] = storageToContractActivity(a)
 		s.maskActivityPayloads(&contractActivities[i])
 		redactForeignIdentity(r.Context(), a, &contractActivities[i])
@@ -333,6 +344,7 @@ func (s *Server) handleGetActivityDetail(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	activity = withPolicyRuleView(r.Context(), activity)
 	record := storageToContractActivity(activity)
 	s.maskActivityPayloads(&record)
 	redactForeignIdentity(r.Context(), activity, &record)
@@ -408,7 +420,9 @@ func (s *Server) maskActivityPayloads(record *contracts.ActivityRecord) {
 // consumer that serves other callers' rows must redact them itself.
 func (s *Server) ActivityProjector() func(*storage.ActivityRecord) contracts.ActivityRecord {
 	return func(record *storage.ActivityRecord) contracts.ActivityRecord {
-		contract := storageToContractActivity(record)
+		// No request context: the rule of a policy refusal is never shown
+		// here (Spec 149 FR-019, fail closed); GET /activity shows it.
+		contract := storageToContractActivity(withPolicyRuleHidden(record))
 		s.maskActivityPayloads(&contract)
 		// With no request context the projector cannot tell which of the
 		// user's credentials sent the row's X-Request-Id, a label that
@@ -489,6 +503,8 @@ func storageToContractActivity(a *storage.ActivityRecord) contracts.ActivityReco
 		Timestamp:          a.Timestamp,
 		SessionID:          a.SessionID,
 		WorkSessionID:      a.WorkSessionID,
+		PolicyChange:       contractPolicyChange(a.PolicyChange),
+		PolicyRule:         contractPolicyRule(a.PolicyRule),
 		RequestID:          a.RequestID,
 		TransportRequestID: a.TransportRequestID,
 		ParentID:           a.ParentID,
@@ -526,6 +542,9 @@ func storageToContractActivity(a *storage.ActivityRecord) contracts.ActivityReco
 // are unique per owner only (another tenant's token can share one), and the
 // 12-char prefix carries just 16 random bits, so neither alone identifies it.
 //
+// For every scoped caller, own row or not, it also drops the service names a
+// config change recorded (withoutServiceNames).
+//
 // It also strips the internal `_auth_*` keys from Arguments, which the bodies
 // export otherwise returns verbatim — the same inventory by another route.
 //
@@ -538,6 +557,9 @@ func redactForeignIdentity(ctx context.Context, stored *storage.ActivityRecord, 
 		return
 	}
 	record.Arguments = security.StripInternalArgs(record.Arguments)
+	// A config_change row of a server the caller can see would otherwise
+	// carry the service names of a depends_on edit.
+	record.Metadata = withoutServiceNames(ctx, record.Metadata)
 	if !callerSeesTransportRequestID(ctx, stored) {
 		record.TransportRequestID = ""
 	}
@@ -666,6 +688,8 @@ func storageToContractActivityForExport(a *storage.ActivityRecord, includeBodies
 		Timestamp:          a.Timestamp,
 		SessionID:          a.SessionID,
 		WorkSessionID:      a.WorkSessionID,
+		PolicyChange:       contractPolicyChange(a.PolicyChange),
+		PolicyRule:         contractPolicyRule(a.PolicyRule),
 		RequestID:          a.RequestID,
 		TransportRequestID: a.TransportRequestID,
 		ParentID:           a.ParentID,
@@ -821,6 +845,7 @@ func (s *Server) handleExportActivity(w http.ResponseWriter, r *http.Request) {
 
 	count := 0
 	for activity := range activityCh {
+		activity = withPolicyRuleView(r.Context(), activity)
 		var line string
 		if format == "csv" {
 			row := activity
@@ -906,7 +931,64 @@ func activityToCSVRow(a *storage.ActivityRecord, redactForeign bool) string {
 		escapeCSV(a.EffectiveBlockReason()),
 		csvDurationUs(a.DurationUs),
 		escapeCSV(transportRequestID),
+		policyRevisionCell(a.PolicyChange, a.PolicyRule),
+		escapeCSV(policyOutcomeCell(a.PolicyChange)),
+		escapeCSV(policyRuleCell(a.PolicyRule, func(r *storage.PolicyRuleRef) string { return r.RuleID })),
+		escapeCSV(policyRuleCell(a.PolicyRule, func(r *storage.PolicyRuleRef) string { return r.Effect })),
+		escapeCSV(policyRuleCell(a.PolicyRule, func(r *storage.PolicyRuleRef) string { return r.Step })),
 	}, ",") + "\n"
+}
+
+// contractPolicyChange copies a policy_change row's policy part (Spec 149).
+func contractPolicyChange(p *storage.PolicyChangeRef) *contracts.ActivityPolicyChange {
+	if p == nil {
+		return nil
+	}
+	return &contracts.ActivityPolicyChange{
+		Door: p.Door, Outcome: p.Outcome, ActorKind: p.ActorKind, ActorName: p.ActorName,
+		Base: p.Base, Revision: p.Revision, Label: p.Label, Summary: p.Summary,
+		ProposalID: p.ProposalID, Error: p.Error,
+	}
+}
+
+// policyRevisionCell is the policy_revision CSV cell: the revision a
+// policy_change row made, or the revision a policy refusal was decided at;
+// empty otherwise.
+func policyRevisionCell(p *storage.PolicyChangeRef, rule *storage.PolicyRuleRef) string {
+	switch {
+	case p != nil && p.Revision != 0:
+		return strconv.FormatUint(p.Revision, 10)
+	case rule != nil && rule.Revision != 0:
+		return strconv.FormatUint(rule.Revision, 10)
+	}
+	return ""
+}
+
+// policyRuleCell is one rule-reference CSV cell (Spec 149): empty on a row
+// with no rule reference or one the reader may not see.
+func policyRuleCell(rule *storage.PolicyRuleRef, field func(*storage.PolicyRuleRef) string) string {
+	if rule == nil {
+		return ""
+	}
+	return field(rule)
+}
+
+// contractPolicyRule copies a policy refusal row's rule reference (Spec 149).
+func contractPolicyRule(r *storage.PolicyRuleRef) *contracts.ActivityPolicyRule {
+	if r == nil {
+		return nil
+	}
+	return &contracts.ActivityPolicyRule{
+		Profile: r.Profile, RuleID: r.RuleID, Effect: r.Effect, Step: r.Step, Reason: r.Reason,
+		Revision: r.Revision, ArgPath: r.ArgPath, MatcherKind: r.MatcherKind, ArgsComplete: r.ArgsComplete, Door: r.Door,
+	}
+}
+
+func policyOutcomeCell(p *storage.PolicyChangeRef) string {
+	if p == nil {
+		return ""
+	}
+	return p.Outcome
 }
 
 // csvDurationUs is the duration_us CSV cell: empty when the row was not
@@ -920,7 +1002,7 @@ func csvDurationUs(us *int64) string {
 
 // activityExportCSVHeader is the CSV export's header row. Columns are only
 // ever APPENDED (see handleExportActivity); duration_us is the last one.
-const activityExportCSVHeader = "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us,transport_request_id\n"
+const activityExportCSVHeader = "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us,transport_request_id,policy_revision,policy_change_outcome,rule_id,rule_effect,decision_step\n"
 
 // parsePeriodDuration converts a period string to a time.Duration.
 func parsePeriodDuration(period string) (time.Duration, error) {

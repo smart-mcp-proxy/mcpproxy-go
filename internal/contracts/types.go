@@ -19,6 +19,9 @@ type APIResponse struct {
 	Data      interface{} `json:"data,omitempty" swaggertype:"object"`
 	Error     string      `json:"error,omitempty"`
 	RequestID string      `json:"request_id,omitempty"`
+	// Policy is the machine-readable refusal of a call a policy rule refused
+	// (Spec 149); only on a 403 from a dispatching REST door.
+	Policy map[string]interface{} `json:"policy,omitempty" swaggertype:"object"`
 }
 
 // Server represents an upstream MCP server configuration and status
@@ -868,6 +871,37 @@ type ServerActionResponse struct {
 	Action  string `json:"action"`
 	Success bool   `json:"success"`
 	Async   bool   `json:"async,omitempty"`
+	// Revocation is set on a logout only (issue #2281): what the upstream's
+	// authorization server said about revoking the token the logout cleared.
+	// The local logout succeeded whatever it says.
+	Revocation *TokenRevocation `json:"revocation,omitempty"`
+}
+
+// Token revocation outcomes of an OAuth logout (RFC 7009, issue #2281).
+const (
+	// TokenRevocationRevoked: the authorization server answered 200 to every
+	// revocation request the logout sent.
+	TokenRevocationRevoked = "revoked"
+	// TokenRevocationFailed: a request was refused, timed out or could not
+	// be sent; Detail says which. The token may still be valid upstream.
+	TokenRevocationFailed = "failed"
+	// TokenRevocationUnsupported: the authorization server's metadata lists
+	// no revocation_endpoint.
+	TokenRevocationUnsupported = "unsupported"
+	// TokenRevocationSkipped: there was nothing the logout could revoke (no
+	// stored token, or a stored token that could not be read).
+	TokenRevocationSkipped = "skipped"
+)
+
+// TokenRevocation reports the upstream revocation of an OAuth logout. Detail
+// is a short machine-readable reason (for example "timeout",
+// "http_status_400", "no_revocation_endpoint", "token_unreadable"); it never
+// carries a token, a secret or the provider's response body.
+type TokenRevocation struct {
+	Status string `json:"status" enums:"revoked,failed,unsupported,skipped"`
+	Detail string `json:"detail,omitempty"`
+	// Endpoint is the host of the revocation endpoint the logout used.
+	Endpoint string `json:"endpoint,omitempty"`
 }
 
 // QuarantinedServersResponse is the response for quarantined servers
@@ -1147,6 +1181,11 @@ type ServerLoginRequest struct {
 	// SignInURL confirms the server's own sign-in page (health.sign_in_url),
 	// which the user was shown; without it that page is not opened.
 	SignInURL string `json:"sign_in_url,omitempty"`
+	// NoBrowser asks the daemon to open no browser for this login and only
+	// return auth_url (GH #2282: `auth login --no-browser`, or HEADLESS set
+	// for the CLI). It never makes a headless daemon open one. A daemon that
+	// predates the field ignores it and opens the browser as before.
+	NoBrowser bool `json:"no_browser,omitempty"`
 }
 
 // OAuthStartResponse is returned by POST /api/v1/servers/{id}/login when OAuth flow starts successfully.
@@ -1624,6 +1663,13 @@ type ErrorResponse struct {
 	Success   bool   `json:"success"`
 	Error     string `json:"error"`
 	RequestID string `json:"request_id,omitempty"`
+	// Policy is the machine-readable refusal of a call a policy rule
+	// refused (Spec 149 refusal shape: error "blocked_by_policy", reason,
+	// rule, policy_revision, decision_id, retry_after_seconds, server_scope
+	// "all_servers" when the server was in reach through the all-servers
+	// scope). Only on a
+	// 403 from a dispatching REST door.
+	Policy map[string]interface{} `json:"policy,omitempty" swaggertype:"object"`
 }
 
 // HealthStatus represents the unified health status of an upstream MCP server.

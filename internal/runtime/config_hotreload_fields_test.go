@@ -21,6 +21,7 @@ import (
 var configFieldsNotDiffed = map[string]string{
 	"ServerEdition": "diffed by the dedicated server_edition clauses (restart projection, admin_emails, access); a zero-value block projects the same bytes as nil",
 	"TLS":           "diffed (restart-gated) by the dedicated tls clause; the baseline here already carries a TLS block, so a zero-value edit is not a change",
+	"PolicyMirror":  "Spec 149 generated marker of the profile mirror; the core writes it and an edit changes nothing to apply",
 }
 
 // mutateConfigField changes one top-level field of cfg to a value that differs

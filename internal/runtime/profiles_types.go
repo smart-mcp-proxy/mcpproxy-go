@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 )
 
@@ -166,6 +167,10 @@ type EffectiveTool struct {
 	ProfileTier         string         `json:"profile_tier"`
 	Access              ToolAccessView `json:"access"`
 	ClassificationStale bool           `json:"classification_stale"`
+	// Rules are the policy rules of the profile that select this visible
+	// tool (Spec 149 FR-022); a scoped viewer's copy names only servers it
+	// can see.
+	Rules []policy.ApplicableRule `json:"rules,omitempty"`
 }
 
 // EffectiveCounts are the response-level counts. Visible and Hidden are for
@@ -254,6 +259,39 @@ type AccessExplanation struct {
 	Verdict      profile.ExplainVerdict `json:"verdict"`
 	FirstFailure profile.ExplainStep    `json:"first_failure"`
 	Fixes        []Fix                  `json:"fixes"`
+	// Call is the policy decision of a call (Spec 149 FR-023): on the
+	// sample arguments when given, else whether the answer depends on them.
+	// Absent without a policy document in force.
+	Call *ExplainCallView `json:"call,omitempty"`
+}
+
+// ExplainCallView is the decision explain reports for a call.
+type ExplainCallView struct {
+	// Decision is allowed, refused or depends_on_arguments (no arguments
+	// given and a conditional rule applies).
+	Decision string `json:"decision"`
+	// Gate is the first refusing gate: an access chain step,
+	// argument_schema or policy.
+	Gate string `json:"gate,omitempty"`
+	// Step and Reason are the policy decision's (DecideCall).
+	Step   string `json:"step,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// Rule is the rule that decided.
+	Rule *ExplainRuleView `json:"rule,omitempty"`
+	// OtherMatchingRules are the ids of the other rules that select the
+	// tool.
+	OtherMatchingRules []string `json:"other_matching_rules"`
+	Revision           uint64   `json:"revision"`
+	SchemaError        string   `json:"schema_error,omitempty"`
+	ArgumentsGiven     bool     `json:"arguments_given"`
+}
+
+// ExplainRuleView names a rule in an explanation; never a value.
+type ExplainRuleView struct {
+	ID       string `json:"id"`
+	Effect   string `json:"effect"`
+	Argument string `json:"argument,omitempty"`
+	Matcher  string `json:"matcher,omitempty"`
 }
 
 // ProfileEvaluator is everything the profiles service needs from the server

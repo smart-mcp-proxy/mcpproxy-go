@@ -536,3 +536,44 @@ func TestIdleSleep_ResourceReadStampsActivity(t *testing.T) {
 		"resources/read must stamp activity inside the managed dispatch")
 	assert.Zero(t, client.InFlightCalls(), "the deferred EndCall must clear the count")
 }
+
+// The OAuth background refresh never touches a sleeping server (Spec 144
+// FR-015/FR-021b). Without the guard the call would continue into OAuth
+// detection and fail with "server does not use OAuth".
+func TestIdleSleep_RefreshOAuthTokenSkipsSleepingServer(t *testing.T) {
+	m, _ := createTestManagerWithClient(t, idleSleepCfg("sleepy", true))
+	m.SetSleepingChecker(func(name string) bool { return name == "sleepy" })
+
+	require.NoError(t, m.RefreshOAuthToken("sleepy"))
+}
+
+// A sleeping server keeps its last published resources in the aggregate and
+// stays addressable for listings (Spec 144 FR-014/FR-016).
+func TestIdleSleep_ListResourcesKeepsSleepingServerResources(t *testing.T) {
+	m := newTestManager(t)
+	addConnectedResourceServer(t, m, "r", &config.ServerConfig{Name: "res-srv", Enabled: true}, 1)
+	inv, err := m.ListResources(context.Background())
+	require.NoError(t, err)
+	require.NotEmpty(t, inv.Resources)
+
+	client, ok := m.GetClient("r")
+	require.True(t, ok)
+	require.NoError(t, client.Disconnect())
+	m.SetSleepingChecker(func(name string) bool { return name == "res-srv" })
+
+	inv, err = m.ListResources(context.Background())
+	require.NoError(t, err)
+	require.Len(t, inv.Resources, 1, "the retained resource stays listed while the server sleeps")
+	assert.Equal(t, "res-srv", inv.Resources[0].Server)
+	assert.True(t, inv.Listed["res-srv"])
+	assert.True(t, m.ServerOffersResources("res-srv"), "the retained listing keeps the server addressable")
+	_, ok = m.CurrentResourceStamp("res-srv")
+	assert.True(t, ok, "the retained stamp is what the aggregate publishes for it")
+
+	// Control: the same disconnected server without the sleep marker
+	// contributes nothing.
+	m.SetSleepingChecker(func(string) bool { return false })
+	inv, err = m.ListResources(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, inv.Resources)
+}

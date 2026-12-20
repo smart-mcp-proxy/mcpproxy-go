@@ -6,6 +6,7 @@
           <h2 :id="`profile-card-title-${profile.name}`" class="card-title text-base truncate">{{ profile.title || profile.name }}</h2>
           <p v-if="profile.title" class="text-xs font-mono opacity-70 truncate">{{ profile.name }}</p>
         </div>
+        <span v-if="isAllServers(profile.servers)" class="badge badge-ghost badge-sm shrink-0" :data-test="`profile-all-servers-${profile.name}`" title="Every server, including servers added later.">All servers</span>
         <span v-if="profile.is_legacy" class="badge badge-ghost badge-sm shrink-0" :data-test="`profile-legacy-${profile.name}`" title="This profile only lists servers; it sets no tier cap or tool rules.">Servers only</span>
       </div>
 
@@ -66,6 +67,7 @@ import { computed, ref } from 'vue'
 import { useClientsStore } from '@/stores/clients'
 import { isScopeParamAvailable, useScopeQuery } from '@/composables/useScopeQuery'
 import { tierPhrase } from '@/utils/profiles'
+import { isAllServers } from '@/utils/policyRules'
 import type { EffectiveToolsResult, ProfileView } from '@/types/api'
 
 // Spec 108-i I17 / FR-040: one profile on the Profiles page. The four links go

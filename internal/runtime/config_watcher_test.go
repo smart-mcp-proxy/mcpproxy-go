@@ -582,6 +582,66 @@ func TestConfigWatcher_SecretFileDirsOnlyEditReloads(t *testing.T) {
 
 func strconvQuote(s string) string { return strconv.Quote(s) }
 
+func TestConfigWatcher_ExpandedDataDirEditRequiresRestart(t *testing.T) {
+	config.ResetProcessOverrides()
+	t.Cleanup(config.ResetProcessOverrides)
+	oldDir, newDir := t.TempDir(), t.TempDir()
+	t.Setenv("WATCH_OLD_DIR", oldDir)
+	t.Setenv("WATCH_NEW_DIR", newDir)
+	t.Setenv(config.EnvDataDir, "")
+	t.Setenv(config.EnvDataDirLegacy, "")
+
+	cfgPath := filepath.Join(t.TempDir(), "mcp_config.json")
+	initial := []byte(`{"listen":"127.0.0.1:0","data_dir":"${env:WATCH_OLD_DIR}"}`)
+	require.NoError(t, os.WriteFile(cfgPath, initial, 0o600))
+	cfg, err := config.LoadFromFile(cfgPath)
+	require.NoError(t, err)
+	require.Equal(t, oldDir, cfg.DataDir)
+	rt, err := New(cfg, cfgPath, zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	edited := bytes.Replace(initial, []byte("WATCH_OLD_DIR"), []byte("WATCH_NEW_DIR"), 1)
+	require.NoError(t, os.WriteFile(cfgPath, edited, 0o600))
+	rt.reloadFromDiskIfChanged(cfgPath)
+
+	desired, err := rt.GetDesiredConfig()
+	require.NoError(t, err)
+	assert.Equal(t, newDir, desired.DataDir, "the reference edit must be picked up for the next restart")
+	assert.Equal(t, oldDir, rt.ConfigSnapshot().Config.DataDir, "the running database stays put")
+}
+
+// A reference to a directory that cannot be created fails the reload; a later
+// save must keep the reference the user wrote, not the running directory.
+func TestConfigWatcher_FailedDataDirReloadKeepsReference(t *testing.T) {
+	config.ResetProcessOverrides()
+	t.Cleanup(config.ResetProcessOverrides)
+	blocker := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+	t.Setenv("WATCH_OLD_DIR", t.TempDir())
+	t.Setenv("WATCH_BAD_DIR", filepath.Join(blocker, "sub"))
+	t.Setenv(config.EnvDataDir, "")
+	t.Setenv(config.EnvDataDirLegacy, "")
+
+	cfgPath := filepath.Join(t.TempDir(), "mcp_config.json")
+	initial := []byte(`{"listen":"127.0.0.1:0","data_dir":"${env:WATCH_OLD_DIR}"}`)
+	require.NoError(t, os.WriteFile(cfgPath, initial, 0o600))
+	cfg, err := config.LoadFromFile(cfgPath)
+	require.NoError(t, err)
+	rt, err := New(cfg, cfgPath, zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	edited := bytes.Replace(initial, []byte("WATCH_OLD_DIR"), []byte("WATCH_BAD_DIR"), 1)
+	require.NoError(t, os.WriteFile(cfgPath, edited, 0o600))
+	rt.reloadFromDiskIfChanged(cfgPath)
+	require.NoError(t, rt.SaveConfiguration())
+
+	got, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "${env:WATCH_BAD_DIR}")
+}
+
 // TestConfigWatcher_SecretFileDirsWildcardToEmptyReloads: an operator edit of the
 // file that changes nothing but secret_file_dirs must hot-reload (#2186). The
 // self-write comparison builds the persistable form of memory, which takes

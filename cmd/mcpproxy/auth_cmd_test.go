@@ -157,7 +157,7 @@ func TestRunAuthLoginAll_NoDaemon(t *testing.T) {
 	ctx := context.Background()
 	tmpDir := t.TempDir()
 
-	err := runAuthLoginAll(ctx, &config.Config{DataDir: tmpDir})
+	err := runAuthLoginAll(ctx, &config.Config{DataDir: tmpDir}, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "requires running daemon")
 }
@@ -276,7 +276,7 @@ func TestPrintDaemonOAuthLoginResult_BrowserNotOpened(t *testing.T) {
 		AuthURL:       "https://auth.example.com/authorize?state=abc",
 		BrowserOpened: false,
 		BrowserError:  "HEADLESS mode - browser not opened. Please open the auth_url manually.",
-	})
+	}, false)
 
 	got := out.String()
 	assert.Contains(t, got, "OAuth authentication flow initiated successfully for server: github")
@@ -292,7 +292,7 @@ func TestPrintDaemonOAuthLoginResult_BrowserOpened(t *testing.T) {
 		ServerName:    "github",
 		AuthURL:       "https://auth.example.com/authorize?state=abc",
 		BrowserOpened: true,
-	})
+	}, false)
 
 	got := out.String()
 	assert.Contains(t, got, "OAuth authentication flow initiated successfully for server: github")
@@ -306,7 +306,7 @@ func TestPrintDaemonOAuthLoginResult_NoAuthURL(t *testing.T) {
 	printDaemonOAuthLoginResult(&out, "github", &cliclient.OAuthLoginResult{
 		ServerName:    "github",
 		BrowserOpened: false,
-	})
+	}, false)
 
 	got := out.String()
 	assert.Contains(t, got, "OAuth authentication flow initiated successfully for server: github")

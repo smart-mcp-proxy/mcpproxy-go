@@ -362,7 +362,7 @@ func (p *MCPProxyServer) listenerContext(l *resourceListener) (context.Context, 
 		if err != nil || rec == nil {
 			return nil, errListenerCredential
 		}
-		return auth.WithAuthContext(l.ctx, rec.AuthContext()), nil
+		return auth.WithAuthContext(l.ctx, p.policyBind(rec.AuthContext())), nil
 	case auth.CredentialKindOAuth:
 		if p.mainServer == nil || p.mainServer.runtime == nil {
 			return nil, errListenerCredential

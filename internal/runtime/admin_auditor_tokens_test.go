@@ -209,7 +209,7 @@ func (l *lockProbeAuditor) AdminAction(_ context.Context, _ AdminRecord) {
 func TestAdminAudit_WrittenOutsideTheCredentialLock(t *testing.T) {
 	ctx := context.Background()
 	h := newCredHarness(t)
-	probe := &lockProbeAuditor{mu: h.cs.mu}
+	probe := &lockProbeAuditor{mu: h.cs.mu.(*sync.Mutex)}
 	h.cs.adminAudit = &adminAuditHolder{}
 	h.cs.adminAudit.set(probe)
 	a := Actor{Kind: "api_key", Surface: profile.SurfaceCLI}

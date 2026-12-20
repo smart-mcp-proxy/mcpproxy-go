@@ -19,7 +19,8 @@ import (
 // withholdOversizeStructured now runs on the upstream result BEFORE output
 // sanitisation: when the structured result's JSON exceeds the limit it is
 // taken out of structuredContent and, unless a text block already carries the
-// same JSON (the MCP spec says servers SHOULD send one), appended as a text
+// same JSON (the MCP spec says servers SHOULD send one; for a FastMCP wrapper
+// {"result": <value>} the bare value counts, issue #2280), appended as a text
 // block. From there it is an ordinary text block: sanitisation redacts or
 // blocks it, the TOON seam and sensitive-data detection see it, and
 // forwardContentResult truncates it with a read_cache handle like any other
@@ -63,10 +64,30 @@ func oversizeStructuredJSON(structured any, limit int, logger *zap.Logger, toolN
 
 // textDuplicatesStructured reports whether one of the text blocks is a JSON
 // rendering of the structured result (any formatting).
-func textDuplicatesStructured(content []mcp.Content, structuredJSON []byte) bool {
+//
+// Issue #2280: FastMCP wraps a return value that is not an object: the
+// structured result is {"result": <value>}, the result's _meta carries
+// fastmcp.wrap_result = true, and the text block holds the bare value. When
+// wrapped is true, the structured result holds "result" and nothing else, and
+// that value is a JSON array or object, a text block equal to the value is a
+// duplicate too. A wrapped string or scalar keeps the JSON copy: FastMCP
+// writes a str as plain text, which is truncated without a read_cache handle,
+// so the JSON copy is the only way to page the rest. Without the signal, or
+// with any other key beside "result", only the whole structured result
+// counts: sending the data twice is better than losing it.
+func textDuplicatesStructured(content []mcp.Content, structuredJSON []byte, wrapped bool) bool {
 	var want any
 	if err := json.Unmarshal(structuredJSON, &want); err != nil {
 		return false
+	}
+	var inner any
+	if wrapped {
+		if m, ok := want.(map[string]any); ok && len(m) == 1 {
+			switch v := m["result"].(type) {
+			case []any, map[string]any:
+				inner = v
+			}
+		}
 	}
 	for _, c := range content {
 		tc, ok := c.(mcp.TextContent)
@@ -81,11 +102,26 @@ func textDuplicatesStructured(content []mcp.Content, structuredJSON []byte) bool
 		if err := json.Unmarshal([]byte(s), &got); err != nil {
 			continue
 		}
-		if reflect.DeepEqual(got, want) {
+		if reflect.DeepEqual(got, want) || (inner != nil && reflect.DeepEqual(got, inner)) {
 			return true
 		}
 	}
 	return false
+}
+
+// fastmcpWrapResult reports whether the result's _meta says FastMCP wrapped
+// a non-object return value as {"result": <value>} (issue #2280). Only a
+// literal boolean true counts.
+func fastmcpWrapResult(ctr *mcp.CallToolResult) bool {
+	if ctr.Meta == nil {
+		return false
+	}
+	fm, ok := ctr.Meta.AdditionalFields["fastmcp"].(map[string]any)
+	if !ok {
+		return false
+	}
+	v, ok := fm["wrap_result"].(bool)
+	return ok && v
 }
 
 // withheldStructured records what withholdOversizeStructured took out of a
@@ -113,7 +149,7 @@ func withholdOversizeStructured(result interface{}, limit int, logger *zap.Logge
 		return withheldStructured{}
 	}
 	w := withheldStructured{value: ctr.StructuredContent, raw: ctr.RawStructuredContent}
-	duplicate := textDuplicatesStructured(ctr.Content, sj)
+	duplicate := textDuplicatesStructured(ctr.Content, sj, fastmcpWrapResult(ctr))
 	ctr.StructuredContent = nil
 	// mcp-go marshals RawStructuredContent in preference to StructuredContent.
 	ctr.RawStructuredContent = nil

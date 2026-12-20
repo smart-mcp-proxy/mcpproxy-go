@@ -1222,6 +1222,8 @@ export type ActivityType =
   | 'tool_title_approved'
   /** Spec 137: a tool title is withheld until reviewed (administrator-only; carries the title text). */
   | 'tool_title_withheld'
+  /** Spec 149: one attempt to change the policy document (administrator-only). */
+  | 'policy_change'
 
 export type ActivitySource = 'mcp' | 'cli' | 'api'
 
@@ -1236,6 +1238,39 @@ export type ActivityStatus = 'success' | 'error' | 'blocked' | 'rejected'
 export type RejectionReason = 'queue_full' | 'queue_timeout'
 /** Spec 093: which limiter tier shed the call (activity metadata). */
 export type RejectionScope = 'server' | 'global'
+
+/** Spec 149 FR-024: one policy write attempt. */
+export interface ActivityPolicyChange {
+  door: string
+  outcome: string
+  actor_kind?: string
+  actor_name?: string
+  base?: number
+  revision?: number
+  label?: string
+  summary?: Record<string, unknown>
+  proposal_id?: string
+  error?: string
+}
+
+/**
+ * Spec 149 FR-021: the rule that refused a call (policy_decision rows). The row
+ * id is the decision id. Absent for a scoped reader that may not see the rule:
+ * that reader gets only block_reason `blocked_by_policy`.
+ */
+export interface ActivityPolicyRule {
+  profile: string
+  rule_id: string
+  effect: string
+  step: string
+  reason: string
+  revision: number
+  arg_path?: string
+  matcher_kind?: string
+  /** False when the stored arguments were masked, capped or stripped. */
+  args_complete: boolean
+  door?: string
+}
 
 export interface ActivityRecord {
   id: string
@@ -1259,6 +1294,10 @@ export interface ActivityRecord {
   request_id?: string
   /** X-Request-Id of the REST request that wrote the row; absent for /mcp. `?request_id=` matches it too. */
   transport_request_id?: string
+  /** Spec 149: present on policy_change rows (administrators only). */
+  policy_change?: ActivityPolicyChange
+  /** Spec 149: present on a refusal a policy rule decided, when the reader may see the rule. */
+  policy_rule?: ActivityPolicyRule
   /**
    * Correlation id of the parent `code_execution` call this record was
    * dispatched from — equal to the parent record's `request_id`. Present only on

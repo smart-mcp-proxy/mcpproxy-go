@@ -168,6 +168,9 @@ const (
 
 	// EventServerWoken is emitted when a sleeping server is reconnected (D9).
 	EventServerWoken EventType = "server.woken"
+	// EventServerWakeFailed is emitted when the connect attempt that was
+	// supposed to wake a sleeping server failed (Spec 144 FR-030).
+	EventServerWakeFailed EventType = "server.wake_failed"
 
 	// EventReconciliationComplete is emitted after a reconciliation cycle completes
 	EventReconciliationComplete EventType = "reconciliation.complete"

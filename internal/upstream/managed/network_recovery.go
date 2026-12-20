@@ -157,11 +157,11 @@ func (mc *Client) networkRecoveryMode(now time.Time) networkRecoveryMode {
 // transiently and has not succeeded since. A revoked grant (invalid_grant) is
 // latched by the coordinator and never reads as stalled.
 func (mc *Client) oauthRefreshStalled() bool {
-	cfg := mc.GetConfig()
-	if cfg == nil || cfg.URL == "" {
+	key := mc.OAuthServerKey()
+	if key == "" {
 		return false
 	}
-	return oauth.DefaultRefreshCoordinator().TransientlyFailing(oauth.GenerateServerKey(cfg.Name, cfg.URL), mc.CredentialBinding())
+	return oauth.DefaultRefreshCoordinator().TransientlyFailing(key, mc.CredentialBinding())
 }
 
 // NetworkRecoveryEligible reports whether a restored network may act on this
@@ -207,8 +207,8 @@ func (mc *Client) BeginNetworkRecovery(resetBackoff bool, reason string) bool {
 		}
 	}
 	cfg := mc.GetConfig()
-	if cfg.URL != "" {
-		oauth.DefaultRefreshCoordinator().ClearTransientCooldown(oauth.GenerateServerKey(cfg.Name, cfg.URL), mc.CredentialBinding())
+	if key := mc.OAuthServerKey(); key != "" {
+		oauth.DefaultRefreshCoordinator().ClearTransientCooldown(key, mc.CredentialBinding())
 	}
 	info := mc.StateManager.GetConnectionInfo()
 	if mode == recoveryRefresh {

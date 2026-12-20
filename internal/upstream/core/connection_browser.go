@@ -17,16 +17,97 @@ import (
 	"go.uber.org/zap"
 )
 
+// LoginOptions are what the caller of one login asks of it (GH #2282).
+// The zero value is today's login.
+type LoginOptions struct {
+	// NoBrowser: open no browser for this login and return the URL to open
+	// by hand. It only ever suppresses: a headless process (HEADLESS) opens
+	// none whatever the login asks.
+	NoBrowser bool
+}
+
+// errNoBrowserRequested is the browser error of a login that asked for no
+// browser. It names no failure: nothing was tried.
+const errNoBrowserRequested = "no browser opened: the login asked for none (--no-browser). Open the auth_url manually."
+
+// errHeadless is the browser error under HEADLESS.
+const errHeadless = "HEADLESS mode - browser not opened"
+
+// browserSuppressedError is openBrowser's refusal under HEADLESS or a
+// no-browser login: nothing was tried, so it is no failure to warn about.
+type browserSuppressedError struct{ reason string }
+
+func (e *browserSuppressedError) Error() string { return e.reason }
+
+// isBrowserSuppressed reports whether err is a suppressed launch.
+func isBrowserSuppressed(err error) bool {
+	var s *browserSuppressedError
+	return errors.As(err, &s)
+}
+
+// logBrowserNotOpened logs a launch that did not happen: Info when it was
+// suppressed on purpose, Warn when it failed.
+func (c *Client) logBrowserNotOpened(authURL string, err error) {
+	if isBrowserSuppressed(err) {
+		c.logger.Info("Not opening a browser for this login; open the URL manually",
+			zap.String("server", c.config.Name),
+			zap.String("reason", err.Error()),
+			zap.String("url", logSafeAuthURL(authURL)))
+		return
+	}
+	c.logger.Warn("Failed to open browser automatically, please open manually",
+		zap.String("server", c.config.Name),
+		zap.String("url", logSafeAuthURL(authURL)),
+		logSafeErrorField(err))
+}
+
+// SetNoBrowser makes this client open no browser (GH #2282). For the
+// transient client of one login only.
+func (c *Client) SetNoBrowser(v bool) { c.noBrowser.Store(v) }
+
+// SetAuthURLPrinter sets where a flow that opened no browser reports the
+// full authorization URL (see Client.authURLPrinter). Set before the flow.
+func (c *Client) SetAuthURLPrinter(fn func(authURL string)) { c.authURLPrinter = fn }
+
+// printAuthURLForManualOpen tells the user to open authURL by hand: the full
+// URL through the printer when one is set, else the redacted line on stdout.
+func (c *Client) printAuthURLForManualOpen(authURL string) {
+	if c.authURLPrinter != nil {
+		c.authURLPrinter(authURL)
+		return
+	}
+	fmt.Printf("Please open the following URL in your browser: %s\n", logSafeAuthURL(authURL))
+}
+
+// browserSuppressed returns why no browser may open for this client, or ""
+// when one may: HEADLESS in the process environment, or a login that asked
+// for none.
+func (c *Client) browserSuppressed(opts LoginOptions) string {
+	if os.Getenv("HEADLESS") != "" {
+		return errHeadless
+	}
+	if opts.NoBrowser || c.noBrowser.Load() {
+		return errNoBrowserRequested
+	}
+	return ""
+}
+
 // OpenSignInURL opens a sign-in page the upstream asked the user to visit
 // (a URL-mode elicitation) in the default browser, only when IsSignInURL
 // accepts it: the URL comes from the upstream, and the OS handler would also
 // run file: or custom-scheme URLs. HEADLESS opens nothing.
 func (c *Client) OpenSignInURL(rawURL string) error {
+	return c.OpenSignInURLWithOptions(rawURL, LoginOptions{})
+}
+
+// OpenSignInURLWithOptions is OpenSignInURL for one login's options: with
+// NoBrowser it opens nothing (GH #2282).
+func (c *Client) OpenSignInURLWithOptions(rawURL string, opts LoginOptions) error {
 	if !IsSignInURL(rawURL) {
 		return fmt.Errorf("refusing to open sign-in URL: only https, or http to this machine, without user info")
 	}
-	if os.Getenv("HEADLESS") != "" {
-		return fmt.Errorf("HEADLESS mode - browser not opened")
+	if reason := c.browserSuppressed(opts); reason != "" {
+		return &browserSuppressedError{reason: reason}
 	}
 	return c.openBrowser(rawURL)
 }
@@ -86,8 +167,30 @@ func IsSignInURL(rawURL string) bool {
 	return false
 }
 
+// BrowserLauncherAvailable reports whether openBrowser has a launcher to
+// run on this host: Linux needs xdg-open on PATH. For tests that assert a
+// launch through the browser-start test hook.
+func BrowserLauncherAvailable() bool {
+	switch runtime.GOOS {
+	case osWindows, osDarwin:
+		return true
+	case osLinux:
+		_, err := exec.LookPath("xdg-open")
+		return err == nil
+	default:
+		return false
+	}
+}
+
 // openBrowser attempts to open the OAuth URL in the default browser
+//
+// Every browser launch goes through here, so HEADLESS and a login that asked
+// for no browser are honoured on every path (GH #2282: the standalone
+// `auth login` flow used to open one under HEADLESS).
 func (c *Client) openBrowser(authURL string) error {
+	if reason := c.browserSuppressed(LoginOptions{}); reason != "" {
+		return &browserSuppressedError{reason: reason}
+	}
 	var cmd string
 	var args []string
 

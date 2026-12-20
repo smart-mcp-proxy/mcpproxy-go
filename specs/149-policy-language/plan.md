@@ -198,6 +198,8 @@ Seven PRs, in order. Each lists its first failing tests. Slices 1 and 2 change n
 - Part A (its own PR): the compatibility tool and `elicitation-compat.md` for the seven clients. **Stop here and report to the maintainer** before part B: the result decides the supported list and may show that no client qualifies.
 - Part B: `policy_ask`, session capability, supported-client check by client credential, re-run of steps 1–6 after acceptance, activity rows, validation opens the `ask` feature.
 - Tests first: fixture client with and without elicitation; a regular token reporting a supported client's name is refused; revoke or deny while the prompt is open; arguments too long to show → `approval_unavailable`; nested call from `code_execution`; one prompt per session with a queue of 4.
+- Decided 2026-12-17 (maintainer): proceed with the clients whose test passed (Claude Code 2.1.318, Codex CLI 0.178.0, interactive, both forms); every other client is unsupported by default and can be added with `policy_ask_clients`.
+- Delivery per protocol generation: a 2025-06-18 / 2025-11-25 session gets `elicitation/create` while the call waits; a 2026-07-28 session gets a tool result with `resultType: input_required` and retries with `inputResponses`. `WithLegacyServerInitiatedRequests()` is not used: Codex answers a server-initiated request on 2026-07-28 with an instant `cancel`. The retry is matched to a pending prompt the proxy issued (credential, door, tool, argument hash, rule, revision; single use; 120 s); `requestState` is only the lookup key. A nested `code_execution` call on a 2026-07-28 session is refused with `approval_unavailable` (no safe resume of a paused script).
 
 ## Risks
 

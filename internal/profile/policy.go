@@ -117,6 +117,10 @@ func validTierFromString(s string) (Tier, bool) {
 type CompiledPolicy struct {
 	Name, Title string
 	Servers     map[string]struct{}
+	// AllServers is the all-servers scope (servers: ["*"], issue #2315):
+	// every non-empty server name is in scope and Servers is empty. Scope
+	// only: the cap, the unannotated handling and the rules still decide.
+	AllServers bool
 
 	// Cap is the tier ceiling (FR-001 max_tier); TierUnannotated (0) means
 	// "no cap" (legacy, or max_tier unset).
@@ -238,14 +242,15 @@ func Compile(pc *config.ProfileConfig) *CompiledPolicy {
 		ManagementTools: pc.ManagementTools,
 		Fingerprint:     fingerprintOf(pc),
 	}
-	for _, s := range pc.Servers {
-		cp.Servers[s] = struct{}{}
+	if pc.AllServers() {
+		cp.AllServers = true
+	} else {
+		for _, s := range pc.Servers {
+			cp.Servers[s] = struct{}{}
+		}
 	}
 
-	inProfile := func(server string) bool {
-		_, ok := cp.Servers[server]
-		return ok
-	}
+	inProfile := cp.HasServer
 	keep := func(pattern string) bool {
 		server, literal := patternServer(pattern)
 		if !literal {
@@ -345,7 +350,7 @@ func (p *CompiledPolicy) Decide(server, tool string, intrinsic Tier) (admitted b
 	if p == nil {
 		return true, ReasonNone, profileTier
 	}
-	if _, ok := p.Servers[server]; !ok {
+	if !p.HasServer(server) {
 		return false, ReasonServerNotInProfile, profileTier
 	}
 	if matchAny(p.deny, identity) {
@@ -363,6 +368,23 @@ func (p *CompiledPolicy) Decide(server, tool string, intrinsic Tier) (admitted b
 		return false, ReasonAboveTierCap, profileTier
 	}
 	return true, ReasonNone, profileTier
+}
+
+// AllServersScopeDetail is the explain detail of a server_in_scope step that
+// passed through the all-servers scope (issue #2315).
+const AllServersScopeDetail = "the server matched through the all-servers scope (servers: [\"*\"])"
+
+// HasServer reports whether server is in the profile's scope: every
+// non-empty name under the all-servers scope, else an exact entry.
+func (p *CompiledPolicy) HasServer(server string) bool {
+	if p == nil || server == "" {
+		return false
+	}
+	if p.AllServers {
+		return true
+	}
+	_, ok := p.Servers[server]
+	return ok
 }
 
 // HasAllowRules reports whether the policy has explicit tools.allow rules,

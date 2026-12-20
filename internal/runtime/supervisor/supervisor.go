@@ -869,11 +869,24 @@ func (s *Supervisor) executeAction(serverName string, planned plannedAction, con
 			// (Manager.connectInstanceCtx), and a shorter parent deadline here
 			// would silently cap an init_timeout above it. The other actions
 			// take no context.
+			wakeStart := time.Now()
 			connectErr := s.upstream.ConnectServerAt(s.ctx, serverName, planned.Gen)
 			if connectErr != nil && !stale(connectErr) {
 				s.logger.Warn("Failed to connect server (will retry)",
 					zap.String("server", serverName),
 					zap.Error(connectErr))
+				if wasSleeping {
+					// Spec 144 FR-030: the wake that failed gets its own row.
+					s.emitEvent(Event{
+						Type:       EventServerWakeFailed,
+						ServerName: serverName,
+						Timestamp:  time.Now(),
+						Payload: map[string]interface{}{
+							"reason":  wakeReasonOnUse,
+							"wake_ms": time.Since(wakeStart).Milliseconds(),
+						},
+					})
+				}
 				// Don't return error - managed client will retry
 			}
 			if wasSleeping && connectErr == nil {
@@ -883,7 +896,8 @@ func (s *Supervisor) executeAction(serverName string, planned plannedAction, con
 					ServerName: serverName,
 					Timestamp:  time.Now(),
 					Payload: map[string]interface{}{
-						"reason": wakeReasonOnUse,
+						"reason":  wakeReasonOnUse,
+						"wake_ms": time.Since(wakeStart).Milliseconds(),
 					},
 				})
 				s.logger.Info("Server woken from idle sleep",

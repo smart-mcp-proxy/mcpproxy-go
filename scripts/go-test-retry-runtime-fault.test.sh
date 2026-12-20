@@ -255,6 +255,23 @@ printf '%s\n' '=== RUN   TestA' '--- FAIL: TestA (0.00s)' 'fatal error: found po
 check "free object + assertion: exit 2 unchanged" [ "$st" -eq 2 ]
 check "free object + assertion: one go invocation" [ "$(count)" = 1 ]
 
+# 7d. Windows signal trampoline crash (#2258): `fatal error: exception
+#     dispatched below goroutine stack bottom`, followed by the runtime's own
+#     `unsafe.Slice` throw while it prints the stack.
+new_case below_stack
+printf '%s\r\n' '=== RUN   TestDirectModeHandler_NoAuthContext' 'fatal error: exception dispatched below goroutine stack bottom' 'fatal error: unsafe.Slice: len out of range' 'panic during panic' $'FAIL\tgithub.com/x/y/internal/server\t1140.085s' 'FAIL' > "$d/run1.out"; echo 2 > "$d/run1.exit"
+printf '%s\n' "$OK_OUT" > "$d/run2.out"; echo 0 > "$d/run2.exit"
+"$SUT" -v -- ./... >/dev/null 2>&1; st=$?
+check "below stack: exit 0" [ "$st" -eq 0 ]
+check "below stack: two go invocations" [ "$(count)" = 2 ]
+
+# 7e. ...but not when a genuine failure sits in the same block.
+new_case below_stack_plus_assert
+printf '%s\n' '=== RUN   TestA' '--- FAIL: TestA (0.00s)' 'fatal error: exception dispatched below goroutine stack bottom' $'FAIL\tgithub.com/x/y/internal/mixed\t3.000s' 'FAIL' > "$d/run1.out"; echo 2 > "$d/run1.exit"
+"$SUT" -v -- ./... >/dev/null 2>&1; st=$?
+check "below stack + assertion: exit 2 unchanged" [ "$st" -eq 2 ]
+check "below stack + assertion: one go invocation" [ "$(count)" = 1 ]
+
 # 8. Usage: no `--` separator is a usage error, go never runs.
 new_case usage
 "$SUT" -v ./... >/dev/null 2>&1; st=$?

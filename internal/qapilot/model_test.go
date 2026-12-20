@@ -252,3 +252,30 @@ func TestInstructionsScenarios_WellFormed(t *testing.T) {
 		t.Fatalf("manual change must be held with the approved copy served: %+v", m)
 	}
 }
+
+func TestPolicyBlockReason_Table(t *testing.T) {
+	for _, sc := range PolicyScenarios {
+		got := PolicyBlockReason(sc.Effect, sc.Outcome)
+		if sc.Outcome == PolicyHeld && got != "" {
+			t.Fatalf("%s: a held rule must dispatch, got %q", sc.ID, got)
+		}
+		if sc.Outcome != PolicyHeld && got == "" {
+			t.Fatalf("%s: a refusing outcome must name a block reason", sc.ID)
+		}
+	}
+	if PolicyBlockReason("allow", PolicyMatched) != "" || PolicyBlockReason("deny", PolicyFailed) != "" {
+		t.Fatal("a matched allow and an unmatched deny dispatch")
+	}
+}
+
+func TestAskBlockReason_Table(t *testing.T) {
+	for _, sc := range AskScenarios {
+		got := AskBlockReason(sc)
+		if (sc.Answer == AskApprove) != (got == "") {
+			t.Fatalf("%s: only an approval dispatches, got %q", sc.ID, got)
+		}
+		if sc.Answer == AskNoPromptShown && got != BlockPolicyApprovalUnavailable {
+			t.Fatalf("%s: a session that cannot be asked is unavailable, got %q", sc.ID, got)
+		}
+	}
+}

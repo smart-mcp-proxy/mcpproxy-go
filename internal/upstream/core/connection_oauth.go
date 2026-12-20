@@ -1358,11 +1358,8 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 			zap.String("auth_url", logSafeAuthURL(authURL)))
 
 		if err := c.openBrowser(authURL); err != nil {
-			c.logger.Warn("Failed to open browser automatically, please open manually",
-				zap.String("server", c.config.Name),
-				zap.String("url", logSafeAuthURL(authURL)),
-				logSafeErrorField(err))
-			fmt.Printf("Please open the following URL in your browser: %s\n", logSafeAuthURL(authURL))
+			c.logBrowserNotOpened(authURL, err)
+			c.printAuthURLForManualOpen(authURL)
 		}
 
 		// Update the timestamp to track browser opening for rate limiting
@@ -1654,13 +1651,10 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 
 	// Open the browser
 	if err := c.openBrowser(authURL); err != nil {
-		c.logger.Warn("Failed to open browser automatically, please open manually",
-			zap.String("server", c.config.Name),
-			zap.String("url", logSafeAuthURL(authURL)),
-			logSafeErrorField(err))
+		c.logBrowserNotOpened(authURL, err)
 		result.BrowserOpened = false
 		result.BrowserError = oauth.LogSafeErrorText(err)
-		fmt.Printf("Please open the following URL in your browser: %s\n", logSafeAuthURL(authURL))
+		c.printAuthURLForManualOpen(authURL)
 	} else {
 		result.BrowserOpened = true
 	}
@@ -2077,7 +2071,7 @@ func (c *Client) ForceOAuthFlow(ctx context.Context) error {
 // StartOAuthFlowQuick starts the OAuth flow and returns browser status immediately.
 // Unlike ForceOAuthFlowWithResult which blocks until OAuth completes, this function:
 // 1. Gets authorization URL synchronously (quick operation)
-// 2. Checks HEADLESS environment variable
+// 2. Checks HEADLESS and a login's request for no browser (GH #2282)
 // 3. Attempts browser open and captures result
 // 4. Returns OAuthStartResult immediately
 // 5. Continues OAuth callback handling in a goroutine
@@ -2188,13 +2182,17 @@ func (c *Client) StartOAuthFlowQuick(ctx context.Context) (*OAuthStartResult, er
 		zap.String("server", c.config.Name),
 		zap.String("correlation_id", result.CorrelationID))
 
-	// Check HEADLESS mode - skip browser if set
-	if os.Getenv("HEADLESS") != "" {
-		c.logger.Info("📵 HEADLESS mode detected - skipping browser open",
+	// HEADLESS, or a login that asked for no browser (GH #2282): skip it.
+	if reason := c.browserSuppressed(LoginOptions{}); reason != "" {
+		c.logger.Info("📵 Not opening a browser for this login",
 			zap.String("server", c.config.Name),
+			zap.String("reason", reason),
 			zap.String("auth_url", logSafeAuthURL(authURL)))
 		result.BrowserOpened = false
-		result.BrowserError = "HEADLESS mode - browser not opened. Please open the auth_url manually."
+		result.BrowserError = reason
+		if reason == errHeadless {
+			result.BrowserError = "HEADLESS mode - browser not opened. Please open the auth_url manually."
+		}
 
 		// Start OAuth callback handling in background
 		waiterOwnsRelease = true

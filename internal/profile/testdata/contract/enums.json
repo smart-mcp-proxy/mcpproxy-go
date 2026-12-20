@@ -22,7 +22,15 @@
     "profile_unannotated",
     "profile_code_execution",
     "profile_management",
-    "profile_server_scope"
+    "profile_server_scope",
+    "policy_deny",
+    "policy_require",
+    "policy_allow_conditions",
+    "policy_rate_limit",
+    "policy_approval_denied",
+    "policy_approval_unavailable",
+    "policy_unevaluable",
+    "blocked_by_policy"
   ],
   "change_kind": [
     "create",

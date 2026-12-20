@@ -3,6 +3,7 @@ package httpapi
 import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
 
 // Spec 118 (issue #1686): the profile pin is part of the visibility boundary.
@@ -30,6 +31,10 @@ import (
 // token granted nothing. Administrators and unpinned callers pass through
 // untouched (auth.AuthContext.BoundToPinReach).
 func (s *Server) bindCallerToPin(ac *auth.AuthContext) *auth.AuthContext {
+	// Spec 149: the policy in force decides the pin first (FR-029).
+	if pb, ok := s.controller.(policyBinder); ok && ac != nil {
+		ac = pb.ApplyPolicyBinding(ac)
+	}
 	if !authContextHasPin(ac) {
 		return ac
 	}
@@ -59,4 +64,14 @@ func profileReach(cfg *config.Config, name string) []string {
 // non-administrator bound to a profile (an agent token with a pin).
 func authContextHasPin(ac *auth.AuthContext) bool {
 	return ac != nil && !ac.IsAdmin() && ac.ProfilePin != ""
+}
+
+// policyBinder is the runtime's Spec 149 binding step (runtime.ApplyPolicyBinding).
+type policyBinder interface {
+	ApplyPolicyBinding(ac *auth.AuthContext) *auth.AuthContext
+}
+
+// policyHealthProvider is the runtime's Spec 149 policy health.
+type policyHealthProvider interface {
+	PolicyHealth() internalRuntime.PolicyHealth
 }

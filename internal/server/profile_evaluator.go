@@ -9,6 +9,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/index"
+	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
@@ -126,6 +127,13 @@ func (p *MCPProxyServer) EffectiveTools(_ context.Context, name string, opt runt
 		policyProfile = ev.idx.lookup(name)
 	}
 
+	var compiled *policydoc.Compiled
+	if p.mainServer != nil && p.mainServer.runtime != nil {
+		if snap := p.mainServer.runtime.PolicySnapshot(); snap != nil && snap.Active {
+			compiled = snap.Compiled
+		}
+	}
+
 	tools := p.bindingGuardTools()
 	sort.Slice(tools, func(i, j int) bool {
 		if tools[i].server != tools[j].server {
@@ -168,12 +176,25 @@ func (p *MCPProxyServer) EffectiveTools(_ context.Context, name string, opt runt
 		if policyProfile != nil && policyProfile.Tools != nil && t.tier != profile.TierUnannotated {
 			_, stale = policyProfile.Tools.Classify[t.server+":"+t.tool]
 		}
-		res.Tools = append(res.Tools, runtime.EffectiveTool{
+		row := runtime.EffectiveTool{
 			Server: t.server, Tool: t.tool,
 			IntrinsicTier: t.tier.String(), ProfileTier: v.ProfileTier.String(),
 			Access:              runtime.ToolAccessView{Visible: v.Visible, Callable: v.Callable, Reason: string(v.Reason)},
 			ClassificationStale: stale,
-		})
+		}
+		// Spec 149 FR-022: the rules that apply to a visible tool.
+		if v.Visible && compiled != nil {
+			row.Rules = policydoc.ApplicableRules(compiled, name, t.server, t.tool, t.tier)
+			if !admin && opt.Viewer.Visible != nil {
+				for i := range row.Rules {
+					row.Rules[i].Tools = visibleSelectors(row.Rules[i].Tools, opt.Viewer.Visible)
+				}
+			}
+			if len(row.Rules) == 0 {
+				row.Rules = nil
+			}
+		}
+		res.Tools = append(res.Tools, row)
 	}
 	if admin {
 		res.Counts.Callable = &callable

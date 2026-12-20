@@ -151,7 +151,7 @@ the read timeout — see its row). Valid range: `1s`–`24h`, or `0s`.
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `tools_limit` | integer | `15` | Maximum tools to return in a single request |
-| `tool_response_limit` | integer | `20000` | Maximum characters in tool response (0 = unlimited). When no record list can rebuild a JSON response, `read_cache` returns the full text as consecutive chunks (`record_path` `"(text)"`), joined in order to rebuild the response. Also bounds `structuredContent`: when its JSON is longer than the limit it is withheld and delivered as a text block (sanitised, then truncated with a `read_cache` handle), or left out when a text block already carries the same JSON. On the direct surface a tool listed with an `outputSchema` keeps its `structuredContent`. A profile can replace this limit for its own callers with `profiles[].tool_response_limit` |
+| `tool_response_limit` | integer | `20000` | Maximum characters in tool response (0 = unlimited). When no record list can rebuild a JSON response, `read_cache` returns the full text as consecutive chunks (`record_path` `"(text)"`), joined in order to rebuild the response. Also bounds `structuredContent`: when its JSON is longer than the limit it is withheld and delivered as a text block (sanitised, then truncated with a `read_cache` handle), or left out when a text block already carries the same JSON (when a FastMCP result has `_meta.fastmcp.wrap_result: true` and its structured result is `{"result": <list or object>}` with no other key, a text block holding that list or object counts). On the direct surface a tool listed with an `outputSchema` keeps its `structuredContent`. A profile can replace this limit for its own callers with `profiles[].tool_response_limit` |
 | `instructions` | string | _(built-in)_ | Custom text for the MCP `initialize` response, sent verbatim to every client. Do not put server names or secrets in it. A per-caller access block is always appended; see [Agent Instructions](/features/agent-instructions). |
 | `advertise_upstream_servers` | boolean | `true` | Name the caller's reachable upstream servers in the initialize instructions and the `retrieve_tools` description, filtered to its profile and agent-token scope. Set `false` to keep server names out of client context. Hot-reloadable. See [Agent Instructions](/features/agent-instructions). |
 
@@ -528,9 +528,18 @@ A profile is a named view over your upstream servers with a tool policy. The ful
 | `profiles[].tool_response_limit` | integer | inherit | Response limit in characters for calls served under this profile, replacing the global `tool_response_limit`. `0` means no limit: text blocks and `structuredContent` arrive whole. Use it for a script that parses whole results; see [Response limit per profile](/features/profiles#response-limit-per-profile) |
 | `anonymous_profile` | string | empty (unconfined) | Confines every caller that presents no credential, or an unrecognised token while `require_mcp_auth` is off, to this profile. A missing profile denies everything and logs a warning |
 
-A profile that sets only `name` and `servers` behaves exactly as before: no cap, unannotated tools count as read, no rules. Invalid input (an unknown tier or `unannotated` value, a malformed pattern, `switchable_to` naming the profile itself, a negative `tool_response_limit`) is refused with the same message on every surface. Both `profiles` and `anonymous_profile` are **live**: an edit takes effect without a restart, and `PATCH /api/v1/config` reports them in `changed_fields`.
+A profile that sets only `name` and `servers` behaves exactly as before: no cap, unannotated tools count as read, no rules. Invalid input (an unknown tier or `unannotated` value, a malformed pattern, `switchable_to` naming the profile itself, a negative `tool_response_limit`) is refused with the same message on every surface. Both `profiles` and `anonymous_profile` are **live**: a change takes effect without a restart, and `PATCH /api/v1/config` reports them in `changed_fields`. Once a [policy file](/features/policy) is in force they are a generated copy of it: changes through the API are written to the policy file, and a hand edit of this file is rewritten (see [Policy file](#policy-file)).
 
 With `require_mcp_auth` off, a change that would let a client bound to a profile escape it by omitting its credential is refused with `409 binding_bypassable_without_auth` (see [Profiles, the binding guard](/features/profiles#the-binding-guard)). **Before downgrading to a pre-profiles-v3 binary, turn `require_mcp_auth` on**; the older binary does not know client credentials or `anonymous_profile`.
+
+### Policy file (`policy_file`) {#policy-file}
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `policy_file` | string | `policy.yaml` beside this file | The [policy file](/features/policy) that holds profiles and bindings. Relative paths are resolved against this file's directory. Also `--policy-file` on `mcpproxy serve`. Restart required. |
+| `policy_mirror` | object | written by MCPProxy | Marks `profiles` and `anonymous_profile` as a generated copy of the policy file (revision and hash) for older binaries. Do not edit; an edit of the copy is rewritten. |
+
+Once a policy file is in force, `profiles` and `anonymous_profile` in this file are generated from it. Edit `policy.yaml`, or use the Profiles pages, the CLI or the API, which write it for you.
 
 ### Skills (`enable_skills`) {#skills}
 

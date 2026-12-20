@@ -20,6 +20,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/remoteingress"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
@@ -552,6 +553,13 @@ func (s *Server) serveRemote(w http.ResponseWriter, r *http.Request, d remoteDec
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(remoteReadDeadline))
 	kind, clientID := remoteRoute(r)
 	if kind == remoteRouteNone {
+		// FR-007a: the upstream OAuth callback is on the allow-list only
+		// while every one of its conditions holds; otherwise it is the same
+		// 404 as any other path.
+		if cb, ok := oauth.GetGlobalCallbackManager().AdmitRemoteCallback(r, d.origin); ok {
+			s.serveRemoteUpstreamCallback(w, r, res, cb)
+			return
+		}
 		s.refuseRemote(w, r, res, remoteRefuseNotAllowed, http.StatusNotFound)
 		return
 	}
@@ -617,6 +625,27 @@ func (s *Server) serveRemote(w http.ResponseWriter, r *http.Request, d remoteDec
 	case remoteRouteWait:
 		s.remoteWait(w, r, d, res)
 	}
+}
+
+// serveRemoteUpstreamCallback serves an admitted upstream OAuth callback
+// (FR-007a) under the FR-009 in-flight cap and processing deadline, with the
+// headers every remote page carries: no caching, no referrer, no framing.
+func (s *Server) serveRemoteUpstreamCallback(w http.ResponseWriter, r *http.Request, res remoteingress.Result, cb oauth.RemoteCallback) {
+	m := s.remote
+	if m.inflight.Add(1) > remoteMaxInFlight {
+		m.inflight.Add(-1)
+		s.refuseRemote(w, r, res, remoteRefuseBusy, http.StatusTooManyRequests)
+		return
+	}
+	defer m.inflight.Add(-1)
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(remoteProcessingDeadline))
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+	cb.Serve(w)
 }
 
 // --- refusal --------------------------------------------------------------------

@@ -138,6 +138,48 @@ func TestListActivities_Attempts_LegacyCompanionFromIndex(t *testing.T) {
 	assert.Equal(t, 1, n)
 }
 
+// The summary streams all rows and the tenant view filters a regular list
+// client-side. Both need the backfill's verdict even without Attempts set.
+func TestActivityReads_LegacyCompanionFromBackfill(t *testing.T) {
+	mgr := newActivityTestManager(t)
+	putRawActivity(t, mgr, wsRow("ws-old", 0, func(r *ActivityRecord) {
+		r.RequestID, r.Status = "paired", ActivityStatusError
+	}))
+	decision := wsRow("ws-old", time.Second, func(r *ActivityRecord) {
+		r.RequestID, r.Type, r.Status = "paired", ActivityTypePolicyDecision, ActivityStatusBlocked
+	})
+	putRawActivity(t, mgr, decision)
+	putRawActivity(t, mgr, wsRow("ws-old", 2*time.Second, func(r *ActivityRecord) {
+		r.RequestID, r.Type, r.Status = "refused", ActivityTypePolicyDecision, ActivityStatusBlocked
+	}))
+	putRawActivity(t, mgr, wsRow("ws-old", 3*time.Second, func(r *ActivityRecord) {
+		r.Type, r.Status = ActivityTypePolicyDecision, "allow"
+	}))
+	_, err := mgr.BackfillWorkSessions(nil)
+	require.NoError(t, err)
+
+	f := DefaultActivityFilter()
+	rows, _, err := mgr.ListActivities(f)
+	require.NoError(t, err)
+	require.Len(t, rows, 4)
+	for _, row := range rows {
+		assert.Equal(t, row.ID == decision.ID, row.Companion, "row %s", row.ID)
+	}
+
+	var calls int
+	for row := range mgr.StreamActivities(context.Background(), f) {
+		if counted, _ := CountsAsCall(row); counted {
+			calls++
+		}
+	}
+	assert.Equal(t, 2, calls, "one call and one standalone refusal")
+
+	got, err := mgr.GetActivity(decision.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.True(t, got.Companion)
+}
+
 // A companion decision is not a call of its own: its tool_call row is.
 func TestCountsAsCall_CompanionDecisionIsNotACall(t *testing.T) {
 	counted, _ := CountsAsCall(&ActivityRecord{Type: ActivityTypePolicyDecision, ToolName: "echo", Status: ActivityStatusBlocked, Companion: true})

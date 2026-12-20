@@ -194,7 +194,12 @@ var adminConfigEventTypes = map[internalRuntime.EventType]struct{}{
 	// FR-019a); it also carries a server name, but a scoped caller must not
 	// learn of an unapproved skill even on a server it can see.
 	internalRuntime.EventTypeActivitySkillQuarantineChange: {},
-	internalRuntime.EventTypeActivityInstructionsChange:    {},
+	// Spec 149: policy revisions, proposals and their activity rows name
+	// profiles, rules and bindings a scoped caller may not reach.
+	internalRuntime.EventTypePolicyChanged:              {},
+	internalRuntime.EventTypePolicyProposal:             {},
+	internalRuntime.EventTypeActivityPolicyChange:       {},
+	internalRuntime.EventTypeActivityInstructionsChange: {},
 	// A skill access names the id its caller asked for, which may be a held
 	// skill: administrator-only for the same reason.
 	internalRuntime.EventTypeActivitySkillAccess: {},

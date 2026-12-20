@@ -29,3 +29,22 @@ func TestMCPListHealth_NoSignInForAnyCaller(t *testing.T) {
 		})
 	}
 }
+
+// A service name is administrator-only: the upstream_servers list gives it to
+// an admin MCP client and not to an agent token.
+func TestMCPListHealth_ServiceNameForAdminOnly(t *testing.T) {
+	canonical := &contracts.HealthStatus{
+		Level:   "healthy",
+		Status:  "connecting",
+		Summary: "Waiting for service searxng",
+		Detail:  "waiting for the service redis",
+	}
+	admin := mcpListHealth(canonical, false, false)
+	assert.Equal(t, "Waiting for service searxng", admin.Summary)
+	assert.Contains(t, admin.Detail, "redis")
+
+	agent := mcpListHealth(canonical, false, true)
+	assert.Equal(t, "Waiting for a service", agent.Summary)
+	assert.Empty(t, agent.Detail)
+	assert.Equal(t, "connecting", agent.Status)
+}

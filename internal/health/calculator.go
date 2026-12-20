@@ -462,7 +462,7 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 		status := &contracts.HealthStatus{
 			Level:      LevelHealthy,
 			AdminState: StateEnabled,
-			Summary:    fmt.Sprintf("Waiting for service %s", input.WaitingForService),
+			Summary:    serviceWaitSummaryPrefix + input.WaitingForService,
 			Detail:     input.ServiceWaitDetail,
 			Action:     ActionNone,
 			Status:     StatusConnecting,
@@ -1378,17 +1378,40 @@ func signInDetail(input HealthCalculatorInput) string {
 
 const genericSignInDetail = "This server requires sign-in before its tools can be called."
 
-// ForScopedCaller is the health an agent token may see. A URL sign-in's page
-// and the server's own message about it (which may hold a link too) are for
-// the user's surfaces only, so the copy drops the URL and says the generic
-// sign-in text instead. Health without one is returned as is; h is never
-// changed in place (it is shared with other callers).
-func ForScopedCaller(h *contracts.HealthStatus) *contracts.HealthStatus {
+// serviceWaitSummaryPrefix starts the summary of a server held for a service
+// (rule 3c); the service's name follows it.
+const serviceWaitSummaryPrefix = "Waiting for service "
+
+// scopedServiceWaitSummary is what a scoped caller reads in its place.
+const scopedServiceWaitSummary = "Waiting for a service"
+
+// WithoutSignIn drops a URL sign-in's page and the server's own message about
+// it (which may hold a link too): they are for the user's surfaces only, so
+// the copy says the generic sign-in text instead. Health without one is
+// returned as is; h is never changed in place (it is shared with other
+// callers).
+func WithoutSignIn(h *contracts.HealthStatus) *contracts.HealthStatus {
 	if h == nil || h.SignInURL == "" {
 		return h
 	}
 	c := *h
 	c.SignInURL = ""
 	c.Detail = genericSignInDetail
+	return &c
+}
+
+// ForScopedCaller is the health an agent token may see: WithoutSignIn, and
+// no service name. Services are administrator-only config, and the summary
+// and detail of a server held for one name it and the services it waits for
+// in turn, so the copy says only that the server waits for a service. Level
+// and status stay. h is never changed in place.
+func ForScopedCaller(h *contracts.HealthStatus) *contracts.HealthStatus {
+	h = WithoutSignIn(h)
+	if h == nil || !strings.HasPrefix(h.Summary, serviceWaitSummaryPrefix) {
+		return h
+	}
+	c := *h
+	c.Summary = scopedServiceWaitSummary
+	c.Detail = ""
 	return &c
 }

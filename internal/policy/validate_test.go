@@ -54,7 +54,17 @@ var validateCases = []validateCase{
 	{name: "unknown version", doc: "version: mcpproxy.policy/v2\nprofiles: {}\n", path: "/version", code: CodeUnknownVersion, structural: true},
 	{name: "missing version", doc: "profiles: {}\n", path: "/version", code: CodeUnknownVersion, structural: true},
 	{name: "unknown feature", doc: "version: mcpproxy.policy/v1\nrequires: [teleport]\nprofiles: {}\n", path: "/requires/0", code: CodeUnknownFeature, structural: true},
-	{name: "feature not implemented by this build", doc: "version: mcpproxy.policy/v1\nrequires: [limit]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: limit, tools: ['github:*'], limit: {per_minute: 5}}\n", path: "/requires/0", code: CodeUnsupportedFeature},
+	{name: "CEL not boolean", doc: "version: mcpproxy.policy/v1\nrequires: [cel]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: deny, tools: ['github:push'], when: 'args.force'}\n", path: "/profiles/a/rules/0/when", code: CodeInvalidCEL},
+	{name: "CEL unknown variable", doc: "version: mcpproxy.policy/v1\nrequires: [cel]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: deny, tools: ['github:push'], when: 'now == 1'}\n", path: "/profiles/a/rules/0/when", code: CodeInvalidCEL},
+	{name: "CEL syntax", doc: "version: mcpproxy.policy/v1\nrequires: [cel]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: deny, tools: ['github:push'], when: 'args.x =='}\n", path: "/profiles/a/rules/0/when", code: CodeInvalidCEL},
+	{name: "empty one_of", doc: "version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: require, tools: ['github:x'], args: {n: {one_of: []}}}\n", path: "/profiles/a/rules/0/args/n/one_of", code: CodeInvalidMatcher},
+	{name: "empty not_one_of", doc: "version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: allow, tools: ['github:x'], args: {n: {not_one_of: []}}}\n", path: "/profiles/a/rules/0/args/n/not_one_of", code: CodeInvalidMatcher},
+	{name: "path_prefix entry with a backslash", doc: "version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: require, tools: ['github:x'], args: {p: {path_prefix: ['/a\\\\b']}}}\n", path: "/profiles/a/rules/0/args/p/path_prefix/0", code: CodePathNotAbsolute},
+	{name: "path_prefix entry climbing above the root", doc: "version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: require, tools: ['github:x'], args: {p: {path_prefix: ['/../work']}}}\n", path: "/profiles/a/rules/0/args/p/path_prefix/0", code: CodePathNotAbsolute},
+	{name: "regex valid only once wrapped", doc: "version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: allow, tools: ['github:x'], args: {env: {matches: 'dev)|(?:prod'}}}\n", path: "/profiles/a/rules/0/args/env/matches", code: CodeInvalidRegex},
+	{name: "CEL regex pattern from the arguments", doc: "version: mcpproxy.policy/v1\nrequires: [cel]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: deny, tools: ['github:x'], when: 'args.s.matches(args.p)'}\n", path: "/profiles/a/rules/0/when", code: CodeInvalidCEL},
+	{name: "number operand past 2^53", doc: "version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: allow, tools: ['github:x'], args: {id: {equals: 9007199254740993}}}\n", path: "/profiles/a/rules/0/args/id/equals", code: CodeInvalidMatcher},
+	{name: "feature not implemented by this build", doc: "version: mcpproxy.policy/v1\nrequires: [users]\nprofiles:\n  a:\n    servers: [github]\nbindings:\n  - {subject: {user: alice}, profile: a}\n", path: "/requires/0", code: CodeUnsupportedFeature},
 	{name: "unlisted feature args", doc: "version: mcpproxy.policy/v1\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - id: r\n        effect: deny\n        tools: ['github:push']\n        args: {force: {equals: true}}\n", path: "/profiles/a/rules/0/args", code: CodeUnlistedFeature},
 	{name: "unlisted feature cel", doc: "version: mcpproxy.policy/v1\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: deny, tools: ['github:push'], when: 'true'}\n", path: "/profiles/a/rules/0/when", code: CodeUnlistedFeature},
 	{name: "unlisted feature ask", doc: "version: mcpproxy.policy/v1\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: ask, tools: ['github:push']}\n", path: "/profiles/a/rules/0/effect", code: CodeUnlistedFeature},
@@ -221,7 +231,42 @@ func TestRequiredFeatures(t *testing.T) {
 	if got != "args,ask,cel,limit,users" {
 		t.Fatalf("RequiredFeatures = %s", got)
 	}
-	if len(ImplementedFeatures()) != 0 {
-		t.Fatalf("slice 1 implements no feature, got %v", ImplementedFeatures())
+	// FR-004: every door enforces args and cel (slice 4b) and charges and
+	// releases limit budgets (slice 6b), and asks or refuses (slice 7b).
+	// all_servers (issue #2315) is read by every reader of a profile's
+	// servers.
+	if got := strings.Join(ImplementedFeatures(), ","); got != "all_servers,args,ask,cel,limit" {
+		t.Fatalf("ImplementedFeatures = %v, want all_servers,args,ask,cel,limit", got)
+	}
+	if got := strings.Join(DecidableFeatures(), ","); got != "all_servers,args,ask,cel,limit" {
+		t.Fatalf("DecideCall implements all_servers, args, ask, cel and limit, got %v", got)
+	}
+}
+
+// TestValidate_DecidableButNotEnforced pins the fail-closed gate: args and
+// cel are enforced on every door since slice 4b and limit since slice 6b,
+// so Validate accepts them; ask since slice 7b; users is in neither set.
+func TestValidate_DecidableButNotEnforced(t *testing.T) {
+	src := "version: mcpproxy.policy/v1\nrequires: [args, cel]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: deny, tools: ['github:push'], args: {force: {equals: true}}, when: 'args.n > 1'}\n"
+	doc, errs, _ := Load([]byte(src), nil)
+	if len(errs) != 0 {
+		t.Fatalf("Validate rejected args/cel, which every door enforces: %+v", errs)
+	}
+	if _, err := Compile(doc, 1, ""); err != nil {
+		t.Fatalf("Compile must accept the decidable features: %v", err)
+	}
+	// limit: every door charges and releases budgets (slice 6b).
+	limitSrc := "version: mcpproxy.policy/v1\nrequires: [limit]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: limit, tools: ['github:push'], limit: {per_minute: 5}}\n"
+	limitDoc, limitErrs, _ := Load([]byte(limitSrc), nil)
+	if len(limitErrs) != 0 {
+		t.Fatalf("Validate rejected limit, which every door enforces: %+v", limitErrs)
+	}
+	if _, err := Compile(limitDoc, 1, ""); err != nil {
+		t.Fatalf("Compile must accept limit: %v", err)
+	}
+	// users stays rejected by Compile too.
+	usersDoc, _ := Parse([]byte("version: mcpproxy.policy/v1\nrequires: [users]\nprofiles:\n  a:\n    servers: [x]\nbindings:\n  - {subject: {user: alice}, profile: a}\n"))
+	if _, err := Compile(usersDoc, 1, ""); err == nil {
+		t.Fatal("Compile accepted the users feature")
 	}
 }

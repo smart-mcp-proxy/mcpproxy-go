@@ -1,4 +1,4 @@
-# Elicitation compatibility (Spec 149, slice 7a, T137–T139)
+# Elicitation compatibility (Spec 149, slice 7a, T137–T139; updated for slice 7b)
 
 Measured with `cmd/elicitation-compat` (mcp-go v1.6.0), run on 2026-12-14, macOS, from a shell, with no person at the keyboard. Each run used a throwaway config (per-run flags or a scratch directory); no client's saved configuration was changed. Only what was observed is written down; every other cell says so.
 
@@ -31,18 +31,38 @@ The tool `elicit_probe` sends (1) a plain confirm with an empty schema, then (2)
 2. **Codex in non-interactive mode returned `cancel` within 0–1 ms** with no person present. Cancel means denied for `ask`; whether `exec` can ever approve was not observed. "Supported" needs an interactive session.
 3. **opencode and (per its handshake) Gemini CLI declare no elicitation**, so `ask` reports `approval_unavailable` for them.
 
+## Runs of 2026-12-16 and 2026-12-17 (interactive, a person at the keyboard)
+
+Probe: a raw stdio MCP server that answers in one of two forms, `legacy` (protocol 2025-06-18 / 2025-11-25: the server sends `elicitation/create`) or `mrtr` (protocol 2026-07-28: the tool returns `resultType: input_required` with `inputRequests`, and the client retries `tools/call` with `inputResponses`). `cmd/elicitation-compat --form input_required` now serves the second form too. The terminal was driven through a private tmux server with real key presses; only per-run flags were used and no client's saved configuration was changed.
+
+| Client | Version | Mode | Form | Prompt shown to a person | Answered without a person | Decline / cancel / timeout |
+|---|---|---|---|---|---|---|
+| Codex CLI | 0.178.0 | interactive, `-a on-request` | both | yes: server, message, tool, arguments, rule; `approve` starts false | no | decline (F6) and cancel (Esc) arrive as such; left alone, still waiting after 2.5 min |
+| Codex CLI | 0.178.0 | interactive, `approvals_reviewer="auto_review"` | mrtr | yes, still shown to the person | no | – |
+| Codex CLI | 0.178.0 | interactive, `-a never` | mrtr | no | declined at once (never approved) | – |
+| Codex CLI | 0.178.0 | `codex exec` | both | no | cancelled at once (never approved) | – |
+| Claude Code | 2.1.318 | interactive | both | yes: server, message, tool, arguments, rule; the box starts unticked | no | Decline and Esc (cancel) arrive as such; left alone, still waiting after 2.5 min |
+| Claude Code | 2.1.318 | interactive, auto permission mode | mrtr | yes, still shown to the person | no | – |
+| Claude Code | 2.1.318 | `claude -p` | mrtr | no | cancelled at once (never approved) | – |
+| Cursor CLI | 2026.12.15 | interactive and `-p --force` | legacy | **no**: declined in 8 ms | no (declines) | declares `elicitation.form`, speaks 2025-11-25, reports itself as `Cursor` 1.0.0 |
+
+Why the 2026-12-14 run saw only `cancel`: Codex answers a server-initiated `elicitation/create` on a 2026-07-28 session with `cancel` at once, interactive too. `WithLegacyServerInitiatedRequests()` therefore does not work for Codex; slice 7b returns `input_required` to 2026-07-28 sessions and sends `elicitation/create` to older ones.
+
+Not run (T138): Claude Desktop 19.28495.1, VS Code 1.150.0 with Copilot, Grok Build (the renamed Cursor app) 3.35.4 — each needs a person in a GUI; Windsurf — not installed; Gemini CLI 0.60.0 — no working model login (declares no elicitation at `initialize`); opencode 1.18.29 — declares no elicitation.
+
 ## Supported-client list (T139), derived from the rows above
 
-A client is supported only when a run showed a prompt reaches a person and the model cannot answer it.
+A client is supported only when a run showed a prompt reaches a person and the model cannot answer it. Maintainer decision 2026-12-17: ship `ask` with the clients that passed; every other client is unsupported until a run shows otherwise.
 
 | Client | Status | Basis |
 |---|---|---|
-| Codex CLI 0.173.0 | **Not yet supported** | Declares elicitation; no prompt reaching a person was observed and whether the model can answer is not established (non-interactive run returned `cancel` at once). Needs an interactive run. |
-| opencode 1.18.29 | Unsupported | No elicitation capability |
-| Gemini CLI 0.60.0 | Unsupported | No elicitation capability declared |
-| Claude Code, Cursor, Claude Desktop, VS Code + Copilot, Windsurf | Unknown | Not run |
+| Claude Code 2.1.318 (`claude-code`) | **Supported** (default list) | Prompt reaches a person in both forms; never approved without one; `-p` cancels (refused, never approved) |
+| Codex CLI 0.178.0 (`codex`) | **Supported** (default list) | Prompt reaches a person in both forms; never approved without one; `exec` and `-a never` cancel or decline |
+| Cursor CLI 2026.12.15 | Unsupported | Declares elicitation but declines without a prompt |
+| opencode 1.18.29, Gemini CLI 0.60.0 | Unsupported | No elicitation capability |
+| Claude Desktop, Cursor / Grok Build app, VS Code + Copilot, Windsurf | Unsupported (not run) | Not tested |
 
-**Default `policy_ask_clients` from this evidence: empty.** No client has yet been shown to put the prompt in front of a person. Do not ship a non-empty default until the manual rows below are filled in.
+**Default `policy_ask_clients`: `["claude-code", "codex"]`.** The list matches the connect client id of the credential the session signed in with (Spec 108 client credential or Spec 132 browser login), never the client's self-reported name. An operator may add a client with `policy_ask_clients` after their own run.
 
 ## Manual runs (needs a person)
 

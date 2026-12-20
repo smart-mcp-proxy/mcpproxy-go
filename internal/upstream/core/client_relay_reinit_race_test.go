@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,8 +29,7 @@ import (
 // (run with -race).
 func TestRelay_RootsChangedDuringSessionReinit(t *testing.T) {
 	disableOAuthForTest(t)
-	srv := httptest.NewServer(mcpserver.NewStreamableHTTPServer(relayUpstream()))
-	t.Cleanup(srv.Close)
+	srv, notified := countingRelayUpstream(t)
 	cfg := &config.ServerConfig{Name: "relay-reinit", Protocol: "streamable-http", URL: srv.URL, Enabled: true, ClientFeatures: []string{config.ClientFeatureRoots}}
 	c, err := NewClient("relay-reinit", cfg, zap.NewNop(), nil, nil, nil, secret.NewResolver())
 	require.NoError(t, err)
@@ -46,16 +46,22 @@ func TestRelay_RootsChangedDuringSessionReinit(t *testing.T) {
 	}
 	wg.Wait()
 
-	// The notifications still reach the upstream, which asks for the roots
-	// again each time ("rootsseen" counts how often).
-	require.Eventually(t, func() bool { return rootsFetches(c) > 0 }, 10*time.Second, 50*time.Millisecond,
+	// The notifications still reach the upstream. Whether it then gets the
+	// roots is not asserted for these: it asks on the session the notification
+	// came in on, and a re-initialize that follows may replace that session
+	// before the answer (seen on a Windows runner as zero fetches, #2258).
+	require.Eventually(t, func() bool { return notified.Load() > 0 }, 10*time.Second, 20*time.Millisecond,
 		"roots/list_changed reached the upstream")
+
+	// With the session settled, a notification is answered with a roots fetch.
+	c.notifyRootsChanged()
+	requireRootsFetched(t, c, "the upstream asks for the roots after the last re-initialize")
 }
 
-// A notification that waits behind a session re-initialize is sent once it is
-// done: nothing reaches the upstream while the gate is held, and it does after.
-func TestRelay_RootsChangedWaitsForSessionReinit(t *testing.T) {
-	disableOAuthForTest(t)
+// countingRelayUpstream serves relayUpstream and counts the
+// roots/list_changed notifications that arrive.
+func countingRelayUpstream(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
 	var notified atomic.Int32
 	up := mcpserver.NewStreamableHTTPServer(relayUpstream())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +75,14 @@ func TestRelay_RootsChangedWaitsForSessionReinit(t *testing.T) {
 		up.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
+	return srv, &notified
+}
+
+// A notification that waits behind a session re-initialize is sent once it is
+// done: nothing reaches the upstream while the gate is held, and it does after.
+func TestRelay_RootsChangedWaitsForSessionReinit(t *testing.T) {
+	disableOAuthForTest(t)
+	srv, notified := countingRelayUpstream(t)
 	cfg := &config.ServerConfig{Name: "relay-wait", Protocol: "streamable-http", URL: srv.URL, Enabled: true, ClientFeatures: []string{config.ClientFeatureRoots}}
 	c, err := NewClient("relay-wait", cfg, zap.NewNop(), nil, nil, nil, secret.NewResolver())
 	require.NoError(t, err)
@@ -91,27 +105,28 @@ func TestRelay_RootsChangedWaitsForSessionReinit(t *testing.T) {
 	require.Zero(t, held, "nothing is sent while the session is re-initialized")
 	require.Eventually(t, func() bool { return notified.Load() > 0 }, 10*time.Second, 20*time.Millisecond,
 		"the notification is sent after the re-initialize")
-	require.Eventually(t, func() bool { return rootsFetches(c) > 0 }, 10*time.Second, 50*time.Millisecond,
-		"and the upstream asks for the roots again")
+	requireRootsFetched(t, c, "and the upstream asks for the roots again")
 }
 
-// rootsFetches returns how often the upstream asked for roots after a
-// roots/list_changed, or -1 when the probe fails. It is safe to call from
-// require.Eventually's goroutine.
-func rootsFetches(c *Client) int {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	res, err := c.CallTool(ctx, "rootsseen", nil)
-	if err != nil || len(res.Content) != 1 {
-		return -1
+// requireRootsFetched waits until the upstream has asked for roots after a
+// roots/list_changed. A failure names the last answer of the "rootsseen" probe,
+// which tells a lost request from a failing probe (#2258).
+func requireRootsFetched(t *testing.T, c *Client, msg string) {
+	t.Helper()
+	last := "no probe finished"
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		res, err := c.CallTool(ctx, "rootsseen", nil)
+		cancel()
+		last = fmt.Sprintf("result %+v, error %v", res, err)
+		if err != nil || len(res.Content) != 1 {
+			continue
+		}
+		if tc, ok := res.Content[0].(mcp.TextContent); ok {
+			if n, err := strconv.Atoi(strings.SplitN(tc.Text, ":", 2)[0]); err == nil && n > 0 {
+				return
+			}
+		}
 	}
-	tc, ok := res.Content[0].(mcp.TextContent)
-	if !ok {
-		return -1
-	}
-	n, err := strconv.Atoi(strings.SplitN(tc.Text, ":", 2)[0])
-	if err != nil {
-		return -1
-	}
-	return n
+	t.Fatalf("%s: last probe: %s", msg, last)
 }

@@ -6,7 +6,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 // processStartTime returns pid's start time in clock ticks after boot
@@ -30,8 +29,6 @@ func processStartTime(pid int) (uint64, bool) {
 	start, err := strconv.ParseUint(f[19], 10, 64)
 	return start, err == nil
 }
-
-func killGroup(pgid int) error { return syscall.Kill(-pgid, syscall.SIGKILL) }
 
 // bootID identifies this boot: /proc start times count from it.
 func bootID() string {

@@ -127,7 +127,19 @@ var getRouteScopes = map[string]routeScope{
 	"/api/v1/profiles/{name}":                 {scopeFiltered, "profileReachable + redactProfileView; uniform 404 for unreachable; TestProfilesCrud_ScopedCallerSeesUnreachableProfileAsUnknown"},
 	"/api/v1/profiles/{name}/effective-tools": {scopeFiltered, "profileReachable gate + visible rows only; TestProfilesEffectiveTools_ScopedCallerGetsVisibleRowsOnly"},
 
+	// Spec 149 slice 3: the policy document. A scoped caller reads only its
+	// own profile (view=effective), its own rules and its own proposals;
+	// revisions are administrator-only. TestPolicyREST_ScopedCallerSeesOnlyItsOwnProfile.
+	"/api/v1/policy":                      {scopeFiltered, "view=effective only: the caller's own profile; TestPolicyREST_ScopedCallerSeesOnlyItsOwnProfile"},
+	"/api/v1/policy/rules/{profile}/{id}": {scopeFiltered, "own profile only, uniform 404 otherwise; TestPolicyREST_ScopedCallerSeesOnlyItsOwnProfile"},
+	"/api/v1/policy/proposals":            {scopeFiltered, "a proposer sees its own; TestPolicyREST_ProposerSeesOnlyItsOwnProposals"},
+	"/api/v1/policy/proposals/{id}":       {scopeFiltered, "a proposer sees its own, uniform 404 otherwise; TestPolicyREST_ProposerSeesOnlyItsOwnProposals"},
+	"/api/v1/policy/revisions":            {scopeRefused, "whole-document history; requireServerOp"},
+	"/api/v1/policy/revisions/{id}":       {scopeRefused, "whole document; requireServerOp"},
+	"/api/v1/policy/revisions/{id}/diff":  {scopeRefused, "whole-document diff; requireServerOp"},
+
 	// --- Open: no per-server identity a scoped token could learn beyond its grant ---
+	"/api/v1/policy/schema":                 {scopeOpen, "the JSON Schema of mcpproxy.policy/v1, no data"},
 	"/api/v1/profiles":                      {scopeOpen, "profile names, not server inventory"},
 	"/api/v1/profiles/active":               {scopeOpen, "active profile name only"},
 	"/api/v1/routing":                       {scopeOpen, "available routing modes, no server data"},
@@ -166,11 +178,12 @@ const minGetRoutes = 40
 // the exact pre-gate code instead of a loose "not 403", and their real
 // scoped-caller oracle is the named test in each getRouteScopes `why`.
 var routeParamSubstitutions = map[string]string{
-	"{id}":     "alpha",
-	"{name}":   "alpha",
-	"{tool}":   "alpha_tool",
-	"{client}": "claude-desktop",
-	"{jobId}":  "job-1",
+	"{id}":      "alpha",
+	"{name}":    "alpha",
+	"{tool}":    "alpha_tool",
+	"{client}":  "claude-desktop",
+	"{jobId}":   "job-1",
+	"{profile}": "alpha",
 }
 
 // shortCircuitCodes are the non-refused routes that, driven with the probe token
@@ -196,6 +209,10 @@ var shortCircuitCodes = map[string]int{
 	"/api/v1/work-sessions/{id}/timeline":     http.StatusNotFound,           // same uniform 404
 	"/api/v1/profiles/{name}/effective-tools": http.StatusNotFound,           // same uniform 404
 	"/api/v1/servers/{id}/review":             http.StatusServiceUnavailable, // review service not wired in the fixture
+	"/api/v1/policy":                          http.StatusServiceUnavailable, // policy service not wired in the fixture
+	"/api/v1/policy/rules/{profile}/{id}":     http.StatusServiceUnavailable, // policy service not wired in the fixture
+	"/api/v1/policy/proposals":                http.StatusServiceUnavailable, // policy service not wired in the fixture
+	"/api/v1/policy/proposals/{id}":           http.StatusServiceUnavailable, // policy service not wired in the fixture
 }
 
 func fillRouteParams(pattern string) string {
@@ -215,14 +232,17 @@ const scopeDenialMarker = "Agent tokens cannot"
 // routeDenialMarkers records refusal middleware whose admin-only message is
 // intentionally more specific than the generic agent-token scope denial.
 var routeDenialMarkers = map[string]string{
-	"/api/v1/connect":                  "Admin credentials required to read client connection status",
-	"/api/v1/connect/{client}":         "Admin credentials required to read client connection status",
-	"/api/v1/connect/{client}/preview": "Admin credentials required to read client connection status",
-	"/api/v1/access/explain":           "operation requires admin access",
-	"/api/v1/access/suggest":           "operation requires admin access",
-	"/api/v1/services/":                "services are administrator-only",
-	"/api/v1/services/{name}":          "services are administrator-only",
-	"/api/v1/services/{name}/logs":     "services are administrator-only",
+	"/api/v1/connect":                    "Admin credentials required to read client connection status",
+	"/api/v1/connect/{client}":           "Admin credentials required to read client connection status",
+	"/api/v1/connect/{client}/preview":   "Admin credentials required to read client connection status",
+	"/api/v1/access/explain":             "operation requires admin access",
+	"/api/v1/access/suggest":             "operation requires admin access",
+	"/api/v1/services/":                  "services are administrator-only",
+	"/api/v1/services/{name}":            "services are administrator-only",
+	"/api/v1/services/{name}/logs":       "services are administrator-only",
+	"/api/v1/policy/revisions":           "operation requires admin access",
+	"/api/v1/policy/revisions/{id}":      "operation requires admin access",
+	"/api/v1/policy/revisions/{id}/diff": "operation requires admin access",
 }
 
 func init() {

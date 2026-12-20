@@ -1,5 +1,7 @@
 # Feature Specification: Argument rules in profiles
 
+> **Ported (Spec 149 slice 4):** the argument-matcher definitions of this spec are implemented by `internal/policy/matcher.go` and enforced through `mcpproxy.policy/v1` rules (`docs/features/policy.md`).
+
 **Feature Branch**: `127-profile-argument-rules`
 **Created**: 2026-11-19
 **Status**: Superseded by Spec 149 (`specs/149-policy-language`), which carries these argument rules as matchers in the policy document. Never implemented. Kept because Spec 149 adopts its path dialect, path cleaning and evaluation budget.

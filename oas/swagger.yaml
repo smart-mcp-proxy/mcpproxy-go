@@ -383,6 +383,26 @@ components:
           $ref: '#/components/schemas/config.OutputSanitisationConfig'
         output_validation:
           $ref: '#/components/schemas/config.OutputValidationConfig'
+        policy_ask_clients:
+          description: |-
+            PolicyAskClients lists the connect client ids (Spec 108 client
+            credentials, Spec 132 browser logins) whose sessions may be asked to
+            approve a call an `ask` policy rule matches (Spec 149 FR-052). Unset
+            means the tested default, claude-code and codex; an empty list is unset; a list replaces it.
+            Every other session gets approval_unavailable. Read on every call.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        policy_file:
+          description: |-
+            PolicyFile is the policy document (Spec 149, mcpproxy.policy/v1) that
+            holds profiles, rules and bindings. Empty means "policy.yaml" beside the
+            config file; a relative path is resolved against the config file's
+            directory. Read once at startup (restart-gated); flag --policy-file.
+          type: string
+        policy_mirror:
+          $ref: '#/components/schemas/config.PolicyMirror'
         profiles:
           description: |-
             Profiles are optional named, server-scoped views exposed at /mcp/p/<name>
@@ -978,6 +998,20 @@ components:
         mode:
           description: '"off" | "warn" | "strict"; default "warn"'
           type: string
+      type: object
+    config.PolicyMirror:
+      description: |-
+        PolicyMirror marks Profiles and AnonymousProfile as a generated mirror
+        of PolicyFile for older releases (Spec 149 R6). It is written by the
+        core; a hand edit of the mirrored keys is reported and rewritten.
+        Releases before Spec 149 ignore this key and policy_file.
+      properties:
+        hash:
+          type: string
+        note:
+          type: string
+        revision:
+          type: integer
       type: object
     config.ProfileConfig:
       properties:
@@ -1922,6 +1956,11 @@ components:
           type: object
         error:
           type: string
+        policy:
+          description: |-
+            Policy is the machine-readable refusal of a call a policy rule refused
+            (Spec 149); only on a 403 from a dispatching REST door.
+          type: object
         request_id:
           type: string
         success:
@@ -1968,6 +2007,66 @@ components:
           type: string
         name:
           description: Server name
+          type: string
+      type: object
+    contracts.ActivityPolicyChange:
+      description: |-
+        PolicyChange is set on a policy_change row (Spec 149 FR-024): which
+        door, what happened and which revision. Administrator-only rows.
+      properties:
+        actor_kind:
+          type: string
+        actor_name:
+          type: string
+        base:
+          type: integer
+        door:
+          type: string
+        error:
+          type: string
+        label:
+          type: string
+        outcome:
+          type: string
+        proposal_id:
+          type: string
+        revision:
+          type: integer
+        summary:
+          type: object
+      type: object
+    contracts.ActivityPolicyRule:
+      description: |-
+        PolicyRule is set on a refusal a policy rule decided (Spec 149
+        FR-021): the row id is the refusal's decision_id. A scoped caller sees
+        it only on its own rows under its own profile; on other rows it is
+        absent and block_reason reads blocked_by_policy.
+      properties:
+        arg_path:
+          description: |-
+            ArgPath and MatcherKind name the argument and matcher that decided
+            (empty for a CEL condition or an unconditional rule).
+          type: string
+        args_complete:
+          description: |-
+            ArgsComplete is false when the stored arguments are not the whole
+            call (masked, capped or stripped of internal keys).
+          type: boolean
+        door:
+          type: string
+        effect:
+          type: string
+        matcher_kind:
+          type: string
+        profile:
+          type: string
+        reason:
+          type: string
+        revision:
+          type: integer
+        rule_id:
+          type: string
+        step:
           type: string
       type: object
     contracts.ActivityRecord:
@@ -2047,6 +2146,10 @@ components:
           description: Correlation id of the parent call (the code_execution whose
             sandbox issued this sub-call)
           type: string
+        policy_change:
+          $ref: '#/components/schemas/contracts.ActivityPolicyChange'
+        policy_rule:
+          $ref: '#/components/schemas/contracts.ActivityPolicyRule'
         profile:
           description: |-
             Scope attribution (Spec 108 FR-029): the profile, client and token in
@@ -2530,6 +2633,15 @@ components:
       properties:
         error:
           type: string
+        policy:
+          description: |-
+            Policy is the machine-readable refusal of a call a policy rule
+            refused (Spec 149 refusal shape: error "blocked_by_policy", reason,
+            rule, policy_revision, decision_id, retry_after_seconds, server_scope
+            "all_servers" when the server was in reach through the all-servers
+            scope). Only on a
+            403 from a dispatching REST door.
+          type: object
         request_id:
           type: string
         success:
@@ -4034,6 +4146,8 @@ components:
           type: string
         async:
           type: boolean
+        revocation:
+          $ref: '#/components/schemas/contracts.TokenRevocation'
         server:
           type: string
         success:
@@ -4041,6 +4155,13 @@ components:
       type: object
     contracts.ServerLoginRequest:
       properties:
+        no_browser:
+          description: |-
+            NoBrowser asks the daemon to open no browser for this login and only
+            return auth_url (GH #2282: `auth login --no-browser`, or HEADLESS set
+            for the CLI). It never makes a headless daemon open one. A daemon that
+            predates the field ignores it and opens the browser as before.
+          type: boolean
         sign_in_url:
           description: |-
             SignInURL confirms the server's own sign-in page (health.sign_in_url),
@@ -4374,6 +4495,26 @@ components:
         was_truncated:
           description: Whether response was truncated
           type: boolean
+      type: object
+    contracts.TokenRevocation:
+      description: |-
+        Revocation is set on a logout only (issue #2281): what the upstream's
+        authorization server said about revoking the token the logout cleared.
+        The local logout succeeded whatever it says.
+      properties:
+        detail:
+          type: string
+        endpoint:
+          description: Endpoint is the host of the revocation endpoint the logout
+            used.
+          type: string
+        status:
+          enum:
+          - revoked
+          - failed
+          - unsupported
+          - skipped
+          type: string
       type: object
     contracts.Tool:
       properties:
@@ -5099,6 +5240,8 @@ components:
       type: object
     httpapi.AccessExplanationData:
       properties:
+        call:
+          $ref: '#/components/schemas/runtime.ExplainCallView'
         first_failure:
           type: string
           x-enum-varnames:
@@ -6038,6 +6181,75 @@ components:
           type: array
           uniqueItems: false
       type: object
+    httpapi.PolicyDocumentData:
+      properties:
+        document:
+          $ref: '#/components/schemas/policy.Document'
+        hash:
+          type: string
+        health:
+          type: object
+        revision:
+          type: integer
+        yaml:
+          type: string
+      type: object
+    httpapi.PolicyExplainRequest:
+      properties:
+        arguments:
+          description: |-
+            Arguments, optional: decide a call with these sample arguments and
+            name the deciding rule (Spec 149 FR-023). Omitted is not `{}`: without
+            arguments the answer says whether it depends on them.
+          type: object
+        document:
+          description: |-
+            Document, administrators only: explain as if this candidate were in
+            force. Nothing is written.
+          type: object
+        subject:
+          type: string
+        tool:
+          type: string
+      type: object
+    httpapi.PolicyMigrateRequest:
+      properties:
+        dry_run:
+          type: boolean
+      type: object
+    httpapi.PolicyRejectRequest:
+      properties:
+        reason:
+          type: string
+      type: object
+    httpapi.PolicyRollbackRequest:
+      properties:
+        to:
+          type: integer
+      type: object
+    httpapi.PolicyRuleData:
+      properties:
+        current:
+          type: boolean
+        lines:
+          properties:
+            end:
+              type: integer
+            start:
+              type: integer
+          type: object
+        revision:
+          type: integer
+        rule:
+          $ref: '#/components/schemas/policy.Rule'
+        yaml:
+          type: string
+      type: object
+    httpapi.PolicySuggestRequest:
+      properties:
+        decision_id:
+          type: string
+      type: object
     httpapi.ProfileConflictResponse:
       properties:
         code:
@@ -6664,6 +6876,13 @@ components:
         failed:
           description: Number of failed operations
           type: integer
+        revocations:
+          additionalProperties:
+            $ref: '#/components/schemas/contracts.TokenRevocation'
+          description: |-
+            Revocations is set by LogoutAllOAuth only (issue #2281): per signed-out
+            server, the upstream token revocation outcome.
+          type: object
         successful:
           description: Number of successful operations
           type: integer
@@ -6709,6 +6928,216 @@ components:
         timestamp:
           type: string
       type: object
+    policy.ApplicableRule:
+      properties:
+        args:
+          additionalProperties:
+            $ref: '#/components/schemas/policy.Matcher'
+          type: object
+        description:
+          type: string
+        effect:
+          type: string
+        id:
+          type: string
+        limit:
+          $ref: '#/components/schemas/policy.Limit'
+        match:
+          $ref: '#/components/schemas/policy.Match'
+        tools:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        when:
+          type: string
+      type: object
+    policy.Binding:
+      properties:
+        mode:
+          type: string
+        profile:
+          type: string
+        subject:
+          $ref: '#/components/schemas/policy.Subject'
+      type: object
+    policy.Capabilities:
+      description: 'Capabilities: nil when none of its fields is set.'
+      properties:
+        code_execution:
+          type: boolean
+        management_tools:
+          type: boolean
+        policy:
+          description: '"" | "propose"'
+          type: string
+      type: object
+    policy.Document:
+      properties:
+        bindings:
+          items:
+            $ref: '#/components/schemas/policy.Binding'
+          type: array
+          uniqueItems: false
+        profiles:
+          additionalProperties:
+            $ref: '#/components/schemas/policy.Profile'
+          type: object
+        requires:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        version:
+          type: string
+      type: object
+    policy.Limit:
+      properties:
+        per_hour:
+          type: integer
+        per_minute:
+          type: integer
+      type: object
+    policy.Match:
+      properties:
+        tier:
+          type: string
+      type: object
+    policy.Matcher:
+      properties:
+        equals:
+          $ref: '#/components/schemas/policy.Scalar'
+        forbid:
+          type: boolean
+        glob:
+          type: string
+        matches:
+          type: string
+        max:
+          type: number
+        max_length:
+          type: integer
+        min:
+          type: number
+        min_length:
+          type: integer
+        not_equals:
+          $ref: '#/components/schemas/policy.Scalar'
+        not_matches:
+          type: string
+        not_one_of:
+          items:
+            $ref: '#/components/schemas/policy.Scalar'
+          type: array
+          uniqueItems: false
+        one_of:
+          items:
+            $ref: '#/components/schemas/policy.Scalar'
+          type: array
+          uniqueItems: false
+        optional:
+          type: boolean
+        path_prefix:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        prefix:
+          type: string
+        present:
+          type: boolean
+        subset_of:
+          items:
+            $ref: '#/components/schemas/policy.Scalar'
+          type: array
+          uniqueItems: false
+        suffix:
+          type: string
+      type: object
+    policy.Profile:
+      properties:
+        allow_remote:
+          type: boolean
+        capabilities:
+          $ref: '#/components/schemas/policy.Capabilities'
+        classify:
+          additionalProperties:
+            type: string
+          type: object
+        description:
+          type: string
+        max_tier:
+          type: string
+        rules:
+          description: |-
+            Rules: nil = absent (the legacy profile with no `tools` block), non-nil
+            empty = `rules: []` (the Spec 108 `tools: {}`), which makes a profile
+            non-legacy. A pointer so that difference survives both encoders.
+          items:
+            $ref: '#/components/schemas/policy.Rule'
+          type: array
+          uniqueItems: false
+        servers:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        switchable_to:
+          description: |-
+            SwitchableTo: nil = legacy (unset), non-nil empty = none. Both encoders
+            keep a non-nil pointer to an empty list as `[]`.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        title:
+          type: string
+        tool_response_limit:
+          type: integer
+        unannotated:
+          type: string
+      type: object
+    policy.Rule:
+      properties:
+        args:
+          additionalProperties:
+            $ref: '#/components/schemas/policy.Matcher'
+          type: object
+        description:
+          type: string
+        effect:
+          type: string
+        id:
+          type: string
+        limit:
+          $ref: '#/components/schemas/policy.Limit'
+        match:
+          $ref: '#/components/schemas/policy.Match'
+        tools:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        when:
+          type: string
+      type: object
+    policy.Scalar:
+      properties:
+        value: {}
+      type: object
+    policy.Subject:
+      properties:
+        anonymous:
+          type: boolean
+        client:
+          type: string
+        group:
+          type: string
+        token:
+          type: string
+        user:
+          type: string
+      type: object
     profile.AccessStepStatus:
       type: string
       x-enum-varnames:
@@ -6731,6 +7160,14 @@ components:
       - BlockReasonCodeExecution
       - BlockReasonManagement
       - BlockReasonServerScope
+      - BlockReasonPolicyDeny
+      - BlockReasonPolicyRequire
+      - BlockReasonPolicyAllowConditions
+      - BlockReasonPolicyRateLimit
+      - BlockReasonPolicyApprovalDenied
+      - BlockReasonPolicyApprovalUnavailable
+      - BlockReasonPolicyUnevaluable
+      - BlockReasonBlockedByPolicy
     profile.CredentialState:
       description: |-
         Spec 108-f ClientView additions (data-model §7). The Spec 109 fields above
@@ -6879,9 +7316,56 @@ components:
           type: string
         profile_tier:
           type: string
+        rules:
+          description: |-
+            Rules are the policy rules of the profile that select this visible
+            tool (Spec 149 FR-022); a scoped viewer's copy names only servers it
+            can see.
+          items:
+            $ref: '#/components/schemas/policy.ApplicableRule'
+          type: array
+          uniqueItems: false
         server:
           type: string
         tool:
+          type: string
+      type: object
+    runtime.ExplainCallView:
+      description: |-
+        Call is the policy decision of a call (Spec 149 FR-023): on the
+        sample arguments when given, else whether the answer depends on them.
+        Absent without a policy document in force.
+      properties:
+        arguments_given:
+          type: boolean
+        decision:
+          description: |-
+            Decision is allowed, refused or depends_on_arguments (no arguments
+            given and a conditional rule applies).
+          type: string
+        gate:
+          description: |-
+            Gate is the first refusing gate: an access chain step,
+            argument_schema or policy.
+          type: string
+        other_matching_rules:
+          description: |-
+            OtherMatchingRules are the ids of the other rules that select the
+            tool.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        reason:
+          type: string
+        revision:
+          type: integer
+        rule:
+          $ref: '#/components/schemas/runtime.ExplainRuleView'
+        schema_error:
+          type: string
+        step:
+          description: Step and Reason are the policy decision's (DecideCall).
           type: string
       type: object
     runtime.ExplainProfileView:
@@ -6889,6 +7373,18 @@ components:
         name:
           type: string
         source:
+          type: string
+      type: object
+    runtime.ExplainRuleView:
+      description: Rule is the rule that decided.
+      properties:
+        argument:
+          type: string
+        effect:
+          type: string
+        id:
+          type: string
+        matcher:
           type: string
       type: object
     runtime.ExplainStepView:
@@ -7790,6 +8286,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -7869,6 +8370,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8115,6 +8621,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8172,6 +8683,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8429,6 +8945,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8552,6 +9073,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8701,6 +9227,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8755,6 +9286,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8820,6 +9356,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8869,6 +9410,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8917,6 +9463,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8987,6 +9538,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -9057,6 +9613,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -9118,6 +9679,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -9182,6 +9748,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -9234,6 +9805,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10204,6 +10780,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10325,6 +10906,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10384,6 +10970,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10481,6 +11072,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10523,6 +11119,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10576,6 +11177,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10621,6 +11227,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10676,6 +11287,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10739,6 +11355,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10786,6 +11407,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10828,6 +11454,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10869,6 +11500,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10916,6 +11552,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10973,6 +11614,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11035,6 +11681,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11079,6 +11730,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11121,6 +11777,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11169,6 +11830,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11193,6 +11859,675 @@ paths:
       summary: Get onboarding wizard state and predicates (Spec 046)
       tags:
       - onboarding
+  /api/v1/policy:
+    get:
+      description: 'Administrators get {revision, document, yaml, health}; ?revision=N
+        returns a kept revision. Scoped callers get view=effective only: their own
+        profile.'
+      parameters:
+      - description: 'effective or full (full: administrators)'
+        in: query
+        name: view
+        schema:
+          type: string
+      - description: A kept revision (administrators)
+        in: query
+        name: revision
+        schema:
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: The document
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Agent tokens cannot read the full policy
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_not_kept
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Read the policy document
+      tags:
+      - policy
+    put:
+      description: 'If-Match carries the base revision (428 without, 409 when not
+        the head). Body: {"document": {...}} or application/yaml. Applied → 200 {revision,
+        label}; a narrowing or widening admin write applies.'
+      parameters:
+      - description: Base revision
+        in: header
+        name: If-Match
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{revision, label}'
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: policy_invalid
+        "428":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: precondition_required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Replace the policy document
+      tags:
+      - policy
+  /api/v1/policy/diff:
+    post:
+      description: '{base_revision, summary, changes, label, guard_changed}. For a
+        proposer, changes lists only the rules its ops name.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The diff
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: policy_forbidden
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Diff a candidate policy against the head
+      tags:
+      - policy
+  /api/v1/policy/explain:
+    post:
+      description: 'Administrators: any subject (token:<name>, client:<id>, profile:<name>,
+        anonymous), optionally against a candidate document. Scoped callers: their
+        own profile and a server they can see. No side effects.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.PolicyExplainRequest'
+        description: subject, tool
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The explanation
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: tool not found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Explain one tool decision
+      tags:
+      - policy
+  /api/v1/policy/migrate:
+    post:
+      description: dry_run returns the document the migration would write from the
+        current profiles and bindings. Without it the migration runs when no revision
+        exists yet (409 already_migrated otherwise).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.PolicyMigrateRequest'
+        description: dry_run
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{document, warnings} or {revision}'
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: already_migrated
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Run or preview the policy migration
+      tags:
+      - policy
+  /api/v1/policy/proposals:
+    get:
+      description: Administrators see all; a proposer sees its own.
+      parameters:
+      - description: pending, approved, rejected or stale
+        in: query
+        name: state
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{proposals}'
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Policy proposals
+      tags:
+      - policy
+  /api/v1/policy/proposals/{id}:
+    get:
+      parameters:
+      - description: Proposal id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The proposal
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: proposal_not_found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: One policy proposal with its diff
+      tags:
+      - policy
+  /api/v1/policy/proposals/{id}/approve:
+    post:
+      description: If-Match = the head, which must equal the proposal's base (409
+        proposal_stale otherwise).
+      parameters:
+      - description: Proposal id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: The head revision
+        in: header
+        name: If-Match
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{revision, label}'
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: proposal_stale, proposal_closed or revision_conflict
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Approve a policy proposal
+      tags:
+      - policy
+  /api/v1/policy/proposals/{id}/rebase:
+    post:
+      parameters:
+      - description: Proposal id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The proposal
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: proposal_not_rebasable or proposal_closed
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: policy_invalid
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Rebase a per-rule policy proposal onto the head
+      tags:
+      - policy
+  /api/v1/policy/proposals/{id}/reject:
+    post:
+      parameters:
+      - description: Proposal id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.PolicyRejectRequest'
+        description: reason
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The proposal
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: proposal_not_found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Reject a policy proposal
+      tags:
+      - policy
+  /api/v1/policy/revisions:
+    get:
+      parameters:
+      - description: At most this many (default 50)
+        in: query
+        name: limit
+        schema:
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{revisions}'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Policy revisions, newest first
+      tags:
+      - policy
+  /api/v1/policy/revisions/{id}:
+    get:
+      parameters:
+      - description: Revision
+        in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{revision, document}'
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_not_kept
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: One policy revision with its document
+      tags:
+      - policy
+  /api/v1/policy/revisions/{id}/diff:
+    get:
+      description: 'When the base is no longer kept: base_kept false and the summary
+        stored with the revision.'
+      parameters:
+      - description: Revision
+        in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The diff
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_not_kept
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Diff of a revision against its base
+      tags:
+      - policy
+  /api/v1/policy/rollback:
+    post:
+      description: Makes a new revision (source rollback) with that revision's document.
+        If-Match = the head.
+      parameters:
+      - description: Base revision
+        in: header
+        name: If-Match
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.PolicyRollbackRequest'
+        description: to
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{revision, label}'
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_not_kept
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_conflict
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Roll the policy back to a kept revision
+      tags:
+      - policy
+  /api/v1/policy/rules:
+    patch:
+      description: '{ops:[{op,profile,id,rule}], reason?, decision_id?} with If-Match.
+        Administrators: applies. A proposer (own profile only): narrowing applies,
+        widening → 202 with the proposal.'
+      parameters:
+      - description: Base revision
+        in: header
+        name: If-Match
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{revision, label}'
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{proposal}'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: policy_forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: policy_invalid
+        "428":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: precondition_required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Add, replace or remove rules
+      tags:
+      - policy
+  /api/v1/policy/rules/{profile}/{id}:
+    get:
+      description: 'Administrators: any profile. A scoped caller: its own profile
+        only (uniform 404 otherwise). ?revision=N reads a kept revision.'
+      parameters:
+      - description: Profile
+        in: path
+        name: profile
+        required: true
+        schema:
+          type: string
+      - description: Rule id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: A kept revision
+        in: query
+        name: revision
+        schema:
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: The rule
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: rule not found, or revision_not_kept
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: One rule with its source lines
+      tags:
+      - policy
+  /api/v1/policy/schema:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+          description: The JSON Schema
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: JSON Schema of mcpproxy.policy/v1
+      tags:
+      - policy
+  /api/v1/policy/suggest:
+    post:
+      description: 'Candidate per-rule patches that would let the refused call of
+        decision_id pass, each verified against the whole access evaluation. Administrators:
+        any refusal. A proposer: its own refusals. Uniform 404 for a decision that
+        is not the caller''s, not visible, or not refused by a rule. Writes nothing;
+        apply a candidate with PATCH /policy/rules and If-Match set to the suggestion''s
+        base.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.PolicySuggestRequest'
+        description: The decision id from a refusal
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The suggestion
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: decision not found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Suggest policy changes from a refusal
+      tags:
+      - policy
+  /api/v1/policy/validate:
+    post:
+      description: 'Administrators send a document or rule ops; a proposer (capabilities.policy:
+        propose) sends ops on its own profile only. Applies nothing.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{valid, errors, warnings, requires}'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: policy_forbidden
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Validate a candidate policy
+      tags:
+      - policy
   /api/v1/preflight:
     post:
       description: 'Deterministic, side-effect-free availability check for a caller-supplied
@@ -11220,6 +12555,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11273,6 +12613,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11317,6 +12662,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11390,6 +12740,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11450,6 +12805,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11500,6 +12860,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11587,6 +12952,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11649,6 +13019,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11776,6 +13151,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -13207,6 +14587,7 @@ paths:
       description: |-
         Initiate OAuth authentication flow for a specific upstream MCP server. Returns structured OAuth start response with correlation ID for tracking.
         A server that asked for its own sign-in (health.sign_in_url) is signed in only when the body echoes that URL as sign_in_url, after the user saw it; otherwise the answer is 409 with the URL in the error.
+        With no_browser true the daemon opens no browser for this login (also for the server's own sign-in page) and only returns auth_url; it never makes a headless daemon open one.
       parameters:
       - description: Server ID or name
         in: path
@@ -13219,7 +14600,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/contracts.ServerLoginRequest'
-        description: Confirmed sign-in URL
+        description: Confirmed sign-in URL; no_browser to open no browser
       responses:
         "200":
           content:
@@ -13269,7 +14650,10 @@ paths:
         MCP server. The server will need to re-authenticate before tools can be used
         again. The whole stored OAuth record goes, including a dynamically registered
         client, so the next sign-in registers a new one; this also works when no sign-in
-        was completed.
+        was completed. After the local logout the cleared token is revoked at the
+        upstream's authorization server when its metadata lists a revocation_endpoint
+        (RFC 7009, best effort, bounded); the response's revocation field reports
+        the outcome, and a failed revocation does not fail the logout.
       parameters:
       - description: Server ID or name
         in: path
@@ -13497,6 +14881,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -14765,6 +16154,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -14805,6 +16199,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -14898,6 +16297,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -14954,6 +16358,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -15012,6 +16421,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -15103,6 +16517,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:

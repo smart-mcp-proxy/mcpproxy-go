@@ -206,6 +206,28 @@ func setLogLevel(t *testing.T, c *client.Client, level mcp.LoggingLevel) {
 	require.NoError(t, c.SetLevel(context.Background(), req)) //nolint:staticcheck // SA1019: the legacy logging feature is the behavior under test.
 }
 
+// waitToolListed waits until the endpoint c talks to lists tool name. A
+// single-server endpoint serves the published tool catalog, which is rebuilt
+// after the index: a client that connects right behind the first discovery
+// can still see the catalog from before the tools were approved (#2258).
+func waitToolListed(t *testing.T, c *client.Client, name string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		res, err := c.ListTools(ctx, mcp.ListToolsRequest{})
+		if err != nil {
+			return false
+		}
+		for _, tool := range res.Tools {
+			if tool.Name == name {
+				return true
+			}
+		}
+		return false
+	}, 20*time.Second, 25*time.Millisecond, "the endpoint never listed %q", name)
+}
+
 func logCall(t *testing.T, c *client.Client, name string, args map[string]any) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -593,6 +615,7 @@ func TestLogRelay_ForwardHeadersServerForwardsNone(t *testing.T) {
 	env := startFwdEnv(t, []*config.ServerConfig{fwdServerCfg("tenant", newLogUpstream(t, "tenant"), withForward("X-Tenant"))}, nil)
 	c, _, ln := env.logClient("/mcp/s/tenant", map[string]string{"X-Tenant": "alice"})
 	setLogLevel(t, c, mcp.LoggingLevelDebug)
+	waitToolListed(t, c, "work")
 	logCall(t, c, "work", map[string]any{"who": "t"})
 	time.Sleep(150 * time.Millisecond)
 	assert.Empty(t, ln.take())

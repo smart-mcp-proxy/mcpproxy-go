@@ -118,6 +118,10 @@ type directCatalogEntry struct {
 	// carries an outputSchema (set at render time, like RenderedDescription).
 	// Only then must a call keep an oversize structuredContent (issue #1932).
 	OutputSchemaListed bool
+
+	// SingleServer marks the handler copy /mcp/s/<server> registers, so a
+	// policy decision names its door (Spec 149 activity rule reference).
+	SingleServer bool
 }
 
 // toolMetadata projects an entry back onto the shape the shared entry builder

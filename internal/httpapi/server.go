@@ -358,6 +358,7 @@ type Server struct {
 	// (to inject a revoke failure after a completed disconnect).
 	forgetClientCredential func(ctx context.Context, a internalRuntime.Actor, clientID string, disconnected bool) (*internalRuntime.ClientCredentialView, error)
 	profilesService        ProfilesAPI        // Profiles service (Spec 108-f FR-034)
+	policyService          PolicyAPI          // Policy runtime (Spec 149 slice 3)
 	servicesService        ServicesAPI        // Configured helper processes (config "services")
 	securityController     SecurityController // Security scanner operations (Spec 039)
 
@@ -1131,6 +1132,9 @@ func (s *Server) setupRoutes() {
 		// a closure so the registry can be installed after route setup.
 		r.Use(SurfaceClassifierMiddleware(func() *telemetry.CounterRegistry { return s.telemetryRegistry }))
 		r.Use(RESTEndpointHistogramMiddleware(func() *telemetry.CounterRegistry { return s.telemetryRegistry }))
+		// Spec 149 FR-038: optional If-Match and policy_revision on the Spec 108
+		// profile and binding doors.
+		r.Use(s.policyRevisionMiddleware)
 
 		// Status endpoint
 		r.Get("/status", s.handleGetStatus)
@@ -1169,6 +1173,9 @@ func (s *Server) setupRoutes() {
 		// token could reshape the operator's view. Same gate as every other
 		// config-level write.
 		r.Put("/profiles/active", s.requireServerOp(auth.ServerOpConfigWrite, s.handleSetActiveProfile))
+
+		// Spec 149 slice 3: the policy document, revisions and proposals.
+		s.registerPolicyRoutes(r)
 
 		// Needs-attention list (Spec 109 FR-001): filtered per caller class,
 		// same rule as /servers (contracts/rest-api.md#attention).
@@ -1566,6 +1573,16 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, status int, 
 	s.writeJSON(w, status, contracts.NewErrorResponseWithRequestID(message, requestID))
 }
 
+// writeToolBlocked answers a refused dispatch with 403: the refusal text and,
+// when a policy rule decided, its machine-readable body (Spec 149).
+func (s *Server) writeToolBlocked(w http.ResponseWriter, r *http.Request, refusal *profile.ToolBlockedError) {
+	resp := contracts.NewErrorResponseWithRequestID(refusal.Error(), reqcontext.GetRequestID(r.Context()))
+	if len(refusal.Policy) > 0 {
+		resp.Policy = refusal.Policy
+	}
+	s.writeJSON(w, http.StatusForbidden, resp)
+}
+
 // getRequestLogger returns a logger with request_id attached, or falls back to the server logger
 // T019: Helper for request-scoped logging
 func (s *Server) getRequestLogger(r *http.Request) *zap.SugaredLogger {
@@ -1641,6 +1658,15 @@ func (s *Server) handleGetStatus(w http.ResponseWriter, r *http.Request) {
 		// never drifts from the backend's resolveInstructions("") value. Always
 		// the built-in default, never the user's current custom value.
 		"default_instructions": s.controller.DefaultInstructions(),
+	}
+	// Spec 149: the policy block. The file path and error text are local
+	// administration detail: scoped callers get the state and revision only.
+	if ph, ok := s.controller.(policyHealthProvider); ok {
+		h := ph.PolicyHealth()
+		if ac := auth.AuthContextFromContext(r.Context()); ac != nil && !ac.IsAdmin() {
+			h = internalRuntime.PolicyHealth{State: h.State, Revision: h.Revision}
+		}
+		response["policy"] = h
 	}
 
 	// Spec 044 (FR-018): expose process-level env_kind + env_markers so the
@@ -4176,7 +4202,8 @@ func (s *Server) toggleServerAsync(ctx context.Context, serverID string, enabled
 // @Security ApiKeyAuth
 // @Security ApiKeyQuery
 // @Param id path string true "Server ID or name"
-// @Param body body contracts.ServerLoginRequest false "Confirmed sign-in URL"
+// @Description With no_browser true the daemon opens no browser for this login (also for the server's own sign-in page) and only returns auth_url; it never makes a headless daemon open one.
+// @Param body body contracts.ServerLoginRequest false "Confirmed sign-in URL; no_browser to open no browser"
 // @Success 200 {object} contracts.OAuthStartResponse "OAuth login initiated successfully"
 // @Failure 400 {object} contracts.OAuthFlowError "OAuth error (client_id required, DCR failed, etc.)"
 // @Failure 404 {object} contracts.ErrorResponse "Server not found"
@@ -4208,10 +4235,11 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	var result *core.OAuthStartResult
 	var err error
+	opts := core.LoginOptions{NoBrowser: req.NoBrowser}
 	if req.SignInURL != "" {
-		result, err = mgmtSvc.OpenURLSignIn(r.Context(), serverID, req.SignInURL)
+		result, err = mgmtSvc.OpenURLSignIn(r.Context(), serverID, req.SignInURL, opts)
 	} else {
-		result, err = mgmtSvc.TriggerOAuthLoginQuick(r.Context(), serverID)
+		result, err = mgmtSvc.TriggerOAuthLoginQuick(r.Context(), serverID, opts)
 	}
 	if err != nil {
 		// The server's own sign-in page opens only once the caller confirms
@@ -4287,7 +4315,11 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 	if req.SignInURL != "" {
 		message = fmt.Sprintf("Opened the sign-in page server '%s' asked for. Finish signing in in your browser.", serverID)
 	}
-	if !browserOpened && authURL != "" {
+	switch {
+	case req.NoBrowser && !browserOpened && authURL != "":
+		// Nothing was tried, so nothing failed (GH #2282).
+		message = fmt.Sprintf("No browser opened, as asked. Open this URL to sign in: %s", authURL)
+	case !browserOpened && authURL != "":
 		message = fmt.Sprintf("Could not open browser automatically. Please open this URL manually: %s", authURL)
 	}
 
@@ -4306,7 +4338,7 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 
 // handleServerLogout godoc
 // @Summary Clear OAuth token and disconnect server
-// @Description Clear OAuth authentication token and disconnect a specific upstream MCP server. The server will need to re-authenticate before tools can be used again. The whole stored OAuth record goes, including a dynamically registered client, so the next sign-in registers a new one; this also works when no sign-in was completed.
+// @Description Clear OAuth authentication token and disconnect a specific upstream MCP server. The server will need to re-authenticate before tools can be used again. The whole stored OAuth record goes, including a dynamically registered client, so the next sign-in registers a new one; this also works when no sign-in was completed. After the local logout the cleared token is revoked at the upstream's authorization server when its metadata lists a revocation_endpoint (RFC 7009, best effort, bounded); the response's revocation field reports the outcome, and a failed revocation does not fail the logout.
 // @Tags servers
 // @Produce json
 // @Security ApiKeyAuth
@@ -4333,7 +4365,8 @@ func (s *Server) handleServerLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := mgmtSvc.TriggerOAuthLogout(r.Context(), serverID); err != nil {
+	revocation, err := mgmtSvc.TriggerOAuthLogout(r.Context(), serverID)
+	if err != nil {
 		s.logger.Errorw("Failed to trigger OAuth logout", "server", serverID, "error", err)
 
 		// Map errors to HTTP status codes
@@ -4350,9 +4383,10 @@ func (s *Server) handleServerLogout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := contracts.ServerActionResponse{
-		Server:  serverID,
-		Action:  "logout",
-		Success: true,
+		Server:     serverID,
+		Action:     "logout",
+		Success:    true,
+		Revocation: revocation,
 	}
 
 	s.writeSuccess(w, response)
@@ -5249,7 +5283,9 @@ func (s *Server) handleSSEEvents(w http.ResponseWriter, r *http.Request) {
 //     client re-fetches through the gated REST door. Costs one extra GET per
 //     coalescing window, and only when reveal_secret_headers is on.
 func (s *Server) renderEventPayloadForCaller(ctx context.Context, evt internalRuntime.Event) map[string]interface{} {
-	payload := renderActivityAttributionForCaller(ctx, evt.Type, evt.Payload)
+	payload := renderActivityAttributionForCaller(ctx, evt.Type, renderPolicyRuleForCaller(ctx, evt.Type, evt.Payload))
+	// activity.config_change carries a depends_on edit's service names.
+	payload = withoutServiceNames(ctx, payload)
 	if evt.Type == internalRuntime.EventTypeAttentionChanged {
 		return renderAttentionChangedForCaller(ctx, payload)
 	}
@@ -6075,7 +6111,7 @@ func (s *Server) handleGetToolCalls(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := contracts.GetToolCallsResponse{
-		ToolCalls: s.convertToolCallPointers(toolCalls),
+		ToolCalls: s.convertToolCallPointers(r.Context(), toolCalls),
 		Total:     total,
 		Limit:     limit,
 		Offset:    offset,
@@ -6129,6 +6165,7 @@ func (s *Server) handleGetToolCallDetail(w http.ResponseWriter, r *http.Request)
 
 	detail := *toolCall
 	s.maskToolCallRecord(&detail)
+	withToolCallPolicyView(r.Context(), &detail)
 
 	response := contracts.GetToolCallDetailResponse{
 		ToolCall: detail,
@@ -6183,7 +6220,7 @@ func (s *Server) handleGetServerToolCalls(w http.ResponseWriter, r *http.Request
 
 	response := contracts.GetServerToolCallsResponse{
 		ServerName: serverID,
-		ToolCalls:  s.convertToolCallPointers(toolCalls),
+		ToolCalls:  s.convertToolCallPointers(r.Context(), toolCalls),
 		Total:      len(toolCalls),
 	}
 
@@ -6191,12 +6228,13 @@ func (s *Server) handleGetServerToolCalls(w http.ResponseWriter, r *http.Request
 }
 
 // Helper to convert []*contracts.ToolCallRecord to []contracts.ToolCallRecord
-func (s *Server) convertToolCallPointers(pointers []*contracts.ToolCallRecord) []contracts.ToolCallRecord {
+func (s *Server) convertToolCallPointers(ctx context.Context, pointers []*contracts.ToolCallRecord) []contracts.ToolCallRecord {
 	records := make([]contracts.ToolCallRecord, 0, len(pointers))
 	for _, ptr := range pointers {
 		if ptr != nil {
 			record := *ptr
 			s.maskToolCallRecord(&record)
+			withToolCallPolicyView(ctx, &record)
 			records = append(records, record)
 		}
 	}
@@ -6261,8 +6299,12 @@ func (s *Server) handleReplayToolCall(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Parse request body for modified arguments
+	// Exact numbers (Spec 149 FR-014): the policy decides on, and the
+	// upstream receives, the literal the caller sent.
 	var request contracts.ReplayToolCallRequest
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.UseNumber()
+	if err := dec.Decode(&request); err != nil || contracts.CheckJSONNumbersInRange(request.Arguments) != nil {
 		s.writeError(w, r, http.StatusBadRequest, "Invalid JSON payload")
 		return
 	}
@@ -6291,7 +6333,7 @@ func (s *Server) handleReplayToolCall(w http.ResponseWriter, r *http.Request) {
 		}
 		var profileRefusal *profile.ToolBlockedError
 		if errors.As(err, &profileRefusal) {
-			s.writeError(w, r, http.StatusForbidden, profileRefusal.Error())
+			s.writeToolBlocked(w, r, profileRefusal)
 			return
 		}
 		// Spec 093 FR-011: a replay shed by a concurrency limit is backpressure,
@@ -6317,6 +6359,7 @@ func (s *Server) handleReplayToolCall(w http.ResponseWriter, r *http.Request) {
 	// endpoints that list it.
 	replayed := *newToolCall
 	s.maskToolCallRecord(&replayed)
+	withToolCallPolicyView(r.Context(), &replayed)
 
 	response := contracts.ReplayToolCallResponse{
 		Success:      true,
@@ -6934,9 +6977,27 @@ func (s *Server) handleCallTool(w http.ResponseWriter, r *http.Request) {
 		Arguments map[string]interface{} `json:"arguments"`
 	}
 
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	// Numbers are decoded exactly: every argument of call_tool_* (nested
+	// under `args` or flattened beside `name`; its own options are strings)
+	// keeps json.Number, so a large integer reaches the policy and the
+	// upstream unrounded; other tools get float64, as built-in tools read
+	// their options (read_cache offset/limit). A number no float64 holds is
+	// refused: it could not be stored or read back. The policy decides on
+	// this same map, so the arguments checked are the arguments dispatched.
+	dec := json.NewDecoder(r.Body)
+	dec.UseNumber()
+	if err := dec.Decode(&request); err != nil {
 		s.writeError(w, r, http.StatusBadRequest, "Invalid JSON payload")
 		return
+	}
+	if !numbersInRange(request.Arguments) {
+		s.writeError(w, r, http.StatusBadRequest, "a number in arguments is out of range")
+		return
+	}
+	if !strings.HasPrefix(request.ToolName, "call_tool_") {
+		for k, v := range request.Arguments {
+			request.Arguments[k] = numbersToFloat64(v)
+		}
 	}
 
 	if request.ToolName == "" {
@@ -6966,7 +7027,7 @@ func (s *Server) handleCallTool(w http.ResponseWriter, r *http.Request) {
 		}
 		var profileRefusal *profile.ToolBlockedError
 		if errors.As(err, &profileRefusal) {
-			s.writeError(w, r, http.StatusForbidden, profileRefusal.Error())
+			s.writeToolBlocked(w, r, profileRefusal)
 			return
 		}
 		// Spec 093 FR-011: a concurrency-limiter shed is backpressure, not a
@@ -8581,4 +8642,49 @@ func uniqueStrings(in []string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+// numbersToFloat64 turns every json.Number in v into a float64, as plain
+// JSON decoding would have.
+func numbersToFloat64(v interface{}) interface{} {
+	switch t := v.(type) {
+	case json.Number:
+		if f, err := t.Float64(); err == nil {
+			return f
+		}
+		return t.String()
+	case map[string]interface{}:
+		for k, x := range t {
+			t[k] = numbersToFloat64(x)
+		}
+		return t
+	case []interface{}:
+		for i, x := range t {
+			t[i] = numbersToFloat64(x)
+		}
+		return t
+	}
+	return v
+}
+
+// numbersInRange reports whether every json.Number in v fits a float64.
+func numbersInRange(v interface{}) bool {
+	switch t := v.(type) {
+	case json.Number:
+		_, err := t.Float64()
+		return err == nil
+	case map[string]interface{}:
+		for _, x := range t {
+			if !numbersInRange(x) {
+				return false
+			}
+		}
+	case []interface{}:
+		for _, x := range t {
+			if !numbersInRange(x) {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -129,6 +129,16 @@ const (
 	// instructions_change activity row (Spec 146 FR-014). Administrator-only.
 	EventTypeActivityInstructionsChange EventType = "activity.instructions_change"
 
+	// EventTypePolicyChanged is emitted when a policy revision is put in
+	// force (Spec 149): {revision, source, label}. Administrator-only.
+	EventTypePolicyChanged EventType = "policy.changed"
+	// EventTypePolicyProposal is emitted when a policy proposal is created or
+	// changes state: {id, state}. Administrator-only.
+	EventTypePolicyProposal EventType = "policy.proposal"
+	// EventTypeActivityPolicyChange is emitted for one policy_change row,
+	// already persisted (Spec 149 FR-024). Administrator-only.
+	EventTypeActivityPolicyChange EventType = "activity.policy_change"
+
 	// Spec 026: Sensitive data detection event
 	// EventTypeSensitiveDataDetected is emitted when sensitive data is detected in a tool call.
 	EventTypeSensitiveDataDetected EventType = "sensitive_data.detected"

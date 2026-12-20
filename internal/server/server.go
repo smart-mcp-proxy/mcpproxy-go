@@ -823,7 +823,7 @@ func (s *Server) mcpAuthMiddleware(next http.Handler) http.Handler {
 				}
 			}()
 
-			authCtx := agentToken.AuthContext()
+			authCtx := s.runtime.ApplyPolicyBinding(agentToken.AuthContext())
 			ctx := auth.WithAuthContext(r.Context(), authCtx)
 			next.ServeHTTP(w, r.WithContext(ctx))
 			return
@@ -3839,6 +3839,8 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// Spec 108-f: the profiles service behind /profiles and /access/explain
 	// (both editions: profiles are admin-owned config in either).
 	httpAPIServer.SetProfilesService(s.runtime.ProfilesService())
+	// Spec 149 slice 3: /api/v1/policy.
+	httpAPIServer.SetPolicyService(s.runtime)
 	httpAPIServer.SetServicesService(s.runtime.ServicesService())
 	// Spec 145 FR-025a: `mcpproxy oauth remote reset`.
 	httpAPIServer.SetRemoteOAuthReset(s.ResetRemoteOAuth)
@@ -5052,16 +5054,17 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, message, telemetry.BlockReasonToolNotCallable)
 	}
 
-	if policy := profileResolution.Policy; policy != nil {
-		intrinsic := profile.IntrinsicTier(annotations, annotationsFound)
-		if admitted, reason, tier := policy.Decide(original.ServerName, original.ToolName, intrinsic); !admitted && reason != profile.ReasonServerNotInProfile {
-			message, blockReason := profileToolPolicyRefusal(reason, tier, policy.Cap, original.ServerName, original.ToolName, profileRefusalSubject(profileResolution, profileIndex))
-			refusal := &profile.ToolBlockedError{Reason: blockReason, Message: message}
-			s.mcpProxy.emitActivityPolicyDecisionWithBlockReason(ctx, original.ServerName, original.ToolName,
-				sessionIDFromContext(ctx), requestID, "blocked", message, telemetry.BlockReasonOther, string(blockReason))
-			return nil, refusal
-		}
+	// Spec 149 FR-010: the policy document decides on the arguments the
+	// replay dispatches (callArgs is what the runtime receives below).
+	callDecision := s.mcpProxy.decideCallPolicy(ctx, callPolicyRequest{
+		Door: storage.PolicyDoorRESTReplay, Resolution: profileResolution, Index: profileIndex,
+		Server: original.ServerName, Tool: original.ToolName, Annotations: annotations, AnnotationsFound: annotationsFound,
+		Args: callArgs, SessionID: sessionIDFromContext(ctx), RequestID: requestID,
+	})
+	if callDecision.Refused {
+		return nil, callDecision.blockedError()
 	}
+	defer callDecision.Release()
 
 	// Agent token authorization: replay dispatches a real call, so a scoped
 	// credential needs the TARGET tool's permission tier (fail closed to
@@ -5148,14 +5151,33 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 	// leave a replay that crashes mid-dispatch with no authorization record
 	// at all, unlike every other dispatch path (emitActivityToolCallStarted
 	// writes `allow` synchronously before its own upstream call).
+	// Spec 149 step 7 (ask): after every other gate, before the dispatch.
+	if refusal := s.mcpProxy.askBeforeDispatch(ctx, callDecision); refusal != nil {
+		return nil, refusal.blockedError()
+	}
+	callDecision.MarkDispatched()
+	ctx = callDecision.withDispatchHook(ctx) // Spec 149 FR-055: the unit counts from the hand-off
+
 	s.mcpProxy.auditAuthz(ctx, "allow", "")
 
+	// The runtime dispatches exactly the arguments the policy decided on
+	// (FR-014). A record whose stored arguments were shortened keeps the
+	// runtime's own refusal: those are a placeholder, never dispatched.
+	dispatchArgs := arguments
+	if dispatchArgs == nil && !original.ArgumentsTruncated {
+		dispatchArgs = callArgs
+	}
 	startTime := time.Now()
 	ctx = s.mcpProxy.withReviewDirtyRecheck(ctx, original.ServerName)
-	result, err := s.runtime.ReplayToolCallWithOptions(ctx, id, arguments, runtime.ReplayOptions{
+	// Spec 149 FR-055: the call recorder counts the hand-offs to the
+	// transport; a replay that handed nothing over (a cut record's
+	// placeholder, a shed, a generation that moved first) keeps no unit.
+	replayCtx, _ := transport.WithCallRecorder(ctx)
+	result, err := s.runtime.ReplayToolCallWithOptions(replayCtx, id, dispatchArgs, runtime.ReplayOptions{
 		PinEpoch: true,
 		Epoch:    dispatchEpoch,
 	})
+	callDecision.settleDispatch(replayCtx)
 	durationMs := time.Since(startTime).Milliseconds()
 
 	var limitErr *limiter.LimitError
@@ -6245,6 +6267,16 @@ func (p *configServerInfoProvider) EnsureConnected(ctx context.Context, serverNa
 		return fmt.Errorf("server instance not available")
 	}
 
+	// Spec 144 FR-015: a background scan never starts a sleeping server.
+	// A person-started scan's wake authority (FR-023) is not threaded here
+	// yet - that is a deferred follow-up - so the caller is told to wake the
+	// server instead of having the scan undo the sleep.
+	if supervisor := p.server.runtime.Supervisor(); supervisor != nil {
+		if ss, exists := supervisor.StateView().Snapshot().Servers[serverName]; exists && ss != nil && ss.Sleeping {
+			return fmt.Errorf("server %s is sleeping; wake it with a call or 'mcpproxy upstream restart %s' before scanning", serverName, serverName)
+		}
+	}
+
 	// For quarantined servers, grant inspection exemption before restart.
 	// Without this, the supervisor refuses to connect quarantined servers.
 	supervisor := p.server.runtime.Supervisor()
@@ -6421,4 +6453,21 @@ func (s *Server) serveSingleServer(w http.ResponseWriter, r *http.Request) {
 	// GH #1968: setLevel's session check, after the endpoint's own.
 	next = setLevelSessionGuard(s.knownMCPSession, next)
 	singleServerSessionGuard(name, ep.gen, clientFacingEraGuard(next)).ServeHTTP(w, r.WithContext(ctx))
+}
+
+// ApplyPolicyBinding applies the Spec 149 policy binding to a credential's
+// context (httpapi's optional policyBinder).
+func (s *Server) ApplyPolicyBinding(ac *auth.AuthContext) *auth.AuthContext {
+	if s == nil || s.runtime == nil {
+		return ac
+	}
+	return s.runtime.ApplyPolicyBinding(ac)
+}
+
+// PolicyHealth is the Spec 149 /status policy block.
+func (s *Server) PolicyHealth() runtime.PolicyHealth {
+	if s == nil || s.runtime == nil {
+		return runtime.PolicyHealth{State: runtime.PolicyStateNoPolicy}
+	}
+	return s.runtime.PolicyHealth()
 }

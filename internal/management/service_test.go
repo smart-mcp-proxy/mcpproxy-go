@@ -678,6 +678,7 @@ func TestRestartServer(t *testing.T) {
 
 // mockRuntimeOperations implements RuntimeOperations for testing
 type mockRuntimeOperations struct {
+	loginOpts    core.LoginOptions // the options of the last login call
 	servers      []map[string]interface{}
 	enableCalls  []enableCall
 	restartCalls []string
@@ -779,12 +780,14 @@ func (m *mockRuntimeOperations) TriggerOAuthLogin(serverName string) error {
 	return nil
 }
 
-func (m *mockRuntimeOperations) OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error) {
+func (m *mockRuntimeOperations) OpenURLSignIn(serverName, confirmedURL string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
+	m.loginOpts = opts
 	return &core.OAuthStartResult{AuthURL: confirmedURL, CorrelationID: "url-sign-in"}, nil
 }
 
 // TriggerOAuthLoginQuick implements RuntimeOperations for testing (Spec 020 fix)
-func (m *mockRuntimeOperations) TriggerOAuthLoginQuick(serverName string) (*core.OAuthStartResult, error) {
+func (m *mockRuntimeOperations) TriggerOAuthLoginQuick(serverName string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
+	m.loginOpts = opts
 	if m.failOnServer != "" && serverName == m.failOnServer {
 		return nil, fmt.Errorf("OAuth start failed")
 	}
@@ -799,14 +802,14 @@ func (m *mockRuntimeOperations) TriggerOAuthLoginQuick(serverName string) (*core
 }
 
 // TriggerOAuthLogout implements RuntimeOperations for testing
-func (m *mockRuntimeOperations) TriggerOAuthLogout(serverName string) error {
+func (m *mockRuntimeOperations) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocation, error) {
 	if m.failOnServer != "" && serverName == m.failOnServer {
-		return fmt.Errorf("OAuth logout failed")
+		return nil, fmt.Errorf("OAuth logout failed")
 	}
 	if serverName == "" {
-		return fmt.Errorf("server name required")
+		return nil, fmt.Errorf("server name required")
 	}
-	return nil
+	return &contracts.TokenRevocation{Status: contracts.TokenRevocationRevoked, Endpoint: serverName + ".example.com"}, nil
 }
 
 // RefreshOAuthToken implements RuntimeOperations for testing
@@ -1143,13 +1146,13 @@ func TestTriggerOAuthLogin_ValidServer(t *testing.T) {
 // OpenURLSignIn goes to the runtime behind the write gates.
 func TestOpenURLSignIn(t *testing.T) {
 	svc := NewService(newMockRuntime(), &config.Config{}, "", &mockEventEmitter{}, nil, zaptest.NewLogger(t).Sugar())
-	res, err := svc.OpenURLSignIn(context.Background(), "test-server", "https://example.com/connect")
+	res, err := svc.OpenURLSignIn(context.Background(), "test-server", "https://example.com/connect", core.LoginOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, "url-sign-in", res.CorrelationID)
 	assert.Equal(t, "https://example.com/connect", res.AuthURL)
 
 	ro := NewService(newMockRuntime(), &config.Config{ReadOnlyMode: true}, "", &mockEventEmitter{}, nil, zaptest.NewLogger(t).Sugar())
-	_, err = ro.OpenURLSignIn(context.Background(), "test-server", "https://example.com/connect")
+	_, err = ro.OpenURLSignIn(context.Background(), "test-server", "https://example.com/connect", core.LoginOptions{})
 	assert.Error(t, err, "read-only mode refuses it like a login")
 }
 
@@ -1234,4 +1237,22 @@ func TestService_RestartServer_PassesRequestContext(t *testing.T) {
 	defer runtime.mu.Unlock()
 	require.Len(t, runtime.restartCtxs, 1)
 	assert.Equal(t, "caller", runtime.restartCtxs[0].Value(key{}))
+}
+
+// GH #2282: the login options reach the runtime unchanged, on both doors.
+func TestLoginOptionsReachRuntime(t *testing.T) {
+	rt := newMockRuntime()
+	svc := NewService(rt, &config.Config{}, "", &mockEventEmitter{}, nil, zaptest.NewLogger(t).Sugar())
+
+	_, err := svc.TriggerOAuthLoginQuick(context.Background(), "test-server", core.LoginOptions{NoBrowser: true})
+	require.NoError(t, err)
+	assert.True(t, rt.loginOpts.NoBrowser)
+
+	_, err = svc.TriggerOAuthLoginQuick(context.Background(), "test-server", core.LoginOptions{})
+	require.NoError(t, err)
+	assert.False(t, rt.loginOpts.NoBrowser)
+
+	_, err = svc.OpenURLSignIn(context.Background(), "test-server", "https://example.com/connect", core.LoginOptions{NoBrowser: true})
+	require.NoError(t, err)
+	assert.True(t, rt.loginOpts.NoBrowser)
 }

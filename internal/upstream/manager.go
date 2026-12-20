@@ -153,9 +153,21 @@ type Manager struct {
 	// (Spec 144 FR-016). Guarded by retainedPromptsMu.
 	retainedPromptsMu sync.Mutex
 	retainedPrompts   map[string][]mcp.Prompt
-	storage           *storage.BoltDB
-	notificationMgr   *NotificationManager
-	secretResolver    *secret.Resolver
+	// retainedResources keeps the last successfully listed resources, the
+	// resource templates and the stamp they were read from, per server. A
+	// sleeping server cannot answer resources/list, so the aggregate serves
+	// this retained copy until the server wakes and re-lists (Spec 144
+	// FR-014/FR-016). Each half keeps its own completeness. Guarded by
+	// retainedResourcesMu.
+	retainedResourcesMu              sync.Mutex
+	retainedResources                map[string][]mcp.Resource
+	retainedResourceTemplates        map[string][]mcp.ResourceTemplate
+	retainedResourceStamps           map[string]ResourceStamp
+	retainedResourceComplete         map[string]bool
+	retainedResourceTemplateComplete map[string]bool
+	storage                          *storage.BoltDB
+	notificationMgr                  *NotificationManager
+	secretResolver                   *secret.Resolver
 	// secretResolverMu guards secretResolver, which SetSecretResolver swaps on
 	// a secret_file_dirs hot reload while connects read it.
 	secretResolverMu sync.RWMutex
@@ -2856,7 +2868,7 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 	var hasToken bool
 	var tokenExpires time.Time
 	if m.storage != nil {
-		ts := oauth.NewBoundPersistentTokenStore(client.GetConfig().Name, client.GetConfig().URL, m.storage, client.CredentialBinding())
+		ts := oauth.NewBoundPersistentTokenStore(client.GetConfig().Name, client.OAuthKeyURL(), m.storage, client.CredentialBinding())
 		if tok, err := ts.GetToken(context.Background()); err == nil && tok != nil {
 			hasToken = true
 			tokenExpires = tok.ExpiresAt
@@ -2893,6 +2905,17 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 		// backgroundConnections sweep both retry this same client later.
 		if client.GuardReconnectAgainstInFlightCall() {
 			m.logger().Info("Connection retry deferred: a tool call is still in flight",
+				zap.String("server", serverName))
+			return
+		}
+
+		// Spec 144 FR-015/FR-021b: a sleeping server is never started by a
+		// background path. The OAuth completion monitor is one (config-change
+		// and token-monitor triggers reach here too), so check before the
+		// teardown below, which would erase the sleep marker. A front-door
+		// call or a manual door wakes the server instead.
+		if m.serverIsSleeping(serverName) {
+			m.logger().Info("Connection retry skipped: server is sleeping",
 				zap.String("server", serverName))
 			return
 		}
@@ -3319,7 +3342,7 @@ func (m *Manager) scanForNewTokens() {
 		}
 
 		// Check for a persisted token
-		ts := oauth.NewBoundPersistentTokenStore(cfg.Name, cfg.URL, m.storage, c.CredentialBinding())
+		ts := oauth.NewBoundPersistentTokenStore(cfg.Name, c.OAuthKeyURL(), m.storage, c.CredentialBinding())
 		tok, err := ts.GetToken(context.Background())
 		if err != nil || tok == nil {
 			continue
@@ -3338,7 +3361,7 @@ func (m *Manager) scanForNewTokens() {
 		// and for a CLI login that could not persist its completion event, this
 		// scan is the only one left.
 		var writtenAt time.Time
-		if rec, recErr := m.storage.GetOAuthTokenBound(oauth.GenerateServerKey(cfg.Name, cfg.URL), c.CredentialBinding()); recErr == nil && rec != nil {
+		if rec, recErr := m.storage.GetOAuthTokenBound(c.OAuthServerKey(), c.CredentialBinding()); recErr == nil && rec != nil {
 			writtenAt = rec.Updated
 		}
 		fingerprint := tokenFingerprint(tok, writtenAt)
@@ -3506,20 +3529,26 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 // pending one, or no sign-in is pending, the error wraps
 // core.ErrSignInNotConfirmed.
 func (m *Manager) OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error) {
+	return m.OpenURLSignInWithOptions(serverName, confirmedURL, core.LoginOptions{})
+}
+
+// OpenURLSignInWithOptions is OpenURLSignIn for one login's options
+// (GH #2282: NoBrowser returns the page without opening it).
+func (m *Manager) OpenURLSignInWithOptions(serverName, confirmedURL string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
 	m.mu.RLock()
 	client, exists := m.clients[serverName]
 	m.mu.RUnlock()
 	if !exists || client.Retired() {
 		return nil, fmt.Errorf("server not found: %s", serverName)
 	}
-	result, ok, err := client.StartURLSignIn(confirmedURL)
+	result, ok, err := client.StartURLSignInWithOptions(confirmedURL, opts)
 	if !ok {
 		return nil, fmt.Errorf("%w: %s no longer asks you to sign in", core.ErrSignInNotConfirmed, serverName)
 	}
 	if err != nil {
 		return nil, err
 	}
-	m.logger().Info("Opened the sign-in the server asked for",
+	m.logger().Info("Started the sign-in the server asked for",
 		zap.String("server", serverName),
 		zap.Bool("browser_opened", result.BrowserOpened))
 	return result, nil
@@ -3531,6 +3560,13 @@ func (m *Manager) OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthSta
 //
 // This is the recommended method for API endpoints that need to return browser_opened status.
 func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResult, error) {
+	return m.StartManualOAuthQuickWithOptions(serverName, core.LoginOptions{})
+}
+
+// StartManualOAuthQuickWithOptions is StartManualOAuthQuick for one login's
+// options. GH #2282: with NoBrowser the login's own (transient) client opens
+// no browser and the result carries the URL; HEADLESS still wins without it.
+func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
 	m.mu.RLock()
 	client, exists := m.clients[serverName]
 	m.mu.RUnlock()
@@ -3564,6 +3600,7 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	// Spec 116 PR4 (FR-024): behind the registered instance's gate.
 	coreClient.SetGate(client.Gate())
 	coreClient.SetCredentialBinding(client.CredentialBinding())
+	coreClient.SetNoBrowser(opts.NoBrowser)
 	// Only a login that may go ahead starts the server's command.
 	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
 		return nil, guardErr
@@ -4062,15 +4099,39 @@ func (m *Manager) GetDockerRecoveryStatus() *storage.DockerRecoveryState {
 }
 
 // ClearOAuthToken clears the OAuth token for a specific server.
-// This is called by the OAuth logout flow to remove stored credentials.
 // Works for both explicit OAuth config and discovered OAuth (server-announced OAuth).
 func (m *Manager) ClearOAuthToken(serverName string) error {
+	_, err := m.ClearOAuthTokenForLogout(serverName)
+	return err
+}
+
+// ClearOAuthTokenForLogout is the OAuth logout flow's clear of the stored
+// credentials. It also returns the token record it removed, read in the
+// same transaction as the delete (issue #2281), so the caller can revoke
+// exactly that token upstream and never one a later login stored.
+func (m *Manager) ClearOAuthTokenForLogout(serverName string) (storage.LoggedOutOAuthToken, error) {
+	return m.ClearOAuthTokenForLogoutOf(serverName, nil)
+}
+
+// ClearOAuthTokenForLogoutOf is ClearOAuthTokenForLogout for a caller that
+// has already resolved the instance it logs out (nil: the instance that
+// serves serverName now). The record handed back is the one stored under
+// that instance's key, so the caller revokes it with that same instance's
+// configuration: an instance installed under the name meanwhile, with
+// another URL, never has its token sent to the provider of the one it
+// replaced (#2292). Every OAuth key of serverName is deleted either way.
+func (m *Manager) ClearOAuthTokenForLogoutOf(serverName string, instance *managed.Client) (storage.LoggedOutOAuthToken, error) {
+	var taken storage.LoggedOutOAuthToken
 	m.mu.RLock()
-	client, exists := m.clients[serverName]
+	current, exists := m.clients[serverName]
 	m.mu.RUnlock()
 
 	if !exists {
-		return fmt.Errorf("server not found: %s", serverName)
+		return taken, fmt.Errorf("server not found: %s", serverName)
+	}
+	client := instance
+	if client == nil {
+		client = current
 	}
 
 	// Get the server config for logging (but don't require explicit OAuth config)
@@ -4080,23 +4141,38 @@ func (m *Manager) ClearOAuthToken(serverName string) error {
 	// Clear token from persistent storage
 	// This works for both explicit OAuth config and discovered OAuth (server-announced)
 	if m.storageMgr != nil {
-		// ClearOAuthState succeeds when there is nothing to clear, so an error
+		// The key the instance's token store uses: only that record is
+		// handed back for revocation. A key left by an earlier URL of the
+		// same name belongs to another authorization server and is only
+		// deleted.
+		// The store keys on the URL with its ${env:...} references resolved,
+		// as the core client holds it: the configured text would name no
+		// record, and the token would be deleted without being revoked.
+		serverKey := client.OAuthServerKey()
+		// The clear succeeds when there is nothing to clear, so an error
 		// means the token and the registered client are still on disk: report
 		// it instead of telling the caller the server was signed out.
-		if err := m.storageMgr.ClearOAuthState(serverName); err != nil {
+		var err error
+		taken, err = m.storageMgr.ClearOAuthStateForLogout(serverName, serverKey)
+		if err != nil {
 			m.logger().Warn("Failed to clear OAuth state from storage",
 				zap.String("server", serverName),
 				zap.Bool("has_explicit_oauth", hasExplicitOAuth),
 				zap.Error(err))
-			return fmt.Errorf("failed to clear stored OAuth state for %s: %w", serverName, err)
+			return storage.LoggedOutOAuthToken{}, fmt.Errorf("failed to clear stored OAuth state for %s: %w", serverName, err)
 		}
 	}
 	// A logout clears the credential whatever binding wrote it (an operator
 	// action on the current state, data-model §3): drop the refresh
 	// coordinator's latch, cooldown and re-registration state of every
 	// binding of the key, so the next sign-in starts clean (Spec 116 PR2b).
-	if serverConfig != nil {
-		oauth.DefaultRefreshCoordinator().ForgetServer(oauth.GenerateServerKey(serverName, serverConfig.URL))
+	// The tokens of a replacement are deleted too, so its state goes as well.
+	forgotten := ""
+	for _, c := range []*managed.Client{client, current} {
+		if key := c.OAuthServerKey(); key != "" && key != forgotten {
+			oauth.DefaultRefreshCoordinator().ForgetServer(key)
+			forgotten = key
+		}
 	}
 
 	// Note: We don't need to clear in-memory OAuth state on the managed client
@@ -4107,7 +4183,7 @@ func (m *Manager) ClearOAuthToken(serverName string) error {
 		zap.String("server", serverName),
 		zap.Bool("has_explicit_oauth", hasExplicitOAuth))
 
-	return nil
+	return taken, nil
 }
 
 // SetServiceGate installs the function that says whether a server must wait
@@ -4212,6 +4288,16 @@ func (m *Manager) RefreshOAuthToken(serverName string) error {
 		return fmt.Errorf("server not found: %s", serverName)
 	}
 
+	// Spec 144 FR-015/FR-021b: a sleeping server is never touched by this
+	// background path. The refresh would dial through its reconnect
+	// fallback, and the next wake resolves the launch (secrets and tokens)
+	// afresh anyway.
+	if m.serverIsSleeping(serverName) {
+		m.logger().Debug("OAuth token refresh skipped: server is sleeping",
+			zap.String("server", serverName))
+		return nil
+	}
+
 	// Check if server uses OAuth via either static config or dynamic discovery
 	serverConfig := client.GetConfig()
 	hasStaticOAuth := serverConfig != nil && serverConfig.OAuth != nil
@@ -4223,7 +4309,8 @@ func (m *Manager) RefreshOAuthToken(serverName string) error {
 	if m.storage != nil && serverConfig != nil {
 		// IMPORTANT: Use GenerateServerKey to match how PersistentTokenStore stores tokens.
 		// Tokens are stored with key = SHA256(serverName|serverURL)[:16], not just serverName.
-		serverKey := oauth.GenerateServerKey(serverName, serverConfig.URL)
+		// The instance's key: its URL with references resolved (issue #2292).
+		serverKey := client.OAuthServerKey()
 		token, err := m.storage.GetOAuthTokenBound(serverKey, client.CredentialBinding())
 		if oauth.IsTokenUndecryptable(err) {
 			// Spec 123 FR-031: the row is present but unusable. Report it with

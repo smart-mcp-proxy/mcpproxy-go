@@ -62,6 +62,10 @@ func newProfilesToolFixture(t *testing.T, configure func(*config.Config)) *profi
 	f.wireProfiles()
 	f.api.SetClientsService(f.rt.ClientsService())
 	f.proxy.SetAdminViews(f.api)
+	// Spec 149 FR-032 classifies the tool's writes; the Spec 108 parity tests
+	// compare the tool with REST on writes that widen, so they run without it
+	// (mcp_profiles_tool_proposal_test.go covers the classification).
+	f.proxy.profilesUnclassifiedForTest = true
 	return &profilesToolFixture{f}
 }
 

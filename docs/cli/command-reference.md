@@ -515,8 +515,25 @@ mcpproxy auth login [flags]
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `--server` | Server name to authenticate with (required) | - |
+| `--server, -s` | Server name to authenticate with (this or `--all`) | - |
+| `--all` | Authenticate every server that needs a login (needs a running `mcpproxy serve`) | `false` |
+| `--force` | Skip the confirmation prompt (`--all`, or a sign-in page the server asked for) | `false` |
+| `--no-browser` | Open no browser: print the authorization URL to open yourself | `false` |
 | `--timeout` | Authentication timeout | `5m` |
+
+With `--no-browser`, or with `HEADLESS` set in the environment of the `auth login` command itself,
+no browser opens and the full authorization URL is printed. Use it to sign in with another browser
+profile or account than your default browser's. The browser you open it in must reach mcpproxy's
+loopback callback, so on another machine you need port forwarding. With `mcpproxy serve`
+running the login happens in the daemon, so the CLI sends the request along (`no_browser` on
+`POST /api/v1/servers/{id}/login`) and the daemon honours it for that login only; it never makes a
+daemon started with `HEADLESS` open one. A daemon older than this option ignores it and opens the
+browser: the CLI then says so, and `HEADLESS=1 mcpproxy serve` keeps that daemon's browser closed.
+
+```bash
+mcpproxy auth login --server=github-server --no-browser
+mcpproxy auth login --all --no-browser
+```
 
 ### auth status
 
@@ -533,7 +550,12 @@ mcpproxy auth status [flags]
 
 ### auth logout
 
-Clear OAuth token and disconnect from a server:
+Clear OAuth token and disconnect from a server. Afterwards the cleared token is
+revoked at the provider when its metadata lists a `revocation_endpoint` (RFC
+7009, best effort, at most 8 seconds), and the output says whether the provider
+confirmed it, the revocation failed, or the provider does not support it. A
+failed revocation never fails the logout. See
+[Logging out](/features/oauth-authentication#logging-out).
 
 ```bash
 mcpproxy auth logout [flags]

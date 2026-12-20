@@ -12,6 +12,12 @@ import (
 // session costs one resend of its instructions, nothing else.
 const maxInstructionsDeliverySessions = 4096
 
+// maxDeliveredInstructionsCopies bounds the copies recorded for one principal
+// on one session: an upstream whose approved instructions change on every
+// reconnect adds one per version. A full record starts over with the copies
+// being recorded, which again costs only a resend.
+const maxDeliveredInstructionsCopies = 256
+
 // instructionsDelivery remembers which approved copy of each upstream's
 // instructions a session has already received in a retrieve_tools result,
 // so retrieve_tools sends each copy at most once per MCP session (Spec 146
@@ -88,6 +94,8 @@ func (d *instructionsDelivery) markSent(sessionID, principal string, hashes map[
 	if sent == nil {
 		sent = make(map[instructionsCopy]struct{}, len(hashes))
 		s.byPrincipal[principal] = sent
+	} else if len(sent)+len(hashes) > maxDeliveredInstructionsCopies {
+		clear(sent)
 	}
 	for server, hash := range hashes {
 		sent[instructionsCopy{server: server, hash: hash}] = struct{}{}

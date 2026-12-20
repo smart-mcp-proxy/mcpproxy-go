@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 )
 
 // Issue #1458 item 1: a profile edit is live the moment the apply (or the disk
@@ -159,24 +160,17 @@ func TestReloadConfiguration_ProfileEditRebuildsProfileIndexImmediately(t *testi
 	require.Equal(t, uint64(1), profileDocCount(t, rt.IndexManager(), "ro"))
 
 	t.Run("widen by hand edit", func(t *testing.T) {
-		edited := nextConfig(t, rt)
-		setProfileServers(edited, "ro", []string{"a", "b"})
-		require.NoError(t, config.SaveConfig(edited, rt.ConfigPath()))
-		require.NoError(t, rt.ReloadConfiguration())
+		// Spec 149: profiles are edited in the policy file.
+		editPolicyFile(t, rt, func(doc *policy.Document) {
+			p := doc.Profiles["ro"]
+			p.Servers = []string{"a", "b"}
+			doc.Profiles["ro"] = p
+		})
 		assert.Equal(t, uint64(3), profileDocCount(t, rt.IndexManager(), "ro"))
 	})
 
 	t.Run("delete by hand edit", func(t *testing.T) {
-		edited := nextConfig(t, rt)
-		var kept []config.ProfileConfig
-		for _, p := range edited.Profiles {
-			if p.Name != "full" {
-				kept = append(kept, p)
-			}
-		}
-		edited.Profiles = kept
-		require.NoError(t, config.SaveConfig(edited, rt.ConfigPath()))
-		require.NoError(t, rt.ReloadConfiguration())
+		editPolicyFile(t, rt, dropPolicyProfile("full"))
 		assert.NotContains(t, profileDirs(t, rt), "full")
 	})
 }

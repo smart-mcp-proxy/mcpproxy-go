@@ -2621,6 +2621,52 @@ func (m *Manager) ClearOAuthState(serverName string) error {
 	return nil
 }
 
+// LoggedOutOAuthToken is what an explicit logout removed from oauth_tokens
+// (issue #2281): the record stored under the server's current key, read in
+// the same transaction that deleted it, so the caller can revoke exactly the
+// tokens it signed out and never a token written after the delete.
+type LoggedOutOAuthToken struct {
+	// Record is the deleted record; nil when there was none or it could not
+	// be read.
+	Record *OAuthTokenRecord
+	// Unreadable reports that a row existed under the key but could not be
+	// decoded (Spec 123: sealed under another key, or damaged). It was
+	// deleted all the same.
+	Unreadable bool
+}
+
+// ClearOAuthStateForLogout is ClearOAuthState for an explicit user logout:
+// in ONE transaction it reads the record at serverKey (the key the server's
+// token store uses, oauth.GenerateServerKey) and deletes every OAuth key of
+// serverName. A record that cannot be decoded does not stop the delete; it
+// is reported as Unreadable. serverKey must belong to serverName, otherwise
+// nothing is read (the clear still runs).
+func (m *Manager) ClearOAuthStateForLogout(serverName, serverKey string) (LoggedOutOAuthToken, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var out LoggedOutOAuthToken
+	if m.db == nil {
+		return out, fmt.Errorf("storage not initialized")
+	}
+	if err := m.db.db.Update(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket([]byte(OAuthTokenBucket))
+		if bucket == nil {
+			return nil
+		}
+		if serverKey != "" && oauthKeyBelongsTo(serverKey, serverName) {
+			out = takeOAuthRecordTx(bucket, m.db.oauthKey, serverKey)
+		}
+		_, err := clearOAuthStateTx(bucket, serverName)
+		return err
+	}); err != nil {
+		return LoggedOutOAuthToken{}, fmt.Errorf("failed to clear OAuth state: %w", err)
+	}
+	m.logger.Infow("Cleared OAuth state for server on logout", "server", serverName,
+		"had_token", out.Record != nil, "unreadable", out.Unreadable)
+	return out, nil
+}
+
 // clearOAuthStateTx deletes a server's cached OAuth state (tokens and DCR
 // client credentials) inside the caller's transaction: the exact server name
 // key (legacy) and every hashed serverKey entry. Tokens are stored under

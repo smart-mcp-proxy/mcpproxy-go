@@ -35,24 +35,126 @@
         </div>
       </template>
     </div>
+
+    <!-- Spec 149 T122: one tool decision under the profile as it is in the form. -->
+    <div v-if="candidate && profileName" class="space-y-2 border-t border-base-300 pt-2" data-test="profile-try-explain">
+      <h3 class="text-sm font-semibold">Check one tool</h3>
+      <form class="flex flex-wrap items-end gap-2" @submit.prevent="check">
+        <div class="form-control flex-1 min-w-[12rem]">
+          <label class="label py-0" for="profile-try-tool"><span class="label-text text-xs font-medium">Tool (server:tool)</span></label>
+          <input id="profile-try-tool" v-model.trim="tool" class="input input-bordered input-sm w-full font-mono" placeholder="github:create_issue" data-test="profile-try-tool" />
+        </div>
+        <div class="form-control basis-full">
+          <label class="label py-0" for="profile-try-args"><span class="label-text text-xs font-medium">Sample arguments (JSON object, optional)</span></label>
+          <textarea id="profile-try-args" v-model="argsText" rows="3" class="textarea textarea-bordered textarea-sm w-full font-mono text-xs" placeholder='{"repo": "acme/api"}' aria-describedby="profile-try-args-help" data-test="profile-try-args" />
+          <p id="profile-try-args-help" class="text-xs opacity-70 mt-1">Empty: whether the tool is listed (rules that depend on arguments are named). <code>{}</code>: a call with no arguments. The arguments are sent only in this check and not stored.</p>
+          <p v-if="argsError" role="alert" class="text-xs text-error" data-test="profile-try-args-error">{{ argsError }}</p>
+        </div>
+        <button type="submit" class="btn btn-sm btn-outline" :disabled="checking || !tool.includes(':')" data-test="profile-try-check">
+          <span v-if="checking" class="loading loading-spinner loading-xs" />
+          Check
+        </button>
+      </form>
+      <div aria-live="polite" data-test="profile-try-explain-result">
+        <p v-if="checkError" role="alert" class="text-sm text-error">{{ checkError }}</p>
+        <template v-else-if="explanation">
+          <p class="text-sm"><span class="badge badge-sm" :class="explanation.verdict === 'allowed' ? 'badge-success' : 'badge-warning'" data-test="profile-try-verdict">{{ explanation.verdict }}</span> <code class="text-xs">{{ explanation.tool }}</code> <span class="text-xs opacity-70">(listing)</span></p>
+          <p v-if="explanation.decision" class="text-sm" data-test="profile-try-call-decision">{{ checkedWithArgs ? 'The call with these arguments' : 'A call' }}: <span class="badge badge-sm" :class="explanation.decision === 'allowed' ? 'badge-success' : explanation.decision === 'refused' ? 'badge-error' : 'badge-ghost'">{{ CALL_DECISION[explanation.decision] ?? explanation.decision }}</span><template v-if="explanation.step && explanation.decision === 'refused'"> at {{ explanation.step }}</template></p>
+          <p v-if="explanation.reason" class="text-sm" data-test="profile-try-decision">{{ refusalReasonText(explanation.reason) }}</p>
+          <p v-if="explanation.rule" class="text-sm" data-test="profile-try-rule">Deciding rule: <code class="text-xs">{{ explanation.rule.id }}</code> ({{ explanation.rule.effect }})<template v-if="explanation.rule.argument">, argument <code class="text-xs">{{ explanation.rule.argument }}</code><template v-if="explanation.rule.matcher"> ({{ explanation.rule.matcher }})</template></template><template v-if="explanation.revision">, revision {{ explanation.revision }}</template></p>
+          <p v-if="explanation.other_matching_rules?.length" class="text-xs opacity-80" data-test="profile-try-others">Other matching rules: {{ explanation.other_matching_rules.join(', ') }}</p>
+          <ul class="text-xs space-y-0.5">
+            <li v-for="step in explanation.steps" :key="step.step"><span class="font-medium">{{ step.step }}</span>: {{ step.status }}<template v-if="step.detail"> &mdash; {{ step.detail }}</template></li>
+          </ul>
+        </template>
+      </div>
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import api from '@/services/api'
 import { describeError, reasonText, tryHitRow } from '@/utils/profiles'
-import type { ProfileConfig, TryProfileResponse } from '@/types/api'
+import type { AccessExplanation, ProfileConfig, TryProfileResponse } from '@/types/api'
+import type { PolicyDocument, PolicyExplainFields } from '@/types/policy'
+import { refusalReasonText } from '@/utils/policyActivity'
+import { unsafeIntegerPaths } from '@/utils/policyRules'
 
 // Spec 108-i I18: Try it posts the CURRENT DRAFT to POST /profiles/try, so an
 // operator can see what a change would hide before saving it. `dirty` says
 // whether that draft differs from the saved profile (fix-usertest-web T169).
-const props = defineProps<{ draft: () => ProfileConfig; dirty: boolean }>()
+// Spec 149 T122: with the policy document in force, `candidate` is the
+// document with the form's edits; "Check one tool" explains one decision
+// under it (POST /policy/explain with the candidate while it is unsaved).
+const props = defineProps<{ draft: () => ProfileConfig; dirty: boolean; profileName?: string; candidate?: () => PolicyDocument | null }>()
 const query = ref('')
 const busy = ref(false)
 const error = ref('')
 const result = ref<TryProfileResponse | null>(null)
 const rows = computed(() => (result.value?.results ?? []).map(item => tryHitRow(item as Record<string, unknown>)))
+
+const tool = ref('')
+const checking = ref(false)
+const checkError = ref('')
+const explanation = ref<(AccessExplanation & PolicyExplainFields) | null>(null)
+const argsText = ref('')
+const argsError = ref('')
+const checkedWithArgs = ref(false)
+
+// The sample arguments as sent: undefined for an empty field (a listing
+// decision), else a JSON object; anything else is refused before sending.
+function parseArgs(): { ok: true; value: Record<string, unknown> | undefined } | { ok: false; message?: string } {
+  const text = argsText.value.trim()
+  if (!text) return { ok: true, value: undefined }
+  try {
+    const v = JSON.parse(text)
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      // JSON.parse has rounded an integer beyond ±(2^53 − 1): the server
+      // would decide a different value than the one typed.
+      const unsafe = unsafeIntegerPaths(v)
+      if (unsafe.length) return { ok: false, message: `These numbers are too large to send exactly from the browser: ${unsafe.join(', ')}. Check them with mcpproxy policy explain --args.` }
+      return { ok: true, value: v as Record<string, unknown> }
+    }
+  } catch { /* reported below */ }
+  return { ok: false }
+}
+
+const CALL_DECISION: Record<string, string> = { allowed: 'allowed', refused: 'refused', depends_on_arguments: 'depends on the arguments' }
+// A verdict is for the form it was checked against: an edit clears it.
+let checkTicket = 0
+watch(() => {
+  try { return JSON.stringify(props.candidate?.() ?? null) } catch { return 'unbuildable' }
+}, () => { explanation.value = null; checkTicket++ })
+// So is an answer for other sample arguments.
+watch(argsText, () => { explanation.value = null; checkTicket++ })
+
+async function check() {
+  if (!props.profileName || !props.candidate) return
+  const args = parseArgs()
+  if (!args.ok) {
+    argsError.value = args.message ?? 'Sample arguments must be a JSON object, like {"repo": "acme/api"}.'
+    return
+  }
+  argsError.value = ''
+  checking.value = true
+  checkError.value = ''
+  const mine = ++checkTicket
+  try {
+    const document = props.dirty ? props.candidate() ?? undefined : undefined
+    const body: Parameters<typeof api.explainPolicy>[0] = { subject: `profile:${props.profileName}`, tool: tool.value, document }
+    if (args.value !== undefined) body.arguments = args.value
+    const answer = await api.explainPolicy(body)
+    // An answer for a form edited since is dropped.
+    if (mine === checkTicket) { explanation.value = answer; checkedWithArgs.value = args.value !== undefined }
+  } catch (err) {
+    if (mine !== checkTicket) return
+    explanation.value = null
+    checkError.value = describeError(err)
+  } finally {
+    checking.value = false
+  }
+}
 
 async function run() {
   busy.value = true

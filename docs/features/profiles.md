@@ -10,6 +10,10 @@ description: "Named views over your upstream servers with a tool policy: tier ca
 You do not need a profile to use MCPProxy. Without an effective profile (no profiles configured, or a caller that none of them applies to), no profile-level restriction applies to that caller: it can reach every configured server, unless its own credential is scoped (for example an agent token with an allowed-servers list). Use profiles when you need to scope access, for example to give one client or token read-only access to a few servers.
 :::
 
+:::info Stored in the policy file
+Profiles and bindings live in the [policy file](policy.md) (`policy.yaml` beside `mcp_config.json`). Every surface below reads and writes it; the `profiles` examples in `mcp_config.json` form are converted on the first start.
+:::
+
 A **profile** is a named view over your upstream servers plus a **tool policy**. It decides which servers a caller reaches, which of their tools the caller can discover and call, and whether the caller gets code execution and the management tools. The same profile is used by every surface that lets you work with MCPProxy: the config file, the Web UI and macOS app (**Profiles** in the sidebar), the CLI (`mcpproxy profile ...`), the MCP `profiles` tool and the REST API.
 
 A profile is enforced by the core, on every path a tool can be discovered or called through. "Work Read-only" really is read-only: a session under it cannot find, describe or call a write, destructive, denied or unclassified tool, whichever way it connected.
@@ -88,13 +92,15 @@ One predicate computes the decision, and everything uses it: discovery, executio
 5. The tool's tier is above `max_tier`: **`above_tier_cap`**.
 6. Otherwise admitted.
 
+With a [policy file](policy.md) in force, rules can also look at a call's arguments: a conditional `deny` or `require` is decided per call (it never hides a tool from a listing), and a conditional `allow` admits a call above the cap only when its conditions hold. A refusal by such a rule names the rule and a decision id, never the profile.
+
 Patterns are `server:tool` with `*` as the only wildcard, matched case-sensitively. A pattern naming a server outside `servers` is saved with a warning and ignored. Saving a profile (create or replace) also returns one warning per `tools.classify` entry that no longer applies (`classify entry "server:tool" is stale: annotated|missing`), the same entries the effective-tools view reports as stale.
 
 ## What a caller sees
 
 | Surface | A tool the profile excludes |
 |---|---|
-| `retrieve_tools` | Left out **before** the result limit, and counted in `hidden_by_profile` without naming any of them. The response names the caller's own profile (`profile`) when it came from the caller's own credential or choice, never the operator's anonymous profile |
+| `retrieve_tools` | Left out **before** the result limit, and counted in `hidden_by_profile` without naming any of them. The response names the caller's own profile (`profile`) when it came from the caller's own credential or choice, never the operator's anonymous profile. It does not count toward `session_risk`, which the cap also bounds ([Session risk](intent-declaration.md#session-risk)) |
 | `describe_tool` | The same not-found answer as a tool that does not exist |
 | `call_tool_read`, `call_tool_write`, `call_tool_destructive`, `/mcp/all`, REST `/tools/call` | Refused before any upstream call with `blocked by profile: <server>:<tool> is a <tier> tool; profile "<title>" (<slug>) allows <cap> tools only`, or `... is denied by a rule in profile "<title>" (<slug>)`, or `... has no tier annotation; an operator can classify it in profile "<title>" (<slug>) to allow it` |
 | `code_execution` | Absent and refused when the profile turns it off; every nested `call_tool` goes through the same gate and is recorded with the same `block_reason` |
@@ -138,7 +144,7 @@ While `require_mcp_auth` is **off**, a client bound to a named profile could esc
 a client bound to profile <p> could escape it by omitting its credential while require_mcp_auth is off
 ```
 
-It lists the bindings concerned and two fixes: turn `require_mcp_auth` on, or set `anonymous_profile` to a profile that is not wider than the binding. After either, the same request succeeds. "Wider" compares everything a caller can reach: servers, tier cap, unannotated handling, allow and deny rules, `switchable_to` reachability and the code-execution and management capabilities. The refusal text and code are the same on REST, the CLI, the Web UI, macOS and MCP.
+It lists the bindings concerned and two fixes: turn `require_mcp_auth` on, or set `anonymous_profile` to a profile that is not wider than the binding. After either, the same request succeeds. "Wider" compares everything a caller can reach: servers, tier cap, unannotated handling, allow and deny rules, `switchable_to` reachability and the code-execution and management capabilities. With a policy file it also compares conditional rules: the anonymous side is wider when it lacks a conditional `deny` or `require` the bound profile has, has a conditional `allow` the bound profile lacks, or either side has a rule that reads `subject`. The refusal text and code are the same on REST, the CLI, the Web UI, macOS and MCP.
 
 ## Management tools
 

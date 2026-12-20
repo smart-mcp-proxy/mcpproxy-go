@@ -209,6 +209,8 @@ func (r *Runtime) StartBackgroundInitialization() {
 	if p := r.ConfigSnapshot().Path; p != "" {
 		_ = r.startConfigFileWatcher(r.appCtx, p)
 	}
+	// Spec 149: hand edits of the policy file are loaded as they are saved.
+	r.startPolicyFileWatcher(r.appCtx)
 
 	go r.backgroundInitialization()
 }
@@ -230,6 +232,7 @@ func (r *Runtime) backgroundInitialization() {
 		r.logger.Error("Failed to load configured servers", zap.Error(err))
 		// Don't set error phase - servers can be loaded later via config reload
 	}
+	r.policyAfterBoot()
 
 	// Mark as ready - storage is now populated with server configs
 	switch r.CurrentPhase() {
@@ -3137,6 +3140,7 @@ func (r *Runtime) supervisorEventForwarder() {
 					"server": event.ServerName,
 					"reason": reason,
 				})
+				r.recordSleepCycleEvent(UpstreamServerSlept, event, UpstreamEventMetaIdleFor)
 
 			case supervisor.EventServerWoken:
 				reason, _ := event.Payload["reason"].(string)
@@ -3147,6 +3151,18 @@ func (r *Runtime) supervisorEventForwarder() {
 					"server": event.ServerName,
 					"reason": reason,
 				})
+				r.recordSleepCycleEvent(UpstreamServerWoke, event, UpstreamEventMetaReason, UpstreamEventMetaWakeMS)
+
+			case supervisor.EventServerWakeFailed:
+				reason, _ := event.Payload["reason"].(string)
+				r.logger.Info("Server wake failed - emitting servers.changed event",
+					zap.String("server", event.ServerName),
+					zap.String("reason", reason))
+				r.emitServersChanged("server_wake_failed", map[string]any{
+					"server": event.ServerName,
+					"reason": reason,
+				})
+				r.recordSleepCycleEvent(UpstreamServerWakeFailed, event, UpstreamEventMetaReason, UpstreamEventMetaWakeMS)
 			}
 
 		case <-appCtx.Done():
@@ -3154,6 +3170,29 @@ func (r *Runtime) supervisorEventForwarder() {
 			return
 		}
 	}
+}
+
+// recordSleepCycleEvent writes the Spec 144 FR-030 activity row of a sleep
+// cycle event: the fixed kind plus the allow-listed detail keys the payload
+// carries. A nil activity service (early start or a bare runtime) is a no-op.
+func (r *Runtime) recordSleepCycleEvent(kind UpstreamEventKind, event supervisor.Event, keys ...string) {
+	if r.activityService == nil {
+		return
+	}
+	meta := make(map[string]string, len(keys))
+	for _, k := range keys {
+		v, ok := event.Payload[k]
+		if !ok || v == nil {
+			continue
+		}
+		meta[k] = fmt.Sprint(v)
+	}
+	r.activityService.RecordUpstreamEvent(UpstreamEvent{
+		Server: event.ServerName,
+		Kind:   kind,
+		At:     event.Timestamp,
+		Meta:   meta,
+	})
 }
 
 // configsEquivalent reports whether two configs marshal to the same JSON —

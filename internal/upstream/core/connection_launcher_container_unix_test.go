@@ -40,18 +40,26 @@ func signInStartDuringCleanup(t *testing.T, during func(c *Client, fd *fakeDocke
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, launchedCID)
 	addr := freeAddr(t)
-	c, _ := newLaunchedDockerClient(t, addr, 5*time.Second)
+	c, _ := newLaunchedDockerClient(t, addr, 20*time.Second) // a loaded macOS runner needs more than 5 s
 	c.config.Enabled = true
 
 	lnCh := listenOnceRunStarts(fd, addr)
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())
 	h := c.launcherHandle
+	cidFile := c.launcherCIDFile
 	c.launcherKeptForSignIn = true
 	c.mu.Unlock()
 	ln := <-lnCh
 	require.NotNil(t, ln)
 	require.NoError(t, err)
+	// The URL answers as soon as `docker run` has started, which can be
+	// before it has written its --cidfile. Killed in that gap, the child
+	// leaves no container to check and the start relaunches at once (#2258).
+	require.Eventually(t, func() bool {
+		raw, _ := os.ReadFile(cidFile)
+		return len(raw) > 0
+	}, 30*time.Second, 10*time.Millisecond, "docker run never wrote its cidfile")
 
 	require.NoError(t, h.Kill()) // the kept child dies; its container stays
 	<-h.Done()
@@ -107,8 +115,12 @@ func TestStartLauncherForSignIn_DisconnectForReconnectDuringCleanupRelaunches(t 
 		require.NoError(t, c.DisconnectForReconnect())
 		lnCh = listenOnceRunsStart(fd, addr, 2)
 	})
-	if ln := <-lnCh; ln != nil {
+	ln := <-lnCh
+	if ln != nil {
 		t.Cleanup(func() { _ = ln.Close() })
+	}
+	if err != nil {
+		t.Logf("relaunch failed; test listener up: %v; docker invocations:\n%s", ln != nil, strings.Join(fd.invocations(t), "\n"))
 	}
 	require.NoError(t, err)
 	assert.Equal(t, 2, runCount(t, fd))

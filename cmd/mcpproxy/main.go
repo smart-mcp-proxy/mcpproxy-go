@@ -151,6 +151,7 @@ func newRootCmd() *cobra.Command {
 
 	// Add server-specific flags
 	serverCmd.Flags().StringVarP(&listen, "listen", "l", "", "Listen address for HTTP mode (host:port). Pass \"\" or \":0\" for native stdio transport")
+	serverCmd.Flags().String("policy-file", "", "Policy document (Spec 149, mcpproxy.policy/v1). Default: policy.yaml beside the config file")
 	serverCmd.Flags().StringVar(&trayEndpoint, "tray-endpoint", "", "Tray endpoint override (unix:///path/socket.sock or npipe:////./pipe/name). Default: auto-detect from data-dir")
 	serverCmd.Flags().BoolVar(&enableSocket, "enable-socket", true, "Enable Unix socket/named pipe for local IPC (default: true)")
 	serverCmd.Flags().BoolVar(&debugSearch, "debug-search", false, "Enable debug search tool for search relevancy debugging")
@@ -935,6 +936,10 @@ func loadConfig(cmd *cobra.Command) (*config.Config, *serveConfigSaver, error) {
 			listenFlag = ":0"
 		}
 		config.OverrideForProcess(cfg, config.FieldListen, config.OverrideSourceFlag, listenFlag)
+	}
+	if cmd.Flags().Changed("policy-file") {
+		policyFileFlag, _ := cmd.Flags().GetString("policy-file")
+		config.OverrideForProcess(cfg, config.FieldPolicyFile, config.OverrideSourceFlag, policyFileFlag)
 	}
 	if cmd.Flags().Changed("tray-endpoint") {
 		trayEndpointFlag, _ := cmd.Flags().GetString("tray-endpoint")

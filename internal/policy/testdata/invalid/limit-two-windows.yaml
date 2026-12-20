@@ -1,0 +1,20 @@
+version: mcpproxy.policy/v1
+requires: [limit]
+
+profiles:
+  ro:
+    servers: [a]
+    max_tier: read
+    rules:
+      - {id: no-secret, effect: deny, tools: ["a:*secret*"]}
+      - {id: reader, effect: allow, tools: ["a:get_*"]}
+      - {id: pace, effect: limit, tools: ["a:get_*"], limit: {per_minute: 5, per_hour: 50}}
+  full:
+    servers: [a, b]
+    max_tier: destructive
+    unannotated: as_write
+
+bindings:
+  - {subject: {token: bot}, profile: ro}
+  - {subject: {client: cursor}, profile: full, mode: switchable}
+  - {subject: {anonymous: true}, profile: ro}

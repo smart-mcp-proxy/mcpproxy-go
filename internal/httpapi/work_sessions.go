@@ -641,6 +641,7 @@ func (s *Server) handleWorkSessionTimeline(w http.ResponseWriter, r *http.Reques
 	records = records[:len(keys)]
 	// project renders a stored row for this caller, as every row of the page is.
 	project := func(rec *storage.ActivityRecord) contracts.ActivityRecord {
+		rec = withPolicyRuleView(ctx, rec)
 		record := storageToContractActivity(rec)
 		// Bodies that are not returned are not masked either.
 		if !includeBodies {

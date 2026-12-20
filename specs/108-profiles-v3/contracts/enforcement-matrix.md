@@ -1,5 +1,7 @@
 # Contract: enforcement matrix (the test oracle for FR-010…FR-018, SC-002, SC-009)
 
+> **Spec 149**: this matrix stays the oracle. The policy document compiles to the same decisions (FR-061, `internal/policy/equivalence_test.go`); argument rules, `ask` and `limit` add steps after it. See `specs/149-policy-language/spec.md` and `specs/149-policy-language/contracts/`.
+
 ## Fixture
 
 Servers (all enabled, approved, connected via in-process fake upstreams):

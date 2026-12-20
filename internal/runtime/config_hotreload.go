@@ -648,10 +648,10 @@ var undiffedHotConfigFields = []string{
 	"ToolCallMaxResponseSize", "ToolCallMaxRecordsPerServer",
 	"IntentDeclaration", "SensitiveDataDetection", "OutputValidation",
 	"OutputSanitisation", "Telemetry",
-	"QuarantineEnabled", "RevealSecretHeaders", "AgentTokenRateLimit",
-	// Global idle-sleep setting is read live by the policy, so a
-	// lone edit is hot-reloadable and must be reported by its JSON key instead
-	// of being swallowed as "no changes detected".
+	"QuarantineEnabled", "RevealSecretHeaders", "AgentTokenRateLimit", "PolicyAskClients",
+	// The idle-sleep timeout is read live by the policy, so a lone edit is
+	// hot-reloadable and must be reported by its JSON key instead of being
+	// swallowed as "no changes detected".
 	"IdleSleepTimeout",
 }
 
@@ -661,7 +661,7 @@ var undiffedHotConfigFields = []string{
 // two keys. SessionRetentionDays (Spec 124) sets the work-session window once
 // in Runtime.New (ActivityService.SetSessionWindow). EnableClientFeatures is
 // declared to each upstream at initialize.
-var restartGatedConfigFields = []string{"TrayEndpoint", "EnableSocket", "DebugSearch", "Tokenizer", "EnablePrompts", "Instructions", "OAuthTokenEncryptionKey", "SessionRetentionDays", "EnableClientFeatures"}
+var restartGatedConfigFields = []string{"TrayEndpoint", "EnableSocket", "DebugSearch", "Tokenizer", "EnablePrompts", "Instructions", "OAuthTokenEncryptionKey", "SessionRetentionDays", "EnableClientFeatures", "PolicyFile"}
 
 func configFieldValue(cfg *config.Config, goName string) interface{} {
 	return reflect.ValueOf(cfg).Elem().FieldByName(goName).Interface()

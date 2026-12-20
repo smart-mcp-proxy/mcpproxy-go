@@ -570,15 +570,17 @@ type mockOAuthManagementService struct {
 	management.Service
 	triggerError  error
 	triggerResult *core.OAuthStartResult
-	signInURL     string // the confirmed sign-in URL the handler passed on
+	signInURL     string            // the confirmed sign-in URL the handler passed on
+	opts          core.LoginOptions // the login options the handler passed on
 }
 
-func (m *mockOAuthManagementService) OpenURLSignIn(ctx context.Context, name, signInURL string) (*core.OAuthStartResult, error) {
+func (m *mockOAuthManagementService) OpenURLSignIn(ctx context.Context, name, signInURL string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
 	m.signInURL = signInURL
-	return m.TriggerOAuthLoginQuick(ctx, name)
+	return m.TriggerOAuthLoginQuick(ctx, name, opts)
 }
 
-func (m *mockOAuthManagementService) TriggerOAuthLoginQuick(_ context.Context, _ string) (*core.OAuthStartResult, error) {
+func (m *mockOAuthManagementService) TriggerOAuthLoginQuick(_ context.Context, _ string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
+	m.opts = opts
 	if m.triggerError != nil {
 		return nil, m.triggerError
 	}
@@ -872,4 +874,41 @@ func TestHandleServerLogin_OAuthStartResponse(t *testing.T) {
 		// The Chi router with empty ID segment returns 400 (Server ID required)
 		assert.Equal(t, http.StatusBadRequest, w.Code, "Expected 400 Bad Request for empty server ID")
 	})
+}
+
+// GH #2282: the body's no_browser reaches the service for this login only;
+// without it the login is the ordinary one, and the answer says the URL is to
+// be opened by hand without claiming a browser failed.
+func TestHandleServerLogin_NoBrowser(t *testing.T) {
+	post := func(svc *mockOAuthManagementService, body string) *httptest.ResponseRecorder {
+		srv := NewServer(&mockLoginController{apiKey: "k", mgmtSvc: svc}, zap.NewNop().Sugar(), nil)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/servers/s/login", strings.NewReader(body))
+		req.Header.Set("X-API-Key", "k")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		return w
+	}
+
+	svc := &mockOAuthManagementService{triggerResult: &core.OAuthStartResult{
+		AuthURL: "https://example.com/authorize?state=x", BrowserError: "no browser opened: the login asked for none",
+	}}
+	w := post(svc, `{"no_browser":true}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.True(t, svc.opts.NoBrowser)
+	var resp struct {
+		Data contracts.OAuthStartResponse `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	assert.False(t, resp.Data.BrowserOpened)
+	assert.Equal(t, "https://example.com/authorize?state=x", resp.Data.AuthURL)
+	assert.NotContains(t, resp.Data.Message, "Could not open")
+
+	svc = &mockOAuthManagementService{}
+	require.Equal(t, http.StatusOK, post(svc, `{"sign_in_url":"https://example.com/connect","no_browser":true}`).Code)
+	assert.Equal(t, "https://example.com/connect", svc.signInURL)
+	assert.True(t, svc.opts.NoBrowser, "the server's own sign-in page follows the request too")
+
+	svc = &mockOAuthManagementService{}
+	require.Equal(t, http.StatusOK, post(svc, "").Code)
+	assert.False(t, svc.opts.NoBrowser, "absent means today's behaviour")
 }
