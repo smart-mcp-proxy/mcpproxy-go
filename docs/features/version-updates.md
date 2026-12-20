@@ -207,7 +207,11 @@ order:
 1. **Homebrew**: the (symlink-resolved) executable path lives under a
    Homebrew prefix (`/opt/homebrew/`, a `Cellar/` path, or
    `/home/linuxbrew/.linuxbrew`).
-2. **Docker**: `/.dockerenv` exists.
+2. **Container**: `/.dockerenv` (Docker) or `/run/.containerenv` (Podman)
+   exists, `KUBERNETES_SERVICE_HOST` is non-empty (a Kubernetes pod), or
+   `MCPPROXY_INSTALL_CHANNEL=docker` is set, as the published personal-edition
+   image does. That variable accepts only the value `docker`; it cannot select
+   any other channel.
 3. **deb / rpm**: on Linux, the executable is exactly `/usr/bin/mcpproxy`,
    the owning package manager confirms it owns the file
    (`/var/lib/dpkg/info/mcpproxy.list` for deb; for rpm, an rpm database
