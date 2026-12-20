@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,6 +57,83 @@ func TestPublishJobsGatedOnQAGate(t *testing.T) {
 				t.Errorf("%s: no artifact-publishing job detected — the audit's publish signatures are stale and no longer match this workflow", name)
 			}
 		})
+	}
+}
+
+func TestStableReleaseDockerImages(t *testing.T) {
+	dir := filepath.Join("..", "..", ".github", "workflows")
+	wf := parseWorkflow(t, filepath.Join(dir, "release.yml"))
+	docker := wf.Jobs["build-docker"]
+	if docker.If.Value != "startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')" {
+		t.Fatalf("build-docker must only run for stable tags, got %q", docker.If.Value)
+	}
+	if !wf.transitiveNeeds("build-docker")["build"] {
+		t.Error("build-docker must wait for release archives")
+	}
+
+	downloads := map[string]string{}
+	published := map[string]bool{}
+	staged := false
+	for _, s := range docker.Steps {
+		// The personal binaries are staged before any push, so a failed
+		// download or extraction cannot leave the server tags half-published.
+		if strings.Contains(s.Run, `tar -xzf "$archive" -C "$dest" mcpproxy`) && strings.Contains(s.Run, `dest="personal-image/${arch}"`) {
+			if published["server"] {
+				t.Error("personal binaries must be staged before the server image is pushed")
+			}
+			staged = s.If == ""
+			continue
+		}
+		download := strings.HasPrefix(s.Uses, "actions/download-artifact@")
+		if !download && !strings.HasPrefix(s.Uses, "docker/build-push-action@") {
+			continue
+		}
+		var inputs map[string]string
+		if err := s.With.Decode(&inputs); err != nil {
+			t.Fatal(err)
+		}
+		if download {
+			if published["server"] {
+				t.Errorf("download %q must run before the server image is pushed", inputs["name"])
+			}
+			if s.If == "" && inputs["run-id"] == "" {
+				downloads[inputs["name"]] = inputs["path"]
+			}
+			continue
+		}
+		if inputs["push"] != "true" || inputs["platforms"] != "linux/amd64,linux/arm64" {
+			continue
+		}
+		edition := "server"
+		switch inputs["file"] {
+		case "", "Dockerfile":
+		case "./Dockerfile.personal":
+			edition = "personal"
+			if s.If != "" {
+				t.Errorf("personal push must not be conditional, got if: %q", s.If)
+			}
+			if !staged {
+				t.Error("missing unconditional personal binary staging step before the personal push")
+			}
+			if inputs["context"] != "./personal-image" {
+				t.Errorf("unexpected personal build context %q", inputs["context"])
+			}
+			for _, arch := range []string{"amd64", "arm64"} {
+				if downloads["versioned-personal-linux-"+arch] != "personal-archives/"+arch {
+					t.Errorf("missing personal Linux %s archive before image build", arch)
+				}
+			}
+		default:
+			continue
+		}
+		image := "ghcr.io/smart-mcp-proxy/mcpproxy-" + edition
+		tags := strings.Split(strings.TrimSpace(inputs["tags"]), "\n")
+		published[edition] = slices.Contains(tags, image+":${{ github.ref_name }}") && slices.Contains(tags, image+":latest")
+	}
+	for _, edition := range []string{"personal", "server"} {
+		if !published[edition] {
+			t.Errorf("missing multi-architecture %s push with release and latest tags", edition)
+		}
 	}
 }
 
