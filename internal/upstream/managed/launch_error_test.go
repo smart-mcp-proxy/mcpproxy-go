@@ -20,7 +20,11 @@ func TestManagedSleepHelper(t *testing.T) {
 	if os.Getenv(managedSleepHelper) == "" {
 		t.Skip("helper process only")
 	}
-	select {}
+	// Not `select {}`: with no timer pending the Go runtime ends a process
+	// whose goroutines are all asleep, at a moment of its own choosing.
+	for {
+		time.Sleep(time.Hour)
+	}
 }
 
 // A launched command that never serves its URL fails on a refused dial, but
