@@ -268,6 +268,19 @@ On the first start of this version, when your configuration has `profiles`, an `
 
 The conversion changes no access decision. Builds before the all-servers scope read `"*"` in a profile's `servers` as a server named `*`, which matched nothing, so the migration drops that entry (a profile with only `"*"` gets `servers: []`) and warns (`all_servers_not_migrated`); add `servers: ["*"]` and `requires: [all_servers]` to `policy.yaml` to opt in. It runs once: later starts load the file. A configuration with no profiles and no bindings writes no file; the first profile you create (through any door) creates it. If the migration fails, the existing configuration stays in force and keeps working as before (profiles are still read from `mcp_config.json`), and `mcpproxy doctor` reports why.
 
+### The notice you get
+
+The migration is automatic: there is no Migrate button and no step to run. When it writes a revision, MCPProxy leaves a one-time notice, until you dismiss it:
+
+> Your profiles now live in policy.yaml. Access is unchanged. A backup of the previous configuration is at `<path>`.
+
+- **Web UI**: an info block on **Profiles** and on the dashboard, with **View policy file**, **See the revision** (the revision history) and **Dismiss**.
+- **`mcpproxy doctor`**: the same text as an informational finding (`policy.notice.policy_migration`) until you dismiss it or it is 30 days old.
+- **macOS tray**: one notification on the first start after the migration.
+- **Dismiss from a terminal**: `mcpproxy policy notices dismiss policy_migration`.
+
+Nothing is shown when the migration wrote nothing (no profiles and no bindings), nor on an install that migrated before this notice existed. Only administrators see it; agent tokens never do. Until the notice is dismissed, hand edits to `profiles` in `mcp_config.json` are reverted (the copy there is generated from the policy file); edit `policy.yaml` instead.
+
 ## Editing the file by hand
 
 Edit `policy.yaml` with any editor. MCPProxy watches the file and loads a saved edit within a moment, as a new revision with the source `file`; sessions whose tools change are told so. Every load is checked first:

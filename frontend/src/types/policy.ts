@@ -91,6 +91,15 @@ export interface PolicyHealth {
   error?: string
   path?: string
   conflict_file?: string
+  // Undismissed one-time notices (administrators only).
+  notices?: PolicyNotice[]
+}
+
+export interface PolicyNotice {
+  id: string
+  revision: number
+  backup?: string
+  at: string
 }
 
 // GET /policy (administrator).

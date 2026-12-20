@@ -221,12 +221,14 @@ func (r *Runtime) migratePolicy(cfg *config.Config, legacy bool) error {
 			return err
 		}
 	}
+	backupPath := ""
 	if r.cfgPath != "" {
 		if data, err := os.ReadFile(r.cfgPath); err == nil {
 			backup := r.cfgPath + policyBackupSuffix + time.Now().UTC().Format("20060102T150405Z") + ".bak"
 			if err := os.WriteFile(backup, data, 0o600); err != nil {
 				return fmt.Errorf("back up the config: %w", err)
 			}
+			backupPath = backup
 			r.logger.Info("config backed up before the policy migration", zap.String("backup", backup))
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("read the config for its backup: %w", err)
@@ -241,13 +243,20 @@ func (r *Runtime) migratePolicy(cfg *config.Config, legacy bool) error {
 	if err != nil {
 		return err
 	}
-	if _, err := r.commitPolicyDocLocked(policyCommitInput{
+	rev, err := r.commitPolicyDocLocked(policyCommitInput{
 		doc: doc, source: PolicySourceMigration, actor: storage.PolicyActor{Kind: "migration"},
 		fileBytes: yaml, writeFile: true, label: "initial",
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
-	if err := ps.sm.SetPolicyMigrated(time.Now()); err != nil {
+	// The first-start migration leaves a one-time notice, written with the
+	// marker. A migration a later door triggers (legacy false) does not.
+	var notice *storage.PolicyNotice
+	if legacy && rev != nil {
+		notice = &storage.PolicyNotice{ID: storage.PolicyNoticeMigration, Revision: rev.ID, Backup: backupPath}
+	}
+	if err := ps.sm.RecordPolicyMigration(time.Now(), notice); err != nil {
 		r.logger.Warn("policy migration marker not written", zap.Error(err))
 	}
 	r.logger.Info("profiles and bindings migrated to the policy file", zap.String("path", ps.path))

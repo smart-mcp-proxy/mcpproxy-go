@@ -9,6 +9,7 @@
     </div>
 
     <PolicyHealthBanner v-if="!tenant" :health="policy?.health" />
+    <PolicyMigrationNotice v-if="!tenant" :health="policy?.health" @dismissed="loadPolicy" />
 
     <div v-if="store.error" role="alert" class="alert alert-error" data-test="profiles-error">
       <span>{{ errorText }}</span>
@@ -71,6 +72,7 @@ import ProfileCard from '@/components/profiles/ProfileCard.vue'
 import ProfileCreateDialog from '@/components/profiles/ProfileCreateDialog.vue'
 import ProfileDeleteDialog from '@/components/profiles/ProfileDeleteDialog.vue'
 import AssignClientDialog from '@/components/profiles/AssignClientDialog.vue'
+import PolicyMigrationNotice from '@/components/policy/PolicyMigrationNotice.vue'
 import PolicyHealthBanner from '@/components/policy/PolicyHealthBanner.vue'
 import ProposalsPanel from '@/components/policy/ProposalsPanel.vue'
 import RevisionHistory from '@/components/policy/RevisionHistory.vue'

@@ -9,6 +9,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -83,6 +84,17 @@ type PolicyHealth struct {
 	Path     string `json:"path,omitempty"`
 	// ConflictFile is the saved editor file of a conflict_file state.
 	ConflictFile string `json:"conflict_file,omitempty"`
+	// Notices are the undismissed one-time notices (administrators only; the
+	// REST doors strip them for scoped callers).
+	Notices []PolicyNotice `json:"notices,omitempty"`
+}
+
+// PolicyNotice is one one-time notice in the health block.
+type PolicyNotice struct {
+	ID       string    `json:"id"`
+	Revision uint64    `json:"revision"`
+	Backup   string    `json:"backup,omitempty"`
+	At       time.Time `json:"at"`
 }
 
 // policyStore is the runtime's policy state. Writes are serialized by the
@@ -230,6 +242,15 @@ func (s *policyStore) Health() PolicyHealth {
 	defer s.mu.Unlock()
 	h := s.health
 	h.Revision = s.snap.Load().Revision
+	if s.sm != nil {
+		if ns, err := s.sm.PolicyNotices(); err == nil {
+			for _, n := range ns {
+				if !n.Dismissed {
+					h.Notices = append(h.Notices, PolicyNotice{ID: n.ID, Revision: n.Revision, Backup: n.Backup, At: n.At})
+				}
+			}
+		}
+	}
 	return h
 }
 

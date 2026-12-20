@@ -3,6 +3,8 @@
     <!-- Notices and warnings (unchanged, first) -->
     <TelemetryBanner />
     <UpdateBanner />
+    <!-- One-time notice after the Spec 149 first-start migration (administrators). -->
+    <PolicyMigrationNotice v-if="authStore.principalKind !== 'tenant'" :health="policyHealth" @dismissed="loadPolicyHealth" />
 
     <!-- Spec 101 FR-020: a suspended scan-mode auto-approval is otherwise
          indistinguishable from a quiet install, so degraded signature coverage
@@ -427,6 +429,8 @@ import logoSvg from '@/assets/logo.svg'
 import CollapsibleHintsPanel from '@/components/CollapsibleHintsPanel.vue'
 import TelemetryBanner from '@/components/TelemetryBanner.vue'
 import UpdateBanner from '@/components/UpdateBanner.vue'
+import PolicyMigrationNotice from '@/components/policy/PolicyMigrationNotice.vue'
+import type { PolicyHealth } from '@/types/policy'
 import TokenPieChart from '@/components/TokenPieChart.vue'
 import OnboardingWizard from '@/components/OnboardingWizard.vue'
 import AttentionList from '@/components/AttentionList.vue'
@@ -836,8 +840,21 @@ const dashboardHints = computed<Hint[]>(() => {
   return hints
 })
 
+// Policy health, for the one-time migration notice. Administrators only: any
+// refusal (a scoped session) just means there is no notice to show.
+const policyHealth = ref<PolicyHealth | null>(null)
+async function loadPolicyHealth() {
+  if (authStore.principalKind === 'tenant') return
+  try {
+    policyHealth.value = (await api.getPolicy()).health
+  } catch {
+    policyHealth.value = null
+  }
+}
+
 // --- Lifecycle ---
 onMounted(() => {
+  void loadPolicyHealth()
   loadClientStatuses()
   loadTokenSavings()
   loadSessions()

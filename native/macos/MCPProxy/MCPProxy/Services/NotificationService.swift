@@ -313,6 +313,18 @@ actor NotificationService {
         markDelivered(key: key)
     }
 
+    /// Spec 149: the profiles moved to the policy file at the first start of
+    /// this build. Sent once per notice by the caller (it remembers the
+    /// revision); access is unchanged, so the text stays calm.
+    func sendPolicyMigrationNotice(revision: Int) async {
+        let content = UNMutableNotificationContent()
+        content.title = "Your profiles moved to policy.yaml"
+        content.body = "Access is unchanged. A backup of the previous configuration was kept. Open Profiles in the Web UI to review it."
+        content.sound = .default
+        content.userInfo = ["policyMigrationRevision": revision]
+        await deliver(content: content, identifier: "policy-migration-\(revision)")
+    }
+
     // MARK: - Rate Limiting
 
     /// Check whether a notification with the given key should be delivered,

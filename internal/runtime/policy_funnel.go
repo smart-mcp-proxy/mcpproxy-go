@@ -89,6 +89,15 @@ func (r *Runtime) OnPolicyPublished(fn func(*PolicySnapshot)) {
 // PolicyHealth returns the policy health block.
 func (r *Runtime) PolicyHealth() PolicyHealth { return r.policy.Health() }
 
+// DismissPolicyNotice dismisses a one-time notice. It reports false for an
+// unknown id; dismissing twice succeeds.
+func (r *Runtime) DismissPolicyNotice(id string) (bool, error) {
+	if r.policy == nil || r.policy.sm == nil {
+		return false, nil
+	}
+	return r.policy.sm.DismissPolicyNotice(id)
+}
+
 // MutatePolicy is the policy write funnel (research R8). It acquires the
 // binding-write lock; callers that already hold it use mutatePolicyLocked.
 // baseRev 0 skips the base check (slice 2's existing doors carry no base).

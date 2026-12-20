@@ -816,6 +816,29 @@ func newPolicyProposalsCmd() *cobra.Command {
 	return cmd
 }
 
+// newPolicyNoticesCmd is `mcpproxy policy notices dismiss <id>`.
+func newPolicyNoticesCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "notices", Short: "One-time policy notices (for example after the first-start migration)", Args: argsOrHelpJSON(cobra.NoArgs), RunE: func(c *cobra.Command, _ []string) error { return c.Help() }}
+	cmd.AddCommand(&cobra.Command{
+		Use: "dismiss <id>", Short: "Dismiss a one-time notice, such as policy_migration", Args: argsOrHelpJSON(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sess, err := policySession()
+			if err != nil {
+				return err
+			}
+			data, ref, err := sess.policyCall(http.MethodPost, "/api/v1/policy/notices/"+url.PathEscape(args[0])+"/dismiss", nil, "", "")
+			if err := policyErr(ref, err); err != nil {
+				return err
+			}
+			return printPolicyData(cmd, data, func() error {
+				fmt.Fprintf(cmd.OutOrStdout(), "Dismissed %s.\n", args[0])
+				return nil
+			})
+		},
+	})
+	return cmd
+}
+
 func proposalPost(cmd *cobra.Command, id, action string, body any) error {
 	sess, err := policySession()
 	if err != nil {

@@ -391,3 +391,34 @@ func TestPolicyBindings_MintedPinIsSyncedIntoTheDocument(t *testing.T) {
 func TestPolicyPendingPinIsNeverAProfileName(t *testing.T) {
 	assert.False(t, config.IsValidProfileSlug(storage.PolicyPendingPin))
 }
+
+func TestPolicyMigration_RecordsNoticeOnce(t *testing.T) {
+	g := newPolicyRig(t, nil)
+
+	notices := g.rt.PolicyHealth().Notices
+	require.Len(t, notices, 1)
+	n := notices[0]
+	assert.Equal(t, "policy_migration", n.ID)
+	assert.Equal(t, g.revisions()[0].ID, n.Revision)
+	backups, _ := filepath.Glob(g.cfgPath + policyBackupSuffix + "*.bak")
+	require.Len(t, backups, 1)
+	assert.Equal(t, backups[0], n.Backup)
+	assert.False(t, n.At.IsZero())
+
+	// A restart does not invent a second one; dismissal sticks.
+	found, err := g.rt.DismissPolicyNotice("policy_migration")
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Empty(t, g.rt.PolicyHealth().Notices, "dismissed notices are not reported")
+	g.restart()
+	assert.Empty(t, g.rt.PolicyHealth().Notices)
+
+	found, err = g.rt.DismissPolicyNotice("nope")
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
+func TestPolicyMigration_NothingMigratedNoNotice(t *testing.T) {
+	g := newPolicyRig(t, func(cfg *config.Config) { cfg.Profiles = nil })
+	assert.Empty(t, g.rt.PolicyHealth().Notices)
+}

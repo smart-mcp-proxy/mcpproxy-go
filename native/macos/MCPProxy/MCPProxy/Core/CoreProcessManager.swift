@@ -2274,6 +2274,16 @@ actor CoreProcessManager {
                     appState.scopeFiltersAvailable = available
                 }
             }
+            // Spec 149: one notification on the first start after the policy
+            // migration. The revision is remembered, so a dismissed-later or
+            // still-open notice never notifies twice.
+            if let notice = status.policy?.migrationNotice {
+                let key = "policyMigrationNotified.\(notice.revision)"
+                if !UserDefaults.standard.bool(forKey: key) {
+                    UserDefaults.standard.set(true, forKey: key)
+                    await notificationService.sendPolicyMigrationNotice(revision: notice.revision)
+                }
+            }
         } catch {
             // Non-fatal; token metrics are optional
         }
