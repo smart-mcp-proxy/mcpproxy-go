@@ -104,7 +104,7 @@ func (r *Runtime) AdmissionDefault(server string) (quarantined bool) // from the
 | Where | What |
 |---|---|
 | `meta` key `policy_review_owner` | absent, `default` or `document` (research R8) |
-| `meta` key `policy_review_pending` | intent of a door write in progress: door, kind (add, rename, patch), server names, revision to restore; cleared in the server commit's storage transaction (research R7) |
+| `meta` key `policy_review_pending` | intent of a door write in progress: door, kind (add, rename, patch), server names, revision to restore; written before the preflight, cleared in the server commit's storage transaction or on any other exit (research R7) |
 | `meta` key `policy_review_notice` | `{revision, dismissed}` |
 | tool, prompt, skill, title and instructions review records, and the server admission record | new optional fields `policy_revision uint64`, `decided_by {kind, mode, mode_source, hold_source, verdict}`, `held_for_person bool`; hold reason value `policy_hold` |
 | `PolicyProposal` | `review_servers []{name, configured bool}`: the names its review part changes and their state when proposed |
