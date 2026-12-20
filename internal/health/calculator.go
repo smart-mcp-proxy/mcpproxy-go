@@ -367,7 +367,15 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 	// connection-state, OAuth and secret branch, because a sleeping server is
 	// disconnected on purpose and must never read as error/unhealthy. Disabled
 	// and quarantined returned above and still take precedence.
+	//
+	// Spec 144 FR-044: the service wait outranks sleeping, unchanged. It is
+	// the server's current depends_on doing its thing, not a fault of the
+	// sleeping server: the underlying state stays Sleeping, and the row reads
+	// sleeping again once the service is ready, with no connect in between.
 	if input.Sleeping {
+		if status := serviceWaitStatus(input); status != nil {
+			return status
+		}
 		return &contracts.HealthStatus{
 			Level:      LevelHealthy,
 			AdminState: StateEnabled,
@@ -458,21 +466,7 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 	// held until the service is ready, so its own connection state says
 	// nothing. A starting service resolves on its own; a disabled or failing
 	// one is reported, and the fix is on the service, not on this server.
-	if input.WaitingForService != "" && !input.Connected {
-		status := &contracts.HealthStatus{
-			Level:      LevelHealthy,
-			AdminState: StateEnabled,
-			Summary:    serviceWaitSummaryPrefix + input.WaitingForService,
-			Detail:     input.ServiceWaitDetail,
-			Action:     ActionNone,
-			Status:     StatusConnecting,
-			Usable:     false,
-			Actions:    []string{},
-		}
-		if input.ServiceWaitProblem {
-			status.Level = LevelDegraded
-			status.Status = StatusError
-		}
+	if status := serviceWaitStatus(input); status != nil {
 		return status
 	}
 
@@ -1384,6 +1378,33 @@ const serviceWaitSummaryPrefix = "Waiting for service "
 
 // scopedServiceWaitSummary is what a scoped caller reads in its place.
 const scopedServiceWaitSummary = "Waiting for a service"
+
+// serviceWaitStatus is the service-wait rule (Spec 144 FR-044), shared by the
+// sleeping branch and the connection-state checks so both read the same: a
+// server held for a service reads the wait, not its own connection state. An
+// ordinary wait is healthy/connecting; a wait with a problem is degraded/error.
+// Both are usable:false with no action, and neither changes the underlying
+// sleeping marker. Nil when the server is not waiting for anything.
+func serviceWaitStatus(input HealthCalculatorInput) *contracts.HealthStatus {
+	if input.WaitingForService == "" || input.Connected {
+		return nil
+	}
+	status := &contracts.HealthStatus{
+		Level:      LevelHealthy,
+		AdminState: StateEnabled,
+		Summary:    serviceWaitSummaryPrefix + input.WaitingForService,
+		Detail:     input.ServiceWaitDetail,
+		Action:     ActionNone,
+		Status:     StatusConnecting,
+		Usable:     false,
+		Actions:    []string{},
+	}
+	if input.ServiceWaitProblem {
+		status.Level = LevelDegraded
+		status.Status = StatusError
+	}
+	return status
+}
 
 // WithoutSignIn drops a URL sign-in's page and the server's own message about
 // it (which may hold a link too): they are for the user's surfaces only, so

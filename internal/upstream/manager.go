@@ -1691,6 +1691,24 @@ const (
 	wakeReasonReconnectOnUse = "reconnect_on_use"
 )
 
+// WakeWaitingForServiceError is the wake refusal of Spec 144 FR-043: the
+// server is sleeping but a service it needs is not ready. It is NOT a failed
+// wake: nothing was launched, the server stays Sleeping and no backoff starts.
+// The caller words the refusal for its audience: the service name and the
+// wait detail are administrator-only (FR-044a), so a scoped caller must not
+// read them from here or from Wait.
+type WakeWaitingForServiceError struct {
+	Server string
+	Wait   *types.ServiceWait
+}
+
+func (e *WakeWaitingForServiceError) Error() string {
+	return fmt.Sprintf("server %q is waiting for a service", e.Server)
+}
+
+// Unwrap exposes the wait for errors.As(*types.ServiceWait) callers.
+func (e *WakeWaitingForServiceError) Unwrap() error { return e.Wait }
+
 // serverIsSleeping reports the supervisor's retained sleep marker through the
 // installed checker. It is the ONLY condition that admits a wake: a server
 // that is down for any other reason keeps its own retry policy.
@@ -1730,6 +1748,13 @@ func (m *Manager) wakeClient(ctx context.Context, client *managed.Client, server
 	reconnectCancel()
 
 	if reconnectErr != nil {
+		// Spec 144 FR-043: the service gate closed between the admission
+		// check and the connect. That is the same refusal, never a failed
+		// wake: no error state and no backoff.
+		var wait *types.ServiceWait
+		if errors.As(reconnectErr, &wait) {
+			return 0, &WakeWaitingForServiceError{Server: serverName, Wait: wait}
+		}
 		m.logger().Warn("wake: reconnect failed",
 			zap.String("server", serverName),
 			zap.String("reason", reason),
@@ -1797,6 +1822,13 @@ func (m *Manager) wakeIfSleeping(ctx context.Context, serverName, target string)
 	if client.IsConnected() {
 		return client.ObservedConnectionEpoch(), true, nil
 	}
+	// Spec 144 FR-043: the wake meets the service gate before it stamps
+	// activity or launches anything. A wait refuses the caller at once; the
+	// server stays Sleeping and no backoff starts, because the server itself
+	// did not fail. The connect checks the gate again for the race.
+	if wait := m.waitForServices(cfg.DependsOn); wait != nil {
+		return 0, true, &WakeWaitingForServiceError{Server: serverName, Wait: wait}
+	}
 	epoch, err = m.wakeClient(ctx, client, serverName, target, wakeReasonSleep)
 	return epoch, true, err
 }
@@ -1812,6 +1844,10 @@ func (m *Manager) WakeToolIfSleeping(ctx context.Context, serverName, toolName s
 		return epoch, false, nil
 	}
 	if err != nil {
+		var waitErr *WakeWaitingForServiceError
+		if errors.As(err, &waitErr) {
+			return 0, true, err
+		}
 		return 0, true, fmt.Errorf("server '%s' is asleep and could not be woken: %w", serverName, err)
 	}
 	if err := m.recheckToolAfterWake(ctx, serverName, toolName, approval); err != nil {

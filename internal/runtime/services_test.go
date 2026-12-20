@@ -108,6 +108,21 @@ func TestEnsureServices(t *testing.T) {
 	assert.Contains(t, invalid.Field, "command")
 }
 
+// TestSleepHoldsServiceChange is Spec 144 FR-042: a service change leaves a
+// sleeping server alone (its service keeps running and nothing wakes it), and
+// never tears down or redials a wake in progress.
+func TestSleepHoldsServiceChange(t *testing.T) {
+	rt := newFunnelRuntime(t)
+	require.NotNil(t, rt.Supervisor())
+	assert.False(t, rt.sleepHoldsServiceChange("a", false))
+	rt.Supervisor().SetSleepingMarkerForTest("a", true)
+	assert.True(t, rt.sleepHoldsServiceChange("a", false), "a sleeping server is held")
+	assert.True(t, rt.sleepHoldsServiceChange("b", true), "a wake in progress is held")
+	assert.False(t, rt.sleepHoldsServiceChange("b", false))
+	rt.Supervisor().SetSleepingMarkerForTest("a", false)
+	assert.False(t, rt.sleepHoldsServiceChange("a", false))
+}
+
 func drain(ch chan Event) {
 	for {
 		select {

@@ -595,7 +595,15 @@ func (s *Supervisor) computeReconcilePlan(configSnapshot *configsvc.Snapshot, ac
 		} else {
 			// Existing server - check if config changed
 			if s.configChanged(currentState.Config, desiredServer) {
-				plan.Actions[name] = ActionReconnect
+				// Spec 144 FR-047/FR-015: a config change to a sleeping server
+				// applies at its next start, so the sleeper is left alone (the
+				// wake reads the new config). Disable, removal and quarantine
+				// still win at once, which is why they keep the reconnect.
+				if sleeping && desiredServer.Enabled && !desiredServer.Quarantined {
+					plan.Actions[name] = ActionNone
+				} else {
+					plan.Actions[name] = ActionReconnect
+				}
 			} else if desiredServer.Enabled && (!desiredServer.Quarantined || s.IsInspectionExempted(name)) && actuallyConnected {
 				// Connected servers are the only sleep candidates. The policy
 				// engine owns every guard; this call is a pure decision.

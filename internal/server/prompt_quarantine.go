@@ -258,6 +258,9 @@ func (p *MCPProxyServer) wakePromptForGet(ctx context.Context, serverName, quali
 		return nil
 	}
 	if err != nil {
+		if message, refused := serviceWaitRefusal(ctx, err); refused {
+			return errors.New(message)
+		}
 		return fmt.Errorf("server '%s' is asleep and could not be woken: %w", serverName, err)
 	}
 	recheckCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

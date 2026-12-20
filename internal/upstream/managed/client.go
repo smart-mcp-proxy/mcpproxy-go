@@ -1184,6 +1184,17 @@ func (mc *Client) IsConnecting() bool {
 	return mc.StateManager.IsConnecting()
 }
 
+// IsReconnecting reports whether a reconnect attempt is running on this
+// client: the synchronous wake path (TryReconnectSyncEpoch) or the health
+// loop's tryReconnect. Service callbacks read it to leave a wake alone
+// (Spec 144 FR-042): a service transition must not tear down or redial the
+// connection a wake is opening.
+func (mc *Client) IsReconnecting() bool {
+	mc.reconnectMu.Lock()
+	defer mc.reconnectMu.Unlock()
+	return mc.reconnectInProgress
+}
+
 // GetState returns the current connection state
 func (mc *Client) GetState() types.ConnectionState {
 	return mc.StateManager.GetState()

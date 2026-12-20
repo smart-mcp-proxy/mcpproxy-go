@@ -86,6 +86,24 @@ func stampDiscovery(state *ServerState) {
 	state.DiscoveryEpoch = 1
 }
 
+// TestIdleSleep_ConfigChangeLeavesSleeper is Spec 144 FR-047: a config change
+// to a sleeping server applies at its next start, so the plan leaves it asleep;
+// disable still wins at once.
+func TestIdleSleep_ConfigChangeLeavesSleeper(t *testing.T) {
+	oldSrv := &config.ServerConfig{Name: "s", Enabled: true, ReconnectOnUse: true}
+	srv := &config.ServerConfig{Name: "s", Enabled: true, ReconnectOnUse: true, DependsOn: []string{"backend"}}
+	retained := &ServerState{Name: "s", Config: oldSrv, Enabled: true, Sleeping: true}
+	sup, up, snap := idleSleepFixture(t, &config.Config{}, srv, retained)
+
+	plan := sup.computeReconcilePlan(snap, up.GetAllStates(), map[string]bool{})
+	require.Equal(t, ActionNone, plan.Actions["s"], "a config change must not wake a sleeper")
+
+	disabled := &config.ServerConfig{Name: "s", Enabled: false}
+	sup2, up2, snap2 := idleSleepFixture(t, &config.Config{}, disabled, &ServerState{Name: "s", Config: oldSrv, Enabled: true, Sleeping: true})
+	plan = sup2.computeReconcilePlan(snap2, up2.GetAllStates(), map[string]bool{})
+	require.Equal(t, ActionReconnect, plan.Actions["s"], "disable still applies at once")
+}
+
 func TestIdleSleep_SleepingServerPlansNone(t *testing.T) {
 	srv := &config.ServerConfig{
 		Name: "s", Enabled: true, ReconnectOnUse: true,

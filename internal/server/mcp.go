@@ -3324,6 +3324,11 @@ func (p *MCPProxyServer) wakeForDispatch(ctx context.Context, client *managed.Cl
 	}
 	epoch, woke, err := p.upstreamManager.WakeToolIfSleeping(ctx, serverName, toolName, approval)
 	if err != nil {
+		if message, refused := serviceWaitRefusal(ctx, err); refused {
+			// Spec 144 FR-043/FR-044a: a refusal, not a failed wake. The
+			// server stays Sleeping and the caller retries.
+			return 0, errors.New(message)
+		}
 		return 0, err
 	}
 	if !woke {
@@ -3333,6 +3338,21 @@ func (p *MCPProxyServer) wakeForDispatch(ctx context.Context, client *managed.Cl
 		epoch = client.ObservedConnectionEpoch()
 	}
 	return epoch, nil
+}
+
+// serviceWaitRefusal recognises the Spec 144 FR-043 wake refusal and words it
+// for the caller's audience. A scoped caller reads only that a service is in
+// the way: the service name and the wait detail are administrator-only
+// (FR-044a), direct or transitive.
+func serviceWaitRefusal(ctx context.Context, err error) (string, bool) {
+	var refusal *upstream.WakeWaitingForServiceError
+	if !errors.As(err, &refusal) {
+		return "", false
+	}
+	if auth.IsScopedCaller(ctx) || refusal.Wait == nil {
+		return fmt.Sprintf("%s is waiting for a service; retry", refusal.Server), true
+	}
+	return fmt.Sprintf("%s is waiting for service %q: %s; retry", refusal.Server, refusal.Wait.Service, refusal.Wait.Detail), true
 }
 
 // handleCallToolVariant is the common handler for all call_tool_* variants (Spec 018)

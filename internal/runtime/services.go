@@ -94,6 +94,13 @@ func (r *Runtime) onServiceStateChange(svc config.ServiceConfig, from, to servic
 			if !ok || client == nil {
 				continue
 			}
+			// Spec 144 FR-042: a service change is a background path. It
+			// never starts a sleeper, never tears down a sleeping server (its
+			// retained lists stay published, and there is no loss row), and
+			// never disconnects or redials a wake that is running.
+			if r.sleepHoldsServiceChange(name, client.IsReconnecting()) {
+				continue
+			}
 			if to == services.StateRunning {
 				r.connectReleasedServer(name)
 			} else if err := r.upstreamManager.DisconnectServerAt(name, client.Generation(), client.InstanceID()); err != nil {
@@ -102,6 +109,24 @@ func (r *Runtime) onServiceStateChange(svc config.ServiceConfig, from, to servic
 		}
 	}
 	r.emitServersChanged("service_state", nil) // no service name: service names are administrator-only
+}
+
+// sleepHoldsServiceChange reports whether a service state change must leave
+// this server alone (Spec 144 FR-042). A sleeping server stays enabled, so its
+// service keeps running and is still wanted; the service's own state changes
+// never wake it and never disconnect it (its retained lists stay published and
+// no loss row is written). A wake in progress is neither torn down nor
+// redialed: its own connect meets the service gate (FR-043). reconnecting is
+// the client's wake/reconnect flag, read by the caller.
+func (r *Runtime) sleepHoldsServiceChange(name string, reconnecting bool) bool {
+	if reconnecting {
+		return true
+	}
+	if r.supervisor == nil {
+		return false
+	}
+	state, ok := r.supervisor.CurrentSnapshot().Servers[name]
+	return ok && state != nil && state.Sleeping
 }
 
 // connectReleasedServer connects a server that no longer waits for a service,
