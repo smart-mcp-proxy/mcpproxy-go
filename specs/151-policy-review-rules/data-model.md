@@ -96,7 +96,7 @@ type PolicySnapshot struct {
 }
 func (r *Runtime) ReviewSetting(server string) policy.EffectiveSetting
 func (r *Runtime) ReviewEntryMode(server string) (mode string, ok bool) // for projections
-func (r *Runtime) AdmissionDefault(server string) (quarantined bool) // mode in force; manual while an intent names the server
+func (r *Runtime) AdmissionDefault(server string) (quarantined bool) // from the mode in force for that name
 ```
 
 ## 6. Storage
@@ -104,7 +104,7 @@ func (r *Runtime) AdmissionDefault(server string) (quarantined bool) // mode in 
 | Where | What |
 |---|---|
 | `meta` key `policy_review_owner` | absent, `default` or `document` (research R8) |
-| `meta` key `policy_review_pending` | intent of a door write in progress: door, server names, revision to restore (research R7) |
+| `meta` key `policy_review_pending` | intent of a door write in progress: door, kind (add, rename, patch), server names, revision to restore; cleared in the server commit's storage transaction (research R7) |
 | `meta` key `policy_review_notice` | `{revision, dismissed}` |
 | tool, prompt, skill, title and instructions review records, and the server admission record | new optional fields `policy_revision uint64`, `decided_by {kind, mode, mode_source, hold_source, verdict}`, `held_for_person bool`; hold reason value `policy_hold` |
 | `PolicyProposal` | `review_servers []{name, configured bool}`: the names its review part changes and their state when proposed |
