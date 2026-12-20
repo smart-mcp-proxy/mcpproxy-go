@@ -70,7 +70,7 @@ Levels (research R7): `none` < `scan` < `person` < `held`.
 | review off | none | none |
 | `auto` | none | none |
 | `scan`, entry | scan (held if held) | scan (held if held) |
-| `scan`, no entry | person | scan (held if held by the top-level list) |
+| `scan`, no entry | held | scan (held if held by the top-level list) |
 | `manual` | held | `manualLevel[kind]`: `held`, or `person` where a first-seen baseline pass exists |
 | `strict` state | held | held |
 
@@ -82,9 +82,9 @@ Levels (research R7): `none` < `scan` < `person` < `held`.
 
 ## 4. Classification
 
-`ReviewChanges(before, after *Review, names []string) []ReviewChange` returns every (server, kind) whose level changed, with both levels, for every name in `names`, in either section, and for the "added later" row. `ClassifyReview` returns the ones that went down as reasons; an empty result means not looser. A pure rename (entry moved, same content, flagged by the caller) returns nothing. `Classify` appends the reasons to its widening reasons and compares `requires` without the `review` entry.
+`ReviewChanges(before, after *Review, names []string) []ReviewChange` returns every (server, kind) whose level changed, with both levels, for every name in `names`, in either section, and for the "added later" row. `ClassifyReview` returns the ones that went down as reasons, plus `review turned off` whenever `enabled` goes from true to false (whatever the cells); an empty result means not looser. A pure rename (entry moved, same content, flagged by the caller) returns nothing. `Classify` appends the reasons to its widening reasons and compares `requires` without the `review` entry.
 
-Diff: `Diff` emits changes with paths `/review/enabled`, `/review/default_mode`, `/review/hold`, `/review/servers/<name>` and `Summary` gains `review_label` (`stricter`, `looser`, or absent) and `review: [{server, kind, before, after}]` (levels), computed in the runtime with the configured server names for every revision source, the file included, and used by the `policy_change` row, the diff dialog and the proposals panel.
+Diff: `Diff` emits changes with paths `/review/enabled`, `/review/default_mode`, `/review/hold`, `/review/servers/<name>` and `Summary` gains `review_label` (`stricter`, `looser`, or absent) and `review: [{server, kind, before, after}]` (levels), computed in the runtime with the configured server names for every revision source, the file included, and for every proposal when it is created and when it is read, and used by the `policy_change` row, the diff dialog and the proposals panel.
 
 ## 5. Snapshot (`internal/runtime/policy_store.go`)
 
@@ -96,7 +96,7 @@ type PolicySnapshot struct {
 }
 func (r *Runtime) ReviewSetting(server string) policy.EffectiveSetting
 func (r *Runtime) ReviewEntryMode(server string) (mode string, ok bool) // for projections
-func (r *Runtime) AdmissionDefault(server, requested string) (quarantined bool)
+func (r *Runtime) AdmissionDefault(server string) (quarantined bool) // mode in force; manual while an intent names the server
 ```
 
 ## 6. Storage
@@ -104,6 +104,7 @@ func (r *Runtime) AdmissionDefault(server, requested string) (quarantined bool)
 | Where | What |
 |---|---|
 | `meta` key `policy_review_owner` | absent, `default` or `document` (research R8) |
+| `meta` key `policy_review_pending` | intent of a door write in progress: door, server names, revision to restore (research R7) |
 | `meta` key `policy_review_notice` | `{revision, dismissed}` |
 | tool, prompt, skill, title and instructions review records, and the server admission record | new optional fields `policy_revision uint64`, `decided_by {kind, mode, mode_source, hold_source, verdict}`, `held_for_person bool`; hold reason value `policy_hold` |
 | `PolicyProposal` | `review_servers []{name, configured bool}`: the names its review part changes and their state when proposed |

@@ -10,7 +10,7 @@ All routes are under `/api/v1`. Shapes not listed are unchanged.
 | `PATCH /servers/{id}` | Same. An empty `trust_mode` still means "unchanged". New: `"trust_mode": null` removes the entry (back to the default). |
 | `POST /config/apply`, `PATCH /config` | `quarantine_enabled` and every server's review fields in the body become one policy revision. `changed_fields` lists `review`. |
 | `GET /servers`, `GET /servers/{id}` | `trust_mode` is the entry's mode, absent when the server has no entry (never the default). `auto_approve_tool_changes` is no longer returned set once the policy holds review settings. |
-| `GET /config` | Unchanged: the desired config. Its review fields are the overlay of the policy in force, so a servers's `trust_mode` there may be the default. Saving it back unchanged changes nothing (the write path takes only differences from the overlay). |
+| `GET /config` | Same shape. Each server's `trust_mode` is its entry's mode and is absent without an entry, never the default; `quarantine_enabled` is `review.enabled`. Saving the document back unchanged changes nothing. |
 | `GET /servers/{id}/review`, `GET /review` | `trust_mode` is the entry's mode, or `scan` without an entry (today's answer for an unset server). New `settings` object with the real effective setting, filled for administrators only (below). |
 | `POST /servers/{id}/rename` | Moves the review entry. `409` with code `review_entry_exists` when the new name has a different entry. |
 | `GET /policy`, `PUT /policy`, `/policy/validate`, `/policy/diff`, `/policy/revisions`, `/policy/proposals` | Carry the `review` section; `summary.review` lists the changed cells; labels include review reasons. |
