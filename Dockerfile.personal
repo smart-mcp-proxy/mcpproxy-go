@@ -15,6 +15,9 @@ COPY ${TARGETARCH}/mcpproxy /usr/local/bin/mcpproxy
 
 USER 10001:10001
 WORKDIR /data
-ENV HEADLESS=true MCPPROXY_DATA_DIR=/data
+# MCPPROXY_INSTALL_CHANNEL tells the update check that this is an image: the
+# binary comes from the release archive, and Kubernetes and Podman leave no
+# /.dockerenv to detect.
+ENV HEADLESS=true MCPPROXY_DATA_DIR=/data MCPPROXY_INSTALL_CHANNEL=docker
 ENTRYPOINT ["/usr/local/bin/mcpproxy"]
 CMD ["serve"]

@@ -86,7 +86,16 @@ type channelDetector struct {
 	// /usr/bin/mcpproxy (see rpmOwnsUsrBinMcpproxy). Only consulted on Linux
 	// when the binary runs from /usr/bin/mcpproxy and an RPM database exists.
 	rpmOwnsBinary func() bool
+	// getenv reads an environment variable (os.Getenv in production).
+	getenv func(string) string
 }
+
+// installChannelEnv is set by the published container images
+// (Dockerfile.personal) so the binary knows it runs in an image on every
+// runtime. Only the value "docker" is honoured: the variable can tell the
+// detector that the install is a container, which removes the self-update
+// offer, and it can never claim a channel that grants one.
+const installChannelEnv = "MCPPROXY_INSTALL_CHANNEL"
 
 func newChannelDetector(ldflagsVersion string) *channelDetector {
 	return &channelDetector{
@@ -101,6 +110,7 @@ func newChannelDetector(ldflagsVersion string) *channelDetector {
 		},
 		readBuildInfo: debug.ReadBuildInfo,
 		rpmOwnsBinary: rpmOwnsUsrBinMcpproxy,
+		getenv:        os.Getenv,
 	}
 }
 
@@ -165,9 +175,11 @@ func (d *channelDetector) detect() string {
 		return ChannelHomebrew
 	}
 
-	// (2) Docker: /.dockerenv is created by the Docker runtime in every
-	// container.
-	if d.statFile("/.dockerenv") == nil {
+	// (2) Container. /.dockerenv is created by the Docker runtime only;
+	// Podman writes /run/.containerenv, a Kubernetes pod (containerd, CRI-O)
+	// has neither file but always gets KUBERNETES_SERVICE_HOST, and the
+	// published images set installChannelEnv themselves.
+	if d.inContainer() {
 		return ChannelDocker
 	}
 
@@ -243,6 +255,22 @@ func (d *channelDetector) detect() string {
 
 	// (7) No reliable signal — generic guidance only.
 	return ChannelUnknown
+}
+
+// inContainer reports whether any container signal is present. Every signal
+// is positive evidence on its own; none of them can widen what the binary may
+// do, because the docker channel only ever gets guidance.
+func (d *channelDetector) inContainer() bool {
+	if d.statFile("/.dockerenv") == nil || d.statFile("/run/.containerenv") == nil {
+		return true
+	}
+	if d.getenv == nil {
+		return false
+	}
+	if d.getenv("KUBERNETES_SERVICE_HOST") != "" {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(d.getenv(installChannelEnv)), ChannelDocker)
 }
 
 // resolvedExecPath returns the symlink-resolved executable path, or "" when
