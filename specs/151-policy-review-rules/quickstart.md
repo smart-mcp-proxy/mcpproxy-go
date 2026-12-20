@@ -5,7 +5,11 @@ Use a scratch data directory and a high port; never the real `~/.mcpproxy` or po
 ```bash
 D=$(mktemp -d); P=18151
 go build -o ./mcpproxy ./cmd/mcpproxy
+export MCPPROXY_LISTEN=127.0.0.1:$P
+M() { ./mcpproxy "$@" --data-dir "$D"; }   # every command below goes to the scratch instance
 ```
+
+Every `./mcpproxy …` command below is run as `M …`, so none can reach the regular instance.
 
 ## 1. Migration keeps behaviour
 
