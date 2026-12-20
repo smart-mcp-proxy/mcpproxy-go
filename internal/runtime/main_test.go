@@ -3,6 +3,7 @@ package runtime
 import (
 	"os"
 	"testing"
+	"time"
 
 	"go.etcd.io/bbolt"
 
@@ -23,7 +24,12 @@ import (
 // storage opens config.db with its own options, hence the separate switch.
 func TestMain(m *testing.M) {
 	if os.Getenv(serviceHelperEnv) != "" {
-		select {} // a service process that runs until it is stopped
+		// A service process that runs until it is stopped. Not `select {}`:
+		// with no timer pending the Go runtime ends a process whose
+		// goroutines are all asleep, at a moment of its own choosing.
+		for {
+			time.Sleep(time.Hour)
+		}
 	}
 	config.DisableWriteSyncForTesting()
 	storage.DisableSyncForTesting()
