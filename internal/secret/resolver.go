@@ -82,6 +82,13 @@ func (r *Resolver) Resolve(ctx context.Context, ref Ref) (string, error) {
 		return "", fmt.Errorf("provider cannot resolve secret type: %s", ref.Type)
 	}
 
+	if r.scope == ScopeUpstream {
+		if keyring, ok := provider.(*KeyringProvider); ok {
+			if value, err, handled := readUpstreamKeyring(ctx, keyring, ref); handled {
+				return value, err
+			}
+		}
+	}
 	if !provider.IsAvailable() {
 		return "", fmt.Errorf("provider for %s is not available on this system", ref.Type)
 	}

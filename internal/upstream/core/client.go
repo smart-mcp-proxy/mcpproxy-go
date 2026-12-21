@@ -367,9 +367,9 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 				zap.String("help", "Add the secret (mcpproxy secrets set <name>, or the Web UI), then restart the server"))
 		}
 		if overHTTP {
-			unresolved = unresolvedWireSecrets(serverConfig.Name, errs, func(ref secret.Ref) bool {
+			unresolved = unresolvedWireSecrets(serverConfig.Name, errs, func(ref secret.Ref) error {
 				_, err := secretResolver.Resolve(ctx, ref)
-				return err == nil
+				return err
 			})
 		}
 	}

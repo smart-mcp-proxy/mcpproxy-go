@@ -1,0 +1,161 @@
+package secret
+
+import (
+	"context"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/zalando/go-keyring/secret_service"
+)
+
+// The daemon must not open an Unlock prompt while resolving an upstream
+// credential. Use an owned, deadline-bound connection to the local user bus;
+// never fall back to autolaunch, a different bus, or plaintext storage.
+func readUpstreamKeyring(parent context.Context, provider *KeyringProvider, ref Ref) (string, error, bool) {
+	// Keep the provider's CI opt-out, including on runners with a session bus.
+	switch strings.ToLower(os.Getenv("CI")) {
+	case "1", "true", "yes":
+		return "", ErrKeyringReadUnavailable, true
+	}
+	ctx, cancel := context.WithTimeout(parent, keyringOpTimeout)
+	defer cancel()
+	address := localBusSocket(os.Getenv("DBUS_SESSION_BUS_ADDRESS"))
+	if address == "" {
+		return "", ErrKeyringReadUnavailable, true
+	}
+	raw, err := (&net.Dialer{}).DialContext(ctx, "unix", address)
+	if err != nil {
+		return "", ErrKeyringReadUnavailable, true
+	}
+	defer raw.Close()
+	deadline, _ := ctx.Deadline()
+	if err := raw.SetDeadline(deadline); err != nil {
+		return "", ErrKeyringReadUnavailable, true
+	}
+	bus, err := dbus.NewConn(raw, dbus.WithContext(ctx))
+	if err != nil {
+		return "", ErrKeyringReadUnavailable, true
+	}
+	defer bus.Close()
+	if bus.Auth([]dbus.Auth{dbus.AuthExternal(strconv.Itoa(os.Getuid()))}) != nil || bus.Hello() != nil {
+		return "", ErrKeyringReadUnavailable, true
+	}
+	const name = "org.freedesktop.secrets"
+	const service = "org.freedesktop.Secret.Service"
+	const collection = "org.freedesktop.Secret.Collection"
+	const item = "org.freedesktop.Secret.Item"
+	root := bus.Object(name, "/org/freedesktop/secrets")
+	prop := func(obj dbus.BusObject, iface, key string) (dbus.Variant, error) {
+		var value dbus.Variant
+		err := obj.CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", dbus.FlagNoAutoStart, iface, key).Store(&value)
+		return value, err
+	}
+	// Preserve go-keyring's login collection preference and default alias.
+	value, err := prop(root, service, "Collections")
+	if err != nil {
+		return "", ErrKeyringReadUnavailable, true
+	}
+	paths, ok := value.Value().([]dbus.ObjectPath)
+	if !ok {
+		return "", ErrKeyringReadUnavailable, true
+	}
+	selected := dbus.ObjectPath("/org/freedesktop/secrets/collection/login")
+	found := false
+	for _, path := range paths {
+		if path == selected {
+			found = true
+			break
+		}
+	}
+	if !found {
+		if root.CallWithContext(ctx, service+".ReadAlias", dbus.FlagNoAutoStart, "default").Store(&selected) != nil || selected == "/" {
+			return "", ErrKeyringReadUnavailable, true
+		}
+	}
+	col := bus.Object(name, selected)
+	checkUnlocked := func(obj dbus.BusObject, iface string) error {
+		value, err := prop(obj, iface, "Locked")
+		if err != nil {
+			return ErrKeyringReadUnavailable
+		}
+		locked, ok := value.Value().(bool)
+		if !ok {
+			return ErrKeyringReadUnavailable
+		}
+		if locked {
+			return ErrKeyringReadLocked
+		}
+		return nil
+	}
+	if err := checkUnlocked(col, collection); err != nil {
+		return "", err, true
+	}
+	var matches []dbus.ObjectPath
+	if col.CallWithContext(ctx, collection+".SearchItems", dbus.FlagNoAutoStart, map[string]string{
+		"service": provider.serviceName, "username": ref.Name,
+	}).Store(&matches) != nil {
+		return "", ErrKeyringReadUnavailable, true
+	}
+	if len(matches) == 0 {
+		return "", ErrKeyringReadMissing, true
+	}
+	if len(matches) != 1 {
+		return "", ErrKeyringReadAmbiguous, true
+	}
+	obj := bus.Object(name, matches[0])
+	if err := checkUnlocked(obj, item); err != nil {
+		return "", err, true
+	}
+
+	var output dbus.Variant
+	var session dbus.ObjectPath
+	if root.CallWithContext(ctx, service+".OpenSession", dbus.FlagNoAutoStart, "plain", dbus.MakeVariant("")).Store(&output, &session) != nil {
+		return "", ErrKeyringReadUnavailable, true
+	}
+	defer bus.Object(name, session).CallWithContext(ctx, "org.freedesktop.Secret.Session.Close", dbus.FlagNoAutoStart)
+	var result ss.Secret
+	if obj.CallWithContext(ctx, item+".GetSecret", dbus.FlagNoAutoStart, session).Store(&result) != nil {
+		// A lock may have appeared since the check. Never issue Unlock.
+		if err := checkUnlocked(obj, item); err == ErrKeyringReadLocked {
+			return "", err, true
+		}
+		return "", ErrKeyringReadUnavailable, true
+	}
+	if len(result.Value) == 0 {
+		return "", ErrKeyringReadMissing, true
+	}
+	return string(result.Value), nil, true
+}
+
+func localBusSocket(address string) string {
+	for _, endpoint := range strings.Split(address, ";") {
+		if !strings.HasPrefix(endpoint, "unix:") {
+			continue
+		}
+		for _, attribute := range strings.Split(strings.TrimPrefix(endpoint, "unix:"), ",") {
+			key, raw, ok := strings.Cut(attribute, "=")
+			if !ok {
+				continue
+			}
+			value, err := url.PathUnescape(raw)
+			if err != nil || strings.ContainsRune(value, 0) {
+				continue
+			}
+			switch key {
+			case "path":
+				if strings.HasPrefix(value, "/") {
+					return value
+				}
+			case "abstract":
+				if value != "" {
+					return "\x00" + value
+				}
+			}
+		}
+	}
+	return ""
+}

@@ -31,6 +31,7 @@ type UnresolvedSecretRef struct {
 	Reference string // e.g. "${keyring:github-token}"
 	Type      string // e.g. "keyring"
 	Name      string // e.g. "github-token"
+	Reason    string // bounded dependency diagnosis
 }
 
 func (e *UnresolvedSecretError) Error() string {
@@ -43,6 +44,9 @@ func (e *UnresolvedSecretError) Error() string {
 			b.WriteString("; ")
 		}
 		fmt.Fprintf(&b, "unresolved secret reference %s in %s", r.Reference, r.Field)
+		if r.Reason != "" {
+			fmt.Fprintf(&b, " (%s)", r.Reason)
+		}
 	}
 	fmt.Fprintf(&b, ": the secret is not available, so nothing was sent to the upstream. %s", e.fixHint())
 	return b.String()
@@ -96,7 +100,7 @@ func wireSecretField(path string) bool {
 // affect fields sent over HTTP, or nil when there are none. A field whose
 // expansion failed keeps its raw value, so its references are re-parsed and
 // each one is checked; only the ones that fail are named.
-func unresolvedWireSecrets(server string, errs []secret.SecretExpansionError, resolveOK func(secret.Ref) bool) *UnresolvedSecretError {
+func unresolvedWireSecrets(server string, errs []secret.SecretExpansionError, resolve func(secret.Ref) error) *UnresolvedSecretError {
 	out := &UnresolvedSecretError{Server: server}
 	seen := map[string]bool{}
 	for _, e := range errs {
@@ -106,15 +110,19 @@ func unresolvedWireSecrets(server string, errs []secret.SecretExpansionError, re
 		refs := secret.FindSecretRefs(e.Reference)
 		added := false
 		for _, ref := range refs {
-			if resolveOK != nil && resolveOK(*ref) {
-				continue
+			err := e.Err
+			if resolve != nil {
+				err = resolve(*ref)
+				if err == nil {
+					continue
+				}
 			}
 			key := e.FieldPath + "\x00" + ref.Original
 			if seen[key] {
 				continue
 			}
 			seen[key] = true
-			out.Refs = append(out.Refs, UnresolvedSecretRef{Field: e.FieldPath, Reference: ref.Original, Type: ref.Type, Name: ref.Name})
+			out.Refs = append(out.Refs, UnresolvedSecretRef{Field: e.FieldPath, Reference: ref.Original, Type: ref.Type, Name: ref.Name, Reason: secret.KeyringReadReason(err)})
 			added = true
 		}
 		if !added && len(refs) > 0 {
@@ -122,7 +130,7 @@ func unresolvedWireSecrets(server string, errs []secret.SecretExpansionError, re
 			// secret added meanwhile): still refuse, since the client holds the
 			// unresolved value, naming the field's first reference.
 			r := refs[0]
-			out.Refs = append(out.Refs, UnresolvedSecretRef{Field: e.FieldPath, Reference: r.Original, Type: r.Type, Name: r.Name})
+			out.Refs = append(out.Refs, UnresolvedSecretRef{Field: e.FieldPath, Reference: r.Original, Type: r.Type, Name: r.Name, Reason: secret.KeyringReadReason(e.Err)})
 		}
 	}
 	if len(out.Refs) == 0 {
