@@ -581,6 +581,18 @@ final class ModelsTests: XCTestCase {
 
     // MARK: - StatusResponse
 
+    func testDecodeStatusPolicyMigrationNotice() throws {
+        let json = """
+        {"running": true, "policy": {"state": "ok", "revision": 1,
+         "notices": [{"id": "policy_migration", "revision": 1, "backup": "/x/cfg.bak", "at": "2026-12-20T10:00:00Z"}]}}
+        """
+        let status = try decode(StatusResponse.self, from: json)
+        XCTAssertEqual(status.policy?.migrationNotice?.revision, 1)
+        XCTAssertEqual(status.policy?.migrationNotice?.backup, "/x/cfg.bak")
+        let none = try decode(StatusResponse.self, from: #"{"running": true, "policy": {"state": "ok", "revision": 1}}"#)
+        XCTAssertNil(none.policy?.migrationNotice)
+    }
+
     func testDecodeStatusResponse() throws {
         let json = """
         {

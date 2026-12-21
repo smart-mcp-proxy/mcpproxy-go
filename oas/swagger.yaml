@@ -11992,6 +11992,42 @@ paths:
       summary: Run or preview the policy migration
       tags:
       - policy
+  /api/v1/policy/notices/{id}/dismiss:
+    post:
+      description: 'Administrators only. Idempotent: dismissing a dismissed notice
+        succeeds. An id that was never recorded is 404. Notice ids: policy_migration.'
+      parameters:
+      - description: Notice id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{id, dismissed}'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Agent tokens cannot dismiss notices
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Unknown notice
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Dismiss a one-time policy notice
+      tags:
+      - policy
   /api/v1/policy/proposals:
     get:
       description: Administrators see all; a proposer sees its own.

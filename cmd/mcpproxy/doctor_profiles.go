@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cliclient"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
@@ -45,6 +46,16 @@ const (
 // reason.
 func collectProfileChecks(client *cliclient.Client) []profileCheck {
 	sess := &restSession{client: client}
+	checks := collectClientChecks(sess)
+	// The policy findings come from /status, so they do not depend on /clients
+	// (the server edition has none).
+	if pcs, ok := collectPolicyCheck(sess); ok {
+		checks = append(checks, pcs...)
+	}
+	return checks
+}
+
+func collectClientChecks(sess *restSession) []profileCheck {
 	data, ref, err := sess.call(http.MethodGet, "/api/v1/clients", nil)
 	if err != nil || ref != nil {
 		reason := "GET /api/v1/clients failed"
@@ -96,9 +107,6 @@ func collectProfileChecks(client *cliclient.Client) []profileCheck {
 		}
 	}
 	checks := []profileCheck{bypass, adminKey}
-	if pc, ok := collectPolicyCheck(sess); ok {
-		checks = append(checks, pc)
-	}
 
 	unchecked := 0
 	for _, c := range list.Clients {
@@ -179,18 +187,51 @@ func doctorFixLine(f runtime.GuardFix, bindingProfile string, step int) string {
 // policy block of GET /api/v1/status. An older daemon has no block: no check.
 const checkPolicyFile = "policy.file"
 
-func collectPolicyCheck(sess *restSession) (profileCheck, bool) {
+func collectPolicyCheck(sess *restSession) ([]profileCheck, bool) {
 	data, ref, err := sess.call(http.MethodGet, "/api/v1/status", nil)
 	if err != nil || ref != nil {
-		return profileCheck{}, false
+		return nil, false
 	}
 	var st struct {
 		Policy *runtime.PolicyHealth `json:"policy"`
 	}
 	if json.Unmarshal(data, &st) != nil || st.Policy == nil {
-		return profileCheck{}, false
+		return nil, false
 	}
-	return policyCheckOf(*st.Policy), true
+	return append([]profileCheck{policyCheckOf(*st.Policy)}, policyNoticeChecks(*st.Policy, time.Now())...), true
+}
+
+// checkPolicyNotice prefixes the id of a one-time notice finding.
+const checkPolicyNotice = "policy.notice"
+
+// policyNoticeMaxAge is how long a notice is shown when never dismissed.
+const policyNoticeMaxAge = 30 * 24 * time.Hour
+
+// policyMigrationNoticeText is the one sentence every surface shows after the
+// first-start migration (the Web UI and the tray carry the same words).
+func policyMigrationNoticeText(path, backup string) string {
+	t := "Your profiles now live in " + path + ". Access is unchanged."
+	if backup != "" {
+		t += " A backup of the previous configuration is at " + backup + "."
+	}
+	return t
+}
+
+// policyNoticeChecks turns undismissed notices younger than 30 days into
+// informational findings.
+func policyNoticeChecks(h runtime.PolicyHealth, now time.Time) []profileCheck {
+	var out []profileCheck
+	for _, n := range h.Notices {
+		if n.ID != "policy_migration" || now.Sub(n.At) > policyNoticeMaxAge {
+			continue
+		}
+		out = append(out, profileCheck{
+			ID:      checkPolicyNotice + "." + n.ID,
+			Status:  "info",
+			Message: policyMigrationNoticeText(h.Path, n.Backup) + " Dismiss with: mcpproxy policy notices dismiss " + n.ID,
+		})
+	}
+	return out
 }
 
 // policyCheckOf turns the policy health block into a doctor check.

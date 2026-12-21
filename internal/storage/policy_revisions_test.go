@@ -165,3 +165,47 @@ func TestPolicyRevisions_SummaryRoundTrips(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"text":"x"}`, string(got.Summary))
 }
+
+func TestPolicyNotice_RecordedWithMigrationMarker(t *testing.T) {
+	m, cleanup := setupTestStorageForAgentTokens(t)
+	defer cleanup()
+
+	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	require.NoError(t, m.RecordPolicyMigration(at, &PolicyNotice{ID: PolicyNoticeMigration, Revision: 1, Backup: "/x/cfg.bak"}))
+
+	migrated, _, err := m.PolicyMigrated()
+	require.NoError(t, err)
+	assert.True(t, migrated)
+	ns, err := m.PolicyNotices()
+	require.NoError(t, err)
+	require.Len(t, ns, 1)
+	assert.Equal(t, PolicyNoticeMigration, ns[0].ID)
+	assert.Equal(t, uint64(1), ns[0].Revision)
+	assert.Equal(t, "/x/cfg.bak", ns[0].Backup)
+	assert.True(t, ns[0].At.Equal(at))
+	assert.False(t, ns[0].Dismissed)
+}
+
+func TestPolicyNotice_NoNoticeWhenNilAndDismissIdempotent(t *testing.T) {
+	m, cleanup := setupTestStorageForAgentTokens(t)
+	defer cleanup()
+
+	require.NoError(t, m.RecordPolicyMigration(time.Now(), nil))
+	ns, err := m.PolicyNotices()
+	require.NoError(t, err)
+	assert.Empty(t, ns)
+
+	found, err := m.DismissPolicyNotice(PolicyNoticeMigration)
+	require.NoError(t, err)
+	assert.False(t, found, "unknown id")
+
+	require.NoError(t, m.RecordPolicyMigration(time.Now(), &PolicyNotice{ID: PolicyNoticeMigration, Revision: 1}))
+	for i := 0; i < 2; i++ {
+		found, err = m.DismissPolicyNotice(PolicyNoticeMigration)
+		require.NoError(t, err)
+		assert.True(t, found, "idempotent")
+	}
+	ns, _ = m.PolicyNotices()
+	require.Len(t, ns, 1)
+	assert.True(t, ns[0].Dismissed)
+}

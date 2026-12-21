@@ -2394,6 +2394,7 @@ The [policy document](../features/policy.md) and its revisions, proposals and pe
 | POST | `/api/v1/policy/rollback` | admin | `{to}`: a new revision with a kept revision's document |
 | GET | `/api/v1/policy/proposals` · `/{id}` | admin: all; proposer: its own | `?state=pending|stale|approved|rejected` |
 | POST | `/api/v1/policy/proposals/{id}/approve` · `/reject` · `/rebase` | admin | Approve applies on the proposal's base (`If-Match` must equal it) |
+| POST | `/api/v1/policy/notices/{id}/dismiss` | admin | Dismiss a one-time notice (`policy_migration`). Idempotent; `404` for an id that was never recorded. Open notices are listed in `GET /api/v1/policy` under `health.notices` (`[{id, revision, backup, at}]`), for administrators only |
 | POST | `/api/v1/policy/migrate` | admin | Run the first-start migration when it has not run (`409 already_migrated` otherwise) |
 
 A write answers `200 {label, warnings, revision}` (`no_change: true` when the document is unchanged). A widening change from a profile with `capabilities.policy: propose` (or any widening change through the MCP `policy` tool) answers `202 {proposal}` and changes nothing. A proposer may send only `ops` on its own effective profile, and sees only the effect of its own operations.
