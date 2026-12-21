@@ -322,13 +322,6 @@ func (r *Runtime) buildServersChangedPayload(parentCtx context.Context, reason s
 	return newEvent(EventTypeServersChanged, payload)
 }
 
-// enrichServersWithQuarantineStats mirrors
-// httpapi.(*Server).enrichServersWithQuarantineStats so SSE subscribers receive
-// the same pending/changed/blocked counts the REST /api/v1/servers list does.
-// Without parity, the frontend's mergeServers (which deletes absent fields)
-// would wipe the Quarantine struct on every SSE delivery — the original symptom
-// users hit as "quarantine badges go stale after toggling tools, need page
-// refresh" and the corresponding "N disabled pill stays after re-enabling".
 func (r *Runtime) enrichServersWithQuarantineStats(servers []contracts.Server) {
 	if r.storageManager == nil {
 		return
@@ -342,32 +335,7 @@ func (r *Runtime) enrichServersWithQuarantineStats(servers []contracts.Server) {
 			continue
 		}
 
-		var pending, changed, blocked int
-		for _, rec := range records {
-			if rec.Disabled {
-				blocked++
-			}
-			switch rec.Status {
-			case storage.ToolApprovalStatusPending:
-				pending++
-			case storage.ToolApprovalStatusChanged:
-				changed++
-			}
-		}
-
-		// Emit the Quarantine block whenever any of the counts is non-zero
-		// (matches the REST handler) AND also explicitly when the previous
-		// emission set non-zero counts — but here we can't see the prior
-		// state, so we follow the same "omit when all-zero" rule as the
-		// REST path. The Web UI's mergeServers correctly handles the
-		// transition to all-zero by dropping the field.
-		if pending > 0 || changed > 0 || blocked > 0 {
-			servers[i].Quarantine = &contracts.QuarantineStats{
-				PendingCount: pending,
-				ChangedCount: changed,
-				BlockedCount: blocked,
-			}
-		}
+		servers[i].Quarantine = ServerQuarantineStats(&servers[i], records, r)
 	}
 }
 
