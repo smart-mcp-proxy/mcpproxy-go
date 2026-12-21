@@ -8,11 +8,15 @@ description: Use one administrator agent to draft profiles and issue credentials
 
 Use two roles. A **setup agent** holds the administrator API key and drafts profiles, rules and credentials over MCP. **Working agents** each hold their own credential, bound to one profile, and can do only what that profile allows. You are done when a working agent is connected with a profile the setup agent wrote and you approved, and the change is in the policy history.
 
-The setup agent cannot widen access by itself: over MCP, every change that widens access is stored as a **proposal** and waits for you, also when the agent holds the administrator key.
+:::caution What the approval step covers
+Over MCP, a change to the policy that widens access is stored as a **proposal** and waits for you, also when the agent holds the administrator key. That catches the mistakes of an agent that follows its instructions. It does not contain an agent that holds the administrator key and works against you: the same key can issue a credential for any existing profile at once (step 4) and can call the REST API, where a policy change applies without a proposal. Give the administrator key only to an agent and a machine you trust.
+:::
 
 ## Before you start
 
-- The [policy document](/features/policy) must be available in your MCPProxy version. `mcpproxy policy show` prints the policy in force, or an empty one on a fresh install.
+- The [policy document](/features/policy) must be available in your MCPProxy version. `mcpproxy policy show` prints the policy in force; on an install with no profiles yet it prints `# revision: 0` and no document.
+- The instance uses the default **`retrieve_tools`** [routing mode](/features/routing-modes). In `direct` mode `/mcp` lists upstream tools only, without the tools this guide uses.
+- `read_only_mode` and `disable_management` are off; either one blocks the writes below.
 - The upstream servers the profile will name are already configured and [approved](/features/security-quarantine).
 - Turn on authentication for MCP. Without it a worker could drop its credential and reach more than its profile, so issuing a credential is refused (`binding_bypassable_without_auth`):
 
@@ -20,7 +24,7 @@ The setup agent cannot widen access by itself: over MCP, every change that widen
   { "require_mcp_auth": true }
   ```
 
-  Setting a confining `anonymous_profile` instead works too. See [the binding guard](/features/mcp-credential-lifecycle#the-binding-guard-why-issuing-can-be-refused).
+  See [the binding guard](/features/mcp-credential-lifecycle#the-binding-guard-why-issuing-can-be-refused). This guide assumes authentication is on.
 
 ## 1. Connect the setup agent as administrator
 
@@ -39,7 +43,7 @@ Give the setup agent the instance API key in the `X-API-Key` header of its MCP e
 
 `mcpproxy connect` deliberately never writes this key into a client's config, so add the entry by hand, and only for the agent you use for setup. The key is full access to the REST API as well: keep that agent's config private.
 
-**Expected:** the agent's tool list includes `policy`, `profiles` and `credentials`. Working agents never see these three.
+**Expected:** the agent's tool list includes `policy`, `profiles` and `credentials`. A working agent never sees `profiles` or `credentials`, and sees `policy` only if its profile allows proposing (see the last section).
 
 ## 2. Let the agent draft a profile
 
@@ -53,7 +57,7 @@ Ask the agent in plain words, for example: *"Create a read-only profile `work-re
 | `diff` | What the draft changes, labelled `narrowing` or `widening`. |
 | `submit` with `base_revision` | Save it. |
 
-A whole document for a new profile:
+A new profile needs a whole document. **A whole document replaces the entire policy**, so the agent must start from what `read` returned and add to it. Leaving out an existing profile or binding removes it. On an install at revision 0 there is nothing to keep, and the document is just the new profile:
 
 ```json
 {
@@ -77,7 +81,7 @@ A whole document for a new profile:
 }
 ```
 
-`base_revision` is the revision the agent read. If the policy changed in the meantime the submit is refused with `revision_conflict` and nothing changes; the agent reads again and retries.
+`base_revision` is the revision the agent read. If the policy changed in the meantime the submit is refused with `revision_conflict` and nothing changes; the agent reads again, rebuilds the document from the new state and retries.
 
 **Expected:** a new profile widens access, so the answer is a proposal, not a change:
 
@@ -90,23 +94,31 @@ A whole document for a new profile:
 }
 ```
 
-The [`profiles`](/features/profiles) tool (`create`, `update`, `effective_tools`, `assign`) does the same job one profile at a time, and its widening writes become proposals in the same way.
+The proposal id is different on every submit; use the one your agent got.
+
+The [`profiles`](/features/profiles) tool (`create`, `update`, `effective_tools`, `assign`) works on one profile at a time without resending the document. Once a policy is in force its widening writes become proposals too. On an install still at revision 0 it applies the change directly, so use the `policy` tool for the first profile if you want to approve it.
 
 ## 3. Approve the proposal yourself
 
-In the Web UI, open **Profiles**. **Proposals** lists each one with its diff, its proposer and the reason, and **Approve** or **Reject**. In a terminal:
+In the Web UI, open **Profiles**. **Proposals** lists each one with its proposer, the reason and the places it changes, and **Approve** or **Reject**. In a terminal, with your own proposal id:
 
 ```bash
 mcpproxy policy proposals list
-mcpproxy policy proposals show pp-dztdhimkze6l
-mcpproxy policy proposals approve pp-dztdhimkze6l
+mcpproxy policy proposals show <proposal-id>
+mcpproxy policy proposals approve <proposal-id>
 ```
 
-Read the diff before approving: it is the only step where a person checks what the agent wrote.
+For a whole-document proposal the list of changes names what is added, changed or removed (for example `add profile /profiles/work-readonly`), **not the proposed values**. Before approving, have the agent show you the document it submitted and check that the listed changes match it and nothing else is touched. After approving, read the result:
+
+```bash
+mcpproxy policy show
+```
+
+If it is not what you expected, roll back (step 6). A proposal goes stale when the policy changes before you approve it; a whole-document proposal must then be submitted again.
 
 **Expected:** `revision 1 (widening)`, and `mcpproxy profile list` shows `work-readonly`.
 
-A change that only takes access away, such as a new `deny` rule, needs no approval. The agent's `submit` answers `{"applied": 2, "label": "narrowing"}` and the rule is in force at once.
+A change that only takes access away needs no approval. For a new `deny` rule the agent's `submit` normally answers `{"applied": 2, "label": "narrowing", "warnings": null}` and the rule is in force at once.
 
 ## 4. Issue a credential for a working agent
 
@@ -127,27 +139,33 @@ The setup agent can issue the credential over MCP with the [`credentials`](/feat
 
 **Expected:** the result holds the secret once, with the endpoint, the header name and a ready config snippet. MCPProxy installs it nowhere: put it into the working agent's MCP config over a channel you trust. It cannot be shown again.
 
-You can do the same step yourself instead:
+This step has no approval: the credential works as soon as it is issued, for whatever the profile allows. It is recorded in Activity as a `profile_change` row.
+
+You can do the step yourself instead, with the core running:
 
 ```bash
-mcpproxy connect cursor --profile work-readonly --lock      # a known client; writes its config
 mcpproxy token create --name ci-worker --profile work-readonly
+mcpproxy connect cursor --profile work-readonly --lock      # a known client; writes its config
 ```
 
-Either way the binding is also written into the policy file, so the policy history shows who was bound to what and when.
+- `token create` does not run the binding guard, which is one more reason to keep `require_mcp_auth` on.
+- `connect` reports `already_exists` and changes nothing when the client already has an entry. Use **Clients → Connect** in the Web UI to see the replacement before confirming it.
+
+The binding is also written into the policy file by the running core, so the policy history shows who was bound to what and when.
 
 ## 5. Connect the working agent and check it
 
 The working agent sends its credential as `X-API-Key` (or `Authorization: Bearer`) on `/mcp`.
 
-**Expected:** its tool list has no `policy`, `profiles` or `credentials` tool, and `retrieve_tools` returns only tools of `github` and `notion` that the profile admits. Check from your side:
+**Expected:** its tool list has no `policy`, `profiles` or `credentials` tool, and `retrieve_tools` returns only tools of `github` and `notion` that the profile admits. Have it make one read call that should work, then check from your side:
 
 ```bash
 mcpproxy profile show work-readonly --effective
-mcpproxy activity list --token ci-worker
+mcpproxy activity list --token ci-worker       # an agent token
+mcpproxy activity list --client cursor         # a connected client
 ```
 
-A refused call is recorded with the rule that refused it; see [the activity log](/features/activity-log).
+A call refused by a policy rule is recorded with that rule; see [the activity log](/features/activity-log).
 
 ## 6. Change access later
 
@@ -156,10 +174,11 @@ Do not replace the credential. Change what its profile allows, or move it:
 | You want | How |
 |---|---|
 | Add or remove one rule | Ask the setup agent. It sends `ops` (`add`, `replace`, `remove`) for one profile instead of a whole document. Widening waits for your approval. |
-| Move a client to another profile | `mcpproxy client set-profile cursor work-full`, or the setup agent's `profiles` `assign`. |
-| Fix a refused call | `mcpproxy policy suggest --from <decision-id>`, or **Fix this** on the refused row in Activity. |
-| Stop a worker | `credentials` `revoke`, or `mcpproxy token revoke <name>`. It is refused on its next request. |
-| Undo a change | `mcpproxy policy history`, then `mcpproxy policy rollback <revision>`. |
+| Move a connected client to another existing profile | `mcpproxy client set-profile <client> <profile>`, or the setup agent's `profiles` `assign` with `client` and `profile`. |
+| Move an agent token to another profile | Revoke it and issue a new token for the other profile. |
+| Fix a call that a policy rule refused | `mcpproxy policy suggest --from <decision-id>` lists candidate changes and `--apply N` submits one; in the Web UI, **Fix this** on the refused row in Activity. A refusal by the tier cap or the server list has no rule and no candidate: change the profile instead. |
+| Stop a worker | `credentials` `revoke` with `token` or `client`, or `mcpproxy token revoke <name>`. The credential is refused on its next request. |
+| Undo a change | `mcpproxy policy history`, then `mcpproxy policy rollback <revision>` to a revision listed there. The first revision cannot be rolled back to "no policy"; remove the profile instead. |
 
 Changes apply to a working agent's next request; its config file is not touched.
 
@@ -181,18 +200,18 @@ Such an agent sees the `policy` tool with a narrow view:
 - `suggest` works for its own refused calls.
 - Narrowing applies at once. Widening becomes a proposal, and `proposal_status` tells the agent whether you approved it.
 
-Adding the capability is itself a widening change.
+Adding the capability is itself a widening change. The `profiles` tool cannot set it: use a whole document, or edit the file and run `mcpproxy policy apply`.
 
 ## What the setup agent should not get
 
-- **A shell with the `mcpproxy` CLI.** The CLI is an administrator door: `mcpproxy policy apply` takes effect without a proposal. Keep the setup agent on MCP if you want to approve every widening change.
+- **A shell with the `mcpproxy` CLI.** The CLI is an administrator door: `mcpproxy policy apply` takes effect without a proposal. Keep the setup agent on MCP if you want widening policy changes to wait for you.
 - **The same MCP entry as a working agent.** One agent with both roles can write a profile and use the administrator key to bypass it.
 
 ## Limits
 
 - There is no generator: the agent writes the profile from `schema` and the tool list, so read the diff.
 - Rule `ops` cover rules only. A new profile, a capability or a binding needs a whole document or the `profiles` tool.
-- Every submit, applied, proposed or refused, is a `policy_change` row in Activity, visible to administrators only.
+- Every submit by a caller that can see the `policy` tool, applied, proposed or refused, is a `policy_change` row in Activity, visible to administrators only.
 
 ## Reference
 
