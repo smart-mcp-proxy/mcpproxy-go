@@ -2363,6 +2363,16 @@ func (mc *Client) GetGlobalConfig() *config.Config {
 // (spec 074, FR-012). Lock-free atomic swap.
 func (mc *Client) SetGlobalConfig(cfg *config.Config) {
 	mc.globalConfig.Store(cfg)
+	// Issue #2253: the core client resolves the OAuth callback address
+	// against the global default; push it so a running instance and a login
+	// client built from cfg agree.
+	if mc.coreClient != nil {
+		var base string
+		if cfg != nil {
+			base = cfg.OAuthCallbackBaseURL
+		}
+		mc.coreClient.SetDefaultOAuthCallbackBaseURL(base)
+	}
 }
 
 // resolveHealthCheckInterval resolves this server's effective health-check
@@ -2740,6 +2750,51 @@ func (mc *Client) CredentialBinding() commitview.CredentialBinding {
 		return commitview.CredentialBinding{}
 	}
 	return mc.coreClient.CredentialBinding()
+}
+
+// ResolvedConfig returns the server config the core client runs with: a copy
+// with ${env:...} and ${keyring:...} references expanded. Nil without a core
+// client. It holds resolved secrets: use it only to make the upstream's own
+// requests (the logout's token revocation, issue #2281), never to show or
+// return a config.
+func (mc *Client) ResolvedConfig() *config.ServerConfig {
+	if mc == nil || mc.coreClient == nil {
+		return nil
+	}
+	return mc.coreClient.GetConfig()
+}
+
+// OAuthKeyURL is the URL this instance's stored OAuth token is keyed on: the
+// core client's resolved URL (references expanded), which is what its token
+// store uses, or the configured URL when there is no core client. The two
+// differ only when the configured URL holds a ${env:...}, ${keyring:...} or
+// ${file:...} reference. It can hold a resolved secret: use it to address
+// the token store, never to show or log.
+func (mc *Client) OAuthKeyURL() string {
+	if mc == nil {
+		return ""
+	}
+	if cfg := mc.ResolvedConfig(); cfg != nil {
+		return cfg.URL
+	}
+	if cfg := mc.GetConfig(); cfg != nil {
+		return cfg.URL
+	}
+	return ""
+}
+
+// OAuthServerKey is the oauth_tokens bucket key of this instance's stored
+// token (oauth.GenerateServerKey over the name and OAuthKeyURL), or "" for a
+// server with no URL. Every reader outside the core client must use it: a
+// key built from the configured URL names no record when that URL holds a
+// reference (issue #2292).
+func (mc *Client) OAuthServerKey() string {
+	cfg := mc.GetConfig()
+	keyURL := mc.OAuthKeyURL()
+	if cfg == nil || keyURL == "" {
+		return ""
+	}
+	return oauth.GenerateServerKey(cfg.Name, keyURL)
 }
 
 // Gate returns the instance's retirement barrier (Spec 116 PR4). The upstream

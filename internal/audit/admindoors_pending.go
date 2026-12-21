@@ -47,6 +47,7 @@ var AdminDoorsFrozenPending = []string{
 	"CLI mcpproxy disconnect##client.bind",
 	"CLI mcpproxy disconnect##login.cancel",
 	"CLI mcpproxy doctor#reconcile#client.rotate_finalize",
+	"CLI mcpproxy policy migrate#reconcile#client.rotate_finalize",
 	"CLI mcpproxy profile anonymous##profile.set_anonymous",
 	"CLI mcpproxy profile classify##profile.classify",
 	"CLI mcpproxy profile create##profile.create",

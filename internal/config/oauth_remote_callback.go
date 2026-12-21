@@ -10,6 +10,36 @@ import (
 
 const OAuthRemoteCallbackPrefix = "/oauth/callback/"
 
+// OAuthCallbackBaseURLLoopback is the per-server oauth.callback_base_url value
+// that opts a server out of the global oauth_callback_base_url (issue #2253):
+// the server keeps the loopback callback. It is not an origin, so it is valid
+// only per server; an empty per-server value means "inherit the global".
+const OAuthCallbackBaseURLLoopback = "loopback"
+
+// EffectiveOAuthCallbackBaseURL is the one place that resolves the callback
+// base URL a server's OAuth flow uses: the server's own
+// oauth.callback_base_url when set, none when it is
+// OAuthCallbackBaseURLLoopback, otherwise the global default. An empty
+// result means the loopback callback.
+func EffectiveOAuthCallbackBaseURL(global string, server *ServerConfig) string {
+	if server != nil && server.OAuth != nil && server.OAuth.CallbackBaseURL != "" {
+		if server.OAuth.CallbackBaseURL == OAuthCallbackBaseURLLoopback {
+			return ""
+		}
+		return server.OAuth.CallbackBaseURL
+	}
+	return global
+}
+
+// validateServerOAuthCallbackBaseURL is ValidateOAuthCallbackBaseURL for the
+// per-server field, which also accepts the loopback opt-out.
+func validateServerOAuthCallbackBaseURL(raw string) error {
+	if raw == OAuthCallbackBaseURLLoopback {
+		return nil
+	}
+	return ValidateOAuthCallbackBaseURL(raw)
+}
+
 // ValidateOAuthCallbackBaseURL accepts an explicit HTTPS origin for a reverse
 // proxy. It is never inferred from untrusted Host or forwarded headers.
 func ValidateOAuthCallbackBaseURL(raw string) error {

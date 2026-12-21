@@ -455,7 +455,12 @@ type Runtime struct {
 	// serializes guard-check + write for every guarded path (binding_guard.go).
 	bindingGuardMu sync.RWMutex
 	bindingGuard   BindingGuard
-	bindingWriteMu sync.Mutex
+	bindingWriteMu bindingWriteLock
+	// policy is the Spec 149 policy store (policy_store.go).
+	policy *policyStore
+	// policyWork joins the policy store's background work (the boot mirror
+	// write, a deferred fold, a watcher reload) in Close.
+	policyWork policyWorkGroup
 	// pinStoreOverride replaces the storage manager as the target of a token
 	// pin rewrite (UpdateConfig); tests inject failures through it.
 	pinStoreOverride ProfilePinStore
@@ -665,6 +670,11 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 
 	appCtx, appCancel := context.WithCancel(context.Background())
 
+	// Spec 149 slice 2: the policy file is the source of truth for profiles
+	// and bindings. Loaded (or migrated) before the config service publishes
+	// cfg, whose Spec 108 keys become the projection of the policy in force.
+	policyStore := bootstrapPolicy(storageManager, cfg, cfgPath, logger)
+
 	// Initialize ConfigService for lock-free snapshot-based reads
 	configSvc := configsvc.NewService(cfg, cfgPath, logger)
 
@@ -758,6 +768,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		cfgPath:            cfgPath,
 		logger:             logger,
 		configSvc:          configSvc,
+		policy:             policyStore,
 		storageManager:     storageManager,
 		indexManager:       indexManager,
 		upstreamManager:    upstreamManager,
@@ -852,6 +863,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Logger:           logger,
 		ConfigCommitLock: &rt.configCommitMu,
 	})
+	rt.oauthLoginService.policyBind = rt.ApplyPolicyBinding
 	rt.remoteOAuthService = NewRemoteOAuthService(RemoteOAuthDeps{
 		Store: storageManager,
 		HMACKey: func() ([]byte, error) {
@@ -895,6 +907,12 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	// covered by construction.
 	rt.installRejectionObserver()
 	rt.installUpstreamEventObserver()
+
+	// Spec 149: credential doors keep the document's bindings in step with
+	// the stores before the binding-write lock is released.
+	// The startup sync and mirror write run after the boot reconcile
+	// (policyAfterBoot).
+	rt.bindingWriteMu.beforeUnlock = rt.syncPolicyBindingsLocked
 
 	return rt, nil
 }
@@ -1339,6 +1357,8 @@ func (r *Runtime) Close() error {
 	// stopped and joined first, while the activity consumer still runs, so a
 	// decision they commit keeps its activity row.
 	r.instructions.shutdown()
+	// Spec 149: no policy write (config mirror, revision) lands after Close.
+	r.policyWork.closeAndWait()
 
 	r.mu.Lock()
 	if r.appCancel != nil {
@@ -3992,17 +4012,18 @@ func (r *Runtime) ServerAwaitsOAuthLogin(serverName string) bool {
 
 // OpenURLSignIn opens the sign-in page an upstream asked for with a URL
 // elicitation; confirmedURL is the URL the user was shown.
-func (r *Runtime) OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error) {
+func (r *Runtime) OpenURLSignIn(serverName, confirmedURL string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
 	if r.upstreamManager == nil {
 		return nil, fmt.Errorf("upstream manager not available")
 	}
-	return r.upstreamManager.OpenURLSignIn(serverName, confirmedURL)
+	return r.upstreamManager.OpenURLSignInWithOptions(serverName, confirmedURL, opts)
 }
 
 // TriggerOAuthLoginQuick implements RuntimeOperations interface for management service.
 // Returns OAuthStartResult with actual browser status, auth URL, and any errors.
 // This is the synchronous version that provides immediate feedback about browser opening.
-func (r *Runtime) TriggerOAuthLoginQuick(serverName string) (*core.OAuthStartResult, error) {
+// opts are the caller's for this login only (GH #2282: NoBrowser).
+func (r *Runtime) TriggerOAuthLoginQuick(serverName string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
 	r.logger.Debug("Runtime.TriggerOAuthLoginQuick called", zap.String("server", serverName))
 
 	if r.upstreamManager == nil {
@@ -4018,7 +4039,7 @@ func (r *Runtime) TriggerOAuthLoginQuick(serverName string) (*core.OAuthStartRes
 	}
 
 	// StartManualOAuthQuick returns immediately with browser status
-	result, err := r.upstreamManager.StartManualOAuthQuick(serverName)
+	result, err := r.upstreamManager.StartManualOAuthQuickWithOptions(serverName, opts)
 	if err != nil {
 		return result, fmt.Errorf("failed to start OAuth flow: %w", err)
 	}
@@ -4071,12 +4092,17 @@ func (r *Runtime) HealthRefreshState(name string, cfg *config.ServerConfig) *oau
 	// not "sign in again".
 	if cfg != nil && cfg.URL != "" {
 		var binding commitview.CredentialBinding
+		// The instance's key: its URL with references resolved (issue #2292).
+		key := oauth.GenerateServerKey(name, cfg.URL)
 		if r.upstreamManager != nil {
 			if client, ok := r.upstreamManager.GetClient(name); ok && client != nil {
 				binding = client.CredentialBinding()
+				if k := client.OAuthServerKey(); k != "" {
+					key = k
+				}
 			}
 		}
-		if st, ok := oauth.DefaultRefreshCoordinator().TransientRefreshStatus(oauth.GenerateServerKey(name, cfg.URL), binding); ok {
+		if st, ok := oauth.DefaultRefreshCoordinator().TransientRefreshStatus(key, binding); ok {
 			out := &oauth.RefreshStateInfo{State: oauth.RefreshStateRetrying, RetryCount: st.Failures, LastError: st.LastError}
 			if info != nil {
 				out.ExpiresAt = info.ExpiresAt
@@ -4130,12 +4156,14 @@ func (r *Runtime) serverConnectedWithOAuth(name string) bool {
 }
 
 // TriggerOAuthLogout implements RuntimeOperations interface for management service.
-// Clears OAuth token and disconnects a specific server.
-func (r *Runtime) TriggerOAuthLogout(serverName string) error {
+// Clears OAuth token and disconnects a specific server, then revokes the
+// cleared token at the upstream's authorization server, best effort (issue
+// #2281). The returned revocation is nil only when the logout failed.
+func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocation, error) {
 	r.logger.Debug("Runtime.TriggerOAuthLogout called", zap.String("server", serverName))
 
 	if r.upstreamManager == nil {
-		return fmt.Errorf("upstream manager not available")
+		return nil, fmt.Errorf("upstream manager not available")
 	}
 
 	// Spec 116 PR3 (#1563): resolve the instance ONCE and run the logged-out
@@ -4161,15 +4189,28 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) error {
 		// Continue - still try to clear token
 	}
 
-	// Clear OAuth token from persistent storage
-	if err := r.upstreamManager.ClearOAuthToken(serverName); err != nil {
+	// Clear OAuth token from persistent storage. The record removed is read
+	// in the same transaction (issue #2281): the revocation below sends
+	// exactly these tokens, so a login that stores a new token after this
+	// point is never revoked, and a crash after this point leaves the user
+	// signed out locally (at worst with the old token still valid upstream,
+	// as before #2281).
+	// It is the record of the instance resolved above, whose configuration
+	// the revocation below uses (#2292): a replacement installed meanwhile
+	// with another URL has its token deleted, never sent to this provider.
+	var logoutInstance *managed.Client
+	if hasClient {
+		logoutInstance = client
+	}
+	taken, err := r.upstreamManager.ClearOAuthTokenForLogoutOf(serverName, logoutInstance)
+	if err != nil {
 		// The stored credentials are still there and the server stays
 		// connected: a failed logout leaves the instance as it found it, not
 		// marked logged out (which would stop it reconnecting).
 		if hasClient && client != nil && !wasLoggedOut {
 			client.SetUserLoggedOut(false)
 		}
-		return fmt.Errorf("failed to clear OAuth token: %w", err)
+		return nil, fmt.Errorf("failed to clear OAuth token: %w", err)
 	}
 
 	// GH #1172: the refresh schedule rides on the token that was just removed.
@@ -4193,7 +4234,26 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) error {
 		}
 	}
 
-	return nil
+	// Revoke last, after the local logout is complete: it is best effort and
+	// bounded (oauth.RevocationTimeout), and its outcome never fails the
+	// logout. It runs on the instance's gated transport, like the instance's
+	// own token and refresh requests; with no instance there is no record
+	// either (the clear above refused it).
+	env := oauth.Env{Ctx: r.AppContext()}
+	var serverConfig *config.ServerConfig
+	if hasClient && client != nil {
+		if g := client.Gate(); g != nil {
+			env.Transport = g.HTTPTransport()
+		}
+		// The resolved copy: a static oauth.client_secret held as a
+		// ${keyring:...} reference is sent as the token requests send it.
+		serverConfig = client.ResolvedConfig()
+		if serverConfig == nil {
+			serverConfig = client.GetConfig()
+		}
+	}
+	revocation := oauth.RevokeLoggedOutToken(env, serverConfig, taken, r.logger)
+	return &revocation, nil
 }
 
 // CurrentCredentialBinding reports the credential binding of the instance

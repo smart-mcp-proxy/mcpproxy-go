@@ -19,8 +19,14 @@ import (
 // /servers/{id}/restart, management, MCP upstream_servers restart) must not
 // run that command.
 func TestRestartServer_DoesNotLaunchAQuarantinedServer(t *testing.T) {
+	// The observer is process-wide: a server another test started may still
+	// launch here, so count only this test's server.
 	var launches atomic.Int32
-	t.Cleanup(core.SetLaunchObserverForTest(func(string, string) { launches.Add(1) }))
+	t.Cleanup(core.SetLaunchObserverForTest(func(server, _ string) {
+		if server == "launched-q" {
+			launches.Add(1)
+		}
+	}))
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

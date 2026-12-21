@@ -132,7 +132,9 @@ secret is ever shown.
 **Forget registration** (with a confirmation) deletes the stored registration
 and sign-in through `POST /api/v1/servers/{name}/logout`, so the next sign-in
 registers a new client. Use it when the provider rejects the registered client,
-or a sign-in was abandoned after the client was registered.
+or a sign-in was abandoned after the client was registered. Like every logout,
+it also asks the provider to revoke the stored token (see
+[Logging out](#logging-out)).
 
 ## Authentication Flow
 
@@ -374,6 +376,56 @@ mcpproxy auth status
 mcpproxy auth login --server=github-server --log-level=debug
 ```
 
+### Logging out
+
+```bash
+mcpproxy auth logout --server=github-server
+```
+
+Logging out (the CLI, `POST /api/v1/servers/{name}/logout`, the Web UI and the
+tray, which use that endpoint) deletes the stored token and client registration
+and disconnects the server. Then, when the authorization server's metadata lists
+a `revocation_endpoint`, MCPProxy asks it to revoke the token it just deleted
+([RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)): the refresh token with
+`token_type_hint=refresh_token`, then the access token if it has not expired.
+The client is the one the token requests use: the configured `oauth.client_id`
+(with its secret reference resolved), else the dynamically registered client. A
+client secret goes in the request body, as at the token endpoint (retried once
+as HTTP Basic after a 401 or a 400 `invalid_client` when the metadata names no
+method), unless the
+metadata's `revocation_endpoint_auth_methods_supported` lists only
+`client_secret_basic`. With an `oauth.token_endpoint` override the revocation
+endpoint must be on the same origin as that token endpoint, otherwise nothing
+is sent (`endpoint_origin_mismatch`).
+
+Revocation is best effort and never undoes or blocks the logout:
+
+- The local token is deleted first. The revocation sends exactly the token that
+  was deleted, so a sign-in that completes meanwhile keeps its new token.
+- It waits at most 8 seconds. A missing endpoint, a network error, a timeout or
+  an error response leaves the local logout complete; the token may then stay
+  valid at the provider until it expires.
+- The token goes only to an `https` endpoint (plain `http` only on a loopback
+  host), over the same connection rules as the server's own token requests, and
+  a redirect is never followed.
+- An encrypted token that cannot be read
+  ([OAuth Token Encryption](oauth-token-encryption.md)) is deleted but cannot
+  be sent, so it is not revoked.
+- Only an explicit logout revokes. Removing a server, changing its OAuth
+  settings and reconnects clear tokens without contacting the provider.
+
+The CLI prints the outcome, and the REST response carries it in `revocation`:
+
+| `status` | Meaning |
+|----------|---------|
+| `revoked` | The provider answered 200 to every revocation request (RFC 7009 also answers 200 for a token it already considered invalid) |
+| `failed` | A request was refused, timed out or could not be sent; `detail` says which (for example `refresh_token: http_status_400`, `refresh_token: timeout`, `insecure_endpoint`, `endpoint_origin_mismatch`, `metadata_unavailable`). Every token is still tried after a failure |
+| `unsupported` | The provider's metadata lists no `revocation_endpoint` |
+| `skipped` | Nothing could be revoked: `no_token`, `no_live_token` (only an expired access token) or `token_unreadable` |
+
+Logs and the response name the endpoint by host only; no token, client secret
+or provider response body is logged or returned.
+
 ## RFC 8707 Resource Parameter
 
 MCPProxy supports automatic RFC 8707 resource parameter detection for OAuth providers that require it:
@@ -509,9 +561,59 @@ existing single-use state and PKCE flow. The callback needs no API key and does
 not start an OAuth flow; missing, expired, reused and cross-server states fail.
 Callback responses disable caching and referrer disclosure.
 
+#### One callback origin for every server
+
+When every upstream sits behind the same reverse proxy (a container behind
+Home Assistant ingress or Tailscale Serve, say), set the origin once at the top
+level instead of in each server's `oauth` block:
+
+```json
+{
+  "oauth_callback_base_url": "https://proxy.example.ts.net:8447",
+  "mcpServers": [
+    { "name": "linear", "url": "https://mcp.linear.app/mcp", "protocol": "http" },
+    { "name": "github", "url": "https://api.githubcopilot.com/mcp/", "protocol": "http",
+      "oauth": { "client_id": "Iv1.abc", "callback_base_url": "loopback" } }
+  ]
+}
+```
+
+or, for one process, `MCPPROXY_OAUTH_CALLBACK_BASE_URL=https://proxy.example.ts.net:8447`
+(never written to the config file). The rules for each server:
+
+| Server's `oauth.callback_base_url` | Callback used |
+|---|---|
+| unset or `""` | the top-level `oauth_callback_base_url`, or loopback when that is unset |
+| an HTTPS origin | that origin; the server's own value always wins |
+| `"loopback"` | the loopback callback, whatever the top-level value |
+
+`"loopback"` is the only non-URL value accepted, and only per server; the
+top-level value follows the same HTTPS-origin rules as the per-server field,
+and an invalid one stops MCPProxy from loading the config.
+
+Changing `oauth_callback_base_url` needs no restart. Servers that are already
+signed in keep their tokens and keep refreshing them; each inheriting server
+sends the new redirect URI on its next sign-in. A dynamically registered public client
+(no client secret) recorded for the old redirect URI is kept while its refresh
+token needs it and registered again at that sign-in. A dynamically registered
+confidential client is registered again on the server's next reconnect, so
+that server needs one sign-in. A static client must have the new callback URL
+registered with its provider first. If a server shows that it needs a login,
+sign in again in the Web UI or with `mcpproxy auth login --server=<name>`. Editing a server's own
+`oauth.callback_base_url` (including setting `"loopback"`) still applies at
+once and signs that server out, like any other change to its `oauth` block.
+
+If remote sign-in through a tunnel is on (`remote_oauth`, see
+[Remote sign-in](remote-oauth.md)) and a server's effective callback origin
+(its own `callback_base_url`, or the top-level `oauth_callback_base_url` it
+inherits) equals `remote_oauth.public_origin`, the callback is answered through
+the tunnel while that server's sign-in is waiting; any other remote request to
+it, including one for a server set to `"loopback"`, gets `404`.
+
 Leave `HEADLESS=true` on a remote host: the Web UI opens the user's browser;
 turning off headless mode only attempts to open a browser on the proxy host.
-Without `callback_base_url`, loopback callbacks behave as before. A configured
+Without `callback_base_url` (per server or the top-level
+`oauth_callback_base_url`), loopback callbacks behave as before. A configured
 `redirect_uri` continues to pin the private loopback listener; the external
 callback takes precedence for provider registration and token exchange.
 
@@ -568,9 +670,19 @@ flow; the page above is how you learn about it.
 ### Browser Doesn't Open
 
 ```bash
-# Run in headless mode with manual URL copy
+# Print the authorization URL instead of opening a browser
+mcpproxy auth login --server=github-server --no-browser
+
+# The same: HEADLESS set for the auth login command
 HEADLESS=true mcpproxy auth login --server=github-server
 ```
+
+Both print the full authorization URL to open yourself, for example in a browser profile signed in
+to the account you mean to use. With `mcpproxy serve` running the login happens in the daemon: the
+CLI asks it to open no browser for this login only, and the daemon's own setting stays as it is. A
+daemon from a release before this option ignores the request and opens the browser; the
+CLI says so. To keep such a daemon from opening a browser for any login, start it with
+`HEADLESS=true mcpproxy serve`.
 
 ### Token Refresh Fails
 

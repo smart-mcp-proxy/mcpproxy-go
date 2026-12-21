@@ -170,10 +170,13 @@ func TestCatalogSearch_AddedRecipeNeedsItsServices(t *testing.T) {
 	recipe := contracts.Server{ID: "searxng", Name: "searxng", Command: "npx", Args: []string{"-y", "mcp-searxng"},
 		SourceRegistryID: "reference", DependsOn: []string{"searxng"}, Enabled: true}
 
-	added := func(servers ...contracts.Server) (bool, string) {
+	addedFor := func(agent bool, servers ...contracts.Server) (bool, string) {
 		ctrl := &scopeController{cfg: scopeFixtureConfig(false), servers: servers, withManagement: true}
-		srv, _ := scopedAgentServer(t, ctrl, []string{"mine", "searxng"})
-		rec := scopeGet(t, srv, "/api/v1/catalog/search?q=searxng", scopeAdminAPIKey)
+		srv, key := scopedAgentServer(t, ctrl, []string{"mine", "searxng"})
+		if !agent {
+			key = scopeAdminAPIKey
+		}
+		rec := scopeGet(t, srv, "/api/v1/catalog/search?q=searxng", key)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		results := catalogDecodeResults(t, rec)
 		require.True(t, slices.ContainsFunc(results, func(r map[string]interface{}) bool { return r["id"] == "reference/searxng" }),
@@ -181,11 +184,25 @@ func TestCatalogSearch_AddedRecipeNeedsItsServices(t *testing.T) {
 		return catalogAddedFor(results, "reference/searxng"), catalogAddedServerNameFor(results, "reference/searxng")
 	}
 
+	added := func(servers ...contracts.Server) (bool, string) { return addedFor(false, servers...) }
+
 	ok, _ := added(own)
 	assert.False(t, ok, "a server without the recipe's service marked the recipe added")
 	ok, name := added(own, recipe)
 	assert.True(t, ok, "a server that depends on the recipe's service did not mark it added")
 	assert.Equal(t, "searxng", name)
+
+	// For an agent token the answer must not turn on depends_on: service
+	// names are administrator-only and the recipe's are public, so "added"
+	// would say which services a visible server depends on. The install
+	// target alone decides, with or without the dependency.
+	bare := recipe
+	bare.DependsOn = nil
+	withDep, withDepName := addedFor(true, recipe)
+	withoutDep, withoutDepName := addedFor(true, bare)
+	assert.True(t, withDep)
+	assert.Equal(t, withDep, withoutDep, "agent token: added follows depends_on")
+	assert.Equal(t, withDepName, withoutDepName)
 }
 
 func TestCatalogInstallTargetForServer_PreservesArgumentBoundaries(t *testing.T) {

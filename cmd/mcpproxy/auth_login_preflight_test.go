@@ -124,7 +124,7 @@ func TestAuthLoginStandalone_UndecryptableRowStopsBeforeAnyRequest(t *testing.T)
 
 			var err error
 			out := captureStderrText(func() {
-				err = runAuthLoginStandalone(context.Background(), "alpha")
+				err = runAuthLoginStandalone(context.Background(), "alpha", false)
 			})
 			require.Error(t, err)
 			assert.Equal(t, ExitCodeGeneralError, classifyError(err))
@@ -203,7 +203,7 @@ func TestAuthLoginDaemon_PreflightFromDiagnosticsOpensNothing(t *testing.T) {
 
 	var err error
 	out := captureStderrText(func() {
-		err = runAuthLoginClientMode(context.Background(), client, "alpha")
+		err = runAuthLoginClientMode(context.Background(), client, "alpha", false)
 	})
 	require.Error(t, err)
 	assert.Equal(t, ExitCodeGeneralError, classifyError(err))
@@ -222,7 +222,7 @@ func TestAuthLoginDaemon_ConflictFromTheDaemonGetsTheSameExplanation(t *testing.
 
 	var err error
 	out := captureStderrText(func() {
-		err = runAuthLoginClientMode(context.Background(), client, "alpha")
+		err = runAuthLoginClientMode(context.Background(), client, "alpha", false)
 	})
 	require.Error(t, err)
 	assert.Equal(t, ExitCodeGeneralError, classifyError(err))
@@ -237,7 +237,7 @@ func TestAuthLoginDaemon_UsableRowStillTriggersLogin(t *testing.T) {
 	}, http.StatusOK, `{"success":true,"data":{"success":true}}`)
 	client := cliclient.NewClient(d.srv.URL, zap.NewNop().Sugar())
 	_ = captureStderrText(func() {
-		_ = runAuthLoginClientMode(context.Background(), client, "alpha")
+		_ = runAuthLoginClientMode(context.Background(), client, "alpha", false)
 	})
 	assert.EqualValues(t, 1, atomic.LoadInt32(&d.loginHits))
 }
@@ -298,7 +298,7 @@ func TestAuthLoginDaemon_UndecryptableRowOfAnEarlierURLDoesNotBlock(t *testing.T
 	}, http.StatusOK, `{"success":true,"data":{"success":true}}`)
 	client := cliclient.NewClient(d.srv.URL, zap.NewNop().Sugar())
 	_ = captureStderrText(func() {
-		_ = runAuthLoginClientMode(context.Background(), client, "alpha")
+		_ = runAuthLoginClientMode(context.Background(), client, "alpha", false)
 	})
 	assert.EqualValues(t, 1, atomic.LoadInt32(&d.loginHits))
 }
@@ -384,4 +384,26 @@ func TestAuthStatusClientMode_EscapesUpstreamText(t *testing.T) {
 	assert.Contains(t, out, `Error: token exchange failed: \u001b[2Jbad`)
 	assert.Contains(t, out, `Registered Client ID: client\u001b[2J`)
 	assert.Contains(t, out, `Issuer: https://as.example.invalid\u000d\u000aAction: run this`)
+}
+
+// Issue #2292: the row of a server whose URL holds a reference is stored
+// under the resolved URL, so the pre-flight must read that key.
+func TestPreflightStandalone_FindsTheRowOfAURLWithAReference(t *testing.T) {
+	t.Setenv("PREFLIGHT_TENANT", "team-a")
+	f := newLoginPreflightFixture(t, tokensKeyB64(9)) // not the key the row was sealed with
+	srv := &config.ServerConfig{Name: "beta", URL: "https://beta.example.invalid/${env:PREFLIGHT_TENANT}/mcp", Protocol: "http", Enabled: true}
+	f.cfg.Servers = append(f.cfg.Servers, srv)
+
+	m, err := storage.NewManager(f.cfg.DataDir, zap.NewNop().Sugar(), storage.WithOAuthTokenKey(tokensKey(t, 1)))
+	require.NoError(t, err)
+	require.NoError(t, m.GetBoltDB().SaveOAuthToken(&storage.OAuthTokenRecord{
+		ServerName:  oauth.GenerateServerKey(srv.Name, "https://beta.example.invalid/team-a/mcp"),
+		DisplayName: "beta", AccessToken: tokensAccessMarker, RefreshToken: tokensRefreshMarker,
+	}))
+	require.NoError(t, m.Close())
+
+	var perr error
+	out := captureStderrText(func() { perr = preflightStandaloneOAuthRow(f.cfg, srv) })
+	require.Error(t, perr)
+	assert.Contains(t, out, "MCPX_OAUTH_TOKEN_UNDECRYPTABLE")
 }

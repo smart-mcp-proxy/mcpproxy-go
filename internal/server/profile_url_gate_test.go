@@ -716,7 +716,15 @@ func TestProfileRequests_ServeThePublishedSnapshotDuringObserverWindow(t *testin
 		proxyBuilds      int64
 	}
 	observed := make(chan observation, 1)
+	// Act once, on the publication of the applied config: a first start also
+	// publishes the policy's own generations (the migration's mirror, and the
+	// fold of the applied profile change into a revision, Spec 149).
+	var seen atomic.Bool
 	srv.runtime.ConfigService().AddPrePublishObserver(func(cfg *config.Config) {
+		if !slices.ContainsFunc(cfg.Profiles, func(p config.ProfileConfig) bool { return p.Name == "only-in-next" }) ||
+			!seen.CompareAndSwap(false, true) {
+			return
+		}
 		o := observation{stored: srv.runtime.Config() == cfg}
 
 		// A slug that exists ONLY in the config about to be published must

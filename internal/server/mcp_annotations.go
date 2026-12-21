@@ -1,10 +1,13 @@
 package server
 
 import (
+	"context"
 	"sort"
 	"strings"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toolannotations"
 )
@@ -36,13 +39,98 @@ func analyzeSessionRisk(snapshot *stateview.ServerStatusSnapshot) SessionRisk {
 // analyzeSessionRiskScoped is analyzeSessionRisk restricted to servers
 // discoverable admits (Spec 105 FR-005 G3): a scoped caller's session_risk
 // MUST be computed over its own authorized servers only, under the existing
-// availability rules (connected, tier-blind) — otherwise the level (and the
+// availability rules (connected) — otherwise the level (and the
 // lethal-trifecta verdict) leaks the existence and annotation shape of a
 // server outside the caller's scope, even though no tool name is named.
 // Administrators are not a named SC-005 exception here and keep calling
 // analyzeSessionRisk (discoverable admits everything) unchanged.
 func analyzeSessionRiskScoped(snapshot *stateview.ServerStatusSnapshot, discoverable func(serverName string) bool) SessionRisk {
+	return analyzeSessionRiskForCaller(snapshot, discoverable, sessionRiskCaller{})
+}
+
+// sessionRiskCaller is what limits the tools a caller can invoke beyond its
+// server reach (issue #2283). The zero value limits nothing.
+type sessionRiskCaller struct {
+	// policy decides each tool as discovery and dispatch do (Spec 108
+	// FR-010: deny and allow rules, the unannotated handling, max_tier).
+	// nil when no profile applies.
+	policy *profile.CompiledPolicy
+	// permits is the credential's own permission check (an agent token's
+	// read/write/destructive), nil when the credential has every tier.
+	permits func(perm string) bool
+}
+
+// limits reports whether c narrows anything.
+func (c sessionRiskCaller) limits() bool { return c.policy != nil || c.permits != nil }
+
+// sessionRiskCallerFor is the caller's sessionRiskCaller. policy is the
+// compiled Spec 108 policy retrieve_tools filtered discovery by. When a
+// policy document is in force its Listing projection of the same profile is
+// used instead: it adds the conditional allow rules, which may admit a call
+// the projection refuses, so a tool such a rule could open counts as
+// invocable. The credential is the dispatch gates' view of it (ScopedView
+// with the anonymous confinement), and its permissions limit the tools only
+// when they lack a tier.
+func (p *MCPProxyServer) sessionRiskCallerFor(ctx context.Context, res ProfileResolution, policy *profile.CompiledPolicy) sessionRiskCaller {
+	var c sessionRiskCaller
+	if policy != nil {
+		c.policy = policy
+		if compiled := p.compiledPolicyFor(ctx); compiled != nil && policy.Name != "" {
+			if cp := compiled.Profiles[policy.Name]; cp != nil && cp.Listing != nil {
+				c.policy = cp.Listing
+			}
+		}
+	}
+	requestAuth := auth.AuthContextFromContext(ctx)
+	confinedAnonymous := (requestAuth == nil || requestAuth.Anonymous) && res.anonymousConfinementActive()
+	authCtx := auth.ScopedView(requestAuth, confinedAnonymous)
+	if auth.IsNonAdmin(authCtx) {
+		for _, t := range allTiers {
+			if !authCtx.HasPermission(tierPermission(t)) {
+				c.permits = authCtx.HasPermission
+				break
+			}
+		}
+	}
+	return c
+}
+
+// ceiling is the highest tier the caller may use, TierUnannotated when
+// nothing caps it: the lower of the profile's max_tier and the highest
+// tier the credential permits.
+func (c sessionRiskCaller) ceiling() profile.Tier {
+	ceiling := profile.TierUnannotated
+	if c.policy != nil {
+		ceiling = c.policy.Cap
+	}
+	if c.permits != nil {
+		top := profile.TierUnannotated
+		for _, t := range allTiers {
+			if c.permits(tierPermission(t)) {
+				top = t
+			}
+		}
+		if top != profile.TierUnannotated && top != profile.TierDestructive && (ceiling == profile.TierUnannotated || top < ceiling) {
+			ceiling = top
+		}
+	}
+	return ceiling
+}
+
+// analyzeSessionRiskForCaller is analyzeSessionRiskScoped over the tools the
+// caller can invoke (issue #2283). A tool counts only when the caller's
+// profile admits it (CompiledPolicy.Decide, the decision discovery and the
+// dispatch floor use) and its credential holds the permission the dispatch
+// requires for it (tierForAnnotations). An admitted tool whose tier is known
+// — from its annotations or the profile's handling of an unannotated tool —
+// and lies within the caller's ceiling contributes no flag above that tier.
+// A tool whose tier is unknown keeps the MCP defaults (every flag), and one
+// an allow rule admits above the cap counts in full: neither is ever made
+// safe. With the zero sessionRiskCaller the result is exactly
+// analyzeSessionRiskScoped's.
+func analyzeSessionRiskForCaller(snapshot *stateview.ServerStatusSnapshot, discoverable func(serverName string) bool, caller sessionRiskCaller) SessionRisk {
 	var hasOpenWorld, hasDestructive, hasWrite bool
+	ceiling := caller.ceiling()
 
 	for _, server := range snapshot.Servers {
 		if !server.Connected || !discoverable(server.Name) {
@@ -50,7 +138,33 @@ func analyzeSessionRiskScoped(snapshot *stateview.ServerStatusSnapshot, discover
 		}
 
 		for _, tool := range server.Tools {
-			classifyToolRisk(tool.Annotations, &hasOpenWorld, &hasDestructive, &hasWrite)
+			// The snapshot is the identity source the dispatch gates read
+			// annotations from (resolveExactToolIdentityIn), so found=true.
+			intrinsic := profile.IntrinsicTier(tool.Annotations, true)
+			tier := intrinsic
+			if caller.policy != nil {
+				admitted, _, profileTier := caller.policy.Decide(server.Name, tool.Name, intrinsic)
+				if !admitted {
+					continue
+				}
+				tier = profileTier
+			}
+			if caller.permits != nil && !caller.permits(tierForAnnotations(tool.Annotations, true)) {
+				continue
+			}
+			var openWorld, destructive, write bool
+			classifyToolRisk(tool.Annotations, &openWorld, &destructive, &write)
+			if ceiling != profile.TierUnannotated && tier != profile.TierUnannotated && tier <= ceiling {
+				if tier < profile.TierDestructive {
+					destructive = false
+				}
+				if tier < profile.TierWrite {
+					write = false
+				}
+			}
+			hasOpenWorld = hasOpenWorld || openWorld
+			hasDestructive = hasDestructive || destructive
+			hasWrite = hasWrite || write
 		}
 	}
 

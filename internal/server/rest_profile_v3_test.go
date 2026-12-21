@@ -94,14 +94,30 @@ func (f *restV3Fixture) mintWith(name, pin string, allowed, perms []string) stri
 	f.t.Helper()
 	raw, err := auth.GenerateToken()
 	require.NoError(f.t, err)
-	require.NoError(f.t, f.rt.StorageManager().CreateAgentToken(auth.AgentToken{
-		Name:           name,
-		AllowedServers: allowed,
-		Permissions:    perms,
-		ProfilePin:     pin,
-		ExpiresAt:      time.Now().Add(time.Hour),
-	}, raw, f.hmacKey))
+	// As the credential door does: the pin is written under the binding-write
+	// lock, whose release syncs it into the policy document (Spec 149).
+	f.underBindingLock(func() {
+		require.NoError(f.t, f.rt.StorageManager().CreateAgentToken(auth.AgentToken{
+			Name:           name,
+			AllowedServers: allowed,
+			Permissions:    perms,
+			ProfilePin:     pin,
+			ExpiresAt:      time.Now().Add(time.Hour),
+		}, raw, f.hmacKey))
+	})
 	return raw
+}
+
+// underBindingLock runs a direct credential-store write the way a credential
+// door does: under the binding-write lock, whose release syncs the record into
+// the policy document (Spec 149) as a revision. That revision publishes a new
+// config snapshot; this fixture has no NewServer pre-publish observer, so the
+// profile index is warmed here as production's observer would.
+func (f *restV3Fixture) underBindingLock(write func()) {
+	unlock := f.rt.LockBindingWrites()
+	write()
+	unlock()
+	f.srv.warmProfileIndex()
 }
 
 // mintClient stores a real mcp_cli_ client credential bound to (mode, pin).
@@ -109,7 +125,9 @@ func (f *restV3Fixture) mintClient(clientID, pin, mode string) string {
 	f.t.Helper()
 	raw, err := auth.GenerateClientToken()
 	require.NoError(f.t, err)
-	_, err = f.rt.StorageManager().MintClientCredential(clientID, raw, f.hmacKey, mode, pin, time.Now().Add(time.Hour))
+	f.underBindingLock(func() {
+		_, err = f.rt.StorageManager().MintClientCredential(clientID, raw, f.hmacKey, mode, pin, time.Now().Add(time.Hour))
+	})
 	require.NoError(f.t, err)
 	return raw
 }
@@ -163,6 +181,16 @@ func (f *restV3Fixture) activities() []*storage.ActivityRecord {
 	records, _, err := f.rt.StorageManager().ListActivities(storage.ActivityFilter{Limit: 100})
 	require.NoError(f.t, err)
 	return records
+}
+
+func (f *restV3Fixture) nonPolicyChangeActivities() []*storage.ActivityRecord {
+	var out []*storage.ActivityRecord
+	for _, a := range f.activities() {
+		if a.Type != storage.ActivityTypePolicyChange {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // waitBlocked waits for a blocked policy_decision row on (server, tool) whose
@@ -338,7 +366,7 @@ func TestRESTProfileV3_ClientCredentialRefusedOnREST(t *testing.T) {
 	f := newProfilesV3RESTFixture(t, nil)
 	cli := f.mintClient("cursor", restV3ReadonlyID, auth.ProfileModeLocked)
 	f.settle()
-	rowsBefore := len(f.activities())
+	rowsBefore := len(f.nonPolicyChangeActivities())
 
 	for _, tc := range []struct {
 		name, path string
@@ -356,7 +384,9 @@ func TestRESTProfileV3_ClientCredentialRefusedOnREST(t *testing.T) {
 	}
 	require.Empty(t, f.totalDispatched())
 	f.settle()
-	require.Equal(t, rowsBefore+1, len(f.activities()), "a refused client credential writes no activity row (only the settle marker is new)")
+	// settle mints a pinned marker token, a binding write whose policy_change
+	// row (Spec 149) is not part of what this test counts.
+	require.Equal(t, rowsBefore+1, len(f.nonPolicyChangeActivities()), "a refused client credential writes no activity row (only the settle marker is new)")
 }
 
 // callRetrieveToolsV3Raw returns the raw retrieve_tools JSON text under ctx.

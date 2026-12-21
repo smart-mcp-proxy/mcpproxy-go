@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
@@ -154,16 +156,32 @@ func TestProfileV3Notify_ServiceEditNotifiesGovernedSessionsOnEveryInstance(t *t
 
 func TestProfileV3Notify_HandEditViaConfigReloadNotifiesToo(t *testing.T) {
 	h := newNotifyHarness(t)
-	// A hand edit reaches the runtime through the config reload path: a new
-	// snapshot with the profile's max_tier changed, no service involved.
-	cfg, err := h.srv.runtime.GetDesiredConfig()
-	require.NoError(t, err)
-	for i := range cfg.Profiles {
-		if cfg.Profiles[i].Name == "full" {
-			cfg.Profiles[i].MaxTier = "write"
+	// A hand edit reaches the runtime through the policy file reload (Spec
+	// 149): the profile's max_tier changed, no service involved.
+	rt := h.srv.runtime
+	if snap := rt.PolicySnapshot(); snap != nil && snap.Active {
+		doc := *snap.Document
+		doc.Profiles = map[string]policydoc.Profile{}
+		for k, v := range snap.Document.Profiles {
+			doc.Profiles[k] = v
 		}
+		p := doc.Profiles["full"]
+		p.MaxTier = "write"
+		doc.Profiles["full"] = p
+		data, err := policydoc.CanonicalYAML(&doc)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(rt.PolicyHealth().Path, data, 0o600))
+		require.NoError(t, rt.ReloadPolicyFile())
+	} else {
+		cfg, err := rt.GetDesiredConfig()
+		require.NoError(t, err)
+		for i := range cfg.Profiles {
+			if cfg.Profiles[i].Name == "full" {
+				cfg.Profiles[i].MaxTier = "write"
+			}
+		}
+		rt.UpdateConfig(cfg, "")
 	}
-	h.srv.runtime.UpdateConfig(cfg, "")
 
 	counts := h.settle(h.windsrf)
 	assert.Equal(t, 1, counts[h.windsrf])

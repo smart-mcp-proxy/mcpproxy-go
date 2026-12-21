@@ -101,6 +101,11 @@ const (
 	// carries the outcome (forwarded | unanswered | failed) and the shape of
 	// the answer (action, field names and sizes, response_bytes, root_count).
 	ActivityTypeClientRequest ActivityType = "client_request"
+	// ActivityTypePolicyChange records one attempt to change the policy
+	// document (Spec 149 FR-024): an applied write, a hand edit, the
+	// migration, a rollback, a proposal created, approved, rejected or gone
+	// stale, a rejected write or an invalid file. Administrator-only.
+	ActivityTypePolicyChange ActivityType = "policy_change"
 )
 
 // ValidActivityTypes is the list of all valid activity types for filtering (Spec 024)
@@ -125,6 +130,7 @@ var ValidActivityTypes = []string{
 	string(ActivityTypeProfileChange),
 	string(ActivityTypeUpstreamEvent),
 	string(ActivityTypeClientRequest),
+	string(ActivityTypePolicyChange),
 	string(ActivityTypeToolTitleApproved),
 	string(ActivityTypeToolTitleWithheld),
 }
@@ -137,7 +143,7 @@ var ValidActivityTypes = []string{
 // (#1964). A tool title row carries title text that may be unreviewed (Spec
 // 137 FR-010a).
 func IsAdminOnlyActivityType(t ActivityType) bool {
-	return t == ActivityTypeSkillQuarantineChange || t == ActivityTypeInstructionsChange || t == ActivityTypeSkillAccess || t == ActivityTypeClientRequest ||
+	return t == ActivityTypePolicyChange || t == ActivityTypeSkillQuarantineChange || t == ActivityTypeInstructionsChange || t == ActivityTypeSkillAccess || t == ActivityTypeClientRequest ||
 		t == ActivityTypeToolTitleApproved || t == ActivityTypeToolTitleWithheld
 }
 
@@ -341,6 +347,15 @@ type ActivityRecord struct {
 	// of its attempt, because a tool_call row records the same attempt
 	// (Spec 124 D2). Set by the emit site.
 	Companion bool `json:"companion,omitempty"`
+
+	// PolicyChange is set on a policy_change row (Spec 149 FR-024).
+	PolicyChange *PolicyChangeRef `json:"policy_change,omitempty"`
+
+	// PolicyRule is set on a policy_decision row that a policy rule decided
+	// (Spec 149 FR-021): the rule, its revision and the door. The row's
+	// Arguments are then the upstream arguments as checked, masked and
+	// capped (PolicyRule.ArgsComplete says whether they are whole).
+	PolicyRule *PolicyRuleRef `json:"policy_rule,omitempty"`
 
 	// BodiesRemoved is set when retention stripped Arguments and Response from
 	// this row to stay under the size cap while keeping the row (Spec 124
@@ -652,6 +667,17 @@ type ActivityFilter struct {
 	// Default: true (to avoid duplicate entries in UI/CLI)
 	ExcludeCallToolSuccess bool
 
+	// RuleID and PolicyRevision select policy_decision rows by the rule
+	// that decided them (Spec 149 FR-021). For a scoped reader they match
+	// only rows whose rule the reader may see (PolicyRuleViewer), so a
+	// filter on another profile's rule id yields zero rows and a zero count.
+	RuleID         string
+	PolicyRevision uint64
+	// PolicyRuleViewer, when set (scoped readers), decides whether the
+	// reader may see a row's rule reference (policyRuleVisible). nil means
+	// every rule is visible (administrators).
+	PolicyRuleViewer func(*ActivityRecord) bool
+
 	// Attempts selects one row per call attempt: tool_call and
 	// internal_tool_call rows, and a blocking policy_decision only when it is
 	// the counted row of its attempt (a call a profile, token or policy refused
@@ -883,6 +909,24 @@ func (f *ActivityFilter) Matches(record *ActivityRecord) bool {
 		}
 	}
 
+	// Spec 149 FR-021: rule filters match only rows whose rule the reader
+	// may see.
+	if f.RuleID != "" || f.PolicyRevision != 0 {
+		ref := record.PolicyRule
+		if ref == nil {
+			return false
+		}
+		if f.PolicyRuleViewer != nil && !f.PolicyRuleViewer(record) {
+			return false
+		}
+		if f.RuleID != "" && ref.RuleID != f.RuleID {
+			return false
+		}
+		if f.PolicyRevision != 0 && ref.Revision != f.PolicyRevision {
+			return false
+		}
+	}
+
 	// Scope attribution (Spec 108 FR-031). After the authorization block above,
 	// so a scope filter can never widen what the caller may see.
 	return f.matchesScopeAttribution(record)
@@ -998,4 +1042,66 @@ func extractIntentType(record *ActivityRecord) string {
 	}
 
 	return ""
+}
+
+// Outcomes of a policy_change row (Spec 149 data-model §5).
+const (
+	PolicyChangeApplied          = "applied"
+	PolicyChangeNoChange         = "no_change"
+	PolicyChangeProposed         = "proposed"
+	PolicyChangeApproved         = "approved"
+	PolicyChangeRejectedProposal = "rejected_proposal"
+	PolicyChangeStale            = "stale"
+	PolicyChangeRejected         = "rejected"
+	PolicyChangeInvalidFile      = "invalid_file"
+	PolicyChangeConflictFile     = "conflict_file"
+)
+
+// PolicyChangeRef is what a policy_change row records (Spec 149 FR-024).
+// The full diff is read from the revision history by Revision, or from the
+// proposal by ProposalID.
+type PolicyChangeRef struct {
+	// Door is where the attempt came from: rest, cli, mcp, ui, file,
+	// migration, rollback, proposal, credential or config.
+	Door    string `json:"door"`
+	Outcome string `json:"outcome"`
+	// Actor is the caller (kind and name), or kind "file" for a hand edit.
+	ActorKind string `json:"actor_kind,omitempty"`
+	ActorName string `json:"actor_name,omitempty"`
+	Base      uint64 `json:"base,omitempty"`
+	Revision  uint64 `json:"revision,omitempty"`
+	// Label is narrowing, widening or initial.
+	Label      string          `json:"label,omitempty"`
+	Summary    json.RawMessage `json:"summary,omitempty"`
+	ProposalID string          `json:"proposal_id,omitempty"`
+	Error      string          `json:"error,omitempty"`
+}
+
+// Doors a policy rule refusal can come from (Spec 149 data-model §5).
+const (
+	PolicyDoorCallTool      = "call_tool"
+	PolicyDoorDirect        = "direct"
+	PolicyDoorSingleServer  = "single_server"
+	PolicyDoorCodeExecution = "code_execution"
+	PolicyDoorRESTReplay    = "rest_replay"
+)
+
+// PolicyRuleRef names the rule that decided a policy_decision row (Spec 149
+// data-model §5): never an argument value.
+type PolicyRuleRef struct {
+	Profile     string `json:"profile"`
+	RuleID      string `json:"rule_id"`
+	Effect      string `json:"effect"`
+	Step        string `json:"step"`
+	Reason      string `json:"reason"`
+	Revision    uint64 `json:"revision"`
+	ArgPath     string `json:"arg_path,omitempty"`
+	MatcherKind string `json:"matcher_kind,omitempty"`
+	// ArgsComplete is false when the stored arguments were masked or cut.
+	ArgsComplete bool   `json:"args_complete"`
+	Door         string `json:"door"`
+	// CallerKind is the kind of the caller identity the call was decided
+	// for (admin, anonymous, token, client, user): the budget a limit rule
+	// charged. Stored only; suggestions verify a raise against that budget.
+	CallerKind string `json:"caller_kind,omitempty"`
 }

@@ -224,6 +224,12 @@ func (c *BundleCheck) Inspect(tool detect.ToolView, _ detect.RegistryView) []det
 	var sigs []detect.Signal
 	for i := range c.rules {
 		r := &c.rules[i]
+		if r.re == nil {
+			// An explicit panic, contained by the engine like any other. The
+			// nil dereference it replaces is a hardware fault, and recovering
+			// from one can corrupt the Go heap on Windows (golang/go#81238).
+			panic("tpa bundle rule " + r.id + " has no compiled pattern")
+		}
 		loc := r.re.FindStringIndex(tool.Description)
 		if loc == nil {
 			continue

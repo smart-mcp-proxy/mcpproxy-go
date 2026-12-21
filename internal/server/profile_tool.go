@@ -468,6 +468,21 @@ func newProfileIndex(cfg *config.Config) *profileIndex {
 	idx.policies = make([]*profile.CompiledPolicy, len(cfg.Profiles))
 	for p := range cfg.Profiles {
 		set := idx.membersOf(p)
+		if cfg.Profiles[p].AllServers() {
+			// The all-servers scope (issue #2315): every configured server
+			// of this snapshot, each once at its config position, so a
+			// restricted grant reproduces config order from
+			// declaredOccurrences like any other profile.
+			occ := make(map[string][]int, len(idx.serverPos))
+			for name, i := range idx.serverPos {
+				set[i/64] |= 1 << (uint(i) % 64)
+				idx.nonEmpty[p] = true
+				occ[name] = []int{i}
+			}
+			idx.declaredOccurrences[p] = occ
+			idx.policies[p] = profile.Compile(&cfg.Profiles[p])
+			continue
+		}
 		occ := make(map[string][]int, len(cfg.Profiles[p].Servers))
 		for declaredPos, name := range cfg.Profiles[p].Servers {
 			if i, ok := idx.serverPos[name]; ok {
@@ -605,6 +620,9 @@ func (idx *profileIndex) effectiveServersForCandidate(candidate int, allowed []s
 		return nil
 	}
 	if hasWildcardGrant(allowed) {
+		if idx.cfg.Profiles[candidate].AllServers() {
+			return idx.cfg.Profiles[candidate].EffectiveServers(idx.cfg)
+		}
 		declared := idx.cfg.Profiles[candidate].Servers
 		out := make([]string, 0, len(declared))
 		for _, name := range declared {

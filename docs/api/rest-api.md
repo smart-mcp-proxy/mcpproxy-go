@@ -570,6 +570,20 @@ stored OAuth record, including a dynamically registered client, so the next
 sign-in registers a new client. It works without a completed sign-in too, which
 clears a registration left over from a sign-in that never finished.
 
+After the local logout the deleted token is revoked at the upstream's
+authorization server when its metadata lists a `revocation_endpoint` (RFC 7009,
+best effort, at most 8 seconds). The response's additive `revocation` field
+reports the outcome; a failed revocation never fails the logout:
+
+```json
+{"success": true, "data": {"server": "github", "action": "logout", "success": true,
+  "revocation": {"status": "revoked", "endpoint": "auth.example.com"}}}
+```
+
+`revocation.status` is `revoked`, `failed`, `unsupported` or `skipped`;
+`detail` is a short reason code and `endpoint` the revocation endpoint's host.
+See [Logging out](../features/oauth-authentication.md#logging-out).
+
 #### POST /api/v1/servers/{name}/rename
 
 Rename a server, keeping its approvals, quarantine state and OAuth login. Body:
@@ -1333,7 +1347,7 @@ Administrator-only routes for [services](../features/services.md), the helper pr
 | `GET /api/v1/services/{name}/logs?tail=200` | `{ "lines": [...] }`, the last lines of output, oldest first (at most 500 kept, credentials masked). |
 | `POST /api/v1/services/inspect-image` | Body `{ "image": "…" }`. `{ "ports": ["6333/tcp"], "health_check": "…", "health_check_known": true }`: what the image declares, read from the local image or else its registry without pulling it (the registry doesn't tell the health check, so `health_check_known` is `false`). `400` for something that isn't an image reference, `422` when Docker can't read it. |
 
-A server waiting for a service reports it in its `health`: `summary` "Waiting for service &lt;name&gt;", level `healthy` while the service starts and `degraded` when it is disabled or restarting after a failure. State changes are published on `/events` as `services.changed` (dropped for scoped callers).
+A server waiting for a service reports it in its `health`: `summary` "Waiting for service &lt;name&gt;", level `healthy` while the service starts and `degraded` when it is disabled or restarting after a failure. A scoped caller (an agent token) gets no service name: its `summary` reads "Waiting for a service", `detail` is empty, and the server object carries no `depends_on`. State changes are published on `/events` as `services.changed` (dropped for scoped callers).
 
 #### GET /api/v1/catalog/search
 
@@ -2360,6 +2374,31 @@ idle client does not appear until its first tool call.
 #### GET /api/v1/sessions/{id}
 
 Get session details.
+
+### Policy
+
+The [policy document](../features/policy.md) and its revisions, proposals and per-rule operations. Writes carry the base revision in `If-Match` (`"12"`, `W/"12"` or `12`): none is `428 precondition_required`, a moved head is `409 revision_conflict` with `current_revision`. An invalid document is `422 policy_invalid` with `errors` and `warnings`. Under `read_only_mode` or `disable_management` writes are `403`. Every write attempt, including one refused before it reached the policy (no `If-Match`, a closed gate, an unreadable body) and one that changes nothing, writes one `policy_change` activity row (administrators only). A scoped caller's answers carry the revision's id and label but never the document, and only issues about its own operations and profile; its effective view and rule reads leave out rules about servers it cannot see, and its explain evaluates its own credential, answering `404` for a tool it cannot see.
+
+| Method | Path | Who | What |
+|--------|------|-----|------|
+| GET | `/api/v1/policy` | admin; scoped: own profile | `{revision, hash, document, yaml, health}`; `?view=effective` (default for a scoped caller) is `{revision, profile, rules}`; `?revision=N` a kept revision |
+| PUT | `/api/v1/policy` | admin | Replace the document (`application/yaml` body, or JSON `{document, reason}`) |
+| GET | `/api/v1/policy/schema` | any | The JSON Schema |
+| POST | `/api/v1/policy/validate` | admin; scoped: `ops` only | `{valid, errors, warnings, hash}` |
+| POST | `/api/v1/policy/diff` | admin; scoped: `ops` only | `{base_revision, valid, label, guard_changed, changes}` |
+| PATCH | `/api/v1/policy/rules` | admin; proposer | `{ops: [{op: add|replace|remove, profile, id, rule}], reason}` |
+| GET | `/api/v1/policy/rules/{profile}/{id}` | admin; scoped: own profile | The rule, its YAML and line range |
+| POST | `/api/v1/policy/explain` | admin; scoped: own profile | `{subject, tool, document?}` → the decision trace; `document` (admin only) explains against a candidate, writing nothing |
+| GET | `/api/v1/policy/revisions` | admin | `{revisions}` newest first (`?limit=`) |
+| GET | `/api/v1/policy/revisions/{id}` · `/{id}/diff` | admin | A kept revision; its diff to its base |
+| POST | `/api/v1/policy/rollback` | admin | `{to}`: a new revision with a kept revision's document |
+| GET | `/api/v1/policy/proposals` · `/{id}` | admin: all; proposer: its own | `?state=pending|stale|approved|rejected` |
+| POST | `/api/v1/policy/proposals/{id}/approve` · `/reject` · `/rebase` | admin | Approve applies on the proposal's base (`If-Match` must equal it) |
+| POST | `/api/v1/policy/migrate` | admin | Run the first-start migration when it has not run (`409 already_migrated` otherwise) |
+
+A write answers `200 {label, warnings, revision}` (`no_change: true` when the document is unchanged). A widening change from a profile with `capabilities.policy: propose` (or any widening change through the MCP `policy` tool) answers `202 {proposal}` and changes nothing. A proposer may send only `ops` on its own effective profile, and sees only the effect of its own operations.
+
+The Spec 108 profile and binding doors (`POST/PUT/DELETE /profiles…`, `PUT /clients/{client}/binding`, `POST /clients/bulk-assign`, `POST /tokens`, `POST /connect/{client}`, `PATCH /config`) keep their shapes; while a policy is in force they accept an optional `If-Match` and their JSON answers carry `policy_revision`.
 
 ### Work sessions
 

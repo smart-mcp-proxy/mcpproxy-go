@@ -201,6 +201,25 @@ func (c *Client) DoRaw(ctx context.Context, method, path string, body []byte) (*
 	return c.httpClient.Do(req)
 }
 
+// DoRawWithHeaders is DoRaw with extra request headers (If-Match, a YAML
+// Content-Type). A header in extra replaces the default of the same name.
+func (c *Client) DoRawWithHeaders(ctx context.Context, method, path string, body []byte, extra http.Header) (*http.Response, error) {
+	var bodyReader io.Reader
+	if body != nil {
+		bodyReader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range extra {
+		req.Header[k] = v
+	}
+	c.prepareRequest(ctx, req)
+	return c.httpClient.Do(req)
+}
+
 // prepareRequest adds common headers to a request (correlation ID, API key, etc.)
 func (c *Client) prepareRequest(ctx context.Context, req *http.Request) {
 	if correlationID := reqcontext.GetCorrelationID(ctx); correlationID != "" {
@@ -1364,21 +1383,25 @@ func (c *Client) TriggerOAuthLogin(ctx context.Context, serverName string) error
 // the browser could not be opened (headless hosts, SSH sessions).
 // Returns *contracts.OAuthFlowError for structured OAuth errors (Spec 020).
 func (c *Client) TriggerOAuthLoginWithResult(ctx context.Context, serverName string) (*OAuthLoginResult, error) {
-	return c.triggerLogin(ctx, serverName, "")
+	return c.TriggerLogin(ctx, serverName, contracts.ServerLoginRequest{})
 }
 
 // TriggerURLSignIn opens the sign-in page a server asked for itself
 // (health.sign_in_url). signInURL is that page, which the user was shown:
 // the daemon opens it only when it matches.
 func (c *Client) TriggerURLSignIn(ctx context.Context, serverName, signInURL string) (*OAuthLoginResult, error) {
-	return c.triggerLogin(ctx, serverName, signInURL)
+	return c.TriggerLogin(ctx, serverName, contracts.ServerLoginRequest{SignInURL: signInURL})
 }
 
-func (c *Client) triggerLogin(ctx context.Context, serverName, signInURL string) (*OAuthLoginResult, error) {
+// TriggerLogin starts a login with the given request body: SignInURL for a
+// server's own sign-in page, NoBrowser for a login that opens no browser
+// (GH #2282). The zero request sends no body, as before, so any daemon does
+// its ordinary login.
+func (c *Client) TriggerLogin(ctx context.Context, serverName string, loginReq contracts.ServerLoginRequest) (*OAuthLoginResult, error) {
 	url := fmt.Sprintf("%s/api/v1/servers/%s/login", c.baseURL, url.PathEscape(serverName))
 	var body io.Reader
-	if signInURL != "" {
-		b, err := json.Marshal(contracts.ServerLoginRequest{SignInURL: signInURL})
+	if loginReq != (contracts.ServerLoginRequest{}) {
+		b, err := json.Marshal(loginReq)
 		if err != nil {
 			return nil, err
 		}
@@ -1471,50 +1494,53 @@ func (c *Client) triggerLogin(ctx context.Context, serverName, signInURL string)
 	return result, nil
 }
 
-// TriggerOAuthLogout clears OAuth token and disconnects a server.
-func (c *Client) TriggerOAuthLogout(ctx context.Context, serverName string) error {
+// TriggerOAuthLogout clears OAuth token and disconnects a server. It returns
+// the upstream token revocation outcome the daemon reported (issue #2281);
+// nil from a daemon that predates it.
+func (c *Client) TriggerOAuthLogout(ctx context.Context, serverName string) (*contracts.TokenRevocation, error) {
 	url := fmt.Sprintf("%s/api/v1/servers/%s/logout", c.baseURL, url.PathEscape(serverName))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed to call logout API: %w", err)
+		return nil, fmt.Errorf("failed to call logout API: %w", err)
 	}
 	defer resp.Body.Close()
 
 	bodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("failed to read response: %w", err)
+		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(bodyBytes))
+		return nil, fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
 
 	var apiResp struct {
 		Success bool `json:"success"`
 		Data    struct {
-			Server  string `json:"server"`
-			Action  string `json:"action"`
-			Success bool   `json:"success"`
+			Server     string                     `json:"server"`
+			Action     string                     `json:"action"`
+			Success    bool                       `json:"success"`
+			Revocation *contracts.TokenRevocation `json:"revocation"`
 		} `json:"data"`
 		Error     string `json:"error"`
 		RequestID string `json:"request_id"` // T023: Capture request_id for error correlation
 	}
 
 	if err := json.Unmarshal(bodyBytes, &apiResp); err != nil {
-		return fmt.Errorf("failed to parse response: %w", err)
+		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
 
 	if !apiResp.Success {
 		// T023: Return APIError with request_id for CLI display
-		return parseAPIError(apiResp.Error, apiResp.RequestID)
+		return nil, parseAPIError(apiResp.Error, apiResp.RequestID)
 	}
 
-	return nil
+	return apiResp.Data.Revocation, nil
 }
 
 // AddServerRequest represents the request body for adding a server.

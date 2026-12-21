@@ -48,7 +48,7 @@ type RemoteOAuthService struct {
 	activity   func(*storage.ActivityRecord) error
 	publish    func(Event)
 	now        func() time.Time
-	mu         *sync.Mutex
+	mu         sync.Locker
 	commitLock sync.Locker
 	logger     *zap.Logger
 
@@ -122,7 +122,7 @@ type RemoteOAuthDeps struct {
 	Activity         func(*storage.ActivityRecord) error
 	Publish          func(Event)
 	Now              func() time.Time
-	Mu               *sync.Mutex
+	Mu               sync.Locker
 	ConfigCommitLock sync.Locker
 	Logger           *zap.Logger
 	// Requests is the in-memory request store (tests inject one with a fake

@@ -22,10 +22,10 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/headerfwd"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 )
@@ -625,7 +625,9 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 
 		// Get arguments from the request (pure; read here so the audit
 		// attempt below can hash them before the first gate).
-		args := request.GetArguments()
+		// Exact numbers (Spec 149 FR-014): the policy decides on, and the
+		// upstream receives, the literal the caller sent.
+		args := exactRequestArguments(request)
 
 		// Spec 107 T103: the audit attempt, installed BEFORE the first gate.
 		// The operation is the tier this catalog entry's annotations derive
@@ -665,18 +667,24 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 			p.emitActivityPolicyDecision(ctx, serverName, toolName, sessionID, requestID, "blocked", refusalErr.Error(), telemetry.BlockReasonProfileScope)
 			return nil, refusalErr
 		}
-		if policy := profileResolution.Policy; policy != nil {
-			// Direct routing resolves an existing catalog entry above. Nil
-			// annotations therefore mean a known but unannotated tool, which
-			// must follow the profile's fail-closed unannotated policy.
-			intrinsic := profile.IntrinsicTier(annotations, true)
-			if admitted, reason, tier := policy.Decide(serverName, toolName, intrinsic); !admitted && reason != profile.ReasonServerNotInProfile {
-				errMsg, blockReason := profileToolPolicyRefusal(reason, tier, policy.Cap, serverName, toolName, profileRefusalSubject(profileResolution, profileIndex))
-				p.emitActivityPolicyDecisionWithBlockReason(ctx, serverName, toolName, sessionID, requestID,
-					"blocked", errMsg, telemetry.BlockReasonOther, string(blockReason))
-				return mcp.NewToolResultError(errMsg), nil
-			}
+		// Spec 149 FR-010: the policy document decides on the arguments the
+		// upstream will receive. Direct routing resolves an existing catalog
+		// entry above, so nil annotations mean a known but unannotated tool,
+		// which follows the profile's fail-closed unannotated policy.
+		door := storage.PolicyDoorDirect
+		if entry.SingleServer {
+			door = storage.PolicyDoorSingleServer
 		}
+		callDecision := p.decideCallPolicy(ctx, callPolicyRequest{
+			Door: door, Resolution: profileResolution, Index: profileIndex,
+			Server: serverName, Tool: toolName, Annotations: annotations, AnnotationsFound: true,
+			Args: args, SessionID: sessionID, RequestID: requestID,
+			RoundTrip: request.Params.MultiRoundTripParams,
+		})
+		if callDecision.Refused {
+			return callDecision.toolResult(), nil
+		}
+		defer callDecision.Release()
 
 		// Check auth context for server access and permissions
 		authCtx := auth.AuthContextFromContext(ctx)
@@ -803,6 +811,13 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		// Deliberately AFTER validation: a call rejected for bad arguments did
 		// no work upstream, so it does not earn a durable work session, exactly
 		// like the policy blocks above it.
+		// Spec 149 step 7 (ask): after every other gate, before the dispatch.
+		if refusal := p.askBeforeDispatch(ctx, callDecision); refusal != nil {
+			return refusal.toolResult(), nil
+		}
+		callDecision.MarkDispatched()
+		ctx = callDecision.withDispatchHook(ctx) // Spec 149 FR-055: the unit counts from the hand-off
+
 		p.markSessionWorked(ctx, sessionID)
 
 		// Emit activity event
@@ -838,8 +853,11 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 			result, err = p.upstreamManager.CallTool(dispatchCtx, qualifiedName, args)
 		}
 		p.noteUpstreamDispatched(dispatchCtx) // one attempt per request that reached the transport
+
 		outcome := p.beginUpstreamOutcome(dispatchCtx, serverName, callInc)
 		defer outcome.record() // Spec 126 FR-035: one outcome on every exit below
+		// Spec 149 FR-055: a call never handed to the transport keeps no limit unit.
+		callDecision.settleDispatch(dispatchCtx)
 		callerr.Observe(ctx, result, err)
 		fwdOut := fwdSink.Outbound()
 
@@ -1057,6 +1075,7 @@ func (p *MCPProxyServer) buildCodeExecModeTools() []mcpserver.ServerTool {
 	tools = append(tools, p.setProfileServerTool())
 	tools = append(tools, p.buildProfilesServerTool())    // Spec 108-h admin tool
 	tools = append(tools, p.buildCredentialsServerTool()) // Spec 115 admin tool
+	tools = append(tools, p.buildPolicyServerTool())      // Spec 149 policy tool
 	tools = append(tools, mcpserver.ServerTool{
 		Tool:    retrieveToolsTool,
 		Handler: p.handleRetrieveToolsForMode(config.RoutingModeCodeExecution),
@@ -1133,6 +1152,7 @@ func (p *MCPProxyServer) buildCallToolModeTools() []mcpserver.ServerTool {
 	tools = append(tools, p.setProfileServerTool())
 	tools = append(tools, p.buildProfilesServerTool())    // Spec 108-h admin tool
 	tools = append(tools, p.buildCredentialsServerTool()) // Spec 115 admin tool
+	tools = append(tools, p.buildPolicyServerTool())      // Spec 149 policy tool
 
 	// call_tool_read / call_tool_write / call_tool_destructive — all three
 	// built from the shared helper in mcp.go so schema stays in sync across
@@ -1255,6 +1275,9 @@ func (p *MCPProxyServer) filterProfileV3Tools(ctx context.Context, tools []mcp.T
 	tools = p.filterProfilesTool(ctx, tools)
 	// Spec 115: `credentials` follows the identical predicate (FR-011).
 	tools = p.filterCredentialsTool(ctx, tools)
+	// Spec 149: `policy` is for administrators and capabilities.policy
+	// proposers only.
+	tools = p.filterPolicyTool(ctx, tools)
 	idx, ok := profileRequestIndexFromContext(ctx)
 	if !ok {
 		idx = p.profileIndexCurrent(ctx)

@@ -600,6 +600,16 @@ func (b *BoltDB) ClearOAuthClientIfBoundAndClientID(serverKey, server string, bi
 	return cleared && err == nil, err
 }
 
+// takeOAuthRecordTx reads the record at key for a logout that is about to
+// delete it. A decode failure is reported, never returned: the logout goes on.
+func takeOAuthRecordTx(bucket *bbolt.Bucket, k *tokenseal.Key, key string) LoggedOutOAuthToken {
+	rec, err := getOAuthRecordTx(bucket, k, key)
+	if err != nil {
+		return LoggedOutOAuthToken{Unreadable: true}
+	}
+	return LoggedOutOAuthToken{Record: rec}
+}
+
 // ClearOAuthTokenForStandaloneLogout deletes the token record at exactly
 // serverKey (oauth.GenerateServerKey(name, url)) for `mcpproxy auth logout`
 // without a daemon (review R8.3). It is an operator action on the current
@@ -608,10 +618,22 @@ func (b *BoltDB) ClearOAuthClientIfBoundAndClientID(serverKey, server string, bi
 // means no daemon (and so no live instance) shares the database meanwhile.
 // scripts/check-upstream-write-sites.sh allows it in exactly one file,
 // internal/upstream/cli/client.go.
-func (b *BoltDB) ClearOAuthTokenForStandaloneLogout(serverKey string) error {
-	return b.db.Update(func(tx *bbolt.Tx) error {
-		return tx.Bucket([]byte(OAuthTokenBucket)).Delete([]byte(serverKey))
+//
+// It returns the record it deleted, read in the same transaction (issue
+// #2281: the logout revokes exactly these tokens upstream). A row that cannot
+// be decoded (Spec 123: no key, another key, damaged) is deleted all the same
+// and reported as Unreadable.
+func (b *BoltDB) ClearOAuthTokenForStandaloneLogout(serverKey string) (LoggedOutOAuthToken, error) {
+	var out LoggedOutOAuthToken
+	err := b.db.Update(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket([]byte(OAuthTokenBucket))
+		out = takeOAuthRecordTx(bucket, b.oauthKey, serverKey)
+		return bucket.Delete([]byte(serverKey))
 	})
+	if err != nil {
+		return LoggedOutOAuthToken{}, err
+	}
+	return out, nil
 }
 
 // SaveOAuthCompletionEventIfBound records an OAuth completion event bound to

@@ -23,6 +23,13 @@ type SessionInfo struct {
 	// clients that do not disclose roots (e.g. Codex).
 	Workspace string
 
+	// Elicitation is the form elicitation capability and ProtocolVersion the
+	// protocol negotiated at initialize (Spec 149 T145; legacy sessions only:
+	// a 2026-07-28 request declares both per request). Informational: step 7
+	// reads the capability of the request being decided, never this copy.
+	Elicitation     bool
+	ProtocolVersion string
+
 	// Capabilities captured at initialize, needed when we finally persist.
 	hasRoots     bool
 	hasSampling  bool
@@ -283,6 +290,16 @@ func (s *SessionStore) SetSession(sessionID, clientName, clientVersion string, h
 		zap.Bool("has_roots", hasRoots),
 		zap.Bool("has_sampling", hasSampling),
 	)
+}
+
+// SetSessionElicitation records the session's form elicitation capability
+// and negotiated protocol version (Spec 149 T145).
+func (s *SessionStore) SetSessionElicitation(sessionID string, form bool, protocolVersion string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if info, ok := s.sessions[sessionID]; ok {
+		info.Elicitation, info.ProtocolVersion = form, protocolVersion
+	}
 }
 
 // SetWorkspace records the project this session is working in, discovered by

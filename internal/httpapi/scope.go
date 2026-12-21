@@ -42,7 +42,8 @@ func canSeeServer(ctx context.Context, name string) bool {
 // untouched (see auth.CanEnumerateServer for why absence is unrestricted).
 //
 // A scoped caller never gets a URL sign-in's page or the server's message
-// about it (health.ForScopedCaller).
+// about it, nor the name of a service the server depends on or waits for
+// (health.ForScopedCaller).
 func visibleServers(ctx context.Context, servers []contracts.Server) []contracts.Server {
 	if !auth.IsScopedCaller(ctx) {
 		return servers
@@ -52,6 +53,7 @@ func visibleServers(ctx context.Context, servers []contracts.Server) []contracts
 		if canSeeServer(ctx, servers[i].Name) {
 			srv := servers[i]
 			srv.Health = health.ForScopedCaller(srv.Health)
+			srv.DependsOn = nil // services are administrator-only config
 			out = append(out, srv)
 		}
 	}
@@ -199,4 +201,43 @@ func (s *Server) revealSecrets(ctx context.Context) bool {
 		return false
 	}
 	return auth.RevealSecretsAllowed(ctx, cfg.RevealSecretHeaders)
+}
+
+// configChangeValueKeys are the maps of a config_change row (and of its
+// event) that record a changed setting's old and new value.
+var configChangeValueKeys = []string{"previous_values", "new_values"}
+
+// withoutServiceNames returns m without the depends_on values a config change
+// recorded: for a scoped caller they are service names, which are
+// administrator-only config. changed_fields still says depends_on changed. An
+// administrator, or a map that records none, gets m back; m is never changed
+// in place (it is shared with the stored row or with other subscribers).
+func withoutServiceNames(ctx context.Context, m map[string]interface{}) map[string]interface{} {
+	if !auth.IsScopedCaller(ctx) {
+		return m
+	}
+	out, copied := m, false
+	for _, key := range configChangeValueKeys {
+		values, ok := m[key].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if _, has := values["depends_on"]; !has {
+			continue
+		}
+		if !copied {
+			out, copied = make(map[string]interface{}, len(m)), true
+			for k, v := range m {
+				out[k] = v
+			}
+		}
+		narrowed := make(map[string]interface{}, len(values))
+		for k, v := range values {
+			if k != "depends_on" {
+				narrowed[k] = v
+			}
+		}
+		out[key] = narrowed
+	}
+	return out
 }

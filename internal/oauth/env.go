@@ -30,6 +30,10 @@ type Env struct {
 	Ctx       context.Context
 	Transport http.RoundTripper
 	Binding   commitview.CredentialBinding
+	// DefaultCallbackBaseURL is the global oauth_callback_base_url (issue
+	// #2253), resolved against the server's own value by
+	// config.EffectiveOAuthCallbackBaseURL.
+	DefaultCallbackBaseURL string
 }
 
 func defaultEnv() Env { return Env{} }

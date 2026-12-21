@@ -42,7 +42,7 @@ type CredentialsService struct {
 	activity func(*storage.ActivityRecord) error
 	publish  func(Event)
 	now      func() time.Time
-	mu       *sync.Mutex
+	mu       sync.Locker
 	logger   *zap.Logger
 	generate func() (string, error)
 	// oauth revokes one browser login (Spec 132). Nil in tests that do not wire it.
@@ -117,7 +117,7 @@ type CredentialsServiceDeps struct {
 	Activity func(*storage.ActivityRecord) error
 	Publish  func(Event)
 	Now      func() time.Time
-	Mu       *sync.Mutex
+	Mu       sync.Locker
 	Logger   *zap.Logger
 	// Generate mints a raw agent-token secret (tests inject a spy).
 	Generate func() (string, error)

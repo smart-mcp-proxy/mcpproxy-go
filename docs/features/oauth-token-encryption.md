@@ -353,7 +353,9 @@ out and sign in again. If the key is lost for good, run `mcpproxy auth logout --
 for each affected server and sign in again. With mcpproxy stopped, `auth logout`
 works when the key source is missing or unreadable (it deletes the stored entry and
 needs no key); a source that is present but unusable (empty, oversized, malformed,
-both variables set, or a bad reference) still stops it with exit 4. For the Linux
+both variables set, or a bad reference) still stops it with exit 4. An entry it
+cannot read is deleted but not revoked at the provider (the logout reports the
+revocation as `skipped`, `token_unreadable`). For the Linux
 package run it as the service user with the service's paths:
 
 ```bash

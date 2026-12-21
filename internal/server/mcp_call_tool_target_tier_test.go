@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -361,6 +362,26 @@ type upstreamCalls struct {
 	count atomic.Int64
 	mu    sync.Mutex
 	names []string
+	// args are the raw argument bytes each call arrived with, by tool name
+	// (Spec 149 FR-014: dispatched arguments equal checked arguments).
+	args map[string][]json.RawMessage
+}
+
+// recordArgs keeps the raw argument bytes one call arrived with.
+func (c *upstreamCalls) recordArgs(name string, raw json.RawMessage) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.args == nil {
+		c.args = map[string][]json.RawMessage{}
+	}
+	c.args[name] = append(c.args[name], append(json.RawMessage(nil), raw...))
+}
+
+// argsOf returns the raw argument bytes of every call to name.
+func (c *upstreamCalls) argsOf(name string) []json.RawMessage {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]json.RawMessage(nil), c.args[name]...)
 }
 
 func (c *upstreamCalls) record(name string) {

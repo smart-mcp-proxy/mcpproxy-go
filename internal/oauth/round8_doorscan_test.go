@@ -99,7 +99,7 @@ var rawServerLeafDoors = map[string]string{
 		"health.CalculateHealth from a fixed disconnected input; no upstream text and no config string reaches it.",
 	"cmd/mcpproxy/registry_cmd.go:newRegistrySearchCmd":     "registry SEARCH results are catalogue entries fetched from a remote registry, not operator configuration.",
 	"internal/runtime/runtime.go:(m).SearchRegistryServers": "same remote catalogue entries; the urls are the catalogue's.",
-	"internal/server/access_explain.go:(m).Explain": "GET /api/v1/access/explain — every step Detail is a fixed " +
+	"internal/server/access_explain.go:(m).explainWith": "GET /api/v1/access/explain — every step Detail is a fixed " +
 		"string chosen by the evaluator (\"a deny rule matches\", \"the server is quarantined\", a tier or approval " +
 		"class name); no configured URL, header, env value or upstream text reaches it.",
 	"internal/runtime/attention.go:computeServerItems": "Detail here is AttentionServer.Detail, built exclusively " +

@@ -1,0 +1,16 @@
+{
+  "description": "Spec 057/105 legacy profiles: servers, title and description only; an empty deny-all placeholder; an unknown server",
+  "profiles": [
+    {"name": "dev", "servers": ["github", "filesystem"], "title": "Development", "description": "Everyday dev tools"},
+    {"name": "research", "servers": ["perplexity", "ghost-server"]},
+    {"name": "empty", "servers": []},
+    {"name": "noservers"}
+  ],
+  "tools": {
+    "github:list_issues": "read",
+    "github:delete_repo": "destructive",
+    "filesystem:write_file": "unannotated",
+    "perplexity:search": "read",
+    "notion:update_page": "write"
+  }
+}

@@ -84,6 +84,27 @@ Click any row to open the detail drawer showing:
 - Error message (for failed activities)
 - Intent declaration (if present)
 
+### Refusals by a policy rule
+
+A call that a [policy](../features/policy.md) rule refused (a **Policy Decision** row) shows, under **Policy rule** in the detail drawer:
+
+- the reason in words (for example "A requirement of a require rule did not hold for the call"), the rule id and effect, the policy revision, and the argument and check that decided;
+- the rule's source as it was in that revision, read from `GET /api/v1/policy/rules/<profile>/<id>?revision=<n>`. When the rule reads differently now, or is gone, the drawer still shows it as it was and says the current policy differs. When the revision is no longer kept (the last 50 are), it says so;
+- **Open the rule in profile …**, which opens the [profile editor](./policy-editor.md#from-a-refused-call-to-a-fix) at that rule with its lines marked;
+- **Fix this…**, which lists checked changes that would let the same call pass and saves the chosen one through the diff dialog.
+
+A reader who may not see the rule (a scoped caller on a row that is not its own, or under another profile) gets no rule reference from the server: the row says only `blocked_by_policy`, with no rule name, link or fix. Other blocked rows are unchanged.
+
+Refusals by different rules are never folded into one repeated row.
+
+### Policy changes
+
+Each attempt to change the policy (a save, a hand edit of the file, a rollback, a proposal and its approval or rejection, a refused write) is one **Policy Change** row, visible to administrators. The Details column says what happened (for example "Applied: revision 4 → 5, widens access"). The drawer shows the outcome, where it came from, who made it, the base and new revisions, the label and a summary, and links:
+
+- an applied change (or an approved proposal) to the diff of its new revision on the Profiles page (`/ui/profiles?revision=<n>`);
+- a proposal to its review with Approve and Reject (`/ui/profiles?proposal=<id>`);
+- a refused write shows its error and has no diff link.
+
 ### Sessions and the failure timeline
 
 The **Sessions** tab (`/ui/activity?view=sessions`) lists [work sessions](../features/activity-log.md#work-sessions-and-the-failure-timeline): one row per agent run, read from `GET /api/v1/work-sessions`. A run is told apart by its credential, its client and its project: two scripts that use the same API key over REST within 30 minutes of each other are one session, unless each sends its own `X-MCPProxy-Run` name (1 to 128 printable characters; a name outside that is ignored and the call joins the unnamed session). One credential can open 1,000 named sessions in a UTC day; a new name after that is dropped the same way. The count is kept in memory, so it starts again when MCPProxy restarts. The run name is stored and shown as it was sent, to everyone who can see the session: do not put a secret or a signed URL in it.

@@ -209,6 +209,8 @@ func (r *Runtime) StartBackgroundInitialization() {
 	if p := r.ConfigSnapshot().Path; p != "" {
 		_ = r.startConfigFileWatcher(r.appCtx, p)
 	}
+	// Spec 149: hand edits of the policy file are loaded as they are saved.
+	r.startPolicyFileWatcher(r.appCtx)
 
 	go r.backgroundInitialization()
 }
@@ -230,6 +232,7 @@ func (r *Runtime) backgroundInitialization() {
 		r.logger.Error("Failed to load configured servers", zap.Error(err))
 		// Don't set error phase - servers can be loaded later via config reload
 	}
+	r.policyAfterBoot()
 
 	// Mark as ready - storage is now populated with server configs
 	switch r.CurrentPhase() {

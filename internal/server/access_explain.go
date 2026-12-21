@@ -3,10 +3,13 @@ package server
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/connect"
+	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
@@ -30,15 +33,160 @@ func splitExplainTool(tool string) (server, name string, ok bool) {
 }
 
 // Explain implements runtime.ProfileEvaluator.
-func (p *MCPProxyServer) Explain(_ context.Context, subject profile.AccessSubject, tool string) (*runtime.AccessExplanation, error) {
-	serverName, toolName, ok := splitExplainTool(tool)
-	if !ok {
+func (p *MCPProxyServer) Explain(ctx context.Context, subject profile.AccessSubject, tool string) (*runtime.AccessExplanation, error) {
+	if _, _, ok := splitExplainTool(tool); !ok {
 		return nil, profile.ErrExplainBuiltinTool
 	}
 	ev, err := p.NewAccessEvaluator(subject)
 	if err != nil {
 		return nil, err
 	}
+	out, err := p.explainWith(ev, subject, tool)
+	if err == nil {
+		out.Call = p.explainCall(ctx, ev, p.livePolicyCompiled(), tool)
+	}
+	return out, err
+}
+
+// ExplainCandidate implements runtime.CandidateExplainer: the same chain
+// over a candidate policy's profiles and bindings (Spec 149 T068). Tool
+// catalog, approvals and quarantine are the live ones.
+func (p *MCPProxyServer) ExplainCandidate(ctx context.Context, subject profile.AccessSubject, tool string, view *runtime.CandidateView) (*runtime.AccessExplanation, error) {
+	if _, _, ok := splitExplainTool(tool); !ok {
+		return nil, profile.ErrExplainBuiltinTool
+	}
+	if view == nil || view.Config == nil || view.Bind == nil {
+		return nil, runtime.ErrEvaluatorUnavailable
+	}
+	ev, err := p.newAccessEvaluatorIn(subject, view.Config, newProfileIndex(view.Config), view.Bind)
+	if err != nil {
+		return nil, err
+	}
+	out, err := p.explainWith(ev, subject, tool)
+	if err == nil {
+		out.Call = p.explainCall(ctx, ev, view.Compiled, tool)
+	}
+	return out, err
+}
+
+// livePolicyCompiled is the compiled document in force; nil without one.
+func (p *MCPProxyServer) livePolicyCompiled() *policydoc.Compiled {
+	if p.mainServer == nil || p.mainServer.runtime == nil {
+		return nil
+	}
+	if snap := p.mainServer.runtime.PolicySnapshot(); snap != nil && snap.Active {
+		return snap.Compiled
+	}
+	return nil
+}
+
+// explainCall is explain's call decision (Spec 149 FR-023, T059/T068):
+// with sample arguments, EvaluateCall on them names the deciding rule;
+// without, the answer depends on the arguments when a conditional rule
+// selects the tool. nil without a policy document or an effective profile.
+func (p *MCPProxyServer) explainCall(ctx context.Context, ev *AccessEvaluator, compiled *policydoc.Compiled, tool string) *runtime.ExplainCallView {
+	if compiled == nil {
+		return nil
+	}
+	// A scoped caller explains its own calls (an administrator explains
+	// any subject): the limit preview reads the caller's own budget, never
+	// another caller's (Spec 149 FR-055).
+	if ac := auth.AuthContextFromContext(ctx); ac != nil && !ac.IsAdmin() && ev.budgetCaller == nil {
+		id := policyIdentityOf(ac)
+		ev.budgetCaller = &id
+	}
+	server, name, _ := splitExplainTool(tool)
+	annotations, found := p.EffectiveAnnotations(server, name)
+	var applicable []policydoc.ApplicableRule
+	if ev.res.Name != "" {
+		applicable = policydoc.ApplicableRules(compiled, ev.res.Name, server, name, profile.IntrinsicTier(annotations, found))
+	}
+	view := &runtime.ExplainCallView{Revision: compiled.Revision, OtherMatchingRules: []string{}}
+	others := func(decided string) {
+		for _, r := range applicable {
+			if r.ID != decided {
+				view.OtherMatchingRules = append(view.OtherMatchingRules, r.ID)
+			}
+		}
+	}
+	args, given := runtime.ExplainArgumentsFrom(ctx)
+	view.ArgumentsGiven = given
+	if !given {
+		conditional := false
+		var unconditionalDeny *policydoc.ApplicableRule
+		for i, r := range applicable {
+			switch {
+			case len(r.Args) > 0 || r.When != "":
+				conditional = true
+			case r.Effect == policydoc.EffectDeny && unconditionalDeny == nil:
+				unconditionalDeny = &applicable[i]
+			}
+		}
+		verdict := ev.Evaluate(server, name)
+		failure := verdict.FirstFailure()
+		switch {
+		case !found:
+			// Uncatalogued: a failing gate (quarantine, disabled server)
+			// is reported first, else the approval step.
+			// (Not a tier or rule step: those read the fallback tier of a
+			// name the proxy does not know.)
+			view.Decision, view.Gate = "refused", string(profile.StepToolApproval)
+			for _, st := range verdict.Steps {
+				if st.Status == profile.AccessStepFail && st.Step != profile.StepToolRule && st.Step != profile.StepTierCap {
+					view.Gate = string(st.Step)
+					break
+				}
+			}
+		case failure == profile.StepToolRule && unconditionalDeny != nil:
+			// An unconditional deny decides every call, whatever the
+			// arguments.
+			view.Decision, view.Gate = "refused", CallGatePolicy
+			view.Step, view.Reason = policydoc.StepDeny, policydoc.ReasonDeniedByRule
+			view.Rule = &runtime.ExplainRuleView{ID: unconditionalDeny.ID, Effect: unconditionalDeny.Effect}
+			others(unconditionalDeny.ID)
+			return view
+		case conditional && (verdict.Callable || failure == profile.StepTierCap || failure == profile.StepToolRule):
+			view.Decision = "depends_on_arguments"
+		case verdict.Callable:
+			view.Decision = "allowed"
+		default:
+			view.Decision = "refused"
+			view.Gate = string(failure)
+		}
+		others("")
+		return view
+	}
+	ce := ev.EvaluateCall(compiled, server, name, args)
+	view.Decision = "refused"
+	if ce.Callable {
+		view.Decision = "allowed"
+	}
+	view.Gate = ce.Gate
+	view.SchemaError = ce.SchemaError
+	decided := ""
+	if d := ce.Decision; d != nil {
+		view.Step, view.Reason = d.Step, d.Reason
+		if ce.Callable && d.Ask != nil {
+			// Callable after a person approves: step 7 names the ask rule.
+			view.Step = policydoc.StepAsk
+			decided = d.Ask.ID
+			view.Rule = &runtime.ExplainRuleView{ID: d.Ask.ID, Effect: d.Ask.Effect, Argument: d.Ask.ArgPath, Matcher: d.Ask.MatcherKind}
+			if !p.explainSubjectAskable(ev.subject) {
+				// FR-052: this subject can never be asked, so the call is
+				// refused at step 7 whatever the session.
+				view.Decision, view.Reason = "refused", policydoc.ReasonApprovalUnavailable
+			}
+		} else if d.Rule != nil {
+			decided = d.Rule.ID
+			view.Rule = &runtime.ExplainRuleView{ID: d.Rule.ID, Effect: d.Rule.Effect, Argument: d.Rule.ArgPath, Matcher: d.Rule.MatcherKind}
+		}
+	}
+	others(decided)
+	return view
+}
+
+func (p *MCPProxyServer) explainWith(ev *AccessEvaluator, subject profile.AccessSubject, tool string) (*runtime.AccessExplanation, error) {
+	serverName, toolName, _ := splitExplainTool(tool)
 	verdict := ev.Evaluate(serverName, toolName)
 	_, catalogued := p.EffectiveAnnotations(serverName, toolName)
 	if !catalogued && verdict.Callable {
@@ -236,4 +384,33 @@ func stepDetail(v profile.AccessVerdict, step profile.ExplainStep) string {
 		}
 	}
 	return ""
+}
+
+// explainSubjectAskable reports whether an explain subject could be asked to
+// approve a call (FR-052): a client on policy_ask_clients whose connection
+// carries its own client credential. A profile subject is a profile's reach
+// with no caller, so it is reported as askable (the outcome then depends on
+// who calls). Tokens, anonymous callers and an administrator key never are.
+func (p *MCPProxyServer) explainSubjectAskable(s profile.AccessSubject) bool {
+	switch s.Kind {
+	case profile.AccessSubjectProfile:
+		return true
+	case profile.AccessSubjectClient:
+		if !slices.Contains(p.currentConfig().EffectivePolicyAskClients(), s.ClientID) {
+			return false
+		}
+		if s.CredentialState != "" {
+			return s.CredentialState == profile.CredentialStateClient
+		}
+		// Unset: the client's own credential record decides. A client with
+		// no live credential connects keyless or with the admin key, and is
+		// never asked.
+		if p.storage == nil {
+			return false
+		}
+		rec, err := p.storage.GetAgentTokenByName(auth.ClientTokenName(s.ClientID))
+		return err == nil && rec != nil && rec.Kind == auth.KindClient && rec.ClientID == s.ClientID &&
+			!rec.IsRevoked() && !rec.IsExpired()
+	}
+	return false
 }

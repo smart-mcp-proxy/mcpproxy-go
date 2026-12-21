@@ -1,5 +1,7 @@
 # Contract: CLI (Profiles v3)
 
+> **Spec 149**: the policy document is now the source of truth for profiles and bindings; these commands keep their contracts and write policy revisions. The policy CLI (`mcpproxy policy …`) is in `specs/149-policy-language/contracts/cli-and-mcp.md`.
+
 All commands talk to the running daemon over the socket (existing `daemon_client.go` pattern), send `X-MCPProxy-Surface: cli`, honour `-o table|json|yaml`, `--json`, `MCPPROXY_OUTPUT`, and `--help-json`. JSON output equals the REST `data` object. Flag names are the kebab-case of REST fields.
 
 ## `mcpproxy profile`

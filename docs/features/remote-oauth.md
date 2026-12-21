@@ -43,9 +43,13 @@ No header ever makes a request local. A remote request is answered only on:
 | `GET /oauth/authorize`, `GET /oauth/wait` | sign-in start and the waiting page with the code |
 | `POST /oauth/token` | code exchange and refresh |
 | `/mcp/oauth/<client-id>` (GET, POST, DELETE) | the client's MCP address, remote token required |
+| `GET /oauth/callback/<server>` | an upstream server's OAuth callback, only while that server's sign-in is waiting and its effective callback origin (`oauth.callback_base_url`, else the inherited top-level `oauth_callback_base_url`; never for `"loopback"`) is `public_origin` |
 
 Everything else answers `404` to a remote request, whatever `require_mcp_auth` says and
-whatever key is sent. Issuer and resource come from `public_origin` in the configuration,
+whatever key is sent. The upstream callback answers the same `404` when any of its conditions
+fails (another origin, unknown server, no sign-in waiting for that `state`, a malformed query,
+another method or a body), so the tunnel does not reveal server names or sign-ins in progress;
+such a refusal leaves the waiting sign-in untouched. Issuer and resource come from `public_origin` in the configuration,
 never from request headers.
 
 What a remote login gets:
@@ -173,9 +177,34 @@ trade-off.
 
 ### Kubernetes with a `cloudflared` sidecar
 
-Remote sign-in is personal-edition only, and the published container image is the server
-edition, so build a small image from the Linux release archive (`mcpproxy` binary) and run it
-next to `cloudflared` in one pod. Both containers share the pod's loopback interface.
+Remote sign-in requires the personal edition. Run `ghcr.io/smart-mcp-proxy/mcpproxy-personal:latest`
+next to `cloudflared` in one pod so both containers share the loopback interface.
+The image supports Linux amd64 and arm64. Pin a stable `vX.Y.Z` tag for repeatable deployments.
+
+The container runs as UID and GID `10001`. Before starting the pod, make `/data` and
+`/data/mcp_config.json` writable by that user on the persistent volume. Mounting the
+volume replaces the permissions of the image's `/data` directory.
+
+For stdio servers that need additional runtimes, extend the personal image and switch
+back to the unprivileged user after installing packages. For example:
+
+```dockerfile
+FROM ghcr.io/smart-mcp-proxy/mcpproxy-personal:latest
+USER root
+RUN apk add --no-cache python3
+USER 10001:10001
+```
+
+The image listens on `127.0.0.1:8080`, which suits the sidecar pod below but is not
+reachable through Docker's bridge network. For a plain `docker run`, set
+`-e MCPPROXY_LISTEN=0.0.0.0:8080`. The REST API then requires the API key (`X-API-Key`
+header), and you should publish the port on the host's loopback only
+(`-p 127.0.0.1:8080:8080`) unless something in front of it handles authentication:
+
+```bash
+docker run -d -v mcpproxy-data:/data -e MCPPROXY_LISTEN=0.0.0.0:8080 \
+  -p 127.0.0.1:8080:8080 ghcr.io/smart-mcp-proxy/mcpproxy-personal:latest
+```
 
 ```yaml
 apiVersion: apps/v1
@@ -192,7 +221,7 @@ spec:
     spec:
       containers:
         - name: mcpproxy
-          image: registry.example.com/mcpproxy-personal:latest   # your image with the personal binary
+          image: ghcr.io/smart-mcp-proxy/mcpproxy-personal:latest
           # Config and data (logins, the remote-mode marker) both on the volume, so a
           # replaced pod keeps refusing tunnel traffic. The config sets listen 127.0.0.1:8080
           # and remote_oauth.enabled true before the pod is first started.

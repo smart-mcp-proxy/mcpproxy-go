@@ -62,6 +62,21 @@ const (
 	// outside the caller's profile scope. Top-level out-of-scope refusals stay
 	// the Spec 105 non-disclosing row with no block_reason.
 	BlockReasonServerScope BlockReason = "profile_server_scope"
+
+	// Spec 149 FR-020: refusals by a conditional policy rule. An
+	// unconditional deny keeps BlockReasonRule (and the tier cap and the
+	// unannotated handling their Spec 108 values).
+	BlockReasonPolicyDeny                BlockReason = "policy_deny"
+	BlockReasonPolicyRequire             BlockReason = "policy_require"
+	BlockReasonPolicyAllowConditions     BlockReason = "policy_allow_conditions"
+	BlockReasonPolicyRateLimit           BlockReason = "policy_rate_limit"
+	BlockReasonPolicyApprovalDenied      BlockReason = "policy_approval_denied"
+	BlockReasonPolicyApprovalUnavailable BlockReason = "policy_approval_unavailable"
+	BlockReasonPolicyUnevaluable         BlockReason = "policy_unevaluable"
+	// BlockReasonBlockedByPolicy is the generic value a scoped reader sees in
+	// place of a rule refusal whose rule it may not see. View only: it is
+	// never stored.
+	BlockReasonBlockedByPolicy BlockReason = "blocked_by_policy"
 )
 
 // ExplainStep is one link of the access-explanation chain, in the canonical

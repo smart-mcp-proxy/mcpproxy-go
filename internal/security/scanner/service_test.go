@@ -3020,7 +3020,10 @@ func TestStartPass2DoesNotWaitOnUnrelatedPass1(t *testing.T) {
 
 	start := time.Now()
 	svc.startPass2("srv-other", info, 0, "pass1")
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
+	// A Pass 2 that waits takes the whole pass2SlotWait (10 s). Half of it
+	// tells the two apart; a fixed 2 s was less than a slow Windows runner
+	// needs for the source resolution alone (2.24 s seen, #2258).
+	if elapsed := time.Since(start); elapsed > pass2SlotWait/2 {
 		t.Fatalf("Pass 2 waited %s on an unrelated Pass-1 job", elapsed)
 	}
 	waitForPass2Saved(t, store, "srv-other")

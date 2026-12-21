@@ -3,11 +3,12 @@ package connect
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
 // backupNow is the clock seam for backup naming (overridden in tests to force
@@ -45,11 +46,10 @@ func backupFileAvoiding(path string, taken func(backupPath string) bool) (string
 		return "", fmt.Errorf("stat %s: %w", path, err)
 	}
 
-	src, err := os.Open(path)
+	src, err := config.ReadFileWaiting(path)
 	if err != nil {
 		return "", fmt.Errorf("open source for backup: %w", err)
 	}
-	defer src.Close()
 
 	// Uniqueness on same-second collision: O_EXCL guarantees a fresh file, so an
 	// existing backup is never truncated even under a create/create race.
@@ -75,7 +75,7 @@ func backupFileAvoiding(path string, taken func(backupPath string) bool) (string
 	}
 	defer dst.Close()
 
-	if _, err := io.Copy(dst, src); err != nil {
+	if _, err := dst.Write(src); err != nil {
 		return "", fmt.Errorf("copy to backup: %w", err)
 	}
 
@@ -143,7 +143,7 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode, preRename func(
 		}
 	}
 
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := config.RenameReplacing(tmpName, path); err != nil {
 		return fmt.Errorf("rename temp to target: %w", err)
 	}
 

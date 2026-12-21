@@ -135,9 +135,9 @@ These variables control browser behavior for OAuth flows:
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `HEADLESS` | Disable browser launching | `false` |
-| `NO_BROWSER` | Prevent browser opening for OAuth | `false` |
-| `CI` | CI environment detection (disables browser) | - |
+| `HEADLESS` | Disable browser launching in the process that has it set. On `mcpproxy serve` it applies to every login the daemon runs. On `mcpproxy auth login` it works like `--no-browser`: the CLI asks the daemon to open no browser for that login (or opens none itself without a daemon) and prints the authorization URL | `false` |
+| `NO_BROWSER` | Only logged as a hint that a browser may not open; it does not stop one. Use `HEADLESS` or `auth login --no-browser` | `false` |
+| `CI` | Only logged as a hint that a browser may not open; it does not stop one | - |
 | `BROWSER` | Custom browser executable for OAuth | System default |
 
 ### Concurrency Limits
@@ -182,6 +182,9 @@ mcpproxy serve --log-level=debug
 
 # Run in headless mode (no browser for OAuth)
 HEADLESS=true mcpproxy serve
+
+# One login without a browser, against a daemon that opens one otherwise
+mcpproxy auth login --server=github-server --no-browser
 
 # Custom API key
 MCPPROXY_API_KEY="my-secure-key" mcpproxy serve

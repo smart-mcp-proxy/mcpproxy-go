@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"encoding/json"
 	"time"
 )
 
@@ -47,10 +48,18 @@ type ActivityRecord struct {
 	// the call was measured: a call that took under a millisecond has no
 	// duration_ms but a duration_us (0 or more). Absent on rows with no run
 	// time (refused before dispatch, not a call) and on rows stored before it.
-	DurationUs         *int64                 `json:"duration_us,omitempty"`
-	Timestamp          time.Time              `json:"timestamp"`                               // When activity occurred
-	SessionID          string                 `json:"session_id,omitempty"`                    // MCP transport session ID (regenerated on every reconnect)
-	WorkSessionID      string                 `json:"work_session_id,omitempty"`               // Spec 082: one client, one project, across reconnects
+	DurationUs    *int64    `json:"duration_us,omitempty"`
+	Timestamp     time.Time `json:"timestamp"`                 // When activity occurred
+	SessionID     string    `json:"session_id,omitempty"`      // MCP transport session ID (regenerated on every reconnect)
+	WorkSessionID string    `json:"work_session_id,omitempty"` // Spec 082: one client, one project, across reconnects
+	// PolicyChange is set on a policy_change row (Spec 149 FR-024): which
+	// door, what happened and which revision. Administrator-only rows.
+	PolicyChange *ActivityPolicyChange `json:"policy_change,omitempty"`
+	// PolicyRule is set on a refusal a policy rule decided (Spec 149
+	// FR-021): the row id is the refusal's decision_id. A scoped caller sees
+	// it only on its own rows under its own profile; on other rows it is
+	// absent and block_reason reads blocked_by_policy.
+	PolicyRule         *ActivityPolicyRule    `json:"policy_rule,omitempty"`
 	RequestID          string                 `json:"request_id,omitempty"`                    // Correlation id: for a call_tool_* dispatch the attempt id MCPProxy mints; some REST-written rows (skill access, config change) use the X-Request-Id here
 	TransportRequestID string                 `json:"transport_request_id,omitempty"`          // X-Request-Id of the REST request that caused the row (empty for /mcp); differs from request_id on call_tool_* rows
 	ParentID           string                 `json:"parent_id,omitempty"`                     // Correlation id of the parent call (the code_execution whose sandbox issued this sub-call)
@@ -106,6 +115,25 @@ type ActivityRecord struct {
 	HasSensitiveData bool     `json:"has_sensitive_data"`        // Whether sensitive data was detected
 	DetectionTypes   []string `json:"detection_types,omitempty"` // List of detection types found
 	MaxSeverity      string   `json:"max_severity,omitempty"`    // Highest severity level detected (critical, high, medium, low)
+}
+
+// ActivityPolicyRule is the rule reference of a policy refusal row (Spec 149
+// data-model §5). Never the argument values.
+type ActivityPolicyRule struct {
+	Profile  string `json:"profile"`
+	RuleID   string `json:"rule_id"`
+	Effect   string `json:"effect"`
+	Step     string `json:"step"`
+	Reason   string `json:"reason"`
+	Revision uint64 `json:"revision"`
+	// ArgPath and MatcherKind name the argument and matcher that decided
+	// (empty for a CEL condition or an unconditional rule).
+	ArgPath     string `json:"arg_path,omitempty"`
+	MatcherKind string `json:"matcher_kind,omitempty"`
+	// ArgsComplete is false when the stored arguments are not the whole
+	// call (masked, capped or stripped of internal keys).
+	ArgsComplete bool   `json:"args_complete"`
+	Door         string `json:"door,omitempty"`
 }
 
 // ActivityListResponse is the response for GET /api/v1/activity
@@ -222,4 +250,20 @@ type ActivityTopTool struct {
 	Server string `json:"server"` // Server name
 	Tool   string `json:"tool"`   // Tool name
 	Count  int    `json:"count"`  // Activity count
+}
+
+// ActivityPolicyChange is the policy part of a policy_change activity row
+// (Spec 149 FR-024). Outcome is one of applied, proposed, approved,
+// rejected_proposal, stale, rejected, invalid_file, conflict_file.
+type ActivityPolicyChange struct {
+	Door       string          `json:"door"`
+	Outcome    string          `json:"outcome"`
+	ActorKind  string          `json:"actor_kind,omitempty"`
+	ActorName  string          `json:"actor_name,omitempty"`
+	Base       uint64          `json:"base,omitempty"`
+	Revision   uint64          `json:"revision,omitempty"`
+	Label      string          `json:"label,omitempty"`
+	Summary    json.RawMessage `json:"summary,omitempty" swaggertype:"object"`
+	ProposalID string          `json:"proposal_id,omitempty"`
+	Error      string          `json:"error,omitempty"`
 }

@@ -117,6 +117,12 @@ func mcpServerVersion() string {
 
 // MCPProxyServer implements an MCP server that acts as a proxy
 type MCPProxyServer struct {
+	// policyLimits is the core's budget store for Spec 149 `limit` rules
+	// (policy_limit.go).
+	policyLimits policyLimitState
+	// policyAsk is the core's step-7 state for Spec 149 `ask` rules
+	// (policy_ask.go): pending 2026-07-28 prompts and per-session queues.
+	policyAsk policyAskState
 	// skillsCatalogOverride replaces the runtime as the source of skills for
 	// the three agent tools (Spec 125 PR-3). Unit tests inject a fake; nil in
 	// production, where skills() resolves to the runtime.
@@ -220,7 +226,11 @@ type MCPProxyServer struct {
 	// tool (Spec 108-h); installed by SetAdminViews where the REST server is
 	// wired. Nil on a bare test proxy, where every operation answers 503.
 	profilesViewsMu sync.RWMutex
-	profilesViews   profilesAdminViews
+	// profilesUnclassifiedForTest turns off the Spec 149 FR-032
+	// classification of `profiles` tool writes. Tests only: the Spec 108
+	// parity tests compare the tool with REST on writes that widen.
+	profilesUnclassifiedForTest bool
+	profilesViews               profilesAdminViews
 
 	// preflightStateSource overrides the connection-state snapshot the
 	// preflight glue reads (Spec 099). Nil in production, where
@@ -828,6 +838,11 @@ func NewMCPProxyServer(
 
 		// Store/update session information with capabilities
 		sessionStore.SetSession(sessionID, clientName, clientVersion, hasRoots, hasSampling, experimental)
+		negotiated := request.Params.ProtocolVersion
+		if result != nil && result.ProtocolVersion != "" {
+			negotiated = result.ProtocolVersion
+		}
+		sessionStore.SetSessionElicitation(sessionID, formElicitation(&capabilities), negotiated)
 
 		// Spec 108 FR-028 (plan D23): record which credential authenticated
 		// this session and which server instance serves it, so a binding
@@ -1051,6 +1066,9 @@ func NewMCPProxyServer(
 	// direct surface when enable_skills is on at start. The routing-mode
 	// builders above already carry them; this call is a no-op for those.
 	proxy.RefreshSkillsAvailability()
+
+	// Spec 149 FR-055: the core's limit budgets follow every policy revision.
+	proxy.attachPolicyBudgets()
 
 	return proxy
 }
@@ -1756,6 +1774,12 @@ func (p *MCPProxyServer) registerTools(_ bool) {
 	// visibility predicate (adminToolAccess) and per-call gates.
 	credentialsTool := p.buildCredentialsServerTool()
 	p.server.AddTool(credentialsTool.Tool, credentialsTool.Handler)
+
+	// policy - Spec 149: read and change the policy document. Registered like
+	// `profiles`; visibility is the tool filter's (administrators and
+	// capabilities.policy proposers), mutations refuse per call.
+	policyTool := p.buildPolicyServerTool()
+	p.server.AddTool(policyTool.Tool, policyTool.Handler)
 
 	// Intent-based tool variants (Spec 018)
 	// These replace the legacy call_tool with three operation-specific variants
@@ -3038,10 +3062,18 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 			// level (and the lethal-trifecta verdict) leaks the existence and
 			// shape of a hidden server's tools. An administrator without a
 			// selector keeps the whole-fleet view.
+			//
+			// Issue #2283: and only over the tools this caller can invoke —
+			// its profile's rules, unannotated handling and max_tier, and its
+			// credential's own permissions.
+			riskCaller := p.sessionRiskCallerFor(ctx, profileResolution, policy)
 			var risk SessionRisk
-			if scopedOutput {
-				risk = analyzeSessionRiskScoped(snapshot, responseServerDiscoverable)
-			} else {
+			switch {
+			case scopedOutput || riskCaller.limits() || profileScope != nil:
+				// A profile scope with no compiled policy (the anonymous
+				// deny-all guard, a dangling base) still bounds the reach.
+				risk = analyzeSessionRiskForCaller(snapshot, responseServerDiscoverable, riskCaller)
+			default:
 				risk = analyzeSessionRisk(snapshot)
 			}
 			includeWarning := false
@@ -3296,9 +3328,14 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	var args map[string]interface{}
 	var argsErrMsg string
 	if argsJSON := request.GetString("args_json", ""); argsJSON != "" {
-		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+		// Exact numbers (Spec 149 FR-014): the policy decides on, and the
+		// upstream receives, the literal the caller sent.
+		decoded, err := decodeJSONObjectExact([]byte(argsJSON))
+		if err != nil {
 			args = nil
 			argsErrMsg = fmt.Sprintf("Invalid args_json format: %v", err)
+		} else {
+			args = decoded
 		}
 	}
 
@@ -3308,7 +3345,7 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	// alongside it (#1317) — only args_json actually contributing a key
 	// counts as "provided", hence len() rather than a nil check.
 	if len(args) == 0 && argsErrMsg == "" && request.Params.Arguments != nil {
-		if argumentsMap, ok := request.Params.Arguments.(map[string]interface{}); ok {
+		if argumentsMap := exactRequestArguments(request); argumentsMap != nil {
 			if argsParam, ok := argumentsMap["args"]; ok {
 				if argsMap, ok := argsParam.(map[string]interface{}); ok {
 					args = argsMap
@@ -3574,16 +3611,20 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	// reaches the upstream. It names the profile only to a caller whose
 	// effective profile is its own (pin, binding, url, session: Spec 108 D39);
 	// an anonymous caller keeps the non-disclosing text.
-	if policy := profileResolution.Policy; policy != nil {
-		intrinsic := profile.IntrinsicTier(annotations, annotationsFound)
-		admitted, reason, tier := policy.Decide(serverName, actualToolName, intrinsic)
-		if !admitted && reason != profile.ReasonServerNotInProfile {
-			errMsg, blockReason := profileToolPolicyRefusal(reason, tier, policy.Cap, serverName, actualToolName, profileRefusalSubject(profileResolution, profileIdx))
-			recordProfileToolRefusal(ctx, &profile.ToolBlockedError{Reason: blockReason, Message: errMsg})
-			p.emitActivityPolicyDecisionWithBlockReason(ctx, serverName, actualToolName, getSessionID(), requestID, "blocked", errMsg, telemetry.BlockReasonOther, string(blockReason))
-			return mcp.NewToolResultError(errMsg), nil
-		}
+	//
+	// Spec 149 FR-010: the policy document decides here on the arguments the
+	// upstream will receive (steps 2-6, research R2); askBeforeDispatch runs
+	// after every other gate, right before the dispatch.
+	callDecision := p.decideCallPolicy(ctx, callPolicyRequest{
+		Door: storage.PolicyDoorCallTool, Resolution: profileResolution, Index: profileIdx,
+		Server: serverName, Tool: actualToolName, Annotations: annotations, AnnotationsFound: annotationsFound,
+		Args: args, SessionID: getSessionID(), RequestID: requestID,
+		RoundTrip: request.Params.MultiRoundTripParams,
+	})
+	if callDecision.Refused {
+		return callDecision.toolResult(), nil
 	}
+	defer callDecision.Release()
 	if scopedCaller {
 		// Check the caller-selected variant permission after the profile gate,
 		// so a profile denial has the same precedence for every credential
@@ -3847,6 +3888,13 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		return mcp.NewToolResultError(errMsg), nil
 	}
 
+	// Spec 149 step 7 (ask): after every other gate, before the dispatch.
+	if refusal := p.askBeforeDispatch(ctx, callDecision); refusal != nil {
+		return refusal.toolResult(), nil
+	}
+	callDecision.MarkDispatched()
+	ctx = callDecision.withDispatchHook(ctx) // Spec 149 FR-055: the unit counts from the hand-off
+
 	// Emit activity started event with determined source
 	p.emitActivityToolCallStarted(ctx, serverName, actualToolName, sessionID, requestID, activitySource, activityArgs)
 
@@ -3870,8 +3918,11 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	dispatchCtx = p.withLogRelay(dispatchCtx, serverName)                                             // GH #1968
 	result, err := p.dispatchOnEpoch(dispatchCtx, certified, toolName, args)
 	p.noteUpstreamDispatched(dispatchCtx) // one attempt per request that reached the transport
+
 	outcome := p.beginUpstreamOutcome(dispatchCtx, serverName, callInc)
 	defer outcome.record() // Spec 126 FR-035: one outcome on every exit below
+	// Spec 149 FR-055: a call never handed to the transport keeps no limit unit.
+	callDecision.settleDispatch(dispatchCtx)
 	callerr.Observe(ctx, result, err)
 	fwdOut := fwdSink.Outbound()
 	duration := time.Since(startTime)
@@ -5368,6 +5419,7 @@ func (p *MCPProxyServer) handleSetToolEnabledByName(request mcp.CallToolRequest,
 // mcpListHealth copies a server's runtime health for upstream_servers list.
 // No MCP tool can open a sign-in page, and the page and its message come from
 // the upstream server, so both stay away from every agent, admin included.
+// A service name is administrator-only config: an agent token gets none.
 func mcpListHealth(canonical *contracts.HealthStatus, revealHeaders, scopedCaller bool) *contracts.HealthStatus {
 	hs := *canonical
 	if !revealHeaders {
@@ -5378,7 +5430,10 @@ func mcpListHealth(canonical *contracts.HealthStatus, revealHeaders, scopedCalle
 		hs.Summary = logs.RedactContainerMentions(hs.Summary)
 		hs.Detail = logs.RedactContainerMentions(hs.Detail)
 	}
-	return health.ForScopedCaller(&hs)
+	if scopedCaller {
+		return health.ForScopedCaller(&hs)
+	}
+	return health.WithoutSignIn(&hs)
 }
 
 func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallToolResult, error) {
@@ -5645,15 +5700,17 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 			}
 		}
 
-		if canonical := runtimeHealth[server.Name]; canonical != nil {
-			// Keep the MCP visibility/redaction boundary: copy only health, never
-			// the runtime's secret-bearing config fields or an out-of-scope server.
-			serverMap["health"] = mcpListHealth(canonical, revealHeaders, scopedCaller)
-		} else {
+		// Keep the MCP visibility/redaction boundary: copy only health, never
+		// the runtime's secret-bearing config fields or an out-of-scope server.
+		canonical := runtimeHealth[server.Name]
+		if canonical == nil {
 			// During startup (or in a standalone proxy) no runtime snapshot may
-			// exist yet. Preserve the conservative connection-based fallback.
-			serverMap["health"] = health.CalculateHealth(healthInput, health.DefaultHealthConfig())
+			// exist yet. Preserve the conservative connection-based fallback. It
+			// goes through the same projection: its input carries the service
+			// wait and the last error too.
+			canonical = health.CalculateHealth(healthInput, health.DefaultHealthConfig())
 		}
+		serverMap["health"] = mcpListHealth(canonical, revealHeaders, scopedCaller)
 
 		// Add Docker isolation information
 		dockerInfo := map[string]interface{}{

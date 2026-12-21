@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
@@ -1176,4 +1177,30 @@ func TestForScopedCaller(t *testing.T) {
 	assert.Empty(t, got.SignInURL)
 	assert.Equal(t, "This server requires sign-in before its tools can be called.", got.Detail)
 	assert.Equal(t, "https://example.com/x", shared.SignInURL, "the shared health is untouched")
+}
+
+// A service is administrator-only config, so an agent token learns that the
+// server waits for one and nothing else: no name, direct or transitive, and no
+// detail. Level and status stay, so a wait with a problem still reads as one.
+func TestForScopedCaller_NoServiceName(t *testing.T) {
+	for _, problem := range []bool{false, true} {
+		shared := CalculateHealth(HealthCalculatorInput{
+			Name: "search", Enabled: true, State: "disconnected",
+			WaitingForService:  "searxng",
+			ServiceWaitDetail:  "waiting for the service redis: the service is disabled",
+			ServiceWaitProblem: problem,
+		}, nil)
+		require.Contains(t, shared.Summary, "searxng")
+
+		got := ForScopedCaller(shared)
+		assert.Equal(t, "Waiting for a service", got.Summary)
+		assert.Empty(t, got.Detail)
+		assert.Equal(t, shared.Level, got.Level)
+		assert.Equal(t, shared.Status, got.Status)
+		assert.False(t, got.Usable)
+		assert.Equal(t, "Waiting for service searxng", shared.Summary, "the shared health is untouched")
+		assert.Contains(t, shared.Detail, "redis", "the shared health is untouched")
+
+		assert.Same(t, shared, WithoutSignIn(shared), "an administrator's MCP surface keeps the service name")
+	}
 }

@@ -148,7 +148,7 @@ func (o *OAuthConfig) Validate() error {
 	if o == nil {
 		return nil
 	}
-	if err := ValidateOAuthCallbackBaseURL(o.CallbackBaseURL); err != nil {
+	if err := validateServerOAuthCallbackBaseURL(o.CallbackBaseURL); err != nil {
 		return err
 	}
 

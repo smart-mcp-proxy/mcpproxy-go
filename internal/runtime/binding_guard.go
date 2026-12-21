@@ -7,6 +7,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 )
 
@@ -49,6 +50,10 @@ type GuardState struct {
 	// it from storage; a storage read error refuses the change. The evaluators
 	// read the combined view through EffectiveTokens.
 	OAuthBindings []OAuthBinding
+	// Policy is the state's compiled policy document, whose conditional
+	// rules the guard compares (Spec 149 FR-018); nil = the document in
+	// force (a change that leaves the rules alone).
+	Policy *policy.Compiled
 }
 
 // BindingGuard evaluates FR-008a. Implementations must be safe for concurrent

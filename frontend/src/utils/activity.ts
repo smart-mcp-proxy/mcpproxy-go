@@ -3,6 +3,8 @@
  * Extracted for reuse across Activity.vue and ActivityWidget.vue
  */
 
+import { policyChangeSummary } from '@/utils/policyActivity'
+import type { ActivityPolicyChange } from '@/types/api'
 import { formatDateTime } from './datetime'
 import type { UiIconName } from './uiIcons'
 import {
@@ -45,6 +47,7 @@ export const ACTIVITY_TYPE_LABELS: Record<string, string> = {
   'upstream_event': 'Upstream Event', // Spec 124: connection lost/restored, process exited, OAuth refresh failed, login required
   'skill_quarantine_change': 'Skill Approval Change', // Spec 125: a skill's approval state (administrator-only)
   'instructions_change': 'Instructions Review Change', // Spec 146: upstream instructions review decision (administrator-only)
+  'policy_change': 'Policy Change', // Spec 149: an attempt to change the policy document (administrator-only)
   'skill_access': 'Skill Access', // Spec 125: an agent searched, loaded or read a skill
   'client_request': 'Client Request', // #1964: an upstream asked the client for elicitation, sampling or roots
   'tool_title_approved': 'Tool Title Approved', // Spec 137: a tool title was approved (administrator-only)
@@ -129,6 +132,7 @@ const typeIcons: Record<string, UiIconName> = {
   'upstream_event': 'plug',
   'skill_quarantine_change': 'book',
   'instructions_change': 'lightbulb',
+  'policy_change': 'pencil',
   'skill_access': 'bookOpen',
   'client_request': 'hand',
   'tool_title_approved': 'eye',
@@ -141,7 +145,10 @@ const statusLabels: Record<string, string> = {
   'error': 'Error',
   'blocked': 'Blocked',
   // Spec 093: shed by a concurrency limit before reaching the upstream.
-  'rejected': 'Rejected'
+  'rejected': 'Rejected',
+  // Spec 149 FR-050: the rows of an ask rule's approval prompt.
+  'approval_requested': 'Approval requested',
+  'approved': 'Approved'
 }
 
 // Status badge CSS classes (DaisyUI)
@@ -523,7 +530,7 @@ export const isChildCall = (a?: ActivityLinkFields | null): boolean => Boolean(a
  * the same six characters on the same row.
  */
 export const activityDetailsText = (
-  a?: (ActivityLinkFields & { metadata?: Record<string, any> | null }) | null
+  a?: (ActivityLinkFields & { metadata?: Record<string, any> | null; policy_change?: ActivityPolicyChange }) | null
 ): string => {
   if (!a) return ''
   if (a.tool_name) return a.tool_name
@@ -531,6 +538,8 @@ export const activityDetailsText = (
     const summary = formatPreflightSummary(a.metadata)
     if (summary) return summary
   }
+  // Spec 149: a policy_change row says what happened to which revision.
+  if (a.policy_change) return policyChangeSummary(a.policy_change)
   const action = a.metadata?.action
   return action ? String(action) : ''
 }
@@ -773,6 +782,9 @@ export interface ActivityRunFields {
   profile?: string
   profile_source?: string
   token_name?: string
+  // Spec 149: the rule that refused the call, and a policy change's own fields.
+  policy_rule?: { profile?: string; rule_id?: string; revision?: number } | null
+  policy_change?: ActivityPolicyChange
 }
 
 /** A run of identical consecutive rows. `count === 1` for an ordinary row. */
@@ -850,6 +862,11 @@ const runIdentity = (a: ActivityRunFields): string => {
     // A preflight or config change says everything in metadata.action / verdict;
     // two of them are only "the same row twice" if that text matches too.
     batch ? '' : activityDetailsText(a as Parameters<typeof activityDetailsText>[0]),
+    // Spec 149: refusals by different rules are not one row repeated: the
+    // drawer of the lead names one rule for all of them. The revision is left
+    // out: the same rule refusing the same call is one run (a re-created
+    // profile gets a new revision); the lead's drawer shows its revision.
+    a.policy_rule ? [a.policy_rule.profile ?? '', a.policy_rule.rule_id ?? ''] : '',
   ])
 }
 

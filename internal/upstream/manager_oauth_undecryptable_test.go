@@ -125,6 +125,12 @@ var oauthReadPathInventory = []string{
 	"internal/upstream/core/connection_oauth.go:resolveCallbackRedirectURIForPersistence",
 	"internal/upstream/core/oauth_refresh.go:Client.oauthRefreshRequest",
 	"internal/upstream/core/oauth_refresh_replay.go:Client.withRefreshReplay",
+	// Issue #2281: the logout clears read the record they delete, to revoke
+	// it upstream. An undecryptable row is deleted all the same and reported
+	// as Unreadable (revocation "skipped", "token_unreadable"), never as "no
+	// token" and never as a failed logout.
+	"internal/upstream/cli/client.go:clearOAuthTokenStandalone",
+	"internal/upstream/manager.go:Manager.ClearOAuthTokenForLogoutOf",
 	"internal/upstream/manager.go:Manager.RefreshOAuthToken",
 	"internal/upstream/manager.go:Manager.scanForNewTokens",
 }
@@ -135,6 +141,9 @@ var oauthReadFuncs = map[string]bool{
 	"HasPersistedToken":        true,
 	"HasPersistedTokenBound":   true,
 	"GetPersistedRefreshToken": true,
+	// Issue #2281: read-and-delete for an explicit logout.
+	"ClearOAuthStateForLogout":           true,
+	"ClearOAuthTokenForStandaloneLogout": true,
 }
 
 func TestOAuthTokenReadPathInventory(t *testing.T) {

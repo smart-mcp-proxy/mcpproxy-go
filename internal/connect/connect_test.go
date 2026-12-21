@@ -758,8 +758,10 @@ func TestConnect_Cursor_SSEType(t *testing.T) {
 
 	servers := data["mcpServers"].(map[string]interface{})
 	entry := servers["mcpproxy"].(map[string]interface{})
-	if entry["type"] != "sse" {
-		t.Errorf("Expected type=sse for Cursor, got %v", entry["type"])
+	// mcpproxy serves Streamable HTTP only; "sse" makes Cursor hang on GET /mcp
+	// and "http" makes the config importer misdetect the file as Claude Code.
+	if _, has := entry["type"]; has {
+		t.Errorf("Expected no type for Cursor, got %v", entry["type"])
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
@@ -63,6 +64,13 @@ type ExplainRequest struct {
 	Profile   string
 	Anonymous bool
 	Tool      string
+	// AsProfile, with Client or Token, evaluates that credential under a
+	// profile it selected (a session selection, /mcp/p/<profile>): its
+	// servers, permissions and identity apply, the profile decides.
+	AsProfile string
+	// Candidate, when set, explains against this policy document as if it
+	// were in force (Spec 149 T068).
+	Candidate *policy.Document
 }
 
 // ExplainAccess is GET /access/explain for an administrator.
@@ -99,6 +107,18 @@ func (s *Server) ExplainAccess(ctx context.Context, q ExplainRequest) (*internal
 		subject = profile.AccessSubject{Kind: profile.AccessSubjectProfile, Profile: q.Profile}
 	default:
 		subject = profile.AccessSubject{Kind: profile.AccessSubjectAnonymous}
+	}
+	if q.AsProfile != "" {
+		if subject.Kind != profile.AccessSubjectClient && subject.Kind != profile.AccessSubjectToken {
+			return nil, &requestError{http.StatusBadRequest, "as_profile needs a client or a token"}
+		}
+		subject.Profile = q.AsProfile
+	}
+	if q.Candidate != nil {
+		if s.policyService == nil {
+			return nil, internalRuntime.ErrPolicyUnavailable
+		}
+		return s.policyService.ExplainCandidate(ctx, subject, q.Tool, q.Candidate)
 	}
 	return s.profiles().Explain(ctx, subject, q.Tool)
 }

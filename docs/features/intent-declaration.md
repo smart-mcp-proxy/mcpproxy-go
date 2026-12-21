@@ -232,6 +232,18 @@ An explicit `readOnlyHint: true` always means read. The MCP schema defines `dest
 
 The annotations in `retrieve_tools` are the ones the upstream sent; MCPProxy does not rewrite them. Annotations are hints from the server: MCPProxy cannot verify them, so quarantine and approval still apply to every tool.
 
+### Session risk
+
+`retrieve_tools` also returns `session_risk`: whether the tools this caller can invoke combine open-world access, write access and destructive actions (`has_open_world_tools`, `has_write_tools`, `has_destructive_tools`). All three is the lethal trifecta (`lethal_trifecta: true`, `level: "high"`), two is `medium`, fewer is `low`. A missing hint counts as its MCP default: open world, destructive, not read-only. The prose `warning` is added only with `tool_response_session_risk_warning: true` in the config or `include_session_risk_warning: true` on the call.
+
+The verdict covers only the tools the caller can invoke, decided the way discovery and the call gates decide them:
+
+- servers in the caller's reach (token scope and profile servers), connected;
+- the caller's [profile](profiles.md): tools its rules deny or its `unannotated` handling hides do not count. With a [policy file](policy.md) in force a tool that a conditional `allow` names counts, because some calls to it may be admitted;
+- the credential's permissions: an agent token without `write` or `destructive` does not count the tools that need them.
+
+Within the caller's ceiling (the profile's `max_tier`, or the highest permission of a token that lacks some), an admitted tool counts at its tier and no higher: under `max_tier: read` a read tool adds no write or destructive flag, under `write` a write tool adds no destructive flag. An unannotated tool the profile classifies (`as_read`, `as_write`, `tools.classify`) counts at that tier. Two cases still count in full: a tool an `allow` rule admits above the cap (the caller can call it), and an unannotated tool the profile does not classify (its tier is unknown, and a token's `read` permission does not make it safe). So a read-capped profile reports `low` unless it has such an `allow` rule, and a write-capped one at most `medium` on the same terms. A caller with no profile limits and a token with every permission gets the verdict over every tool in reach, as before.
+
 ### Upgrade note: read-only tools with destructiveHint
 
 Before v0.78.0, `destructiveHint: true` outranked `readOnlyHint: true`, so such tools were routed through `call_tool_destructive` and had the `destructive` tier. They are now `read`. What changes for them:
