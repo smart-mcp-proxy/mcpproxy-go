@@ -132,7 +132,7 @@ Following Go project structure from plan.md:
 
 ### Tests for User Story 4
 
-- [ ] T035 [P] [US4] Write test for handleExportActivity in internal/httpapi/activity_test.go (json + csv formats)
+- [x] T035 [P] [US4] Write test for handleExportActivity in internal/httpapi/activity_test.go (json + csv formats)
 
 ### Implementation for User Story 4
 

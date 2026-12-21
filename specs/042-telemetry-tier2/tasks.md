@@ -103,8 +103,8 @@ Single Go module project. All Go source under `internal/` and `cmd/`. New tests 
 ### Tests for User Story 2 ⚠️
 
 - [ ] T035 [P] [US2] Write failing test `internal/server/mcp_test.go::TestBuiltinToolCounterIncrementsPerCall` — call each built-in handler once, assert each counter is exactly 1.
-- [ ] T036 [P] [US2] Write failing test `internal/server/mcp_test.go::TestUpstreamToolCallIncrementsBucket` — invoke a fake upstream proxied call 15 times, assert `Snapshot().UpstreamToolCallCountBucket == "11-100"`.
-- [ ] T037 [P] [US2] Write failing test `internal/server/mcp_test.go::TestUpstreamToolNameNotInSnapshot` — call upstream tool with deliberately distinctive name `"my-canary-server:do-secret-thing"`, render `Snapshot()`, marshal to JSON, assert the JSON does not contain `canary` or `secret`.
+- [x] T036 [P] [US2] Write failing test `internal/server/mcp_test.go::TestUpstreamToolCallIncrementsBucket` — invoke a fake upstream proxied call 15 times, assert `Snapshot().UpstreamToolCallCountBucket == "11-100"`.
+- [x] T037 [P] [US2] Write failing test `internal/server/mcp_test.go::TestUpstreamToolNameNotInSnapshot` — call upstream tool with deliberately distinctive name `"my-canary-server:do-secret-thing"`, render `Snapshot()`, marshal to JSON, assert the JSON does not contain `canary` or `secret`.
 
 ### Implementation for User Story 2
 
