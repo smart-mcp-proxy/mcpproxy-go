@@ -300,7 +300,7 @@ Every change is a new revision made against a **base** revision; a write whose b
 
 - **CLI**: `mcpproxy policy show | diff | apply | rule | history | rollback | proposals` ([Policy commands](../cli/policy-commands.md)).
 - **REST**: `/api/v1/policy…` ([REST API](../api/rest-api.md#policy)).
-- **MCP**: the `policy` tool (`read`, `schema`, `validate`, `diff`, `explain`, `submit`, `proposal_status`), listed for administrators and for agents whose profile has `capabilities.policy: propose`.
+- **MCP**: the `policy` tool (`read`, `schema`, `validate`, `diff`, `explain`, `suggest`, `submit`, `proposal_status`), listed for administrators and for agents whose profile has `capabilities.policy: propose`.
 
 Each change is labelled **narrowing** (it can only take access away) or **widening** (anything else, including description and title changes, a changed classification, a removed profile and a moved binding). A widening change from an agent does not take effect: it becomes a **proposal** that an administrator approves (`mcpproxy policy proposals approve <id>`), which applies it on the revision it was made against. This holds for an administrator credential on MCP too, and for the `profiles` tool: its widening writes answer with the proposal instead of changing anything.
 
@@ -311,7 +311,7 @@ profiles:
       policy: propose   # agents bound to "work" may propose rule changes for "work"
 ```
 
-A proposer sends per-rule operations on its own profile only, and sees only the effect of its own operations. Every write attempt, applied or not, is a `policy_change` [activity](activity-log.md) row visible to administrators only.
+A proposer sends per-rule operations on its own profile only, and sees only the effect of its own operations. For the whole flow with a setup agent and working agents, see [Let an agent set up access for other agents](../guides/agent-managed-access.md). Every write attempt, applied or not, is a `policy_change` [activity](activity-log.md) row visible to administrators only.
 
 ## What happens to mcp_config.json
 
