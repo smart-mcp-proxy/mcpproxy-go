@@ -3617,8 +3617,12 @@ components:
       description: Tool quarantine metrics for this server
       properties:
         blocked_count:
-          description: Number of disabled (blocked) tools
+          description: Disabled tools in the catalog, or all disabled records when
+            stale
           type: integer
+        blocked_count_stale:
+          description: Catalog unavailable; blocked_count may include removed tools
+          type: boolean
         changed_count:
           description: Number of tools whose description/schema changed since approval
           type: integer

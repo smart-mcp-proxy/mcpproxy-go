@@ -4506,6 +4506,30 @@ func (s *Server) GetTokenSavings() (*contracts.ServerTokenMetrics, error) {
 	return s.runtime.CalculateTokenSavings()
 }
 
+// DiscoveredToolNames returns the cached catalog before policy filtering.
+// Avoid building schemas or contacting upstreams on the server list path.
+func (s *Server) DiscoveredToolNames(name string) (map[string]bool, bool) {
+	inc, ok := s.ServerIncarnation(name)
+	if !ok || s.runtime.Supervisor() == nil {
+		return nil, false
+	}
+	status, ok := s.runtime.Supervisor().StateView().GetServer(name)
+	if !ok || status == nil || !status.Connected || !status.ToolsDiscovered || status.Incarnation != inc {
+		return nil, false
+	}
+	if s.mcpProxy != nil {
+		epoch, state := s.mcpProxy.liveConnectionState(name)
+		if state == liveClientDisconnected || (state == liveClientConnected && epoch != status.DiscoveryEpoch) {
+			return nil, false
+		}
+	}
+	names := make(map[string]bool, len(status.Tools))
+	for _, tool := range status.Tools {
+		names[tool.Name] = true
+	}
+	return names, true
+}
+
 // GetServerTools returns tools for a specific server
 func (s *Server) GetServerTools(serverName string) ([]map[string]interface{}, error) {
 	return s.serverToolMapsBound(serverName, false, true)

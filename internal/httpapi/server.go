@@ -2276,6 +2276,12 @@ func redactServerSecretFields(server *contracts.Server) {
 	oauth.RedactServerSecretFields(server)
 }
 
+// A completed, unfiltered discovery distinguishes an empty catalog from
+// an upstream still reconnecting. Controllers without it report stale counts.
+type discoveredToolProvider interface {
+	DiscoveredToolNames(serverName string) (map[string]bool, bool)
+}
+
 // enrichServersWithQuarantineStats adds quarantine metrics (pending/changed tool counts)
 // to each server in the list. This enables the frontend to show quarantine badges.
 func (s *Server) enrichServersWithQuarantineStats(servers []contracts.Server) {
@@ -2288,9 +2294,20 @@ func (s *Server) enrichServersWithQuarantineStats(servers []contracts.Server) {
 		}
 
 		var pending, changed, blocked int
+		var advertised map[string]bool
+		var checked, current bool
 		for _, rec := range records {
 			if rec.Disabled {
-				blocked++
+				// Retain the policy if a tool disappears and later returns (#2379).
+				if !checked {
+					checked = true
+					if provider, ok := s.controller.(discoveredToolProvider); ok && servers[i].Connected {
+						advertised, current = provider.DiscoveredToolNames(servers[i].Name)
+					}
+				}
+				if !current || advertised[rec.ToolName] {
+					blocked++
+				}
 			}
 			switch rec.Status {
 			case storage.ToolApprovalStatusPending:
@@ -2302,9 +2319,10 @@ func (s *Server) enrichServersWithQuarantineStats(servers []contracts.Server) {
 
 		if pending > 0 || changed > 0 || blocked > 0 {
 			servers[i].Quarantine = &contracts.QuarantineStats{
-				PendingCount: pending,
-				ChangedCount: changed,
-				BlockedCount: blocked,
+				PendingCount:      pending,
+				ChangedCount:      changed,
+				BlockedCount:      blocked,
+				BlockedCountStale: checked && !current,
 			}
 		}
 	}
