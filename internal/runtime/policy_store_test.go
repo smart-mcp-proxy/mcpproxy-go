@@ -112,6 +112,31 @@ func TestPolicyMigration_ConvertsProfilesOnce(t *testing.T) {
 	assert.Equal(t, snap.Hash, g.rt.PolicySnapshot().Hash)
 }
 
+// #2388: a "*" servers entry matched nothing before the all-servers scope, so
+// the migration drops it. That difference is the migration's own, not a hand
+// edit of the generated copy.
+func TestPolicyMigration_DroppedStarIsNotAHandEdit(t *testing.T) {
+	g := newPolicyRig(t, func(cfg *config.Config) {
+		cfg.Profiles = append(cfg.Profiles, config.ProfileConfig{Name: "star", Servers: []string{"*"}})
+	})
+	require.Len(t, g.revisions(), 1)
+	assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State, "a first migration reports no hand edit")
+
+	g.rt.policyAfterBoot()
+	cfg, err := config.LoadFromFile(g.cfgPath)
+	require.NoError(t, err)
+	require.NotNil(t, cfg.PolicyMirror, "the generated copy is still written")
+	for _, p := range cfg.Profiles {
+		if p.Name == "star" {
+			assert.Empty(t, p.Servers, "the copy carries the migrated profile")
+		}
+	}
+
+	// The next start reads the generated copy: still no hand edit.
+	g.restart()
+	assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State)
+}
+
 func TestPolicyMigration_NothingToMigrateWritesNoFile(t *testing.T) {
 	g := newPolicyRig(t, func(cfg *config.Config) { cfg.Profiles = nil })
 	_, err := os.Stat(g.policyPath())
