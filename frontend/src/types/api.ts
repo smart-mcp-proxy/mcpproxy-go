@@ -42,6 +42,7 @@ export interface QuarantineStats {
   pending_count: number
   changed_count: number
   blocked_count: number
+  blocked_count_stale?: boolean
 }
 
 // Security scan summary (Spec 039)

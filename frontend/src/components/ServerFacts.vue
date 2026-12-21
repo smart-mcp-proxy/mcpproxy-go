@@ -19,7 +19,7 @@
       </div>
       <div v-if="toolCount !== undefined" class="flex items-center gap-1.5" data-test="fact-tools">
         <dt class="text-base-content/70">Tools</dt>
-        <dd data-test="server-tools-count"><span>{{ toolCount }} available</span><span v-if="(disabledTools ?? 0) > 0" class="text-error">, {{ disabledTools }} disabled</span></dd>
+        <dd data-test="server-tools-count"><span>{{ toolCount }} available</span><span v-if="(disabledTools ?? 0) > 0" class="text-error">, {{ disabledTools }} disabled{{ server.quarantine?.blocked_count_stale ? ' (stale)' : '' }}</span></dd>
       </div>
       <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 col-span-full" data-test="fact-trust">
         <dt class="text-base-content/70">Trust mode</dt>
