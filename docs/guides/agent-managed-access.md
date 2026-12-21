@@ -9,14 +9,14 @@ description: Use one administrator agent to draft profiles and issue credentials
 Use two roles. A **setup agent** holds the administrator API key and drafts profiles, rules and credentials over MCP. **Working agents** each hold their own credential, bound to one profile, and can do only what that profile allows. You are done when a working agent is connected with a profile the setup agent wrote and you approved, and the change is in the policy history.
 
 :::caution What the approval step covers
-Over MCP, a change to the policy that widens access is stored as a **proposal** and waits for you, also when the agent holds the administrator key. That catches the mistakes of an agent that follows its instructions. It does not contain an agent that holds the administrator key and works against you: the same key can issue a credential for any existing profile at once (step 4) and can call the REST API, where a policy change applies without a proposal. Give the administrator key only to an agent and a machine you trust.
+A widening change sent with the `policy` tool's `submit`, or with the `profiles` tool once a policy is in force, is stored as a **proposal** and waits for you, also when the agent holds the administrator key. That catches the mistakes of an agent that follows its instructions. It does not contain an agent that holds the administrator key and works against you: the same key can issue a credential for any existing profile at once (step 4) and can call the REST API, where a policy change applies without a proposal. Give the administrator key only to an agent and a machine you trust.
 :::
 
 ## Before you start
 
 - The [policy document](/features/policy) must be available in your MCPProxy version. `mcpproxy policy show` prints the policy in force; on an install with no profiles yet it prints `# revision: 0` and no document.
-- The instance uses the default **`retrieve_tools`** [routing mode](/features/routing-modes). In `direct` mode `/mcp` lists upstream tools only, without the tools this guide uses.
-- `read_only_mode` and `disable_management` are off; either one blocks the writes below.
+- The instance uses the default **`retrieve_tools`** [routing mode](/features/routing-modes). In `direct` mode `/mcp` does not list the tools this guide uses.
+- `read_only_mode` and `disable_management` are off; either one blocks the setup agent's writes over MCP.
 - The upstream servers the profile will name are already configured and [approved](/features/security-quarantine).
 - Turn on authentication for MCP. Without it a worker could drop its credential and reach more than its profile, so issuing a credential is refused (`binding_bypassable_without_auth`):
 
@@ -114,11 +114,11 @@ For a whole-document proposal the list of changes names what is added, changed o
 mcpproxy policy show
 ```
 
-If it is not what you expected, roll back (step 6). A proposal goes stale when the policy changes before you approve it; a whole-document proposal must then be submitted again.
+If it is not what you expected, roll back to the revision before it (step 6); after the very first revision there is none, so correct the document instead. A proposal goes stale when the policy changes before you approve it; a whole-document proposal must then be submitted again.
 
 **Expected:** `revision 1 (widening)`, and `mcpproxy profile list` shows `work-readonly`.
 
-A change that only takes access away needs no approval. For a new `deny` rule the agent's `submit` normally answers `{"applied": 2, "label": "narrowing", "warnings": null}` and the rule is in force at once.
+A change that the classifier labels `narrowing` needs no approval; `diff` tells the agent the label beforehand. Adding a `deny` rule is the usual case: for it the agent's `submit` normally answers `{"applied": 2, "label": "narrowing", "warnings": null}` and the rule is in force at once.
 
 ## 4. Issue a credential for a working agent
 
@@ -169,18 +169,18 @@ A call refused by a policy rule is recorded with that rule; see [the activity lo
 
 ## 6. Change access later
 
-Do not replace the credential. Change what its profile allows, or move it:
+For most changes the credential stays as it is: change what its profile allows, or move a client to another profile.
 
 | You want | How |
 |---|---|
 | Add or remove one rule | Ask the setup agent. It sends `ops` (`add`, `replace`, `remove`) for one profile instead of a whole document. Widening waits for your approval. |
 | Move a connected client to another existing profile | `mcpproxy client set-profile <client> <profile>`, or the setup agent's `profiles` `assign` with `client` and `profile`. |
-| Move an agent token to another profile | Revoke it and issue a new token for the other profile. |
+| Move an agent token to another profile | Revoke it and issue a new token for the other profile. The worker needs the new secret in its config. |
 | Fix a call that a policy rule refused | `mcpproxy policy suggest --from <decision-id>` lists candidate changes and `--apply N` submits one; in the Web UI, **Fix this** on the refused row in Activity. A refusal by the tier cap or the server list has no rule and no candidate: change the profile instead. |
 | Stop a worker | `credentials` `revoke` with `token` or `client`, or `mcpproxy token revoke <name>`. The credential is refused on its next request. |
 | Undo a change | `mcpproxy policy history`, then `mcpproxy policy rollback <revision>` to a revision listed there. The first revision cannot be rolled back to "no policy"; remove the profile instead. |
 
-Changes apply to a working agent's next request; its config file is not touched.
+Rule and profile changes, and moving a client, apply to the working agent's next request; its config file is not touched.
 
 ## Optional: let a working agent ask for more
 
@@ -197,10 +197,10 @@ Such an agent sees the `policy` tool with a narrow view:
 
 - `read` returns its own profile only; `view: "full"` is refused.
 - `submit` takes rule `ops` on its own profile only, never a whole document, a new profile or a binding.
-- `suggest` works for its own refused calls.
+- `suggest` works for its own calls that a policy rule refused.
 - Narrowing applies at once. Widening becomes a proposal, and `proposal_status` tells the agent whether you approved it.
 
-Adding the capability is itself a widening change. The `profiles` tool cannot set it: use a whole document, or edit the file and run `mcpproxy policy apply`.
+Adding the capability is itself a widening change. The `profiles` tool cannot set it: use a whole document, or save `mcpproxy policy show` to a file, add the capability there and run `mcpproxy policy apply <file>`.
 
 ## What the setup agent should not get
 
