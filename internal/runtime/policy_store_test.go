@@ -422,3 +422,37 @@ func TestPolicyMigration_NothingMigratedNoNotice(t *testing.T) {
 	g := newPolicyRig(t, func(cfg *config.Config) { cfg.Profiles = nil })
 	assert.Empty(t, g.rt.PolicyHealth().Notices)
 }
+
+func TestPolicyStore_FirstMigrationWithWildcardServersIsNotMirrorEdited(t *testing.T) {
+	g := newPolicyRig(t, func(cfg *config.Config) {
+		cfg.Profiles = []config.ProfileConfig{
+			{Name: "star", Servers: []string{"*"}},
+			{Name: "ro", Servers: []string{"a"}, MaxTier: "read"},
+		}
+	})
+
+	// First-time migration drops the legacy "*" server entry; this rewrite is
+	// produced by the migration itself, not a hand edit of the mirror.
+	assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State)
+
+	var star *config.ProfileConfig
+	for i := range g.rt.Config().Profiles {
+		if g.rt.Config().Profiles[i].Name == "star" {
+			star = &g.rt.Config().Profiles[i]
+			break
+		}
+	}
+	require.NotNil(t, star)
+	assert.Empty(t, star.Servers)
+
+	assert.True(t, g.rt.policy.mirrorDirty.Load(), "migrated mirror should be queued for persistence")
+	require.NoError(t, g.rt.persistPolicyMirror())
+
+	disk, err := config.LoadFromFile(g.cfgPath)
+	require.NoError(t, err)
+	for _, p := range disk.Profiles {
+		if p.Name == "star" {
+			assert.Empty(t, p.Servers, "migrated mirror should be persisted without legacy wildcard")
+		}
+	}
+}

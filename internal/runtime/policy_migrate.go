@@ -63,6 +63,7 @@ func (r *Runtime) loadPolicyAtStartup(cfg *config.Config) {
 	if rerr != nil {
 		r.logger.Error("policy file unreadable", zap.String("path", ps.path), zap.Error(rerr))
 	}
+	migrated := false
 	switch {
 	case rerr != nil:
 		r.adoptHeadOrRefuse(head, headDoc, "the policy file cannot be read: "+rerr.Error())
@@ -113,6 +114,7 @@ func (r *Runtime) loadPolicyAtStartup(cfg *config.Config) {
 			ps.setHealth(PolicyStateInvalidFile, "migration failed: "+err.Error())
 			return
 		}
+		migrated = true
 	}
 
 	snap := ps.Snapshot()
@@ -121,12 +123,12 @@ func (r *Runtime) loadPolicyAtStartup(cfg *config.Config) {
 	}
 	edited := config.MirrorEdited(&loaded, snap.Mirror.Profiles, snap.Mirror.AnonymousProfile)
 	overlayPolicyConfig(cfg, snap, nil)
-	if edited && !recovered {
+	if edited && !recovered && !migrated {
 		r.logger.Warn("the profiles or anonymous_profile in the config file were edited by hand; they are generated from the policy file and were rewritten",
 			zap.String("policy_file", ps.path))
 		ps.markMirrorEdited()
 	}
-	if edited || recovered || cfg.PolicyMirror == nil || cfg.PolicyMirror.Revision != snap.Revision {
+	if edited || recovered || migrated || cfg.PolicyMirror == nil || cfg.PolicyMirror.Revision != snap.Revision {
 		if err := r.persistPolicyMirror(); err != nil {
 			r.logger.Warn("config mirror could not be written", zap.Error(err))
 		}
