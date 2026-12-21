@@ -126,11 +126,15 @@ func TestPolicyMigration_DroppedStarIsNotAHandEdit(t *testing.T) {
 	cfg, err := config.LoadFromFile(g.cfgPath)
 	require.NoError(t, err)
 	require.NotNil(t, cfg.PolicyMirror, "the generated copy is still written")
+	found := false
 	for _, p := range cfg.Profiles {
 		if p.Name == "star" {
+			found = true
 			assert.Empty(t, p.Servers, "the copy carries the migrated profile")
 		}
 	}
+	assert.True(t, found, "the migrated profile stays in the copy")
+	assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State, "writing the copy reports no hand edit")
 
 	// The next start reads the generated copy: still no hand edit.
 	g.restart()
