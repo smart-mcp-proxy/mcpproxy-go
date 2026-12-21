@@ -46,8 +46,9 @@ type Client struct {
 	// Spec 116: the config and the commit generation it belongs to are one
 	// atomic pair, so a reader never sees a config with another commit's
 	// generation (Generation, SetConfigAt).
-	cfg        atomic.Pointer[stampedConfig]
-	coreClient *core.Client
+	cfg              atomic.Pointer[stampedConfig]
+	coreClient       *core.Client
+	secretRecoveryMu sync.Mutex // Serialize dependency probes for this instance.
 
 	// connectGate, when set, can refuse a connect while a service the server
 	// needs is not ready (config.ServerConfig.DependsOn). Set once, before the
@@ -644,6 +645,10 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 		return ErrInstanceUnregistered
 	}
 
+	if mc.IsUserLoggedOut() {
+		mc.mu.Unlock()
+		return ErrConnectAborted
+	}
 	// The health loop that asked for this reconnect was stopped by a
 	// Disconnect: the user (or the manager) wants this client down.
 	if monitoringStopped(stop) {
@@ -785,6 +790,11 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 		// ConnectionInfo their callbacks publish already carries the window.
 		mc.syncRetryAfterFromTransport()
 
+		// Classify a missing wire credential before OAuth string matching.
+		if core.IsUnresolvedSecretError(connectErr) {
+			mc.StateManager.SetError(connectErr)
+			return fmt.Errorf("core client connection failed: %w", connectErr)
+		}
 		// Check if this is a deferred OAuth requirement (pending user action)
 		if core.IsOAuthPending(connectErr) {
 			mc.logger.Info("⏳ OAuth authentication pending user action",
@@ -2435,6 +2445,13 @@ func (mc *Client) performHealthCheckFor(stop <-chan struct{}) {
 	if mc.IsUserLoggedOut() {
 		mc.logger.Debug("Health check skipped - user explicitly logged out",
 			zap.String("server", mc.GetConfig().Name))
+		return
+	}
+
+	// Only the generation-bound supervisor can recreate a client whose
+	// immutable wire credentials failed to resolve. Do not reset its retry
+	// deadline by repeatedly connecting the same failed core.
+	if types.RecoverableSecretDependency(mc.GetConnectionInfo().LastError) {
 		return
 	}
 

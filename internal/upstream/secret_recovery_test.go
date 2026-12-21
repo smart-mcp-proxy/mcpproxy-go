@@ -1,0 +1,177 @@
+package upstream
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
+	"github.com/stretchr/testify/require"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
+)
+
+type recoveryProvider struct {
+	available atomic.Bool
+	present   atomic.Bool
+}
+
+func (p *recoveryProvider) CanResolve(kind string) bool { return kind == "keyring" }
+func (p *recoveryProvider) IsAvailable() bool           { return p.available.Load() }
+func (p *recoveryProvider) Resolve(_ context.Context, _ secret.Ref) (string, error) {
+	if !p.present.Load() {
+		return "", errors.New("fixture secret missing")
+	}
+	return "synthetic-keyring-test", nil
+}
+func (p *recoveryProvider) Store(context.Context, secret.Ref, string) error {
+	return errors.New("unexpected write")
+}
+func (p *recoveryProvider) Delete(context.Context, secret.Ref) error {
+	return errors.New("unexpected delete")
+}
+func (p *recoveryProvider) List(context.Context) ([]secret.Ref, error) { return nil, nil }
+
+func TestSecretRecoveryAt(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("automatic keyring probes require Linux Secret Service")
+	}
+	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
+	var hits atomic.Int32
+	fixture := mcpserver.NewMCPServer("recovery-fixture", "1")
+	fixture.AddTool(mcp.NewTool("echo"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return mcp.NewToolResultText("recovered"), nil
+	})
+	inner := mcpserver.NewStreamableHTTPServer(fixture)
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Header.Get("Authorization") != "Bearer synthetic-keyring-test" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		inner.ServeHTTP(w, r)
+	}))
+	t.Cleanup(httpServer.Close)
+	p := &recoveryProvider{}
+	p.present.Store(true)
+	resolver := secret.NewResolver()
+	resolver.RegisterProvider("keyring", p)
+	manager := newGenTestManager(t)
+	manager.SetSecretResolver(resolver)
+	cfg := &config.ServerConfig{Name: "synthetic-remote", URL: httpServer.URL + "/mcp", Protocol: "http", Enabled: true,
+		Headers: map[string]string{"Authorization": "Bearer ${keyring:fixture}"}}
+	manager.AdvanceGenerations([]GenerationChange{present(cfg.Name, 1, cfg)})
+	require.NoError(t, manager.AddServerConfigAt(cfg.Name, cfg, 1))
+	first := registered(t, manager, cfg.Name)
+	t.Cleanup(func() {
+		if c, ok := manager.GetClient(cfg.Name); ok {
+			_ = c.Disconnect()
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	require.Error(t, manager.ConnectServerAt(ctx, cfg.Name, 1))
+	require.Zero(t, hits.Load())
+	require.Same(t, first, registered(t, manager, cfg.Name))
+	// Provider ready but actual entry absent: no replacement or network call.
+	p.available.Store(true)
+	p.present.Store(false)
+	require.Error(t, manager.ConnectServerAt(ctx, cfg.Name, 1))
+	require.Same(t, first, registered(t, manager, cfg.Name))
+	require.Zero(t, hits.Load())
+	info := first.GetConnectionInfo()
+	info.RetryCount = 1000
+	info.GaveUp = true
+	require.False(t, info.ShouldAutoReconnect(info.LastRetryTime.Add(89*time.Second)))
+	require.True(t, info.ShouldAutoReconnect(info.LastRetryTime.Add(121*time.Second)))
+	info.RetryAfter = info.LastRetryTime.Add(5 * time.Minute)
+	require.False(t, info.ShouldAutoReconnect(info.LastRetryTime.Add(121*time.Second)))
+
+	// The existing supervisor's generation-bound ConnectServerAt path
+	// re-resolves and replaces the failed instance without a manual restart.
+	p.present.Store(true)
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Go(func() {
+			err := manager.ConnectServerAt(ctx, cfg.Name, 1)
+			if err != nil && !errors.Is(err, ErrStaleGeneration) {
+				t.Error("unexpected concurrent recovery error", err)
+			}
+		})
+	}
+	wg.Wait()
+	require.Eventually(t, func() bool { return registered(t, manager, cfg.Name).IsConnected() }, time.Second, 10*time.Millisecond)
+	fresh := registered(t, manager, cfg.Name)
+	require.NotSame(t, first, fresh)
+	require.True(t, first.Unregistered())
+	require.True(t, fresh.IsConnected())
+	require.Positive(t, hits.Load())
+	out, err := manager.CallTool(ctx, cfg.Name+":echo", map[string]interface{}{})
+	require.NoError(t, err)
+	encoded, err := json.Marshal(out)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), "recovered")
+	require.NoError(t, manager.ConnectServerAt(ctx, cfg.Name, 1))
+	require.Same(t, fresh, registered(t, manager, cfg.Name))
+}
+
+func TestSecretRecoveryAdministrativeFence(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("automatic keyring probes require Linux Secret Service")
+	}
+	for _, action := range []string{"logout", "disable", "quarantine", "remove"} {
+		t.Run(action, func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(http.StatusUnauthorized)
+			}))
+			defer srv.Close()
+			p := &recoveryProvider{}
+			resolver := secret.NewResolver()
+			resolver.RegisterProvider("keyring", p)
+			m := newGenTestManager(t)
+			m.SetSecretResolver(resolver)
+			cfg := &config.ServerConfig{Name: "fixture", URL: srv.URL, Protocol: "http", Enabled: true,
+				Headers: map[string]string{"Authorization": "Bearer ${keyring:fixture}"}}
+			m.AdvanceGenerations([]GenerationChange{present(cfg.Name, 1, cfg)})
+			require.NoError(t, m.AddServerConfigAt(cfg.Name, cfg, 1))
+			old := registered(t, m, cfg.Name)
+			require.Error(t, m.ConnectServerAt(context.Background(), cfg.Name, 1))
+			p.available.Store(true)
+			p.present.Store(true)
+			switch action {
+			case "logout":
+				marked, ok, wasLoggedOut := m.MarkCurrentUserLoggedOut(cfg.Name)
+				require.False(t, wasLoggedOut)
+				require.True(t, ok)
+				require.Same(t, old, marked)
+				require.NoError(t, m.ConnectServerAt(context.Background(), cfg.Name, 1))
+				require.Same(t, old, registered(t, m, cfg.Name))
+				require.True(t, old.IsUserLoggedOut())
+			case "remove":
+				m.AdvanceGenerations([]GenerationChange{{Name: cfg.Name, Present: false}})
+				require.ErrorIs(t, m.ConnectServerAt(context.Background(), cfg.Name, 1), ErrStaleGeneration)
+			default:
+				next := config.CopyServerConfig(cfg)
+				if action == "disable" {
+					next.Enabled = false
+				} else {
+					next.Quarantined = true
+				}
+				m.AdvanceGenerations([]GenerationChange{{Name: cfg.Name, Gen: 2, Present: true, Reconnect: true, Config: next}})
+				require.ErrorIs(t, m.ConnectServerAt(context.Background(), cfg.Name, 1), ErrStaleGeneration)
+			}
+			require.Zero(t, hits.Load())
+		})
+	}
+}

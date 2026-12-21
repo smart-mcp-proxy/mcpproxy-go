@@ -561,6 +561,27 @@ func (m *Manager) ConnectServerAt(ctx context.Context, name string, gen int64) e
 	if gen > 0 && client.Generation() != gen {
 		return ErrStaleGeneration
 	}
+	// Wire secrets are expanded at construction. An ordinary reconnect
+	// cannot clear the unresolved error. Replace only the failed instance
+	// at the observed generation after its dependency becomes available.
+	recover, err := client.ProbeUnresolvedSecrets(ctx, m.currentSecretResolver())
+	if errors.Is(err, managed.ErrConnectAlreadyActive) || errors.Is(err, managed.ErrConnectAborted) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if recover {
+		fresh, err := m.replaceInstanceAt(name, gen, client, nil, true)
+		if err != nil {
+			return err
+		}
+		client = fresh
+		m.logger.Info("Recreating upstream after secret dependency recovered", zap.String("server", name))
+	}
+	if client.IsUserLoggedOut() {
+		return nil
+	}
 	// Only the supervisor connects through here, and only a server that is
 	// not quarantined or that it exempted for inspection.
 	return m.connectInstanceCtx(core.WithQuarantineInspection(ctx), name, client)
@@ -637,6 +658,10 @@ func (m *Manager) RemoveServerAt(name string, gen int64) error {
 // The old instance is unregistered (it never connects again) and disconnected
 // before this returns; the new one is not connected.
 func (m *Manager) ReplaceInstanceAt(name string, gen int64, expected *managed.Client, cfg *config.ServerConfig) (*managed.Client, error) {
+	return m.replaceInstanceAt(name, gen, expected, cfg, false)
+}
+
+func (m *Manager) replaceInstanceAt(name string, gen int64, expected *managed.Client, cfg *config.ServerConfig, recoveringSecret bool) (*managed.Client, error) {
 	if expected == nil {
 		return nil, fmt.Errorf("replace %s: no instance to replace", name)
 	}
@@ -657,6 +682,14 @@ func (m *Manager) ReplaceInstanceAt(name string, gen int64, expected *managed.Cl
 		return nil, err
 	}
 	if cur := m.clients[name]; cur != expected {
+		m.mu.Unlock()
+		m.captureMu.Unlock()
+		return nil, ErrStaleGeneration
+	}
+	// Automatic dependency recovery must not override an administrative
+	// logout or replace a connection that is already working.
+	if recoveringSecret && (m.shuttingDown || !cfg.Enabled || cfg.Quarantined ||
+		expected.IsUserLoggedOut() || expected.IsConnected() || expected.IsConnecting()) {
 		m.mu.Unlock()
 		m.captureMu.Unlock()
 		return nil, ErrStaleGeneration

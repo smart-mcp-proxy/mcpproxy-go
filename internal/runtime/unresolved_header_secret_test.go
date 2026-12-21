@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -104,6 +105,13 @@ func TestUnresolvedHeaderSecret_RefusedBeforeAnyRequestThenRecoversOnRestart(t *
 	})
 }
 
+func TestSupervisorAutomaticSecretRecovery(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("automatic keyring probes require Linux Secret Service")
+	}
+	testUnresolvedHeaderSecret(t, func(*Runtime) error { return nil })
+}
+
 func testUnresolvedHeaderSecret(t *testing.T, restart func(*Runtime) error) {
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
 	const presentValue = "f9-present-value-6b1e"
@@ -177,13 +185,23 @@ func testUnresolvedHeaderSecret(t *testing.T, restart func(*Runtime) error) {
 	assert.Equal(t, "f9-missing", h.Detail)
 	assert.Equal(t, "set_secret", h.Action)
 
-	// The secret is added later; a restart of that server picks it up.
+	// The secret becomes available after startup.
+	unrelated, ok := rt.UpstreamManager().GetClient("f9-other")
+	require.True(t, ok)
 	require.NoError(t, keyring.Store(context.Background(), secret.Ref{Type: "keyring", Name: "f9-missing"}, addedValue))
 	require.NoError(t, restart(rt))
 	require.Eventually(t, func() bool {
 		c, ok := rt.UpstreamManager().GetClient("f9-secret")
 		return ok && c.IsConnected()
-	}, 15*time.Second, 50*time.Millisecond, "after the secret is added, a restart connects the server")
+	}, 45*time.Second, 50*time.Millisecond, "after the secret is added, the server reconnects")
+
+	stillUnrelated, ok := rt.UpstreamManager().GetClient("f9-other")
+	require.True(t, ok)
+	require.Same(t, unrelated, stillUnrelated)
+	require.True(t, stillUnrelated.IsConnected())
+	out, err := rt.UpstreamManager().CallTool(context.Background(), "f9-secret:echo", map[string]interface{}{})
+	require.NoError(t, err)
+	require.Contains(t, fmt.Sprint(out), "ok")
 
 	reqs := secretUp.requests()
 	require.NotEmpty(t, reqs)

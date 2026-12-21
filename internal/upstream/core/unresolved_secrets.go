@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -77,6 +78,20 @@ func (e *UnresolvedSecretError) Unwrap() error {
 }
 
 var errMissingSecret = errors.New("missing secret")
+
+// RecoverableSecretDependency only permits unattended retries where we
+// have a non-interactive Secret Service reader.
+func (e *UnresolvedSecretError) RecoverableSecretDependency() bool {
+	if runtime.GOOS != "linux" || len(e.Refs) == 0 {
+		return false
+	}
+	for _, ref := range e.Refs {
+		if ref.Type != secret.SecretTypeKeyring {
+			return false
+		}
+	}
+	return true
+}
 
 // IsUnresolvedSecretError reports whether err carries an UnresolvedSecretError.
 func IsUnresolvedSecretError(err error) bool {
