@@ -428,10 +428,15 @@ struct OAuthStatus: Codable, Equatable {
 struct QuarantineStats: Codable, Equatable {
     let pendingCount: Int
     let changedCount: Int
+    // Older cores may omit either field. Do not add disabled counts to the review queue.
+    let blockedCount: Int?
+    let blockedCountStale: Bool?
 
     enum CodingKeys: String, CodingKey {
         case pendingCount = "pending_count"
         case changedCount = "changed_count"
+        case blockedCount = "blocked_count"
+        case blockedCountStale = "blocked_count_stale"
     }
 
     var totalPending: Int {

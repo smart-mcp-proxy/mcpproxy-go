@@ -970,7 +970,9 @@ struct ServerTableView: NSViewRepresentable {
             label.lineBreakMode = .byTruncatingTail
             label.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(label)
-            cell.toolTip = line.tooltip ?? ""
+            // A narrow status column can truncate the freshness marker.
+            cell.toolTip = [line.tooltip, ServerStatusLinePresentation.disabledTools(for: server)]
+                .compactMap { $0 }.joined(separator: "\n")
             NSLayoutConstraint.activate([
                 label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
                 label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
