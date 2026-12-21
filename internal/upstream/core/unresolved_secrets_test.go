@@ -22,6 +22,8 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 )
 
+const privateKeyringError = "secret not found in keyring"
+
 type mapKeyring map[string]string
 
 func (k mapKeyring) CanResolve(t string) bool { return t == "keyring" }
@@ -30,7 +32,7 @@ func (k mapKeyring) Resolve(_ context.Context, ref secret.Ref) (string, error) {
 	if v, ok := k[ref.Name]; ok {
 		return v, nil
 	}
-	return "", errors.New("secret not found in keyring")
+	return "", errors.New(privateKeyringError)
 }
 func (k mapKeyring) Store(context.Context, secret.Ref, string) error { return nil }
 func (k mapKeyring) Delete(context.Context, secret.Ref) error        { return nil }
@@ -81,6 +83,7 @@ func TestUnresolvedWireSecret_RefusesConnectLoginAndRefresh(t *testing.T) {
 	assert.Contains(t, msg, "mcpproxy upstream restart f9")
 	assert.NotContains(t, msg, present)
 	assert.NotContains(t, msg, literal)
+	assert.NotContains(t, msg, privateKeyringError)
 	assert.Equal(t, diagnostics.ConfigMissingSecret, diagnostics.Classify(err, diagnostics.ClassifierHints{Transport: "http"}))
 	assert.Equal(t, "missing", health.ExtractMissingSecret(msg))
 
@@ -90,7 +93,7 @@ func TestUnresolvedWireSecret_RefusesConnectLoginAndRefresh(t *testing.T) {
 	assert.True(t, IsUnresolvedSecretError(c.RefreshOAuthTokenDirect(ctx)), "token refresh refused")
 	assert.Equal(t, int32(0), hits.Load(), "still nothing sent")
 
-	assertNoValueLogged(t, logs, present, literal)
+	assertNoValueLogged(t, logs, present, literal, privateKeyringError)
 }
 
 // assertNoValueLogged checks every logged message and field (strings, errors,

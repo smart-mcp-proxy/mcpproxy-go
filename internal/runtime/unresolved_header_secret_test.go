@@ -2,7 +2,7 @@ package runtime
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -22,8 +22,13 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/health"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
+
+// Only the bounded reason code may be disclosed, never this provider detail.
+const keyringErrorDetail = "private-keyring-detail-8ce2"
 
 // fakeKeyring is an in-memory keyring provider; a missing name is an error,
 // like the OS keychain's "secret not found".
@@ -39,7 +44,7 @@ func (k *fakeKeyring) Resolve(_ context.Context, ref secret.Ref) (string, error)
 	defer k.mu.Unlock()
 	v, ok := k.values[ref.Name]
 	if !ok {
-		return "", errors.New("secret not found in keyring")
+		return "", fmt.Errorf("%s: %w", keyringErrorDetail, secret.ErrKeyringReadMissing)
 	}
 	return v, nil
 }
@@ -152,22 +157,24 @@ func testUnresolvedHeaderSecret(t *testing.T, restart func(*Runtime) error) {
 	assert.NotEmpty(t, otherUp.requests())
 
 	// The server with the missing secret reports it, and sent nothing.
-	var status map[string]interface{}
-	require.Eventually(t, func() bool {
+	serverStatus := func() map[string]interface{} {
 		servers, err := rt.GetAllServers()
 		if err != nil {
-			return false
+			return nil
 		}
 		for _, s := range servers {
-			if s["name"] == "f9-secret" {
-				status = s
-				le, _ := s["last_error"].(string)
-				return strings.Contains(le, "f9-missing")
+			if s["name"] == secretCfg.Name {
+				return s
 			}
 		}
-		return false
-	}, 15*time.Second, 50*time.Millisecond, "the missing secret must be reported on the server (status %v; upstream saw %d requests, first Authorization %q)",
-		status, len(secretUp.requests()), firstAuthorization(secretUp))
+		return nil
+	}
+	var status map[string]interface{}
+	require.Eventually(t, func() bool {
+		status = serverStatus()
+		le, _ := status["last_error"].(string)
+		return strings.Contains(le, "f9-missing")
+	}, 15*time.Second, 50*time.Millisecond, "the missing secret must be reported on the server")
 	c, ok := rt.UpstreamManager().GetClient("f9-secret")
 	require.True(t, ok)
 	assert.False(t, c.IsConnected())
@@ -177,10 +184,30 @@ func testUnresolvedHeaderSecret(t *testing.T, restart func(*Runtime) error) {
 	assert.Contains(t, lastErr, "${keyring:f9-missing}", "the error names the reference")
 	assert.Contains(t, lastErr, "Headers[Authorization]", "the error names the field")
 	assert.Contains(t, lastErr, "mcpproxy secrets set f9-missing", "the error says how to fix it")
-	assert.NotContains(t, lastErr, presentValue, "a resolved value never appears in the error")
+	assert.Contains(t, lastErr, "keyring_missing")
+	assertRedacted := func(surface, text string) {
+		t.Helper()
+		for _, private := range []string{presentValue, addedValue, keyringErrorDetail, secret.ErrKeyringReadMissing.Error()} {
+			assert.NotContains(t, text, private, "private keyring data in %s", surface)
+		}
+	}
+	assertRedacted("last_error", lastErr)
+	// A failed initial connection need not create an upstream event. Inspect
+	// all persisted activity, including nested metadata, on both sides of recovery.
+	checkActivity := func() {
+		t.Helper()
+		rows, total, err := rt.ListActivities(storage.ActivityFilter{Limit: 100})
+		require.NoError(t, err)
+		require.Len(t, rows, total)
+		data, err := json.Marshal(rows)
+		require.NoError(t, err)
+		assertRedacted("activity log", string(data))
+	}
+	checkActivity()
 	h, ok := status["health"].(*contracts.HealthStatus)
 	require.True(t, ok, "no health on the server status: %#v", status["health"])
 	assert.Equal(t, "unhealthy", h.Level, "health is not green")
+	assert.Equal(t, health.StatusNeedsSecret, h.Status)
 	assert.Equal(t, "Missing secret", h.Summary)
 	assert.Equal(t, "f9-missing", h.Detail)
 	assert.Equal(t, "set_secret", h.Action)
@@ -202,6 +229,12 @@ func testUnresolvedHeaderSecret(t *testing.T, restart func(*Runtime) error) {
 	out, err := rt.UpstreamManager().CallTool(context.Background(), "f9-secret:echo", map[string]interface{}{})
 	require.NoError(t, err)
 	require.Contains(t, fmt.Sprint(out), "ok")
+	require.Eventually(t, func() bool {
+		s := serverStatus()
+		h, ok := s["health"].(*contracts.HealthStatus)
+		return ok && h != nil && h.Status == health.StatusReady && s["last_error"] == ""
+	}, 5*time.Second, 50*time.Millisecond, "recovery must clear last_error and leave needs_secret")
+	checkActivity()
 
 	reqs := secretUp.requests()
 	require.NotEmpty(t, reqs)
@@ -211,20 +244,10 @@ func testUnresolvedHeaderSecret(t *testing.T, restart func(*Runtime) error) {
 		assert.NotContains(t, h.Get("Authorization"), "${keyring:", "never the raw reference")
 	}
 
-	// No secret value reaches the logs.
+	assert.NotEmpty(t, logs.FilterField(zap.String("reason", "keyring_missing")).All(), "keep the safe diagnostic code")
 	for _, e := range logs.All() {
-		line := e.Message + " " + fmt.Sprint(e.ContextMap())
-		for _, v := range []string{presentValue, addedValue} {
-			assert.NotContains(t, line, v, "a secret value was logged: %q", e.Message)
-		}
+		assertRedacted("logs", e.Message+" "+fmt.Sprint(e.ContextMap()))
 	}
-}
-
-func firstAuthorization(h *headerRecorder) string {
-	if r := h.requests(); len(r) > 0 {
-		return r[0].Get("Authorization")
-	}
-	return ""
 }
 
 // Review r1: a secret change restarts the servers that reference it, and a
