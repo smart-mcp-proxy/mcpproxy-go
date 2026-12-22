@@ -109,6 +109,9 @@ func getDockerRetryInterval(attempt int) time.Duration {
 // Manager manages connections to multiple upstream MCP servers
 type Manager struct {
 	clients map[string]*managed.Client
+	// Protected by mu. Manual logins run on transient clients sharing the
+	// registered instance's gate. Count overlapping logins per instance.
+	manualLogins map[managed.InstanceID]int
 	// desired is the committed generation of every server name (Spec 116
 	// PR3): written by AdvanceGenerations (commit step 7) and the unbound
 	// legacy methods, under captureMu W + mu W; read under mu. A bound (*At)
@@ -2038,7 +2041,7 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 		// used to) let a reload re-dial servers their own client had paused
 		// (#1013). A user-driven config change for THIS server still reconnects
 		// it — the supervisor plans ActionReconnect, which bypasses the gate.
-		if info := client.GetConnectionInfo(); !info.ShouldAutoReconnect(time.Now()) {
+		if info := client.GetConnectionInfo(); types.RecoverableSecretDependency(info.LastError) || !info.ShouldAutoReconnect(time.Now()) {
 			m.logger.Debug("Client backoff active, skipping connect attempt",
 				zap.String("id", id),
 				zap.String("name", client.GetConfig().Name),
@@ -3078,15 +3081,44 @@ func (m *Manager) startLaunchedForLogin(client *managed.Client) error {
 	return client.StartLauncherForSignIn(ctx)
 }
 
+// beginManualLogin pins only against automatic secret recovery. Registration
+// and replacement share mu, including the window before the transient client
+// starts an OAuth flow. Explicit removal or quarantine still retires the gate.
+func (m *Manager) beginManualLogin(name string) (*managed.Client, func(), error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	client := m.clients[name]
+	if client == nil || client.Retired() {
+		return nil, nil, fmt.Errorf("server not found: %s", name)
+	}
+	if m.manualLogins == nil {
+		m.manualLogins = make(map[managed.InstanceID]int)
+	}
+	id := client.InstanceID()
+	m.manualLogins[id]++
+	return client, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.manualLogins[id]--
+		if m.manualLogins[id] == 0 {
+			delete(m.manualLogins, id)
+		}
+	}, nil
+}
+
 // StartManualOAuth performs an in-process OAuth flow for the given server.
 // This avoids cross-process DB locking by using the daemon's storage directly.
 func (m *Manager) StartManualOAuth(serverName string, force bool) error {
-	m.mu.RLock()
-	client, exists := m.clients[serverName]
-	m.mu.RUnlock()
-	if !exists || client.Retired() {
-		return fmt.Errorf("server not found: %s", serverName)
+	client, finishLogin, err := m.beginManualLogin(serverName)
+	if err != nil {
+		return err
 	}
+	background := false
+	defer func() {
+		if !background {
+			finishLogin()
+		}
+	}()
 
 	cfg := client.GetConfig()
 	m.logger.Info("Starting in-process manual OAuth",
@@ -3125,7 +3157,9 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 		return err
 	}
 
+	background = true
 	go func() {
+		defer finishLogin()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 
@@ -3224,12 +3258,16 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 // options. GH #2282: with NoBrowser the login's own (transient) client opens
 // no browser and the result carries the URL; HEADLESS still wins without it.
 func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
-	m.mu.RLock()
-	client, exists := m.clients[serverName]
-	m.mu.RUnlock()
-	if !exists || client.Retired() {
-		return nil, fmt.Errorf("server not found: %s", serverName)
+	client, finishLogin, err := m.beginManualLogin(serverName)
+	if err != nil {
+		return nil, err
 	}
+	background := false
+	defer func() {
+		if !background {
+			finishLogin()
+		}
+	}()
 
 	cfg := client.GetConfig()
 
@@ -3305,7 +3343,9 @@ func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.
 	// browser afterwards was told mcpproxy was not waiting for the sign-in.
 	// Before that it stopped after a fixed time or on a recent completion
 	// (GH #1271). Only this flow's outcome ends the wait now.
+	background = true
 	go func() {
+		defer finishLogin()
 		defer cancel()
 		select {
 		case exchanged := <-result.Done():
@@ -3336,12 +3376,11 @@ func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.
 // This is used by Phase 3 (Spec 020) to return structured information about the OAuth flow start.
 // Unlike StartManualOAuth, this method waits for the auth URL to be obtained before returning.
 func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core.OAuthStartResult, error) {
-	m.mu.RLock()
-	client, exists := m.clients[serverName]
-	m.mu.RUnlock()
-	if !exists || client.Retired() {
-		return nil, fmt.Errorf("server not found: %s", serverName)
+	client, finishLogin, err := m.beginManualLogin(serverName)
+	if err != nil {
+		return nil, err
 	}
+	defer finishLogin()
 
 	cfg := client.GetConfig()
 	m.logger.Info("Starting in-process manual OAuth with info tracking",
@@ -3901,6 +3940,20 @@ func (m *Manager) DisconnectServer(serverName string) error {
 		zap.String("server", serverName))
 
 	return nil
+}
+
+// MarkCurrentUserLoggedOut atomically selects and marks the live instance.
+// Automatic secret recovery cannot replace it between these two operations.
+func (m *Manager) MarkCurrentUserLoggedOut(name string) (*managed.Client, bool, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	c, ok := m.clients[name]
+	var wasLoggedOut bool
+	if ok && c != nil {
+		wasLoggedOut = c.IsUserLoggedOut()
+		c.SetUserLoggedOut(true)
+	}
+	return c, ok, wasLoggedOut
 }
 
 // SetUserLoggedOut marks a server as explicitly logged out by the user.

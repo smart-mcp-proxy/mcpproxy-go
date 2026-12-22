@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,6 +23,8 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 )
 
+const privateKeyringError = "secret not found in keyring"
+
 type mapKeyring map[string]string
 
 func (k mapKeyring) CanResolve(t string) bool { return t == "keyring" }
@@ -30,7 +33,7 @@ func (k mapKeyring) Resolve(_ context.Context, ref secret.Ref) (string, error) {
 	if v, ok := k[ref.Name]; ok {
 		return v, nil
 	}
-	return "", errors.New("secret not found in keyring")
+	return "", errors.New(privateKeyringError)
 }
 func (k mapKeyring) Store(context.Context, secret.Ref, string) error { return nil }
 func (k mapKeyring) Delete(context.Context, secret.Ref) error        { return nil }
@@ -40,6 +43,34 @@ func resolverWith(k mapKeyring) *secret.Resolver {
 	r := secret.NewResolver()
 	r.RegisterProvider("keyring", k)
 	return r
+}
+
+func TestUnresolvedSecretRecoveryRequiresOnlyKeyringReferences(t *testing.T) {
+	e := &UnresolvedSecretError{}
+	require.False(t, e.RecoverableSecretDependency())
+	e.Refs = []UnresolvedSecretRef{{Type: "keyring"}, {Type: "keyring"}}
+	require.Equal(t, runtime.GOOS == "linux", e.RecoverableSecretDependency())
+	e.Refs = append(e.Refs, UnresolvedSecretRef{Type: "file"})
+	require.False(t, e.RecoverableSecretDependency())
+}
+
+func TestUnresolvedWireSecret_BlankKeyringValue(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	t.Cleanup(srv.Close)
+	cfg := &config.ServerConfig{Name: "blank", URL: srv.URL, Protocol: "http", Enabled: true,
+		Headers: map[string]string{"Authorization": "Bearer ${keyring:token}"}}
+	for _, value := range []string{"", "  ", "\t\n"} {
+		r := secret.NewTestWildcardResolver()
+		r.RegisterProvider("keyring", mapKeyring{"token": value})
+		c, err := NewClient(cfg.Name, cfg, zap.NewNop(), nil, &config.Config{}, nil, r)
+		require.NoError(t, err)
+		require.True(t, IsUnresolvedSecretError(c.Connect(t.Context())))
+		require.Zero(t, hits.Load())
+	}
 }
 
 // Release QA F9, at the client: every way the client talks to an HTTP upstream
@@ -81,6 +112,7 @@ func TestUnresolvedWireSecret_RefusesConnectLoginAndRefresh(t *testing.T) {
 	assert.Contains(t, msg, "mcpproxy upstream restart f9")
 	assert.NotContains(t, msg, present)
 	assert.NotContains(t, msg, literal)
+	assert.NotContains(t, msg, privateKeyringError)
 	assert.Equal(t, diagnostics.ConfigMissingSecret, diagnostics.Classify(err, diagnostics.ClassifierHints{Transport: "http"}))
 	assert.Equal(t, "missing", health.ExtractMissingSecret(msg))
 
@@ -90,7 +122,7 @@ func TestUnresolvedWireSecret_RefusesConnectLoginAndRefresh(t *testing.T) {
 	assert.True(t, IsUnresolvedSecretError(c.RefreshOAuthTokenDirect(ctx)), "token refresh refused")
 	assert.Equal(t, int32(0), hits.Load(), "still nothing sent")
 
-	assertNoValueLogged(t, logs, present, literal)
+	assertNoValueLogged(t, logs, present, literal, privateKeyringError)
 }
 
 // assertNoValueLogged checks every logged message and field (strings, errors,

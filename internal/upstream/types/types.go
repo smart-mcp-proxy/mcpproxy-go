@@ -1,6 +1,7 @@
 package types
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -165,6 +166,22 @@ func OAuthRetryBackoffDuration(oauthRetryCount int) time.Duration {
 // nothing in the tree shortens it again until a human looks.
 const GaveUpProbeInterval = 30 * time.Minute
 
+// RecoverableSecretDependency recognizes the typed dependency refusal without
+// importing core (which depends on this package). Never classify by log text.
+func RecoverableSecretDependency(err error) bool {
+	var dependency interface{ RecoverableSecretDependency() bool }
+	return errors.As(err, &dependency) && dependency.RecoverableSecretDependency()
+}
+
+// SecretDependencyBackoff is capped at two minutes, with deterministic
+// per-failure jitter. Using the recorded failure time keeps the deadline
+// stable between observations. The supervisor's 30s sweep rounds it up.
+func SecretDependencyBackoff(count int, failedAt time.Time) time.Duration {
+	base := min(90*time.Second, 5*RetryBackoffDuration(count))
+	jitter := time.Duration(uint64(failedAt.UnixNano()) % uint64(base/3+1))
+	return base + jitter
+}
+
 // ShouldAutoReconnect reports whether an automatic (supervisor-driven) reconnect
 // attempt is appropriate given the connection's failure history. It returns false
 // while a backoff window from the last failure has not elapsed and for servers
@@ -196,6 +213,9 @@ func (ci *ConnectionInfo) ShouldAutoReconnect(now time.Time) bool {
 		return ci.PendingAuthProbe && !ci.LastRetryTime.IsZero() &&
 			now.Sub(ci.LastRetryTime) >= GaveUpProbeInterval
 	case StateError:
+		if RecoverableSecretDependency(ci.LastError) {
+			return now.Sub(ci.LastRetryTime) >= SecretDependencyBackoff(ci.RetryCount, ci.LastRetryTime)
+		}
 		// OAuth-classified failures are paced by SetOAuthError's coarse ladder,
 		// which bumps OAuthRetryCount and NOT RetryCount. Without this branch such
 		// a server reads as RetryCount==0 ("no failures yet") and is re-dialed on

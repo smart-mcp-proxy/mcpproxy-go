@@ -4171,17 +4171,11 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocat
 	// (generation, instance). A replacement installed in between (an
 	// OAuth-config change, a remove and re-add, a restart) is not touched by
 	// a logout aimed at the instance it replaced.
-	client, hasClient := r.upstreamManager.GetClient(serverName)
+	client, hasClient, wasLoggedOut := r.upstreamManager.MarkCurrentUserLoggedOut(serverName)
 	var gen int64
 	var inst managed.InstanceID
-	var wasLoggedOut bool
 	if hasClient && client != nil {
 		gen, inst = client.Generation(), client.InstanceID()
-		wasLoggedOut = client.IsUserLoggedOut()
-		// IMPORTANT: Set user logged out flag FIRST before any other
-		// operations. This prevents race conditions where reconnection
-		// logic kicks in during ClearOAuthToken or the disconnect.
-		client.SetUserLoggedOut(true)
 	} else {
 		r.logger.Warn("Failed to set user logged out state",
 			zap.String("server", serverName),

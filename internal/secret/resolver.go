@@ -71,6 +71,18 @@ func (r *Resolver) RegisterProvider(secretType string, provider Provider) {
 	r.providers[secretType] = provider
 }
 
+// ForKeyringRecovery returns a read-only view for both the dependency check
+// and construction of its replacement. Ordinary reads (including stdio env)
+// keep the provider's session discovery and D-Bus activation behavior.
+func (r *Resolver) ForKeyringRecovery() *Resolver {
+	if r == nil || r.backgroundKeyring {
+		return r
+	}
+	background := *r
+	background.backgroundKeyring = true
+	return &background
+}
+
 // Resolve resolves a single secret reference
 func (r *Resolver) Resolve(ctx context.Context, ref Ref) (string, error) {
 	provider, exists := r.providers[ref.Type]
@@ -82,11 +94,22 @@ func (r *Resolver) Resolve(ctx context.Context, ref Ref) (string, error) {
 		return "", fmt.Errorf("provider cannot resolve secret type: %s", ref.Type)
 	}
 
+	if r.backgroundKeyring {
+		if keyring, ok := provider.(*KeyringProvider); ok {
+			if value, err, handled := readUpstreamKeyring(ctx, keyring, ref); handled {
+				return value, err
+			}
+		}
+	}
 	if !provider.IsAvailable() {
 		return "", fmt.Errorf("provider for %s is not available on this system", ref.Type)
 	}
 
-	return provider.Resolve(ctx, ref)
+	value, err := provider.Resolve(ctx, ref)
+	if err == nil && ref.Type == SecretTypeKeyring && (r.scope == ScopeUpstream || r.backgroundKeyring) && strings.TrimSpace(value) == "" {
+		return "", ErrKeyringReadMissing
+	}
+	return value, err
 }
 
 // Store stores a secret using the appropriate provider
