@@ -141,6 +141,68 @@ func TestPolicyMigration_DroppedStarIsNotAHandEdit(t *testing.T) {
 	assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State)
 }
 
+// A write publishes the document as written; a restart reads the stored head
+// in its canonical (sorted) form. List order has no meaning, so the generated
+// copy written before the restart is not a hand edit after it.
+func TestPolicyMirror_ListOrderIsNotAHandEdit(t *testing.T) {
+	unsorted := func(doc *policy.Document) {
+		p := doc.Profiles["ro"]
+		p.Servers = []string{"b", "a", "b"}
+		p.SwitchableTo = &[]string{"mid", "full"}
+		p.Rules = &[]policy.Rule{
+			{ID: "z-allow", Effect: policy.EffectAllow, Tools: []string{"b:y", "a:x"}},
+			{ID: "a-allow", Effect: policy.EffectAllow, Tools: []string{"b:z"}},
+			{ID: "z-deny", Effect: policy.EffectDeny, Tools: []string{"b:w"}},
+			{ID: "a-deny", Effect: policy.EffectDeny, Tools: []string{"b:v"}},
+		}
+		doc.Profiles["ro"] = p
+	}
+	writes := map[string]func(t *testing.T, g *policyRig){
+		"api write": func(t *testing.T, g *policyRig) {
+			doc, err := cloneDocument(g.rt.PolicySnapshot().Document)
+			require.NoError(t, err)
+			unsorted(doc)
+			out, err := g.rt.SubmitPolicy(context.Background(), PolicySubmission{Caller: adminCaller(), Door: PolicySourceREST, Base: headRev(g), Document: doc})
+			require.NoError(t, err)
+			require.Nil(t, out.Proposal)
+		},
+		"hand edit of the policy file": func(t *testing.T, g *policyRig) {
+			editPolicyFile(t, g.rt, unsorted)
+		},
+	}
+	for name, write := range writes {
+		t.Run(name, func(t *testing.T) {
+			g := newPolicyRig(t, func(cfg *config.Config) {
+				cfg.Profiles = append(cfg.Profiles, config.ProfileConfig{Name: "mid", Servers: []string{"a"}})
+			})
+			write(t, g)
+			copyOf := func() []config.ProfileConfig {
+				cfg, err := config.LoadFromFile(g.cfgPath)
+				require.NoError(t, err)
+				return cfg.Profiles
+			}
+			written := copyOf()
+
+			g.restart()
+			g.rt.policyAfterBoot()
+			assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State)
+			assert.Equal(t, written, copyOf(), "the copy is not rewritten")
+
+			// A real edit of the copy is still reported.
+			cfg, err := config.LoadFromFile(g.cfgPath)
+			require.NoError(t, err)
+			for i := range cfg.Profiles {
+				if cfg.Profiles[i].Name == "ro" {
+					cfg.Profiles[i].Servers = []string{"a"}
+				}
+			}
+			require.NoError(t, config.SaveConfig(cfg, g.cfgPath))
+			g.restart()
+			assert.Equal(t, PolicyStateMirrorEdited, g.rt.PolicyHealth().State)
+		})
+	}
+}
+
 func TestPolicyMigration_NothingToMigrateWritesNoFile(t *testing.T) {
 	g := newPolicyRig(t, func(cfg *config.Config) { cfg.Profiles = nil })
 	_, err := os.Stat(g.policyPath())
