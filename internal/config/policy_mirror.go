@@ -76,7 +76,7 @@ func (c *Config) policyFileErrors() []ValidationError {
 // generates from the policy document (Spec 149 R6). The order of the profile
 // list and of a profile's set-like lists (servers, switchable_to, tools.allow,
 // tools.deny) has no meaning, and neither do repeats in them (except a
-// repeated "*", see sortedSet): a write publishes them as written, a restart
+// repeated "*" in servers, see canonicalServers): a write publishes them as written, a restart
 // reads them back in canonical order. nil and empty profile lists are equal.
 func MirrorEdited(cfg *Config, profiles []ProfileConfig, anonymous string) bool {
 	if cfg == nil {
@@ -114,7 +114,7 @@ func canonicalSets(in []ProfileConfig) []ProfileConfig {
 	out := append([]ProfileConfig(nil), in...)
 	for i := range out {
 		p := &out[i]
-		p.Servers = sortedSet(p.Servers)
+		p.Servers = canonicalServers(p.Servers)
 		if p.SwitchableTo != nil {
 			st := sortedSet(*p.SwitchableTo)
 			p.SwitchableTo = &st
@@ -129,13 +129,19 @@ func canonicalSets(in []ProfileConfig) []ProfileConfig {
 	return out
 }
 
-// A list holding "*" keeps its repeats: servers ["*"] is every server and
-// ["*", "*"] is none (ProfileConfig.AllServers).
+// canonicalServers is sortedSet, but a list holding "*" keeps its repeats:
+// ["*"] is every server and ["*", "*"] is none (ProfileConfig.AllServers).
+func canonicalServers(in []string) []string {
+	if !slices.Contains(in, ProfileAllServers) {
+		return sortedSet(in)
+	}
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return out
+}
+
 func sortedSet(in []string) []string {
 	out := slices.Clone(in)
 	slices.Sort(out)
-	if slices.Contains(out, ProfileAllServers) {
-		return out
-	}
 	return slices.Compact(out)
 }

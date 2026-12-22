@@ -72,6 +72,11 @@ func TestPolicyMirror_RepeatedStarIsAnEdit(t *testing.T) {
 	want := []ProfileConfig{{Name: "p", Servers: []string{"*"}}}
 	cfg := &Config{Profiles: []ProfileConfig{{Name: "p", Servers: []string{"*", "*"}}}}
 	assert.True(t, MirrorEdited(cfg, want, ""))
+
+	// Only servers gives "*" a meaning: elsewhere its repeats still collapse.
+	twice, once := []string{"*", "*"}, []string{"*"}
+	cfg = &Config{Profiles: []ProfileConfig{{Name: "p", SwitchableTo: &twice}}}
+	assert.False(t, MirrorEdited(cfg, []ProfileConfig{{Name: "p", SwitchableTo: &once}}, ""))
 }
 
 func TestPolicyFile_ResolveAndValidate(t *testing.T) {
