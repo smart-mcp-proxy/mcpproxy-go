@@ -374,6 +374,19 @@ enum ServerColumn: String, CaseIterable {
         }
     }
 
+    /// Fit the status and disabled count before optional health detail.
+    /// Account for the two four-point insets in makeStateCell.
+    static func statusWidth(for servers: [ServerStatus], fontScale: CGFloat) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize * fontScale)
+        return servers.reduce(ServerColumn.state.minWidth) { width, server in
+            guard let count = ServerStatusLinePresentation.disabledTools(for: server) else { return width }
+            let line = ServerStatusLinePresentation.line(for: server)
+            let suffix = line.detail == nil ? "" : " · …"
+            let text = "\(line.label) · \(count)\(suffix)" as NSString
+            return max(width, ceil(text.size(withAttributes: [.font: font]).width) + 8)
+        }
+    }
+
     var resizingMask: NSTableColumn.ResizingOptions {
         switch self {
         case .status, .tools, .pending, .actions: return .userResizingMask
@@ -446,7 +459,7 @@ struct ServerTableView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
+        scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
 
         let tableView = NSTableView()
@@ -504,6 +517,14 @@ struct ServerTableView: NSViewRepresentable {
         context.coordinator.onDoubleClick = onDoubleClick
         context.coordinator.onOpenDetail = onOpenDetail
         context.coordinator.onServersChanged = onServersChanged
+        let columns = context.coordinator.tableView?.tableColumns
+        if let column = columns?.first(where: { $0.identifier == ServerColumn.state.identifier }) {
+            let width = ServerColumn.statusWidth(for: servers, fontScale: fontScale)
+            if width > column.width {
+                column.maxWidth = max(column.maxWidth, width)
+                column.width = width
+            }
+        }
         context.coordinator.tableView?.reloadData()
     }
 
@@ -970,7 +991,9 @@ struct ServerTableView: NSViewRepresentable {
             label.lineBreakMode = .byTruncatingTail
             label.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(label)
-            cell.toolTip = line.tooltip ?? ""
+            // A narrow status column can truncate the freshness marker.
+            cell.toolTip = [line.tooltip, ServerStatusLinePresentation.disabledTools(for: server)]
+                .compactMap { $0 }.joined(separator: "\n")
             NSLayoutConstraint.activate([
                 label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
                 label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),

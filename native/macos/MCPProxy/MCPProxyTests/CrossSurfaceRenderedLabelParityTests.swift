@@ -27,6 +27,30 @@ import AppKit
 @MainActor
 final class CrossSurfaceRenderedLabelParityTests: XCTestCase {
 
+    func testDisabledCountFitsTheStatusColumnAndMatchesTheTray() throws {
+        let json = """
+        {"id":"demo","name":"demo","protocol":"http","enabled":true,"connected":true,
+         "connecting":false,"quarantined":false,"tool_count":125,
+         "quarantine":{"pending_count":0,"changed_count":0,"blocked_count":78,"blocked_count_stale":true}}
+        """
+        let server = try JSONDecoder().decode(ServerStatus.self, from: Data(json.utf8))
+        let expected = "Connected · 78 disabled (stale)"
+        XCTAssertEqual(try renderedTraySubmenuTitles(for: server).first, expected)
+
+        let coordinator = ServerTableView.Coordinator()
+        coordinator.servers = [server]
+        let table = NSTableView()
+        let column = NSTableColumn(identifier: ServerColumn.state.identifier)
+        for scale: CGFloat in [0.8, 1.0, 1.6] {
+            coordinator.fontScale = scale
+            let width = ServerColumn.statusWidth(for: [server], fontScale: scale)
+            let cell = try XCTUnwrap(coordinator.tableView(table, viewFor: column, row: 0))
+            let label = try XCTUnwrap(cell.subviews.compactMap { $0 as? NSTextField }.first)
+            XCTAssertEqual(label.stringValue, expected)
+            XCTAssertGreaterThanOrEqual(width - 8, label.intrinsicContentSize.width)
+        }
+    }
+
     private final class TestMenuHost: TrayMenuHost {
         var menu: NSMenu?
     }

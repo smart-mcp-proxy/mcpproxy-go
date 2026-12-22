@@ -140,8 +140,31 @@ final class ServerStatusLineTests: XCTestCase {
 
     // MARK: - Row / tray / detail parity
 
-    /// `text(for:)` is what the Servers row, the tray submenu and the detail
-    /// header all render; it is exactly `line.label` plus the optional detail.
+    func testDisabledToolsKeepTheirFreshnessSeparateFromApprovals() throws {
+        let cases = [
+            (#""blocked_count":2,"blocked_count_stale":true"#, "Connected · 2 disabled (stale)"),
+            (#""blocked_count":1,"blocked_count_stale":false"#, "Connected · 1 disabled"),
+            (#""blocked_count":1"#, "Connected · 1 disabled"),
+            (#""blocked_count":0,"blocked_count_stale":true"#, "Connected"),
+        ]
+        for (fields, expected) in cases {
+            let stats = #"{"pending_count":1,"changed_count":2,\#(fields)}"#
+            let server = try Self.server(connected: true, healthJSON: nil, quarantineJSON: stats)
+            XCTAssertEqual(ServerStatusLinePresentation.text(for: server), expected)
+            XCTAssertEqual(server.pendingApprovalCount, 3)
+        }
+    }
+
+    func testStaleCountKeepsHealthLabelAndDetail() throws {
+        let health = #"{"level":"unhealthy","admin_state":"enabled","summary":"Connection refused","status":"error","usable":false}"#
+        let stats = #"{"pending_count":0,"changed_count":0,"blocked_count":2,"blocked_count_stale":true}"#
+        let server = try Self.server(connected: false, healthJSON: health, quarantineJSON: stats)
+        XCTAssertEqual(ServerStatusLinePresentation.text(for: server), "Error · 2 disabled (stale) · Connection refused")
+        XCTAssertEqual(ServerStatusLinePresentation.line(for: server).tone, .error)
+        XCTAssertEqual(server.pendingApprovalCount, 0)
+    }
+
+    /// Without disabled tools the original status and detail stay unchanged.
     func testTextIsLabelPlusDetail() throws {
         for row in HealthFixtureRows.all {
             let server = try Self.server(connected: true, healthJSON: row.json)
@@ -180,13 +203,14 @@ final class ServerStatusLineTests: XCTestCase {
                                enabled: Bool = true,
                                quarantined: Bool = false,
                                connecting: Bool = false,
-                               healthJSON: String?) throws -> ServerStatus {
+                               healthJSON: String?,
+                               quarantineJSON: String? = nil) throws -> ServerStatus {
         let healthField = healthJSON.map { ", \"health\": \($0)" } ?? ""
         let json = """
         {
             "id": "srv", "name": "srv", "protocol": "http", "enabled": \(enabled),
             "connected": \(connected), "connecting": \(connecting), "quarantined": \(quarantined), "tool_count": 1
-            \(healthField)
+            \(healthField), "quarantine": \(quarantineJSON ?? "null")
         }
         """.data(using: .utf8)!
         return try JSONDecoder().decode(ServerStatus.self, from: json)
