@@ -38,6 +38,20 @@ func TestHandlePatchServer_IdleSleepTimeoutTriState(t *testing.T) {
 		assert.Equal(t, 5*time.Minute, ctrl.capturedUpdates.IdleSleepTimeout.Duration())
 	})
 
+	t.Run("numeric 0 is explicit off", func(t *testing.T) {
+		ctrl := &mockPatchServerController{
+			apiKey:         "test-key",
+			existingServer: &config.ServerConfig{Name: "s", Enabled: true, IdleSleepTimeout: idlePtr(2 * time.Minute)},
+		}
+		srv := NewServer(ctrl, logger, nil)
+		w := serveJSON(t, srv, http.MethodPatch, "/api/v1/servers/s", map[string]any{"idle_sleep_timeout": 0})
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		require.NotNil(t, ctrl.capturedUpdates)
+		require.NotNil(t, ctrl.capturedUpdates.IdleSleepTimeout, "0 is a value, not a clear")
+		assert.False(t, ctrl.capturedUpdates.IdleSleepRemoved())
+		assert.Equal(t, time.Duration(0), ctrl.capturedUpdates.IdleSleepTimeout.Duration())
+	})
+
 	t.Run("null clears and is not 'No fields to update'", func(t *testing.T) {
 		ctrl := &mockPatchServerController{
 			apiKey:         "test-key",
@@ -67,6 +81,20 @@ func TestHandlePatchServer_IdleSleepTimeoutTriState(t *testing.T) {
 	})
 }
 
+// The numeric-0 spelling belongs to idle_sleep_timeout alone: every other
+// duration field in the same request keeps strict string decoding.
+func TestHandlePatchServer_OtherDurationRejectsNumericZero(t *testing.T) {
+	ctrl := &mockPatchServerController{
+		apiKey:         "test-key",
+		existingServer: &config.ServerConfig{Name: "s", Enabled: true},
+	}
+	srv := NewServer(ctrl, zap.NewNop().Sugar(), nil)
+	w := serveJSON(t, srv, http.MethodPatch, "/api/v1/servers/s", map[string]any{"queue_timeout": 0})
+	require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+	assert.Contains(t, w.Body.String(), "Invalid request body")
+	assert.Nil(t, ctrl.capturedUpdates, "a rejected body reaches no controller")
+}
+
 // REST POST never invents the key (Spec 144 FR-034): absent and null both
 // create a server with no idle-sleep override, a value is carried through.
 func TestHandleAddServer_IdleSleepTimeout(t *testing.T) {
@@ -80,6 +108,7 @@ func TestHandleAddServer_IdleSleepTimeout(t *testing.T) {
 		{"null", map[string]any{"name": "s", "command": "uvx", "idle_sleep_timeout": nil}, nil},
 		{"value", map[string]any{"name": "s", "command": "uvx", "idle_sleep_timeout": "15m"}, idlePtr(15 * time.Minute)},
 		{"explicit zero", map[string]any{"name": "s", "command": "uvx", "idle_sleep_timeout": "0s"}, idlePtr(0)},
+		{"numeric zero", map[string]any{"name": "s", "command": "uvx", "idle_sleep_timeout": 0}, idlePtr(0)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

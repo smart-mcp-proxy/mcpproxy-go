@@ -2576,14 +2576,17 @@ func (n NullableBool) MarshalJSON() ([]byte, error) {
 
 // NullableDuration distinguishes an absent JSON key from an explicit `null`
 // and from a real duration, which a plain *config.Duration cannot do: both
-// absence and `null` decode to a nil pointer. Used for tri-state PATCH fields
-// where "clear this back to inherit" has to be expressible (Spec 144
-// idle_sleep_timeout, FR-037).
+// absence and `null` decode to a nil pointer. Used for the tri-state
+// idle_sleep_timeout PATCH field, where "clear this back to inherit" has to be
+// expressible (Spec 144 idle_sleep_timeout, FR-037). It carries
+// config.IdleSleepDuration, the idle-sleep pointer type that accepts a bare
+// numeric 0 as the explicit off (FR-033); every other duration field stays on
+// the strict config.Duration.
 type NullableDuration struct {
 	// Set is true when the key was present in the request body at all.
 	Set bool
 	// Value is the decoded duration, or nil when the key was present as `null`.
-	Value *config.Duration
+	Value *config.IdleSleepDuration
 }
 
 // UnmarshalJSON records that the key was present, and decodes its value unless
@@ -2594,7 +2597,7 @@ func (n *NullableDuration) UnmarshalJSON(data []byte) error {
 		n.Value = nil
 		return nil
 	}
-	var d config.Duration
+	var d config.IdleSleepDuration
 	if err := json.Unmarshal(data, &d); err != nil {
 		return err
 	}
@@ -2882,7 +2885,7 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 	// Spec 144: a JSON null on CREATE has no meaning (there is nothing to
 	// clear); only a value creates the idle-sleep key.
 	if req.IdleSleepTimeout.Set && req.IdleSleepTimeout.Value != nil {
-		serverConfig.IdleSleepTimeout = (*config.IdleSleepDuration)(req.IdleSleepTimeout.Value)
+		serverConfig.IdleSleepTimeout = req.IdleSleepTimeout.Value
 	}
 	// Spec 093: carry the per-server concurrency overrides through on create.
 	// Tri-state pointers — only set when the caller actually provided them, so
@@ -3252,7 +3255,7 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 		if req.IdleSleepTimeout.Value == nil {
 			updates.MarkIdleSleepRemoved()
 		} else {
-			updates.IdleSleepTimeout = (*config.IdleSleepDuration)(req.IdleSleepTimeout.Value)
+			updates.IdleSleepTimeout = req.IdleSleepTimeout.Value
 		}
 		hasUpdates = true
 	} else if existingSrv != nil {
