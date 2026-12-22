@@ -88,7 +88,7 @@ func (r *Runtime) mutateConfigViaPolicyLocked(
 		candidateTokens = rewriteClientPins(current, tokens.From, tokens.To)
 	}
 	profilesChanged := tokens.active() ||
-		config.MirrorEdited(desired, before.Profiles, before.AnonymousProfile)
+		config.ProfilesChanged(desired.Profiles, desired.AnonymousProfile, before.Profiles, before.AnonymousProfile)
 	// The document this write commits, built before the guard so the guard
 	// compares the candidate's own rules (a rename keeps its conditional
 	// rules; Spec 149 FR-018). Validated before anything is committed, so a
