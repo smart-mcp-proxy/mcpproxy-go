@@ -1925,6 +1925,8 @@ func runUpstreamAddConfigMode(req *cliclient.AddServerRequest, globalConfig *con
 		Quarantined: quarantined,
 		TrustMode:   req.TrustMode,
 		OAuth:       req.OAuth,
+		// Nil inherits the global value; a pointer to 0 is an explicit opt-out.
+		IdleSleepTimeout: req.IdleSleepTimeout,
 	}
 	if req.Quarantined != nil {
 		// A stated --quarantine/--no-quarantine is written to the file as an
@@ -2129,6 +2131,8 @@ func parseAddJSON(serverName, jsonStr string) (*cliclient.AddServerRequest, []st
 		Protocol:   s.Protocol,
 		TrustMode:  s.TrustMode,
 		OAuth:      s.OAuth,
+		// Nil for absent/null; a pointer (0 for "0s") otherwise.
+		IdleSleepTimeout: s.IdleSleepTimeout,
 	}, unknown, nil
 }
 

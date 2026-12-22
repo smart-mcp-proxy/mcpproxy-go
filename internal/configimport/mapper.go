@@ -51,6 +51,11 @@ func MapToServerConfig(parsed *ParsedServer, now time.Time) (*config.ServerConfi
 		server.WorkingDir = cwd
 	}
 
+	// Map the per-server idle-sleep override (Spec 144): nil inherits.
+	if idle, ok := parsed.Fields["idle_sleep_timeout"].(*config.IdleSleepDuration); ok {
+		server.IdleSleepTimeout = idle
+	}
+
 	// Map enabled field (from Codex)
 	if enabled, ok := parsed.Fields["enabled"].(bool); ok {
 		server.Enabled = enabled

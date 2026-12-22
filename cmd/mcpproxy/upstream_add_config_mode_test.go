@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cliclient"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -152,4 +155,69 @@ func TestUpstreamAddConfigModeKeepsOAuth(t *testing.T) {
 	require.True(t, added)
 	require.NotNil(t, cfg.Servers[0].OAuth)
 	assert.Equal(t, "http://127.0.0.1:8765/", cfg.Servers[0].OAuth.ClientID)
+}
+
+// persistedIdleSleep reads the saved config file and returns the
+// idle_sleep_timeout stored for its only server.
+func persistedIdleSleep(t *testing.T, raw []byte) *config.IdleSleepDuration {
+	t.Helper()
+	var doc struct {
+		Servers []struct {
+			IdleSleepTimeout *config.IdleSleepDuration `json:"idle_sleep_timeout"`
+		} `json:"mcpServers"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	require.Len(t, doc.Servers, 1)
+	return doc.Servers[0].IdleSleepTimeout
+}
+
+// TestAddJSONIdleSleepTimeout: `upstream add-json` dropped idle_sleep_timeout
+// (PR #2191 review): the native key list did not name it, so it was warned
+// about and ignored. It must import with its tri-state meaning: absent or null
+// inherits, "0s" is an explicit opt-out, and a duration is the value.
+func TestAddJSONIdleSleepTimeout(t *testing.T) {
+	add := func(t *testing.T, payload string) (*config.ServerConfig, *config.IdleSleepDuration) {
+		t.Helper()
+		req, unknown, err := parseAddJSON("sleeper", payload)
+		require.NoError(t, err)
+		assert.Empty(t, unknown, "idle_sleep_timeout is a native key, not an unknown one")
+
+		cfg := config.DefaultConfig()
+		cfg.DataDir = t.TempDir()
+		added, err := runUpstreamAddConfigMode(req, cfg)
+		require.NoError(t, err)
+		require.True(t, added)
+		require.Len(t, cfg.Servers, 1)
+
+		raw, err := os.ReadFile(config.GetConfigPath(cfg.DataDir))
+		require.NoError(t, err)
+		return cfg.Servers[0], persistedIdleSleep(t, raw)
+	}
+
+	t.Run("2m persists", func(t *testing.T) {
+		srv, saved := add(t, `{"command":"echo","idle_sleep_timeout":"2m"}`)
+		require.NotNil(t, srv.IdleSleepTimeout)
+		assert.Equal(t, 2*time.Minute, srv.IdleSleepTimeout.Duration())
+		require.NotNil(t, saved)
+		assert.Equal(t, 2*time.Minute, saved.Duration())
+	})
+
+	t.Run("0s persists as explicit off", func(t *testing.T) {
+		srv, saved := add(t, `{"command":"echo","idle_sleep_timeout":"0s"}`)
+		require.NotNil(t, srv.IdleSleepTimeout, "an explicit 0s must stay distinct from unset")
+		assert.Zero(t, srv.IdleSleepTimeout.Duration())
+		require.NotNil(t, saved, "an explicit 0s must be written, not dropped")
+		assert.Zero(t, saved.Duration())
+	})
+
+	for name, payload := range map[string]string{
+		"absent persists nothing": `{"command":"echo"}`,
+		"null inherits":           `{"command":"echo","idle_sleep_timeout":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, saved := add(t, payload)
+			assert.Nil(t, srv.IdleSleepTimeout)
+			assert.Nil(t, saved)
+		})
+	}
 }

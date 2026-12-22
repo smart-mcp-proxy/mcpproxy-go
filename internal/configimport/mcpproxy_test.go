@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -141,4 +142,51 @@ func TestNativeOAuthKeys_CoverEveryOAuthConfigField(t *testing.T) {
 			t.Errorf("oauth.%s is not in nativeOAuthKeys", name)
 		}
 	}
+}
+
+// TestNativeServerKeysIdleSleepTimeout: idle_sleep_timeout is one of
+// mcpproxy's own server keys (add-json used to warn about it and drop it). The
+// tri-state survives the parser: absent or null inherits, "0s" is explicit
+// off, and a duration is the value.
+func TestNativeServerKeysIdleSleepTimeout(t *testing.T) {
+	assert.Contains(t, NativeServerKeys, "idle_sleep_timeout")
+
+	twoMinutes := config.IdleSleepDuration(2 * time.Minute)
+	explicitOff := config.IdleSleepDuration(0)
+	for name, tc := range map[string]struct {
+		payload string
+		want    *config.IdleSleepDuration
+	}{
+		"duration":        {`{"command":"echo","idle_sleep_timeout":"2m"}`, &twoMinutes},
+		"explicit off":    {`{"command":"echo","idle_sleep_timeout":"0s"}`, &explicitOff},
+		"absent inherits": {`{"command":"echo"}`, nil},
+		"null inherits":   {`{"command":"echo","idle_sleep_timeout":null}`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, unknown, err := ParseNativeServer([]byte(tc.payload), nil)
+			require.NoError(t, err)
+			assert.Empty(t, unknown)
+			if tc.want == nil {
+				assert.Nil(t, s.IdleSleepTimeout)
+				return
+			}
+			require.NotNil(t, s.IdleSleepTimeout)
+			assert.Equal(t, *tc.want, *s.IdleSleepTimeout)
+		})
+	}
+
+	t.Run("unknown keys are still reported", func(t *testing.T) {
+		_, unknown, err := ParseNativeServer([]byte(`{"command":"echo","wake_timeout":"5s"}`), nil)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"wake_timeout"}, unknown)
+	})
+
+	t.Run("import carries it", func(t *testing.T) {
+		result, err := Import([]byte(`{"mcpServers":{"sleeper":{"command":"echo","protocol":"stdio","idle_sleep_timeout":"90s"}}}`), nil)
+		require.NoError(t, err)
+		require.Len(t, result.Imported, 1)
+		srv := result.Imported[0].Server
+		require.NotNil(t, srv.IdleSleepTimeout)
+		assert.Equal(t, 90*time.Second, srv.IdleSleepTimeout.Duration())
+	})
 }

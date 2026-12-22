@@ -12,7 +12,7 @@ import (
 
 // NativeServerKeys are the top-level server keys of mcpproxy's own JSON
 // shape: what `upstream add-json` takes and `upstream import` reads.
-var NativeServerKeys = []string{"args", "command", "env", "headers", "oauth", "protocol", "trust_mode", "type", "url", "working_dir"}
+var NativeServerKeys = []string{"args", "command", "env", "headers", "idle_sleep_timeout", "oauth", "protocol", "trust_mode", "type", "url", "working_dir"}
 
 // NativeServer is one server in mcpproxy's own JSON shape.
 type NativeServer struct {
@@ -22,9 +22,12 @@ type NativeServer struct {
 	Env        map[string]string
 	Headers    map[string]string
 	WorkingDir string
-	Protocol   string // "type" folded in, auto-detected when both are absent
-	TrustMode  string // not validated here: callers own that vocabulary check
-	OAuth      *config.OAuthConfig
+	// IdleSleepTimeout is the per-server idle-sleep override: nil means the
+	// key was absent or null (inherit), a pointer to 0 is an explicit opt-out.
+	IdleSleepTimeout *config.IdleSleepDuration
+	Protocol         string // "type" folded in, auto-detected when both are absent
+	TrustMode        string // not validated here: callers own that vocabulary check
+	OAuth            *config.OAuthConfig
 }
 
 // ParseNativeServer decodes and validates one server in mcpproxy's own JSON
@@ -53,16 +56,19 @@ func ParseNativeServer(raw []byte, checkTrustMode func(string) error) (*NativeSe
 	}
 
 	var in struct {
-		URL        string              `json:"url"`
-		Command    string              `json:"command"`
-		Args       []string            `json:"args"`
-		Env        map[string]string   `json:"env"`
-		Headers    map[string]string   `json:"headers"`
-		WorkingDir string              `json:"working_dir"`
-		Protocol   string              `json:"protocol"`
-		Type       string              `json:"type"`
-		TrustMode  string              `json:"trust_mode"`
-		OAuth      *config.OAuthConfig `json:"oauth"`
+		URL        string            `json:"url"`
+		Command    string            `json:"command"`
+		Args       []string          `json:"args"`
+		Env        map[string]string `json:"env"`
+		Headers    map[string]string `json:"headers"`
+		WorkingDir string            `json:"working_dir"`
+		// IdleSleepTimeout decodes the tri-state: absent/null -> nil
+		// (inherit), "0s" -> pointer to 0 (explicit off), a duration -> value.
+		IdleSleepTimeout *config.IdleSleepDuration `json:"idle_sleep_timeout"`
+		Protocol         string                    `json:"protocol"`
+		Type             string                    `json:"type"`
+		TrustMode        string                    `json:"trust_mode"`
+		OAuth            *config.OAuthConfig       `json:"oauth"`
 	}
 	dec := json.NewDecoder(strings.NewReader(string(known)))
 	dec.DisallowUnknownFields() // catches a misspelled key inside oauth
@@ -101,15 +107,16 @@ func ParseNativeServer(raw []byte, checkTrustMode func(string) error) (*NativeSe
 	}
 
 	return &NativeServer{
-		URL:        in.URL,
-		Command:    in.Command,
-		Args:       in.Args,
-		Env:        in.Env,
-		Headers:    in.Headers,
-		WorkingDir: in.WorkingDir,
-		Protocol:   protocol,
-		TrustMode:  in.TrustMode,
-		OAuth:      in.OAuth,
+		URL:              in.URL,
+		Command:          in.Command,
+		Args:             in.Args,
+		Env:              in.Env,
+		Headers:          in.Headers,
+		WorkingDir:       in.WorkingDir,
+		IdleSleepTimeout: in.IdleSleepTimeout,
+		Protocol:         protocol,
+		TrustMode:        in.TrustMode,
+		OAuth:            in.OAuth,
 	}, unknown, nil
 }
 
@@ -186,6 +193,9 @@ func (p *MCPProxyParser) Parse(content []byte) ([]*ParsedServer, error) {
 		}
 		if s.OAuth != nil {
 			fields["oauth"] = s.OAuth
+		}
+		if s.IdleSleepTimeout != nil {
+			fields["idle_sleep_timeout"] = s.IdleSleepTimeout
 		}
 		servers = append(servers, &ParsedServer{Name: name, SourceFormat: FormatMCPProxy, Fields: fields, Warnings: warnings})
 	}
