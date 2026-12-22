@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -178,6 +179,131 @@ func TestSecretRecoveryDuringManualLogin(t *testing.T) {
 		defer m.mu.RUnlock()
 		return err == nil && rec != nil && rec.AccessToken != "" && m.manualLogins[old.InstanceID()] == 0
 	}, 10*time.Second, 25*time.Millisecond, "callback stores the token and releases the login")
+}
+
+type blockedKeyring struct {
+	recoveryProvider
+	entered chan struct{}
+	release chan struct{}
+	reads   atomic.Int32
+}
+
+func (p *blockedKeyring) Resolve(ctx context.Context, ref secret.Ref) (string, error) {
+	p.reads.Add(1)
+	p.entered <- struct{}{}
+	select {
+	case <-p.release:
+		return p.recoveryProvider.Resolve(ctx, ref)
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (p *blockedKeyring) waitForRead(t *testing.T) {
+	t.Helper()
+	select {
+	case <-p.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("keyring read did not start")
+	}
+}
+
+func TestSecretRecoverySharedLimit(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("automatic keyring probes require Linux Secret Service")
+	}
+	const servers = 20
+	m := newGenTestManager(t)
+	p := &blockedKeyring{entered: make(chan struct{}, servers), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(p.release) })
+	defer release()
+	r := secret.NewTestWildcardResolver()
+	r.RegisterProvider("keyring", p)
+	m.SetSecretResolver(r)
+	for i := range servers {
+		name := fmt.Sprintf("waiting-%d", i)
+		cfg := &config.ServerConfig{Name: name, URL: "http://127.0.0.1:1", Protocol: "http", Enabled: true,
+			Headers: map[string]string{"X-Token": "${keyring:fixture}"}}
+		m.AdvanceGenerations([]GenerationChange{present(name, 1, cfg)})
+		require.NoError(t, m.AddServerConfigAt(name, cfg, 1))
+	}
+	p.available.Store(true) // The provider now responds, but the item is missing.
+	var wg sync.WaitGroup
+	for i := range servers {
+		wg.Go(func() {
+			if err := m.ConnectServerAt(t.Context(), fmt.Sprintf("waiting-%d", i), 1); err == nil {
+				t.Error("missing keyring entry should keep the client blocked")
+			}
+		})
+	}
+	for range cap(keyringRecoverySlots) {
+		p.waitForRead(t)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, m.ConnectServerAt(ctx, "waiting-0", 1), context.Canceled)
+	select {
+	case <-p.entered:
+		t.Fatal("more than the shared limit entered the keyring")
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+	wg.Wait()
+	require.EqualValues(t, servers, p.reads.Load())
+}
+
+func TestSecretRecoveryChangeDuringLookup(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("automatic keyring probes require Linux Secret Service")
+	}
+	for _, action := range []string{"logout", "remove", "disable", "quarantine", "restamp"} {
+		t.Run(action, func(t *testing.T) {
+			m := newGenTestManager(t)
+			p := &blockedKeyring{entered: make(chan struct{}, 8), release: make(chan struct{})}
+			release := sync.OnceFunc(func() { close(p.release) })
+			defer release()
+			r := secret.NewTestWildcardResolver()
+			r.RegisterProvider("keyring", p)
+			m.SetSecretResolver(r)
+			cfg := &config.ServerConfig{Name: "changing", URL: "http://127.0.0.1:1", Protocol: "http", Enabled: true,
+				Headers: map[string]string{"X-One": "${keyring:one}", "X-Two": "${keyring:two}"}}
+			m.AdvanceGenerations([]GenerationChange{present(cfg.Name, 1, cfg)})
+			require.NoError(t, m.AddServerConfigAt(cfg.Name, cfg, 1))
+			old := registered(t, m, cfg.Name)
+			p.available.Store(true)
+			p.present.Store(true)
+			done := make(chan error, 1)
+			go func() { done <- m.ConnectServerAt(t.Context(), cfg.Name, 1) }()
+			p.waitForRead(t)
+			switch action {
+			case "logout":
+				m.MarkCurrentUserLoggedOut(cfg.Name)
+			case "remove":
+				m.AdvanceGenerations([]GenerationChange{{Name: cfg.Name, Present: false}})
+			default:
+				next := config.CopyServerConfig(cfg)
+				next.Enabled = action != "disable"
+				next.Quarantined = action == "quarantine"
+				change := present(cfg.Name, 2, next)
+				change.Reconnect = action != "restamp"
+				m.AdvanceGenerations([]GenerationChange{change})
+			}
+			release()
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("lookup did not stop after the administrative change")
+			}
+			require.EqualValues(t, 1, p.reads.Load(), "do not look up the second reference")
+			current, _ := m.GetClient(cfg.Name)
+			if action == "logout" || action == "restamp" {
+				require.Same(t, old, current)
+			} else {
+				require.Nil(t, current, "a completed probe must not reinstall a removed client")
+			}
+		})
+	}
 }
 
 func TestSecretRecoveryAdministrativeFence(t *testing.T) {

@@ -7,7 +7,14 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 )
+
+// HasRecoverableSecrets reports whether this instance needs the shared
+// keyring probe budget. Ordinary connects never queue behind a locked bus.
+func (mc *Client) HasRecoverableSecrets() bool {
+	return mc != nil && mc.coreClient != nil && types.RecoverableSecretDependency(mc.coreClient.UnresolvedSecrets())
+}
 
 // ProbeUnresolvedSecrets rechecks the dependency of an immutable failed
 // instance. Only the generation-bound manager may replace it. A failed
@@ -18,7 +25,7 @@ func (mc *Client) ProbeUnresolvedSecrets(parent context.Context, resolver *secre
 		mc.IsUserLoggedOut() {
 		return false, nil
 	}
-	cfg := mc.GetConfig()
+	cfg, generation := mc.ConfigAt()
 	if cfg == nil || !cfg.Enabled || cfg.Quarantined {
 		return false, nil
 	}
@@ -33,8 +40,16 @@ func (mc *Client) ProbeUnresolvedSecrets(parent context.Context, resolver *secre
 
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
+	// A lookup can block while an operator retires or restamps the client.
+	// Recheck before each subsequent read and before publishing the result.
+	stopped := func() bool {
+		return mc.Unregistered() || mc.IsUserLoggedOut() || mc.Generation() != generation
+	}
 	failure := &core.UnresolvedSecretError{Server: unresolved.Server}
 	for _, ref := range unresolved.Refs {
+		if stopped() {
+			return false, ErrConnectAborted
+		}
 		if ctx.Err() != nil {
 			failure.Refs = append(failure.Refs, ref)
 			continue
@@ -50,7 +65,7 @@ func (mc *Client) ProbeUnresolvedSecrets(parent context.Context, resolver *secre
 	if parent.Err() != nil {
 		return false, parent.Err()
 	}
-	if mc.Unregistered() || mc.IsUserLoggedOut() {
+	if stopped() {
 		return false, ErrConnectAborted
 	}
 	if len(failure.Refs) != 0 {

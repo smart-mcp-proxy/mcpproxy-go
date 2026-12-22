@@ -545,6 +545,28 @@ func (m *Manager) AddServerAt(id string, serverConfig *config.ServerConfig, gen 
 	return m.connectInstance(id, inst)
 }
 
+// The supervisor schedules many servers on the same tick. Bound concurrent
+// access to the user's Secret Service across clients, including the second
+// expansion when building a replacement. No slot is held during the dial.
+var keyringRecoverySlots = make(chan struct{}, 4)
+
+func (m *Manager) recoverSecretAt(ctx context.Context, name string, gen int64, client *managed.Client) (*managed.Client, error) {
+	select {
+	case keyringRecoverySlots <- struct{}{}:
+		defer func() { <-keyringRecoverySlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if gen > 0 && client.Generation() != gen {
+		return nil, ErrStaleGeneration
+	}
+	ready, err := client.ProbeUnresolvedSecrets(ctx, m.currentSecretResolver().ForKeyringRecovery())
+	if err != nil || !ready {
+		return nil, err
+	}
+	return m.replaceInstanceAt(name, gen, client, nil, true)
+}
+
 // ConnectServerAt connects the instance serving name at generation gen.
 // ErrStaleGeneration when gen is not name's committed generation, or the
 // registered instance does not run it yet.
@@ -565,23 +587,18 @@ func (m *Manager) ConnectServerAt(ctx context.Context, name string, gen int64) e
 	// Wire secrets are expanded at construction. An ordinary reconnect
 	// cannot clear the unresolved error. Replace only the failed instance
 	// at the observed generation after its dependency becomes available.
-	recover, err := client.ProbeUnresolvedSecrets(ctx, m.currentSecretResolver().ForKeyringRecovery())
-	if errors.Is(err, managed.ErrConnectAlreadyActive) || errors.Is(err, managed.ErrConnectAborted) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if recover {
-		fresh, err := m.replaceInstanceAt(name, gen, client, nil, true)
-		if errors.Is(err, managed.ErrConnectAlreadyActive) {
+	if client.HasRecoverableSecrets() {
+		fresh, err := m.recoverSecretAt(ctx, name, gen, client)
+		if errors.Is(err, managed.ErrConnectAlreadyActive) || errors.Is(err, managed.ErrConnectAborted) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		client = fresh
-		m.logger.Info("Recreating upstream after secret dependency recovered", zap.String("server", name))
+		if fresh != nil {
+			client = fresh
+			m.logger.Info("Recreating upstream after secret dependency recovered", zap.String("server", name))
+		}
 	}
 	if client.IsUserLoggedOut() {
 		return nil
