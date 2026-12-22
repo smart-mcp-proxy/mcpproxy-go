@@ -30,19 +30,21 @@ import (
 // startJoinableUpstream is startCountingUpstream with a handshake gate: the
 // fixture's own first connect passes, every later initialize (the wake) is held
 // until release is closed, and handshakeEntered fires when one arrives.
-func startJoinableUpstream(t *testing.T, proxy *MCPProxyServer, rt *runtime.Runtime, server string, tools ...toolSpec) (up *countingUpstream, handshakeEntered <-chan struct{}, release chan<- struct{}) {
+// initializes counts every initialize handshake the upstream served, so a test
+// can prove how many process starts (connects) happened.
+func startJoinableUpstream(t *testing.T, proxy *MCPProxyServer, rt *runtime.Runtime, server string, tools ...toolSpec) (up *countingUpstream, handshakeEntered <-chan struct{}, release chan<- struct{}, initializes *atomic.Int32) {
 	t.Helper()
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
 
 	entered := make(chan struct{}, 8)
 	releaseCh := make(chan struct{})
-	var initializes atomic.Int32
+	initCount := &atomic.Int32{}
 	hooks := &mcpserver.Hooks{}
 	hooks.AddBeforeAny(func(_ context.Context, _ any, method mcp.MCPMethod, _ any) {
 		if method != mcp.MethodInitialize {
 			return
 		}
-		if initializes.Add(1) <= 1 {
+		if initCount.Add(1) <= 1 {
 			return // the fixture's own connect
 		}
 		entered <- struct{}{}
@@ -87,7 +89,7 @@ func startJoinableUpstream(t *testing.T, proxy *MCPProxyServer, rt *runtime.Runt
 		return ok && client.IsConnected()
 	}, 10*time.Second, 50*time.Millisecond, "stub upstream %q must connect", server)
 	stampDiscoveredOnLiveConnection(t, proxy, rt, server, up.Tools)
-	return up, entered, releaseCh
+	return up, entered, releaseCh, initCount
 }
 
 // TestIdleSleep_SecondCallerJoinsWake holds the wake inside its initialize
@@ -98,7 +100,7 @@ func TestIdleSleep_SecondCallerJoinsWake(t *testing.T) {
 		{Name: "sleepy", Enabled: true},
 	})
 	proxy.config.IntentDeclaration = &config.IntentDeclarationConfig{StrictServerValidation: false}
-	up, handshakeEntered, release := startJoinableUpstream(t, proxy, rt, "sleepy", readSpec("echo"))
+	up, handshakeEntered, release, _ := startJoinableUpstream(t, proxy, rt, "sleepy", readSpec("echo"))
 	seedWakeContract(t, proxy, "sleepy", "echo", nil)
 	sleepTestServer(t, proxy, rt, "sleepy")
 
@@ -190,7 +192,7 @@ func TestIdleSleep_SecondCodeExecutionCallerJoinsWake(t *testing.T) {
 		{Name: "sleepy", Enabled: true},
 	})
 	proxy.config.IntentDeclaration = &config.IntentDeclarationConfig{StrictServerValidation: false}
-	up, handshakeEntered, release := startJoinableUpstream(t, proxy, rt, "sleepy", readSpec("echo"))
+	up, handshakeEntered, release, _ := startJoinableUpstream(t, proxy, rt, "sleepy", readSpec("echo"))
 	seedWakeContract(t, proxy, "sleepy", "echo", nil)
 	sleepTestServer(t, proxy, rt, "sleepy")
 
@@ -269,7 +271,7 @@ func TestIdleSleep_JoinRechecksApproval(t *testing.T) {
 		{Name: "sleepy", Enabled: true},
 	})
 	proxy.config.IntentDeclaration = &config.IntentDeclarationConfig{StrictServerValidation: false}
-	up, handshakeEntered, release := startJoinableUpstream(t, proxy, rt, "sleepy", readSpec("echo"))
+	up, handshakeEntered, release, _ := startJoinableUpstream(t, proxy, rt, "sleepy", readSpec("echo"))
 	seedWakeContract(t, proxy, "sleepy", "echo", changedSchema)
 	sleepTestServer(t, proxy, rt, "sleepy")
 

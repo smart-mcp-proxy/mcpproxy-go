@@ -2749,6 +2749,15 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The idle-sleep bound is the same on every write door: a value the next
+	// config validation would refuse is never persisted.
+	if req.IdleSleepTimeout.Set && req.IdleSleepTimeout.Value != nil {
+		if e := config.ValidateIdleSleepTimeout(req.IdleSleepTimeout.Value); e != nil {
+			s.writeError(w, r, http.StatusBadRequest, e.Message)
+			return
+		}
+	}
+
 	// #1148 round 4: refuse an argv mask on create too. There is no stored
 	// vector to bind one to here, so a mask can only be a placeholder copied
 	// out of another server's read payload — never a value worth persisting.
@@ -3249,11 +3258,14 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 	}
 	// Spec 144 FR-037: idle_sleep_timeout is tri-state. Absent keeps the
 	// stored override, explicit null CLEARS it back to unset (inherit), and a
-	// duration sets it. A PATCH carrying only this key is a real update, so
+	// duration sets it - subject to the same {0} ∪ [1m, 24h] bound every other
+	// write door applies. A PATCH carrying only this key is a real update, so
 	// even the clear path must set hasUpdates.
 	if req.IdleSleepTimeout.Set {
 		if req.IdleSleepTimeout.Value == nil {
 			updates.MarkIdleSleepRemoved()
+		} else if e := config.ValidateIdleSleepTimeout(req.IdleSleepTimeout.Value); e != nil {
+			return nil, &patchError{status: http.StatusBadRequest, msg: e.Message}
 		} else {
 			updates.IdleSleepTimeout = req.IdleSleepTimeout.Value
 		}

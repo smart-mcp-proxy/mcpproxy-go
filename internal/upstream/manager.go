@@ -2588,6 +2588,11 @@ func (m *Manager) GetStats() map[string]interface{} {
 	totalCount := len(m.clients)
 	m.mu.RUnlock()
 
+	// The sleep predicate is read once, under the lock, then called without it
+	// (same contract as ConnectAll). A sleeping server is intentionally
+	// disconnected, so without this marker the stats entry reads as broken.
+	isSleeping := m.sleepingCheckerSnapshot()
+
 	// Now process clients without holding lock to avoid deadlock
 	connectedCount := 0
 	connectingCount := 0
@@ -2632,6 +2637,12 @@ func (m *Manager) GetStats() map[string]interface{} {
 			// scoped-caller filter and contracts.ConvertUpstreamStatsToServerStats
 			// — keys on it, and neither producer used to write it.
 			"quarantined": quarantined,
+		}
+
+		// Same `sleeping` marker the StateView producer emits (see the twin in
+		// internal/server.Server.GetUpstreamStats); omitted when awake.
+		if isSleeping != nil && name != "" && isSleeping(name) {
+			status["sleeping"] = true
 		}
 
 		if connectionInfo.State == types.StateReady {

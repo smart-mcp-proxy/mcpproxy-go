@@ -302,6 +302,14 @@ func (c *Config) ResolveIdleSleepTimeout(sc *ServerConfig) time.Duration {
 	return resolveIdleSleep(server, c.IdleSleepTimeout, defaultIdleSleepTimeout)
 }
 
+// ValidateIdleSleepTimeout validates one idle-sleep value against the same
+// {0} ∪ [1m, 24h] bound ValidateDetailed applies, for the write doors that
+// accept a single server field outside a full config document (REST per-server
+// POST/PATCH, MCP merge).
+func ValidateIdleSleepTimeout(d *IdleSleepDuration) *ValidationError {
+	return validateIdleSleepBound("idle_sleep_timeout", d, minIdleSleepInterval, maxIdleSleepInterval)
+}
+
 // isValidToonOutput reports whether s is an acceptable toon_output value
 // (spec 084, FR-001). Empty is valid: it means "off" at the top level and
 // "inherit global" per-server. The enum is duplicated from toonenc.Mode by

@@ -61,6 +61,55 @@ func TestMergeServerConfig_IdleSleepTimeout(t *testing.T) {
 	}
 }
 
+// TestMergeServerConfig_IdleSleepTimeoutBound: the merge is a write door, so
+// a value the next config validation would refuse must never be merged. 0
+// (disabled) and both interval edges stay legal, and a clear/absent patch is
+// not a value at all.
+func TestMergeServerConfig_IdleSleepTimeoutBound(t *testing.T) {
+	cases := []struct {
+		name    string
+		patch   *IdleSleepDuration
+		remove  bool
+		wantErr bool
+	}{
+		{"30s rejected", idleSleepDur(30 * time.Second), false, true},
+		{"25h rejected", idleSleepDur(25 * time.Hour), false, true},
+		{"negative rejected", idleSleepDur(-time.Minute), false, true},
+		{"zero accepted", idleSleepDur(0), false, false},
+		{"one minute accepted", idleSleepDur(time.Minute), false, false},
+		{"24h accepted", idleSleepDur(24 * time.Hour), false, false},
+		{"clear accepted", nil, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := DefaultMergeOptions()
+			if tc.remove {
+				opts = opts.WithRemoveMarker("idle_sleep_timeout")
+			}
+			_, _, err := MergeServerConfig(
+				&ServerConfig{Name: "s", IdleSleepTimeout: idleSleepDur(15 * time.Minute)},
+				&ServerConfig{Name: "s", IdleSleepTimeout: tc.patch}, opts)
+			if !tc.wantErr {
+				if err != nil {
+					t.Fatalf("MergeServerConfig: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("MergeServerConfig accepted an out-of-bounds value")
+			}
+			ve, ok := err.(*ValidationError)
+			if !ok || ve.Field != "idle_sleep_timeout" {
+				t.Fatalf("err = %v, want an idle_sleep_timeout validation error", err)
+			}
+			want := "must be 0s (disabled) or between 1m0s and 24h0m0s, got " + tc.patch.Duration().String()
+			if ve.Message != want {
+				t.Fatalf("message = %q, want %q", ve.Message, want)
+			}
+		})
+	}
+}
+
 func sameDurationPtr(a, b *IdleSleepDuration) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil

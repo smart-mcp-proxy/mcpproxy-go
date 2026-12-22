@@ -187,3 +187,51 @@ func TestGetServers_IdleSleepRawEffectiveSource(t *testing.T) {
 	assert.Equal(t, "1h0m0s", inherits["idle_sleep_timeout_effective"])
 	assert.Equal(t, "global", inherits["idle_sleep_timeout_source"])
 }
+
+// The idle-sleep bound is enforced on the per-server door too (FR-033): the
+// same {0} ∪ [1m, 24h] rule and message the global PATCH returns.
+func TestHandlePatchServer_IdleSleepTimeoutBounds(t *testing.T) {
+	logger := zap.NewNop().Sugar()
+	for _, tc := range []struct {
+		name    string
+		value   any
+		wantErr bool
+	}{
+		{"30s rejected", "30s", true},
+		{"25h rejected", "25h", true},
+		{"negative rejected", "-1m", true},
+		{"zero accepted", 0, false},
+		{"zero string accepted", "0s", false},
+		{"one minute accepted", "1m", false},
+		{"24h accepted", "24h", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := &mockPatchServerController{
+				apiKey:         "test-key",
+				existingServer: &config.ServerConfig{Name: "s", Enabled: true},
+			}
+			srv := NewServer(ctrl, logger, nil)
+			w := serveJSON(t, srv, http.MethodPatch, "/api/v1/servers/s", map[string]any{"idle_sleep_timeout": tc.value})
+			if tc.wantErr {
+				require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+				assert.Contains(t, w.Body.String(), "must be 0s (disabled) or between 1m0s and 24h0m0s")
+				assert.Nil(t, ctrl.capturedUpdates, "a rejected value reaches no controller")
+				return
+			}
+			require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+			require.NotNil(t, ctrl.capturedUpdates)
+			require.NotNil(t, ctrl.capturedUpdates.IdleSleepTimeout)
+		})
+	}
+}
+
+// The create door applies the same bound.
+func TestHandleAddServer_IdleSleepTimeoutBounds(t *testing.T) {
+	ctrl := &mockAddServerController{apiKey: "test-key"}
+	srv := NewServer(ctrl, zap.NewNop().Sugar(), nil)
+	w := serveJSON(t, srv, http.MethodPost, "/api/v1/servers",
+		map[string]any{"name": "s", "command": "uvx", "idle_sleep_timeout": "30s"})
+	require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+	assert.Contains(t, w.Body.String(), "must be 0s (disabled) or between 1m0s and 24h0m0s")
+	assert.Nil(t, ctrl.captured, "a rejected value reaches no controller")
+}

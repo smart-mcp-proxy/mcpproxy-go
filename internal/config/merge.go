@@ -464,6 +464,12 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 	// Always update the Updated timestamp
 	merged.Updated = time.Now()
 
+	// The idle-sleep bound holds on every write door, the MCP merge included:
+	// a value the next config validation would refuse is never merged.
+	if e := ValidateIdleSleepTimeout(merged.IdleSleepTimeout); e != nil {
+		return nil, nil, e
+	}
+
 	return merged, diff, nil
 }
 

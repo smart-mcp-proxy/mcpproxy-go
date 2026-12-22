@@ -1960,6 +1960,13 @@ func upstreamStatsFromSnapshot(snapshot *stateview.ServerStatusSnapshot, reveal 
 			entry["name"] = name
 		}
 
+		// Spec 144: the same sleep marker the server list carries, so
+		// /api/v1/status cannot describe an intentionally stopped server as
+		// merely disconnected. Omitted when awake, matching the list DTO.
+		if status.Sleeping {
+			entry["sleeping"] = true
+		}
+
 		if status.Config != nil {
 			if status.Config.URL != "" {
 				entry["url"] = status.Config.URL

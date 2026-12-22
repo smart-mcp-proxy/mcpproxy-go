@@ -3701,6 +3701,14 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	// be true only when that read cannot answer quarantined or disabled, and
 	// an operator's write that the StateView has not caught up with yet
 	// answers the server-level verdict for every name on the server alike.
+	// A wake's tool discovery may still be publishing: the connect edge clears
+	// the discovery stamp before the new pass lands, so a caller that arrives
+	// in that window would be refused for a connection that is merely not
+	// certified YET. Give the pending discovery its bounded chance and
+	// re-resolve; the refusal below stays the answer when it does not land.
+	if identity.Unresolved() && p.awaitWakeDiscovery(ctx, serverName) {
+		identity = p.resolveExactToolIdentityWith(gate.serverConfig, serverName, actualToolName)
+	}
 	if identity.Unresolved() {
 		errMsg := unresolvedToolIdentityMessage(serverName, actualToolName, identity.DiscoveryDone)
 		p.logger.Debug("handleCallToolVariant: refusing unresolved tool identity",
@@ -3956,6 +3964,11 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		// an identity refusal — it owns the next dispatch, whose gate reads
 		// it.
 		live, errMsg, refuse := p.liveIdentityRefusal(gate.serverConfig, serverName, actualToolName, identity, client)
+		if refuse && p.awaitWakeDiscovery(ctx, serverName) {
+			// The wake's discovery may have published meanwhile: judge the
+			// name again on the connection it certified before refusing.
+			live, errMsg, refuse = p.liveIdentityRefusal(gate.serverConfig, serverName, actualToolName, identity, client)
+		}
 		if refuse {
 			p.logger.Debug("handleCallToolVariant: refusing unresolved tool identity (live client connected, snapshot stale)",
 				zap.String("server_name", serverName),
@@ -9368,6 +9381,68 @@ func (p *MCPProxyServer) liveIdentityRefusal(record *config.ServerConfig, server
 	// generation that does not list the name; everything else is the
 	// discovery window.
 	return live, unresolvedToolIdentityMessage(serverName, toolName, live.SnapshotHydrated && live.DiscoveryDone), true
+}
+
+// wakeDiscoverySettleTimeout bounds how long a dispatch that meets a
+// just-woken connection waits for its tool discovery to publish before an
+// identity refusal is answered. The connect event and the discovery run travel
+// the runtime's asynchronous pipeline, so a caller can reach the identity gate
+// after the connection is Ready but before the snapshot carries its discovery
+// stamp; refusing there turns a successful wake into a permission error for
+// some of many concurrent callers (SC-003). The wait never admits anything on
+// its own: it only lets the pending discovery land, and the identity is
+// re-resolved afterwards.
+const wakeDiscoverySettleTimeout = 10 * time.Second
+
+// awaitWakeDiscovery gives the tool discovery of a just-woken connection a
+// bounded chance to publish its stamp. It reports whether the published
+// discovery now belongs to the live connection, so the caller re-resolves the
+// identity. Only a connection that may still be publishing waits (a connect in
+// flight or one that finished within the settle window); an old connection
+// whose discovery failed keeps its immediate refusal.
+func (p *MCPProxyServer) awaitWakeDiscovery(ctx context.Context, serverName string) bool {
+	if p.upstreamManager == nil || p.mainServer == nil || p.mainServer.runtime == nil {
+		return false
+	}
+	supervisor := p.mainServer.runtime.Supervisor()
+	if supervisor == nil {
+		return false
+	}
+	client, ok := p.upstreamManager.GetClient(serverName)
+	if !ok || client == nil || !client.IsConnected() {
+		return false
+	}
+	settled := func() bool {
+		status, ok := supervisor.StateView().Snapshot().Servers[serverName]
+		return ok && status != nil && status.ToolsDiscovered &&
+			status.DiscoveryEpoch == client.ConnectionEpoch()
+	}
+	if settled() {
+		return true
+	}
+	if !client.IsConnecting() && !client.IsReconnecting() &&
+		time.Since(client.ConnectedSince()) > wakeDiscoverySettleTimeout {
+		return false
+	}
+	timeout := time.NewTimer(wakeDiscoverySettleTimeout)
+	defer timeout.Stop()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return settled()
+		case <-timeout.C:
+			return settled()
+		case <-ticker.C:
+			if !client.IsConnected() {
+				return false
+			}
+			if settled() {
+				return true
+			}
+		}
+	}
 }
 
 // dispatchOnEpoch routes one upstream dispatch through the manager, pinned
