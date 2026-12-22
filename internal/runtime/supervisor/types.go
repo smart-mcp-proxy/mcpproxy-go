@@ -65,6 +65,19 @@ type ServerState struct {
 	// review R5.2).
 	InstanceID managed.InstanceID
 
+	// Idle sleeping state (issue #2098). Sleeping marks an enabled
+	// server whose process was intentionally stopped after a sleep decision;
+	// its retained Tools stay readable. LastActivity and InFlight come from
+	// the managed client.
+	Sleeping bool
+	// SleepingSince is when Sleeping last became true; zero while awake. It
+	// backs the REST `sleep.since` field (Spec 144 FR-026) and is cleared on
+	// every wake path so a new sleep episode never reports the old time.
+	SleepingSince time.Time
+	LastActivity  time.Time
+	ConnectedAt   time.Time
+	InFlight      int
+
 	// Reconciliation metadata
 	DesiredVersion int64 // Config version that defines this desired state
 	LastReconcile  time.Time
@@ -153,6 +166,16 @@ const (
 	// EventServerStateChanged is emitted when a server's connection state changes
 	EventServerStateChanged EventType = "server.state_changed"
 
+	// EventServerSleeping is emitted when an idle/aged server is intentionally
+	// disconnected while its tools remain visible.
+	EventServerSleeping EventType = "server.sleeping"
+
+	// EventServerWoken is emitted when a sleeping server is reconnected (D9).
+	EventServerWoken EventType = "server.woken"
+	// EventServerWakeFailed is emitted when the connect attempt that was
+	// supposed to wake a sleeping server failed (Spec 144 FR-030).
+	EventServerWakeFailed EventType = "server.wake_failed"
+
 	// EventReconciliationComplete is emitted after a reconciliation cycle completes
 	EventReconciliationComplete EventType = "reconciliation.complete"
 
@@ -186,11 +209,16 @@ const (
 
 	// ActionRemove means the server should be removed
 	ActionRemove ReconcileAction = "remove"
+
+	// ActionSleep means an idle/aged server should be disconnected while
+	// its enabled record and retained tools stay visible.
+	ActionSleep ReconcileAction = "sleep"
 )
 
 // ReconcilePlan describes the actions to take during reconciliation.
 type ReconcilePlan struct {
-	Actions   map[string]ReconcileAction // server name -> action
-	Timestamp time.Time
-	Reason    string
+	Actions      map[string]ReconcileAction // server name -> action
+	SleepReasons map[string]string          // server name -> idle
+	Timestamp    time.Time
+	Reason       string
 }

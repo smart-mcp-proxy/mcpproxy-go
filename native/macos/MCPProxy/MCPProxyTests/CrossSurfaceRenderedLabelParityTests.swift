@@ -92,7 +92,10 @@ final class CrossSurfaceRenderedLabelParityTests: XCTestCase {
         url.appendPathComponent("internal/health/testdata/status_fixtures.json")
         let object = try XCTUnwrap(
             try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        let statuses = try XCTUnwrap(object["status_order"] as? [String]).filter { $0 != "ready" }
+        // `ready` and `sleeping` are the usable statuses (Spec 144 FR-025: a
+        // sleeping server is healthy on purpose), so the forbidden-word check
+        // does not apply to them.
+        let statuses = try XCTUnwrap(object["status_order"] as? [String]).filter { $0 != "ready" && $0 != "sleeping" }
         XCTAssertEqual(statuses.count, 7)
 
         let forbidden = try NSRegularExpression(pattern: "\\b(healthy|online|connected)\\b",

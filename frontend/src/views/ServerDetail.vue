@@ -49,7 +49,7 @@
           <h1 class="text-3xl font-bold break-words" :title="server.name">{{ displayName }}</h1>
           <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
             <span data-test="server-status-badge">
-              <StatusPill v-if="server.health?.status" :status="server.health.status" />
+              <StatusPill v-if="server.health?.status" :status="server.health?.status" />
               <span v-else :class="['badge badge-lg', statusBadgeClass]">{{ statusBadgeText }}</span>
             </span>
             <span v-if="reasonLine" class="text-sm text-base-content/80 min-w-0 [overflow-wrap:anywhere]" data-test="server-detail-reason">{{ reasonLine }}</span>
@@ -882,6 +882,110 @@
               </div>
             </div>
 
+            <!-- Per-server idle-sleep policy. Sits with the other
+                 behavioural controls (right after Trust mode), not with the
+                 process/docker editors. Only an admin can read/write the
+                 configuration document that holds these keys. -->
+            <div v-if="!isTenant" class="card bg-base-100 shadow-sm" data-test="server-idle-sleep-card">
+              <div class="card-body py-4">
+                <div class="flex items-center justify-between gap-2">
+                  <h3 class="card-title text-base">Idle sleep</h3>
+                  <button
+                    v-if="!editingIdleSleep"
+                    type="button"
+                    class="btn btn-ghost btn-xs"
+                    data-test="server-idle-sleep-edit"
+                    :disabled="!idleConfigLoaded"
+                    @click="startEditIdleSleep"
+                  >Edit</button>
+                </div>
+                <p class="text-sm text-base-content/60 mt-1">
+                  A sleeping server stays enabled with its tools listed; the first tool or prompt call wakes it.
+                  Reconnect on use must be on for a server to be eligible for sleep.
+                </p>
+
+                <dl v-if="!editingIdleSleep" class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm">
+                  <dt class="text-base-content/60">Reconnect on use</dt>
+                  <dd>{{ idleSleepSummary.reconnect }}</dd>
+                  <dt class="text-base-content/60">Idle timeout</dt>
+                  <dd data-test="server-idle-sleep-effective">{{ idleSleepSummary.timeout }}</dd>
+                </dl>
+
+                <form
+                  v-else
+                  class="mt-3 space-y-3 text-sm"
+                  data-test="server-idle-sleep-form"
+                  @submit.prevent="saveIdleSleep"
+                  @keyup.escape="cancelEditIdleSleep"
+                >
+                  <label class="form-control w-full max-w-xl">
+                    <span class="label-text font-semibold mb-1">Reconnect on use (required for sleep)</span>
+                    <select
+                      v-model="idleDraft.reconnectOnUse"
+                      class="select select-bordered select-sm w-full"
+                      data-test="server-idle-sleep-reconnect"
+                    >
+                      <option value="">Leave unchanged</option>
+                      <option value="on">On — allow wake on first call</option>
+                      <option value="off">Off</option>
+                    </select>
+                    <span class="label-text-alt mt-1 text-base-content/60">
+                      A sleeping server can only wake when a call reconnects it. Keep this on to allow sleep.
+                    </span>
+                  </label>
+
+                  <div class="grid gap-3 sm:grid-cols-2 max-w-3xl">
+                    <label class="form-control">
+                      <span class="label-text text-base-content/60 mb-1">Idle timeout</span>
+                      <input
+                        v-model="idleDraft.timeout"
+                        type="text"
+                        class="input input-bordered input-sm font-mono w-full"
+                        placeholder="15m"
+                        autocomplete="off"
+                        spellcheck="false"
+                        data-test="server-idle-sleep-timeout"
+                      />
+                      <span class="label-text-alt mt-1 flex flex-wrap items-center gap-2 text-base-content/60">
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-xs"
+                          data-test="server-idle-sleep-inherit"
+                          @click="inheritIdleTimeout"
+                        >Inherit</button>
+                        <span>Removes this server's override.</span>
+                      </span>
+                    </label>
+                  </div>
+
+                  <p class="text-base-content/60 text-xs" data-test="server-idle-sleep-current">
+                    Effective now: {{ idleSleepSummary.timeout }}
+                  </p>
+
+                  <p v-if="idleDraftError" class="text-error text-xs" role="alert" data-test="server-idle-sleep-error">{{ idleDraftError }}</p>
+                  <p v-else class="text-base-content/60 text-xs" data-test="server-idle-sleep-hint">
+                    Blank = inherit (the global setting, or the built-in default). 0 or 0s = never sleep. A positive
+                    timeout stops the server after it has been idle that long; the next call wakes it.
+                  </p>
+                  <div class="flex gap-2">
+                    <button
+                      type="submit"
+                      class="btn btn-primary btn-sm"
+                      :disabled="idleSleepSaving"
+                      data-test="server-idle-sleep-save"
+                    >Save</button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      :disabled="idleSleepSaving"
+                      data-test="server-idle-sleep-cancel"
+                      @click="cancelEditIdleSleep"
+                    >Cancel</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
             <!-- Connection (HTTP/SSE). Audit F11: the endpoint is editable here
                  so the "Edit URL" remedy offered on an unresolvable host lands on
                  the control that fixes it, not on a read-only echo of it. -->
@@ -1687,7 +1791,7 @@
 
 <script setup lang="ts">
 import UiIcon from '@/components/UiIcon.vue'
-import { ref, computed, nextTick, onMounted, onUnmounted, watch, toRaw } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, onUnmounted, watch, toRaw } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useServersStore } from '@/stores/servers'
 import { useServicesStore } from '@/stores/services'
@@ -1738,6 +1842,8 @@ import {
   deriveQuarantineBannerState,
   type QuarantineBannerAction,
 } from '@/utils/quarantineBanner'
+import { validateDurationInput } from '@/views/settings/fields'
+import { backendIdleSleepResolution, buildIdleSleepPatch, idleSleepResolutionLabel, resolveIdleSleep } from '@/utils/idleSleep'
 
 interface Props {
   // MCP-1112: vue-router decodes the percent-encoded ':serverName' param, so
@@ -1927,7 +2033,10 @@ watch(() => [route.params.serverName, route.query.tab] as const, ([name, tab], [
 // one even though its URL carries no `?tab=` at all (review round 8,
 // finding 3).
 function readTabFromQuery() {
-  const tabParam = route.query.tab as string
+  const rawTab = route.query.tab as string
+  // "Configuration" is the tab's label; accept it as an alias for `config`
+  // so a deep link written from the UI does not silently fall back to Tools.
+  const tabParam = rawTab === 'configuration' ? 'config' : rawTab
   activeTab.value =
     tabParam && ['tools', 'logs', 'config', 'security', 'review', 'skills', 'instructions'].includes(tabParam)
       ? (tabParam as typeof activeTab.value)
@@ -2329,11 +2438,16 @@ const statusBadgeText = computed(() => {
 
 // The two axes the status tiles render (audit F11). admin_state is what the
 // user set; level is what we observe. Neither borrows the other's words.
+// `sleeping` is an intentional third state from the REST server DTO.
+// It belongs with the admin state in Server facts: enabled, but its process is
+// resting. The state is read-only here — no new wake control is introduced.
+const isSleeping = computed(() => server.value?.sleeping === true)
+
 const adminStateLabel = computed(() => {
   const adminState = server.value?.health?.admin_state
   if (adminState === 'quarantined' || server.value?.quarantined) return 'Quarantined'
   if (adminState === 'disabled' || server.value?.enabled === false) return 'Disabled'
-  return 'Enabled'
+  return isSleeping.value ? 'Enabled · Sleeping' : 'Enabled'
 })
 
 const adminStateTone = computed(() => {
@@ -2342,6 +2456,8 @@ const adminStateTone = computed(() => {
       return 'text-warning'
     case 'Disabled':
       return 'text-base-content/60'
+    case 'Enabled · Sleeping':
+      return 'text-info'
     default:
       return ''
   }
@@ -2349,9 +2465,10 @@ const adminStateTone = computed(() => {
 
 // Audit F10: "set by you" is a hard-coded claim that is false for the default
 // quarantine-on-add path — nobody chose it, it is the admission policy.
-const adminStateDesc = computed(() =>
-  adminStateLabel.value === 'Quarantined' ? 'awaiting your review' : 'set by you'
-)
+const adminStateDesc = computed(() => {
+  if (isSleeping.value) return 'tools stay listed · first call wakes it'
+  return adminStateLabel.value === 'Quarantined' ? 'awaiting your review' : 'set by you'
+})
 
 const healthLevelLabel = computed(() => {
   // Audit F10: this tile has one word to answer "can my client use it?", and it
@@ -2736,6 +2853,12 @@ watch(
     scanFilesLoaded.value = false
     // Per-server UI state must not leak onto the next server's page.
     trustModeRestartRequired.value = false
+    Object.assign(idleDraft, emptyIdleSleepDraft())
+    Object.assign(idleSaved, emptyIdleSleepDraft())
+    idleGlobalTimeout.value = ''
+    editingIdleSleep.value = false
+    idleConfigLoaded.value = false
+    idleDraftError.value = ''
     // Re-read (or reset) the tab for the new server's URL — see
     // readTabFromQuery's own comment for why onMounted alone is not enough.
     // The skills check first: it resets the previous server's answer
@@ -2895,6 +3018,7 @@ let loadGeneration = 0
 
 async function loadServerDetails() {
   const myGen = ++loadGeneration
+  const loadName = props.serverName
   loading.value = true
   error.value = null
 
@@ -2907,6 +3031,11 @@ async function loadServerDetails() {
       error.value = `Server "${props.serverName}" not found`
       return
     }
+
+    // Per-server sleep keys live in the config document, not the status DTO.
+    // Gen/name guards in loadIdleSleepSettings drop a late answer from the
+    // previous server after a route-param change.
+    void loadIdleSleepSettings(loadName)
 
     // Load tools, approvals, and logs in parallel
     await Promise.all([
@@ -4009,6 +4138,137 @@ async function saveTrustMode(mode: TrustMode) {
   }
 }
 
+// --- Per-server idle sleep ------------------------------------
+// idle_sleep_timeout is a field of the REST server PATCH body
+// (AddServerRequest, PATCH /api/v1/servers/{id}, handlePatchServer in
+// internal/httpapi/server.go). The editor patches that one server instead of
+// sending the whole mcpServers array back through PATCH /config: a whole-array
+// save fails when a credential is masked in args, and it can overwrite a
+// concurrent edit to another server. A blank timeout is the explicit JSON null
+// that clears the override (inherit), never the current default value.
+type ReconnectChoice = '' | 'on' | 'off'
+interface IdleSleepDraft {
+  timeout: string
+  reconnectOnUse: ReconnectChoice
+}
+
+function emptyIdleSleepDraft(): IdleSleepDraft {
+  return { timeout: '', reconnectOnUse: '' }
+}
+
+const idleDraft = reactive<IdleSleepDraft>(emptyIdleSleepDraft())
+const idleSaved = reactive<IdleSleepDraft>(emptyIdleSleepDraft())
+// The global raw value, read beside the server's own entry so the summary can
+// name the source of the effective timeout (server / global / default).
+const idleGlobalTimeout = ref('')
+const editingIdleSleep = ref(false)
+const idleConfigLoaded = ref(false)
+const idleSleepSaving = ref(false)
+const idleDraftError = ref('')
+
+function readIdleSleepDraft(entry: any): IdleSleepDraft {
+  if (!entry || typeof entry !== 'object') return emptyIdleSleepDraft()
+  const str = (v: unknown) => (v == null ? '' : String(v))
+  return {
+    timeout: str(entry.idle_sleep_timeout),
+    reconnectOnUse: entry.reconnect_on_use === true ? 'on' : entry.reconnect_on_use === false ? 'off' : '',
+  }
+}
+
+// FR-036: the REST server payload resolves per-server → global → default and
+// names the source; use it when present. The config document is the fallback
+// (older core) and still supplies the raw values the editor shows.
+const idleResolution = computed(
+  () =>
+    backendIdleSleepResolution(
+      (server.value as any)?.idle_sleep_timeout_effective,
+      (server.value as any)?.idle_sleep_timeout_source
+    ) ?? resolveIdleSleep(idleSaved.timeout, idleGlobalTimeout.value)
+)
+
+const idleSleepSummary = computed(() => ({
+  reconnect:
+    idleSaved.reconnectOnUse === 'on'
+      ? 'On — wake on first call'
+      : idleSaved.reconnectOnUse === 'off'
+        ? 'Off'
+        : 'Not set',
+  timeout: idleSleepResolutionLabel(idleResolution.value),
+}))
+
+async function loadIdleSleepSettings(expectedName = props.serverName) {
+  try {
+    const resp = await api.getConfig()
+    if (props.serverName !== expectedName) return
+    const cfg = resp.success && resp.data ? (resp.data as any).config : undefined
+    idleGlobalTimeout.value = cfg?.idle_sleep_timeout ?? ''
+    const servers = cfg?.mcpServers
+    const entry = Array.isArray(servers)
+      ? servers.find((s: any) => s && s.name === expectedName)
+      : undefined
+    const next = readIdleSleepDraft(entry)
+    Object.assign(idleSaved, next)
+    if (!editingIdleSleep.value) Object.assign(idleDraft, next)
+  } catch {
+    // The card stays usable with empty ("inherit") values; a later reload
+    // or save will surface the real error rather than breaking the page.
+  } finally {
+    if (props.serverName === expectedName) idleConfigLoaded.value = true
+  }
+}
+
+function startEditIdleSleep() {
+  Object.assign(idleDraft, idleSaved)
+  idleDraftError.value = ''
+  editingIdleSleep.value = true
+}
+
+function cancelEditIdleSleep() {
+  Object.assign(idleDraft, idleSaved)
+  idleDraftError.value = ''
+  editingIdleSleep.value = false
+}
+
+// "Inherit" clears the box: save turns it into the explicit JSON null that
+// removes the key, so the global value (or the built-in default) applies.
+function inheritIdleTimeout() {
+  idleDraft.timeout = ''
+}
+
+async function saveIdleSleep() {
+  if (!server.value || idleSleepSaving.value) return
+  const problem = validateDurationInput(idleDraft.timeout, true)
+  if (problem) {
+    idleDraftError.value = `Idle timeout: ${problem}`
+    return
+  }
+  idleSleepSaving.value = true
+  idleDraftError.value = ''
+  try {
+    const result = await api.patchServer(server.value.name, buildIdleSleepPatch(idleDraft))
+    if (!result.success) {
+      const validation = (result.data as any)?.validation_errors
+      const detail = Array.isArray(validation) && validation.length
+        ? validation.map((e: any) => `${e.field}: ${e.message}`).join('; ')
+        : result.error || 'Failed to save idle sleep settings'
+      throw new Error(detail)
+    }
+    Object.assign(idleSaved, { ...idleDraft })
+    editingIdleSleep.value = false
+    systemStore.addToast({
+      type: 'success',
+      title: 'Idle sleep settings saved',
+      message: '',
+    })
+    await loadIdleSleepSettings()
+    await serversStore.fetchServers(true)
+  } catch (e: any) {
+    idleDraftError.value = e?.message || String(e)
+  } finally {
+    idleSleepSaving.value = false
+  }
+}
+
 async function saveEdit(scope: 'header' | 'env', k: string, val: string) {
   const ok = await patchServerDiff({ [scopeKey(scope)]: { [k]: val } }, `Updated ${k}`)
   if (ok) editingKey.value = null
@@ -4313,6 +4573,8 @@ function formatConfigTime(isoString: string | null | undefined): string {
 type HealthTone = 'success' | 'neutral' | 'warning' | 'error'
 const HEALTH_STATUS_TONE: Record<HealthStatusValue, HealthTone> = {
   ready: 'success',
+  // Spec 144 FR-025/FR-029: sleeping is healthy on purpose, shown neutral.
+  sleeping: 'neutral',
   connecting: 'neutral',
   disabled: 'neutral',
   sign_in_required: 'warning',

@@ -372,6 +372,25 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 		merged.InitTimeout = &it
 	}
 
+	// IdleSleepTimeout (Spec 144 FR-033/FR-037): absent = keep, explicit null
+	// = clear, value = set. A plain nil pointer cannot say "clear", so the MCP
+	// door carries an explicit null as a remove marker (like env/headers
+	// keys). The base value is already carried by CopyServerConfig.
+	if opts.ShouldRemove("idle_sleep_timeout") {
+		if base.IdleSleepTimeout != nil {
+			if diff != nil {
+				diff.Removed = append(diff.Removed, "idle_sleep_timeout")
+			}
+			merged.IdleSleepTimeout = nil
+		}
+	} else if patch.IdleSleepTimeout != nil {
+		v := *patch.IdleSleepTimeout
+		if diff != nil && (base.IdleSleepTimeout == nil || *base.IdleSleepTimeout != v) {
+			diff.Modified["idle_sleep_timeout"] = FieldChange{Path: "idle_sleep_timeout", From: base.IdleSleepTimeout, To: patch.IdleSleepTimeout}
+		}
+		merged.IdleSleepTimeout = &v
+	}
+
 	// ExposePrompts: same tri-state patch semantics as InitTimeout — a
 	// non-nil pointer sets/replaces the per-server override (including an
 	// explicit false = opt out), nil leaves the base value untouched.
@@ -444,6 +463,12 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 
 	// Always update the Updated timestamp
 	merged.Updated = time.Now()
+
+	// The idle-sleep bound holds on every write door, the MCP merge included:
+	// a value the next config validation would refuse is never merged.
+	if e := ValidateIdleSleepTimeout(merged.IdleSleepTimeout); e != nil {
+		return nil, nil, e
+	}
 
 	return merged, diff, nil
 }
@@ -681,6 +706,12 @@ func CopyServerConfig(src *ServerConfig) *ServerConfig {
 	if src.InitTimeout != nil {
 		it := *src.InitTimeout
 		dst.InitTimeout = &it
+	}
+	// Idle-sleep override: copy the pointer by value so a snapshot never
+	// shares mutable state with the live config.
+	if src.IdleSleepTimeout != nil {
+		v := *src.IdleSleepTimeout
+		dst.IdleSleepTimeout = &v
 	}
 
 	// Per-server concurrency overrides (spec 093): tri-state pointers copied by

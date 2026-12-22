@@ -1562,6 +1562,9 @@ type AddServerRequest struct {
 	// again by the REST layer (GH #938).
 	TrustMode string              `json:"trust_mode,omitempty"`
 	OAuth     *config.OAuthConfig `json:"oauth,omitempty"`
+	// IdleSleepTimeout is the per-server idle-sleep override (Spec 144). Nil
+	// means the key was absent or null: inherit the global value.
+	IdleSleepTimeout *config.IdleSleepDuration `json:"idle_sleep_timeout,omitempty"`
 }
 
 // AddServerResult represents the result of adding a server.

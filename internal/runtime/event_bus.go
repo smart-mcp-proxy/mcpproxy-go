@@ -54,6 +54,13 @@ type serversChangedCoalescer struct {
 	// flush coordination
 	flushMu   sync.Mutex
 	lastFlush time.Time
+
+	// sleeping, when set, reports whether a server still reads sleeping at
+	// flush time. It resolves a pending sleep marker against the later
+	// disconnect marker it suppressed: a server that is no longer sleeping at
+	// flush gets the disconnect reason instead of a mislabeled sleep. nil keeps
+	// the sleep reason (no source to contradict it).
+	sleeping func(name string) bool
 }
 
 // serversChangedMarker is the lightweight "something happened" record the
@@ -62,26 +69,68 @@ type serversChangedCoalescer struct {
 type serversChangedMarker struct {
 	reason string
 	extra  map[string]any
+	// fallback is the marker a sleep suppression swallowed (the disconnect
+	// that completes the sleep). Published instead when the server no longer
+	// reads sleeping at flush.
+	fallback *serversChangedMarker
 }
 
 func newServersChangedCoalescer(rt *Runtime, interval time.Duration) *serversChangedCoalescer {
-	return &serversChangedCoalescer{
+	c := &serversChangedCoalescer{
 		rt:       rt,
 		wake:     make(chan struct{}, 1),
 		interval: interval,
 	}
+	if rt != nil && rt.supervisor != nil {
+		c.sleeping = func(name string) bool {
+			state, ok := rt.supervisor.CurrentSnapshot().Servers[name]
+			return ok && state.Sleeping
+		}
+	}
+	return c
 }
 
 // submit stores a marker as the latest pending change (overwriting any prior
 // pending marker) and signals the drainer. Cheap by design: no BBolt or
 // ListServers call here — the build happens in flushNow.
 func (c *serversChangedCoalescer) submit(reason string, extra map[string]any) {
-	c.pending.Store(&serversChangedMarker{reason: reason, extra: extra})
+	marker := &serversChangedMarker{reason: reason, extra: extra}
+	for {
+		pending := c.pending.Load()
+		next := marker
+		if sleepMarkerWins(pending, marker) {
+			// Going to sleep emits server_sleeping and then the
+			// disconnect event that completes it. Keep the sleep reason but
+			// remember the swallowed disconnect: flushNow publishes it if the
+			// server no longer reads sleeping by then.
+			next = &serversChangedMarker{reason: pending.reason, extra: pending.extra, fallback: marker}
+		}
+		if c.pending.CompareAndSwap(pending, next) {
+			break
+		}
+	}
 	select {
 	case c.wake <- struct{}{}:
 	default:
 		// Drainer is already armed.
 	}
+}
+
+// sleepMarkerWins reports whether next must not replace pending: a server's
+// sleep marker survives the disconnect event emitted while going to sleep.
+//
+// Known bound: within one coalescing window a genuine disconnect of the same
+// server is indistinguishable from the disconnect that completes a sleep, so
+// its reason is reported as server_sleeping. Only the reason is optimistic;
+// the embedded server list still carries connected:false, so clients see the
+// outage state. Outside the window the marker has already been flushed.
+func sleepMarkerWins(pending, next *serversChangedMarker) bool {
+	if pending == nil || pending.reason != "server_sleeping" || next.reason != "server_disconnected" {
+		return false
+	}
+	ps, _ := pending.extra["server"].(string)
+	ns, _ := next.extra["server"].(string)
+	return ps != "" && ps == ns
 }
 
 // flushNow materialises and publishes any pending marker immediately.
@@ -94,6 +143,16 @@ func (c *serversChangedCoalescer) flushNow() {
 	if marker == nil {
 		return
 	}
+	reason, extra := marker.reason, marker.extra
+	if marker.fallback != nil && c.sleeping != nil {
+		// A genuine disconnect in the coalescing window must not be reported
+		// as a sleep: publish the swallowed marker unless the server still
+		// reads sleeping now.
+		name, _ := marker.extra["server"].(string)
+		if !c.sleeping(name) {
+			reason, extra = marker.fallback.reason, marker.fallback.extra
+		}
+	}
 	c.flushMu.Lock()
 	c.lastFlush = time.Now()
 	c.flushMu.Unlock()
@@ -101,7 +160,7 @@ func (c *serversChangedCoalescer) flushNow() {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	evt := c.rt.buildServersChangedPayload(ctx, marker.reason, marker.extra)
+	evt := c.rt.buildServersChangedPayload(ctx, reason, extra)
 	c.rt.publishEvent(evt)
 }
 

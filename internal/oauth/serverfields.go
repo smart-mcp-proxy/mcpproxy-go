@@ -290,6 +290,15 @@ var ServerFieldMaskDecisions = map[string]MaskDecision{
 	"source_registry_id":         MaskDecisionNotSecret,
 	"source_registry_provenance": MaskDecisionNotSecret,
 
+	// Spec 144 idle sleep. v1 has no mode or warm windows; the source names
+	// the layer that resolved the timeout (server|global|default), is
+	// proxy-generated and never operator text. The config timeout leaves are
+	// Duration (an int64) and need no row; the contracts projection renders
+	// the resolved timeout into SleepInfo.Timeout as a string, so that one
+	// leaf gets its own row.
+	"idle_sleep_timeout_source": MaskDecisionNotSecret,
+	"sleep.timeout":             MaskDecisionNotSecret, // rendered duration on the REST payload, never operator text
+
 	// Docker/sandbox overrides, leaf by leaf. `extra_args` is free text an
 	// operator can put a `-e API_KEY=…` into, and the rest are free-form
 	// strings a credential can be pasted into just as easily; the read doors

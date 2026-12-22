@@ -63,6 +63,10 @@ func adminCtx() context.Context {
 type toolSpec struct {
 	Name        string
 	Description string
+	// Title is the tool's display title. It reaches the upstream listing and
+	// the StateView strips it (Spec 137), so it never appears in the retained
+	// identity an approval re-check might compare against.
+	Title       string
 	Annotations *config.ToolAnnotations
 	// Approval is the storage.ToolApprovalStatus* seeded for the tool. The
 	// zero value seeds an approved record (what startCountingTargetTierUpstream
@@ -127,6 +131,7 @@ func (u *countingUpstream) serve(spec toolSpec) {
 		// non-nil toolSpec carries the exact hints the runtime StateView gets.
 		Annotations: mcp.ToolAnnotation{},
 	}
+	tool.Annotations.Title = spec.Title
 	if spec.Annotations != nil {
 		tool.Annotations.ReadOnlyHint = spec.Annotations.ReadOnlyHint
 		tool.Annotations.DestructiveHint = spec.Annotations.DestructiveHint

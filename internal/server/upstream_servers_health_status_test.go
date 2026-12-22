@@ -7,6 +7,9 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
 )
 
 // TestUpstreamServersList_HealthCarriesStatusVocabulary is T045: the MCP
@@ -89,4 +92,55 @@ func TestUpstreamServersList_HealthCarriesStatusVocabulary(t *testing.T) {
 		_, present := health[legacyField]
 		assert.True(t, present, "legacy field %q must still be present", legacyField)
 	}
+}
+
+// TestUpstreamServersList_SleepingServerIsHealthy is Spec 144 FR-025 on the
+// MCP listing: a sleeping server reads healthy/sleeping/usable with no action,
+// exactly like the REST projection the tray, CLI and doctor consume.
+func TestUpstreamServersList_SleepingServerIsHealthy(t *testing.T) {
+	proxy, rt := createTestProxyWithRuntime(t, []*config.ServerConfig{
+		{Name: "sleepy", Enabled: true},
+	})
+	require.NoError(t, proxy.storage.SaveUpstreamServer(&config.ServerConfig{
+		Name: "sleepy", Enabled: true, Protocol: "stdio", Command: "true",
+	}))
+	rt.Supervisor().StateView().UpdateServer("sleepy", func(st *stateview.ServerStatus) {
+		st.Name = "sleepy"
+		st.Enabled = true
+		st.Connected = false
+		st.Sleeping = true
+	})
+	rt.Supervisor().SetSleepingMarkerForTest("sleepy", true)
+
+	listReq := mcp.CallToolRequest{}
+	listReq.Params.Name = "upstream_servers"
+	listReq.Params.Arguments = map[string]interface{}{"operation": "list"}
+	listResult, err := proxy.handleUpstreamServers(context.Background(), listReq)
+	require.NoError(t, err)
+	require.False(t, listResult.IsError)
+
+	payload := toolResultJSON(t, listResult)
+	serversRaw, ok := payload["servers"].([]interface{})
+	require.True(t, ok)
+	var found map[string]interface{}
+	for _, s := range serversRaw {
+		srv, ok := s.(map[string]interface{})
+		require.True(t, ok)
+		if srv["name"] == "sleepy" {
+			found = srv
+			break
+		}
+	}
+	require.NotNil(t, found)
+
+	health, ok := found["health"].(map[string]interface{})
+	require.True(t, ok, "expected a health object, got %T", found["health"])
+	assert.Equal(t, "healthy", health["level"])
+	assert.Equal(t, "sleeping", health["status"])
+	assert.Equal(t, true, health["usable"])
+	assert.Equal(t, "Sleeping — starts on the next call", health["summary"])
+	action, _ := health["action"].(string)
+	assert.Empty(t, action, "a sleeping server offers no call to action")
+	assert.Empty(t, health["actions"], "a sleeping server has an empty action list")
+	assert.Equal(t, true, found["sleeping"], "the marker stays on the row so agents can see it")
 }

@@ -284,8 +284,8 @@ a prompt-injected agent could otherwise read another upstream's PAT via
 | `summary` | string | Human-readable status message |
 | `detail` | string | Optional additional context about the status |
 | `action` | string | Suggested remediation, always equal to `actions[0]` (or empty when `actions` is empty): `login`, `restart`, `enable`, `approve`, `view_logs`, `set_secret`, `configure`, `edit_url`, or empty |
-| `status` | string | (Spec 109 FR-010) The one status vocabulary every surface renders as text: `ready`, `connecting`, `sign_in_required`, `needs_review`, `needs_secret`, `needs_config`, `error`, `disabled` |
-| `usable` | boolean | (Spec 109 FR-010) True only when `status == "ready"` — whether the server can currently serve tool calls |
+| `status` | string | (Spec 109 FR-010) The one status vocabulary every surface renders as text: `ready`, `sleeping`, `connecting`, `sign_in_required`, `needs_review`, `needs_secret`, `needs_config`, `error`, `disabled` |
+| `usable` | boolean | (Spec 109 FR-010) True when the server can currently serve tool calls: `status == "ready"`, and `status == "sleeping"` (Spec 144 FR-025: stopped on purpose, the next call wakes it) |
 | `actions` | string[] | (Spec 109 FR-012) Every applicable next step, in priority order: `login` > `set_secret` > `configure` > `edit_url` > `approve` > `restart` > `view_logs` > `enable` |
 
 #### PATCH /api/v1/servers/{name}
@@ -356,6 +356,13 @@ curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   present = explicit value. `auto_approve_tool_changes` is tri-state — it is
   omitted entirely from `GET /api/v1/servers` responses when never set, so a
   client can distinguish "unset" from an explicit `false`.
+- `idle_sleep_timeout` is tri-state (Spec 144): absent = keep the stored
+  override, JSON `null` = clear it back to unset (inherit the global value), a
+  duration string (`"15m"`, or `"0s"` to opt out explicitly) = set it. A PATCH
+  carrying only this key is a valid update, including the clearing one.
+  `GET /api/v1/servers` returns the raw value only when set (absent stays
+  absent) plus `idle_sleep_timeout_effective` and `idle_sleep_timeout_source`
+  (`default` | `global` | `server`).
 - `oauth` is **not** merged: a present object **replaces** the stored block,
   so a field it leaves out is cleared (send `""` or omit `client_secret` to
   remove the secret). Read the block from `GET /api/v1/servers` first and send

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,7 +100,8 @@ func TestCheckDockerAvailability_UsesShellwrapResolver(t *testing.T) {
 		return nil
 	}
 
-	m := &Manager{logger: zap.NewNop()}
+	m := &Manager{loggerPtr: atomic.Pointer[zap.Logger]{}}
+	m.loggerPtr.Store(zap.NewNop())
 
 	if err := m.checkDockerAvailability(context.Background()); err != nil {
 		t.Fatalf("expected docker to be reachable via resolver, got: %v", err)
@@ -132,7 +134,8 @@ func TestCheckDockerAvailability_FallbackOnResolverFailure(t *testing.T) {
 		return nil
 	}
 
-	m := &Manager{logger: zap.NewNop()}
+	m := &Manager{loggerPtr: atomic.Pointer[zap.Logger]{}}
+	m.loggerPtr.Store(zap.NewNop())
 
 	if err := m.checkDockerAvailability(context.Background()); err != nil {
 		t.Fatalf("expected fallback bare-name exec to succeed, got: %v", err)
@@ -206,7 +209,8 @@ func TestFreshenLoadedDockerRecoveryState_NilSafe(t *testing.T) {
 // TestShouldEnableDockerRecovery_HonorsIsolationModes.
 func TestShouldEnableDockerRecovery_PerServerTriState(t *testing.T) {
 	newManager := func(servers ...*config.ServerConfig) *Manager {
-		m := &Manager{logger: zap.NewNop()}
+		m := &Manager{loggerPtr: atomic.Pointer[zap.Logger]{}}
+	m.loggerPtr.Store(zap.NewNop())
 		m.globalConfig.Store(&config.Config{
 			DockerIsolation: &config.DockerIsolationConfig{Enabled: false},
 			Servers:         servers,
@@ -264,7 +268,8 @@ func TestShouldEnableDockerRecovery_PerServerTriState(t *testing.T) {
 	})
 
 	t.Run("global isolation on enables recovery regardless", func(t *testing.T) {
-		m := &Manager{logger: zap.NewNop()}
+		m := &Manager{loggerPtr: atomic.Pointer[zap.Logger]{}}
+	m.loggerPtr.Store(zap.NewNop())
 		m.globalConfig.Store(&config.Config{
 			DockerIsolation: &config.DockerIsolationConfig{Enabled: true},
 		})

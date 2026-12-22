@@ -772,11 +772,7 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	var pinned upstream.ResourceStamp
 	pinnedSet := false
 	gate := func() (context.Context, error) {
-		fctx, err := p.freshResourceContext(ctx)
-		if err != nil {
-			return ctx, err
-		}
-		gctx, err := p.authorizeResourceServer(fctx, server)
+		gctx, err := p.resourceReach(ctx, server)
 		if err != nil {
 			return gctx, err
 		}
@@ -793,6 +789,45 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 			pinned, pinnedSet = st, true
 		}
 		return gctx, nil
+	}
+
+	// Reach FIRST: a caller that cannot reach the server must not start it
+	// (FR-018), so the profile and eligibility checks run before anything
+	// wakes or refreshes. gate() repeats them on every pass.
+	ctx, reachErr := p.resourceReach(ctx, server)
+	if reachErr != nil {
+		return nil, resourceNotFound(ctx, proxied)
+	}
+
+	// A sleeping server is woken BEFORE the first gate pins a stamp. The pin
+	// binds every later check to one connection session; for a sleeper the
+	// first gate would pin the retained stamp of the session it slept on, and
+	// the send-time gate would then see the epoch the wake opened as a
+	// different session and answer not-found for the first read. The read
+	// below would wake the server anyway, just after the pin. A wake already
+	// in flight is joined, never duplicated, and the aggregation is rebuilt on
+	// the woken connection so every later gate judges that same session.
+	if c, ok := p.upstreamManager.GetClient(server); ok && c != nil && !c.IsConnected() {
+		joinCtx, joinCancel := context.WithTimeout(ctx, resourceWakeJoinTimeout)
+		_ = c.AwaitConnect(joinCtx)
+		joinCancel()
+		if !c.IsConnected() && p.canWakeOnUse(c, server) {
+			if _, _, err := p.upstreamManager.WakeIfSleeping(ctx, server); err != nil {
+				// Spec 144 FR-043: a service in the way is a refusal the caller
+				// retries, worded for its audience (FR-044a), not a not-found.
+				if message, refused := serviceWaitRefusal(ctx, err); refused {
+					return nil, errors.New(message)
+				}
+			}
+		}
+		if c.IsConnected() {
+			// Rebuild only when the published generation still belongs to the
+			// session the server slept on (a background refresh may have run
+			// already); the rebuild lists every eligible server.
+			if cur, ok := p.currentResourceStamp(server); !ok || p.resourceAgg.stale(server, cur) {
+				p.RefreshResources()
+			}
+		}
 	}
 
 	// A refusal by the gate records no row: it gets the answer of an address
@@ -912,6 +947,19 @@ func boundResourceErrorText(s string) string {
 	return s[:cut] + "…"
 }
 
+// resourceReach is the caller-reach half of the read gate: the URL profile
+// re-resolved against the live configuration and the full profile precedence
+// plus live eligibility. It runs before anything wakes the server (FR-018: a
+// caller that cannot reach the server must not start it), and again inside
+// every gate pass.
+func (p *MCPProxyServer) resourceReach(ctx context.Context, server string) (context.Context, error) {
+	fctx, err := p.freshResourceContext(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	return p.authorizeResourceServer(fctx, server)
+}
+
 // resourceAdmissible is the address half of the gate: not a skill address,
 // and offered by the published generation (withheld never is) while the
 // server is still on the connection and session that generation listed. It
@@ -939,6 +987,11 @@ var errResourceBlocked = errors.New("resource content blocked by output sanitisa
 // read and never answers cannot hold the caller (or, on SSE, the shared
 // request lock) forever.
 const resourceReadTimeout = 60 * time.Second
+
+// resourceWakeJoinTimeout bounds how long a read waits for an in-flight wake
+// to settle before the gates answer. It matches the wake's own budget
+// (upstream dispatchReconnectTimeout).
+const resourceWakeJoinTimeout = 15 * time.Second
 
 // resourceActivityView is what the activity event carries for a read's
 // response: decoded JSON values (maps, slices, strings), never the typed

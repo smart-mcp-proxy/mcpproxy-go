@@ -369,6 +369,7 @@ Examples:
 	upstreamPatchArgs         []string
 	upstreamPatchClearArgs    bool
 	upstreamPatchOAuthJSON    string
+	upstreamPatchIdleSleep    string
 
 	// Import command flags
 	upstreamImportServer       string
@@ -412,7 +413,7 @@ func init() {
 	addConfigFlag(upstreamListCmd.Flags(), &upstreamConfigPath, "Path to MCP configuration file")
 	upstreamListCmd.Flags().StringArrayVar(&upstreamListStatus, "status", nil,
 		"Filter by health status (repeatable; a comma-separated value is equivalent to repeating the flag): "+
-			"ready, connecting, sign_in_required, needs_review, needs_secret, needs_config, error, disabled")
+			"ready, sleeping, connecting, sign_in_required, needs_review, needs_secret, needs_config, error, disabled")
 
 	upstreamLogsCmd.Flags().IntVarP(&upstreamLogsTail, "tail", "n", 50, "Number of log lines to show")
 	upstreamLogsCmd.Flags().BoolVarP(&upstreamLogsFollow, "follow", "f", false, "Follow log output (requires daemon)")
@@ -458,6 +459,7 @@ func init() {
 	upstreamPatchCmd.Flags().BoolVar(&upstreamPatchClearArgs, "clear-args", false, "Remove all arguments from a stdio server's command")
 	upstreamPatchCmd.Flags().StringVar(&upstreamPatchOAuthJSON, "oauth-json", "", "OAuth block as a JSON object; REPLACES the stored block (fields it omits are cleared), or null to remove it. The masked client_secret shown by the API keeps the stored secret")
 	upstreamPatchCmd.Flags().StringVar(&upstreamPatchInitTimeout, "init-timeout", "", "MCP initialize handshake deadline as a duration (e.g. '120s', '3m'); raise for upstreams that warm up before responding to initialize")
+	upstreamPatchCmd.Flags().StringVar(&upstreamPatchIdleSleep, "idle-sleep-timeout", "", "Idle-sleep timeout for this server as a duration (e.g. '15m'), '0s' to never sleep, or 'inherit' to clear the override and use the global value")
 
 	// Inspect command flags
 	upstreamInspectCmd.Flags().StringVar(&upstreamInspectTool, "tool", "", "Show details for a specific tool")
@@ -619,6 +621,16 @@ func runUpstreamListFromConfig(globalConfig *config.Config) error {
 		if srv.TrustMode != "" {
 			servers[i]["trust_mode"] = srv.TrustMode
 		}
+
+		// Spec 144 FR-036: the same raw/effective/source keys the REST payload
+		// carries, resolved locally when no daemon can. The raw override is
+		// omitted when unset ("absent stays absent").
+		if srv.IdleSleepTimeout != nil {
+			servers[i]["idle_sleep_timeout"] = srv.IdleSleepTimeout
+		}
+		effective := globalConfig.ResolveIdleSleepTimeout(srv)
+		servers[i]["idle_sleep_timeout_effective"] = effective.String()
+		servers[i]["idle_sleep_timeout_source"] = idleSleepSource((*config.Duration)(globalConfig.IdleSleepTimeout), (*config.Duration)(srv.IdleSleepTimeout))
 	}
 
 	return outputServers(servers)
@@ -657,7 +669,7 @@ func outputServers(servers []map[string]interface{}) error {
 	}
 
 	// For table format, build headers and rows with formatted data
-	headers := []string{"", "NAME", "PROTOCOL", "TOOLS", "STATUS", "ACTION"}
+	headers := []string{"", "NAME", "PROTOCOL", "TOOLS", "STATUS", "ACTION", "SLEEP"}
 	rows := upstreamServerRows(servers)
 
 	result, err := formatter.FormatTable(headers, rows)
@@ -825,6 +837,40 @@ func serverHoldSummary(srv map[string]interface{}) (count int, label string) {
 	return pending + changed + blocked, strings.Join(parts, ", ")
 }
 
+// idleSleepSource names the layer that supplied an effective idle-sleep
+// timeout (Spec 144 FR-036). The REST payload carries it, but the daemon-less
+// path must resolve it locally, so the rule lives here too.
+func idleSleepSource(global, server *config.Duration) string {
+	switch {
+	case server != nil:
+		return "server"
+	case global != nil:
+		return "global"
+	default:
+		return "default"
+	}
+}
+
+// idleSleepCell renders the SLEEP column: the effective timeout and its
+// source, with off spelled out rather than a bare 0s.
+func idleSleepCell(effective, source string) string {
+	if effective == "" {
+		return "-"
+	}
+	d, err := time.ParseDuration(effective)
+	if err != nil {
+		return effective
+	}
+	label := d.String()
+	if d == 0 {
+		label = "off"
+	}
+	if source == "" {
+		return label
+	}
+	return fmt.Sprintf("%s (%s)", label, source)
+}
+
 // upstreamServerRows builds the `mcpproxy upstream list` table rows.
 func upstreamServerRows(servers []map[string]interface{}) [][]string {
 	rows := make([][]string, 0, len(servers))
@@ -904,6 +950,11 @@ func upstreamServerRows(servers []map[string]interface{}) [][]string {
 				statusEmoji = "❌"
 			}
 		}
+		// FR-028: sleeping is a neutral third state, not a failure: replace the
+		// green all-clear check that level healthy gives it with a sleep marker.
+		if healthStatusValue == health.StatusSleeping {
+			statusEmoji = "💤"
+		}
 
 		// Format action as CLI command hint (Spec 109 FR-014, internal/health.ActionLabels).
 		actionHint := "-"
@@ -949,6 +1000,7 @@ func upstreamServerRows(servers []map[string]interface{}) [][]string {
 			fmt.Sprintf("%d", toolCount),
 			healthStatusText,
 			actionHint,
+			idleSleepCell(getStringField(srv, "idle_sleep_timeout_effective"), getStringField(srv, "idle_sleep_timeout_source")),
 		})
 	}
 
@@ -1877,6 +1929,8 @@ func runUpstreamAddConfigMode(req *cliclient.AddServerRequest, globalConfig *con
 		Quarantined: quarantined,
 		TrustMode:   req.TrustMode,
 		OAuth:       req.OAuth,
+		// Nil inherits the global value; a pointer to 0 is an explicit opt-out.
+		IdleSleepTimeout: req.IdleSleepTimeout,
 	}
 	if req.Quarantined != nil {
 		// A stated --quarantine/--no-quarantine is written to the file as an
@@ -2081,6 +2135,8 @@ func parseAddJSON(serverName, jsonStr string) (*cliclient.AddServerRequest, []st
 		Protocol:   s.Protocol,
 		TrustMode:  s.TrustMode,
 		OAuth:      s.OAuth,
+		// Nil for absent/null; a pointer (0 for "0s") otherwise.
+		IdleSleepTimeout: s.IdleSleepTimeout,
 	}, unknown, nil
 }
 
@@ -2799,6 +2855,12 @@ type upstreamPatchInput struct {
 	// OAuthJSONSet is whether --oauth-json was given at all, so an empty
 	// value (an unset shell variable) is refused instead of ignored.
 	OAuthJSONSet bool
+	// IdleSleep is --idle-sleep-timeout: a duration, "0s" for never, or
+	// "inherit" to clear the per-server override (a JSON null).
+	IdleSleep string
+	// IdleSleepSet tells an explicit empty value (an error) from an
+	// omitted flag.
+	IdleSleepSet bool
 }
 
 // splitUpstreamPatchArgs separates the server name from the optional command
@@ -2837,8 +2899,8 @@ func buildUpstreamPatchBody(in upstreamPatchInput) (body map[string]interface{},
 	initTimeout := strings.TrimSpace(in.InitTimeout)
 	if len(in.Headers) == 0 && len(in.HeaderRemove) == 0 &&
 		len(in.Envs) == 0 && len(in.EnvRemove) == 0 && initTimeout == "" &&
-		!in.CommandSet && len(in.Args) == 0 && !in.ClearArgs && len(in.CommandLine) == 0 && !in.OAuthJSONSet {
-		return nil, nil, fmt.Errorf("at least one of --command / --arg / --clear-args / `-- command args...` / --header / --header-remove / --env / --env-remove / --init-timeout / --oauth-json must be specified")
+		!in.CommandSet && len(in.Args) == 0 && !in.ClearArgs && len(in.CommandLine) == 0 && !in.OAuthJSONSet && !in.IdleSleepSet {
+		return nil, nil, fmt.Errorf("at least one of --command / --arg / --clear-args / `-- command args...` / --header / --header-remove / --env / --env-remove / --init-timeout / --oauth-json / --idle-sleep-timeout must be specified")
 	}
 
 	// Validate --init-timeout locally so we fail fast with a clear message
@@ -2850,6 +2912,36 @@ func buildUpstreamPatchBody(in upstreamPatchInput) (body map[string]interface{},
 	}
 
 	body = map[string]interface{}{}
+
+	// Idle sleep (Spec 144 FR-004/FR-037): the per-server override is
+	// tri-state. "inherit" clears it with an explicit JSON null; a duration
+	// sets it; an omitted flag leaves it unchanged.
+	if in.IdleSleepSet {
+		v := strings.TrimSpace(in.IdleSleep)
+		switch {
+		case v == "":
+			return nil, nil, fmt.Errorf("--idle-sleep-timeout needs a value: a duration like '15m' or '0s', or 'inherit'")
+		case strings.EqualFold(v, "inherit"):
+			body["idle_sleep_timeout"] = nil
+			summary = append(summary, "idle-sleep override cleared (inherit)")
+		default:
+			d, derr := time.ParseDuration(v)
+			if derr != nil {
+				return nil, nil, fmt.Errorf("invalid --idle-sleep-timeout %q: %v (expected a duration like '15m', '0s', or 'inherit')", v, derr)
+			}
+			if d < 0 {
+				return nil, nil, fmt.Errorf("--idle-sleep-timeout must not be negative")
+			}
+			if d > 0 && d < time.Minute {
+				return nil, nil, fmt.Errorf("--idle-sleep-timeout minimum is 1m (or '0s' to never sleep)")
+			}
+			if d > 24*time.Hour {
+				return nil, nil, fmt.Errorf("--idle-sleep-timeout maximum is 24h")
+			}
+			body["idle_sleep_timeout"] = v
+			summary = append(summary, "idle-sleep timeout set")
+		}
+	}
 
 	// Command and arguments (issue #2008). `args` REPLACES the stored vector,
 	// so it is sent only when the caller asked for it; an explicit empty array
@@ -3007,6 +3099,8 @@ func runUpstreamPatch(cmd *cobra.Command, args []string) error {
 		CommandLine:  commandLine,
 		OAuthJSON:    upstreamPatchOAuthJSON,
 		OAuthJSONSet: cmd.Flags().Changed("oauth-json"),
+		IdleSleep:    upstreamPatchIdleSleep,
+		IdleSleepSet: cmd.Flags().Changed("idle-sleep-timeout"),
 	})
 	if err != nil {
 		return err

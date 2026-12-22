@@ -51,6 +51,10 @@ export interface SettingField {
   key: string // dot-path, e.g. "docker_isolation.enabled"
   label: string
   help?: string
+  // Optional subheading rendered above this row, so related controls form a
+  // named group inside a section without a second Save button (e.g. "Idle
+  // sleep" between Tool call timeout and Log verbosity on the General tab).
+  heading?: string
   control: ControlType
   options?: SelectOption[]
   min?: number
@@ -62,7 +66,14 @@ export interface SettingField {
   docs?: string // doc page path on docs.mcpproxy.app, e.g. "/features/docker-isolation"
   valueKind?: ValueKind // extra format validation for text/secret fields
   optional?: boolean // when true, an empty value is valid (skips kind validation)
+  // For a nullable (*Duration) key: an empty box means "clear the override",
+  // sent as JSON null so the backend keeps its default instead of trying to
+  // parse "" as a Go duration.
+  clearWhenBlank?: boolean
   resetDefault?: string // when set, render an inline "Reset to default" button that emits this value
+  // Spec 144 FR-036: the backend-resolved effective value and its source, when
+  // the page has them (e.g. "15m · from the global setting"). Display only.
+  effectiveLabel?: string
   // Value an absent/blank key actually resolves to on the Go side. Only needed
   // for `omitempty` fields whose zero value is meaningful (the serialization
   // modes: "" means "full") and for nullable (*bool) keys whose nil resolves to
@@ -106,7 +117,17 @@ export function docsUrl(path?: string): string | undefined {
 
 // Matches Go time.Duration syntax: one or more <number><unit> segments,
 // e.g. "2m", "90s", "1h30m", "500ms". Used to validate duration fields.
-const DURATION_RE = /^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/
+const DURATION_RE = /^(0|(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+)$/
+
+// validateDurationInput is shared by the declarative Settings fields and the
+// per-server idle-sleep editor. An empty optional value means "inherit"; a
+// literal `0` is a valid Go duration (never) alongside `0s`, `2m`, `1h30m`, …
+export function validateDurationInput(value: unknown, optional = true): string | null {
+  const s = String(value ?? '').trim()
+  if (s === '') return optional ? null : 'Enter a duration, e.g. 2m'
+  if (!DURATION_RE.test(s)) return 'Use a duration like 2m, 90s, 1h30m, or 0'
+  return null
+}
 
 // validateHostPort checks a Go-style listen address: "[host]:port" where the
 // host part may be empty (all interfaces), an IPv4/hostname, or a bracketed
@@ -145,13 +166,7 @@ export function validateField(field: SettingField, value: unknown): string | nul
     if (field.min != null && n < field.min) return `Must be ≥ ${field.min}`
     if (field.max != null && n > field.max) return `Must be ≤ ${field.max}`
   }
-  if (field.control === 'duration') {
-    const s = String(value ?? '').trim()
-    // An optional duration left blank means "inherit the default" (tri-state
-    // nil) and is valid; only a required duration must be non-empty.
-    if (s === '') return field.optional ? null : 'Enter a duration, e.g. 2m'
-    if (!DURATION_RE.test(s)) return 'Use a duration like 2m, 90s, or 1h30m'
-  }
+  if (field.control === 'duration') return validateDurationInput(value, field.optional === true)
   if (field.valueKind && (field.control === 'text' || field.control === 'secret')) {
     const s = String(value ?? '').trim()
     if (s === '') return field.optional ? null : 'This field is required'
@@ -289,6 +304,26 @@ export const SECURITY_FIELDS: SettingField[] = [
   },
 ]
 
+// ---- Idle sleep (General tab subheading) ----
+// Three states, like the Go *Duration: blank = inherit (sent as JSON null),
+// `0` / `0s` = explicitly never, a positive duration = sleep after that long.
+// Valid non-zero range is 1m–24h.
+export const IDLE_SLEEP_FIELDS: SettingField[] = [
+  {
+    key: 'idle_sleep_timeout',
+    heading: 'Idle sleep',
+    label: 'Idle timeout',
+    control: 'duration',
+    optional: true,
+    clearWhenBlank: true,
+    // Renders the "Use default" action: it clears the box, and the save sends
+    // the JSON null that removes the key (Spec 144 FR-037).
+    resetDefault: '',
+    placeholder: 'e.g. 15m',
+    help: 'Stop an idle server after this long; its tools stay listed and the next call wakes it. Leave blank to inherit the built-in default (off). 0 or 0s = never sleep. A timeout set on a server overrides this value.',
+  },
+]
+
 // ---- Section 2: General ----
 export const GENERAL_FIELDS: SettingField[] = [
   {
@@ -341,6 +376,10 @@ export const GENERAL_FIELDS: SettingField[] = [
   { key: 'tools_limit', label: 'Search results limit', help: 'How many tools a single tool-search returns to the agent.', control: 'number', min: 1, max: 1000 },
   { key: 'tool_response_limit', label: 'Max tool response size (characters)', help: 'Responses larger than this are truncated and cached so the agent can page through them. 0 = never truncate.', control: 'number', min: 0 },
   { key: 'call_tool_timeout', label: 'Tool call timeout', help: 'How long to wait for a single tool call before giving up. e.g. 2m, 90s, 30s.', control: 'duration', placeholder: '2m' },
+  // Idle sleep: operational timers, grouped under their own subheading between
+  // the existing timeout and logging controls. Blank = inherit the current
+  // server default (no stale default is hardcoded here); `0` disables a timer.
+  ...IDLE_SLEEP_FIELDS,
   {
     key: 'logging.level',
     label: 'Log verbosity',
@@ -867,7 +906,13 @@ export function buildPartial(source: any, dirtyKeys: string[]): Record<string, a
   for (const key of dirtyKeys) {
     const f = fields.find((x) => x.key === key)
     const val = getPath(source, key)
-    setPath(out, key, f?.listKind ? textToList(f.listKind, val) : val)
+    // A cleared pointer-duration override must be a JSON null (delete), not
+    // "" — Go's Duration.UnmarshalJSON rejects an empty string.
+    if (f?.clearWhenBlank && (val === '' || val == null)) {
+      setPath(out, key, null)
+    } else {
+      setPath(out, key, f?.listKind ? textToList(f.listKind, val) : val)
+    }
   }
   // audit_log is validated as a whole block: a block carrying neither
   // `stdout` nor `path` while enabled is refused (MsgAuditLogNoSink). When the

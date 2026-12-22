@@ -79,6 +79,26 @@ type Server struct {
 	Health             *HealthStatus    `json:"health,omitempty"`           // Unified health status calculated by the backend
 	Quarantine         *QuarantineStats `json:"quarantine,omitempty"`       // Tool quarantine metrics for this server
 	ReconnectOnUse     bool             `json:"reconnect_on_use,omitempty"` // Attempt reconnection when a tool call targets this disconnected server
+	// Sleeping reports an enabled server stopped by the idle-sleep timer
+	// Omitted for awake servers, so existing payloads keep
+	// their shape; retained tools remain visible on REST/MCP surfaces.
+	Sleeping bool `json:"sleeping,omitempty"`
+	// IdleSleepTimeout mirrors config.ServerConfig.IdleSleepTimeout (Spec 144
+	// FR-036): the RAW per-server override exactly as configured. Omitted when
+	// unset, so "absent stays absent" on the read surface. PATCH/POST accept it
+	// via AddServerRequest.
+	IdleSleepTimeout *config.Duration `json:"idle_sleep_timeout,omitempty" swaggertype:"string"`
+	// IdleSleepTimeoutEffective is the RESOLVED timeout after per-server →
+	// global → built-in default precedence (Spec 144 FR-036), always present on
+	// an enriched payload. IdleSleepTimeoutSource says which layer supplied it:
+	// "server", "global" or "default".
+	IdleSleepTimeoutEffective *config.Duration `json:"idle_sleep_timeout_effective,omitempty" swaggertype:"string"`
+	IdleSleepTimeoutSource    string           `json:"idle_sleep_timeout_source,omitempty"`
+	// Sleep is the structured idle-sleep state of this server (Spec 144
+	// FR-026): whether the timer is enabled, its resolved timeout, and the
+	// lifecycle markers. The flat idle_sleep_timeout* fields remain for the
+	// FR-036 readback.
+	Sleep *SleepInfo `json:"sleep,omitempty"`
 	// AutoApproveToolChanges mirrors config.ServerConfig.AutoApproveToolChanges
 	// (MCP-2930): the per-server intent to auto-approve new/changed tools past
 	// the trust baseline. Tri-state *bool — nil means "never set" (omitted from
@@ -157,6 +177,36 @@ type Server struct {
 	MaxConcurrentRequests *int             `json:"max_concurrent_requests,omitempty"`
 	QueueSize             *int             `json:"queue_size,omitempty"`
 	QueueTimeout          *config.Duration `json:"queue_timeout,omitempty" swaggertype:"string"`
+}
+
+// SleepInfo is the structured idle-sleep state of one server on the REST
+// payload (Spec 144 FR-026).
+//
+// Enabled describes the TIMER, resolved from the effective configuration (an
+// effective timeout above zero), never the server's admin enabled flag.
+// Sleeping is the lifecycle marker, reported independently: a server that was
+// asleep when its timeout became 0s keeps reading {enabled:false,
+// sleeping:true} until its next start, matching health.status sleeping.
+// Timeout is present only when the timer is enabled; Since only while
+// sleeping; LastActivityAt whenever the core knows the last activity edge.
+type SleepInfo struct {
+	Enabled        bool       `json:"enabled"`
+	Timeout        string     `json:"timeout,omitempty"`
+	Sleeping       bool       `json:"sleeping"`
+	Since          *time.Time `json:"since,omitempty"`
+	LastActivityAt *time.Time `json:"last_activity_at,omitempty"`
+}
+
+// IdleSleepState carries the lifecycle timestamps behind SleepInfo. It is
+// transport between the core and the REST enrichment, not a wire type: the
+// controller hands it over through an optional interface, and the enrichment
+// folds it into each server's SleepInfo.
+type IdleSleepState struct {
+	// SleepingSince is when the server last entered sleep; zero while awake.
+	SleepingSince time.Time
+	// LastActivityAt is the last activity edge the idle timer observed; zero
+	// when unknown.
+	LastActivityAt time.Time
 }
 
 // Diagnostic is the REST-API representation of a classified server failure.
@@ -1420,6 +1470,12 @@ type GetConfigResponse struct {
 	// sets ("listen", "audit_log.enabled"); every other setting is at its
 	// default. Lets a UI mark the settings the user changed.
 	FileKeys []string `json:"file_keys,omitempty"`
+	// IdleSleepTimeoutEffective and IdleSleepTimeoutSource report the RESOLVED
+	// global idle-sleep timeout and its layer (Spec 144 FR-036): "global" when
+	// the config document sets idle_sleep_timeout, "default" when it does not.
+	// The raw value stays in Config (absent when unset).
+	IdleSleepTimeoutEffective *config.Duration `json:"idle_sleep_timeout_effective,omitempty" swaggertype:"string"`
+	IdleSleepTimeoutSource    string           `json:"idle_sleep_timeout_source,omitempty"`
 }
 
 // ValidateConfigRequest is the request for POST /api/v1/config/validate
@@ -1673,13 +1729,15 @@ type HealthStatus struct {
 
 	// Status is the ONE status vocabulary rendered as text on every surface
 	// (Web UI, macOS, tray, CLI) — Spec 109 FR-010/FR-011. Values: "ready",
-	// "connecting", "sign_in_required", "needs_review", "needs_secret",
-	// "needs_config", "error", "disabled". Unlike Level (a severity signal for
-	// badge/tray coloring only), no renderer may print Level as text.
+	// "sleeping", "connecting", "sign_in_required", "needs_review",
+	// "needs_secret", "needs_config", "error", "disabled". Unlike Level (a
+	// severity signal for badge/tray coloring only), no renderer may print
+	// Level as text.
 	Status string `json:"status"`
 
-	// Usable reports whether the server can currently serve tool calls. True
-	// only when Status == "ready".
+	// Usable reports whether the server can currently serve tool calls: true
+	// for Status "ready", and for "sleeping" (Spec 144 FR-025: it is stopped on
+	// purpose and the next call wakes it).
 	Usable bool `json:"usable"`
 
 	// Actions lists every applicable next step in priority order (FR-012):

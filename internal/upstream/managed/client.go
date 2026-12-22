@@ -249,6 +249,17 @@ type Client struct {
 	// (GH #1929).
 	connectSuccesses atomic.Uint64
 
+	// Idle-sleep telemetry. The supervisor copies these three
+	// values into ServerState on every 30 s reconcile tick, so they must be
+	// readable without taking any client lock: unix nanos (0 = unknown) for
+	// the stamps and a plain count for dispatches currently in flight.
+	// NoteActivity/LastActivity and BeginCall/EndCall/InFlightCalls are the
+	// only accessors; keep them atomic to avoid a lock order inversion with
+	// stateMu (plan.md Phase 4 guardrail).
+	lastActivityUnix   atomic.Int64
+	connectedSinceUnix atomic.Int64
+	idleSleepInFlight  atomic.Int64
+
 	// epochMu serializes the probe goroutine's final epoch-check-and-SetError
 	// with Connect's epoch bump. Without it a reconnect could complete between
 	// the probe's staleness check and its SetError, letting a stale verdict
@@ -874,6 +885,13 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	mc.epochMu.Unlock()
 	mc.connectSuccesses.Add(1)
 
+	// A successful connection opens a fresh age window and is itself
+	// an activity edge, so a newly connected server starts idle counting at
+	// connect rather than at the Go zero time. Both stamps are read lock-free
+	// by the supervisor on its reconcile tick.
+	mc.connectedSinceUnix.Store(time.Now().UnixNano())
+	mc.NoteActivity()
+
 	// Spec 113-e FR-080: remember the session id this connect obtained, so a
 	// transport that loses it before the first managed request can recover.
 	_, _, _ = mc.sessionState()
@@ -1007,6 +1025,10 @@ func (mc *Client) disconnect(forReconnect bool) error {
 	// the transition says so and the activity log does not record a lost
 	// connection (Spec 124; QA of v0.76.0-rc.2). The reconnect paths after a
 	// failure reset through teardownForReconnect, not here.
+	// The age window ends here. LastActivity deliberately survives
+	// the disconnect — a sleeping server's idle time is measured from its last
+	// real use, not from the moment its process was stopped.
+	mc.connectedSinceUnix.Store(0)
 	mc.StateManager.ResetOnRequest()
 
 	mc.listToolsMu.Lock()
@@ -1055,6 +1077,88 @@ func (mc *Client) ConnectionEpoch() int64 {
 	return mc.connectionEpoch.Load()
 }
 
+// NoteActivity stamps now as the last activity edge. The managed client stamps
+// it at the top of its own dispatch (CallTool, CallToolOnEpoch, GetPrompt,
+// ReadResource), and the manager's wake path stamps it BEFORE the reconnect, so
+// the supervisor never decides from an idle window that predates a call already
+// arriving.
+func (mc *Client) NoteActivity() {
+	if mc == nil {
+		return
+	}
+	mc.lastActivityUnix.Store(time.Now().UnixNano())
+}
+
+// LastActivity returns the last stamped activity edge, or time.Time{} when
+// none has been recorded. The zero stamp means "unknown" to the policy engine.
+func (mc *Client) LastActivity() time.Time {
+	if mc == nil {
+		return time.Time{}
+	}
+	ns := mc.lastActivityUnix.Load()
+	if ns <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ns)
+}
+
+// ConnectedSince returns the start of the current successful connection, or
+// time.Time{} while disconnected. It is set on the Connect success path and
+// zeroed by Disconnect; it is not persisted across process restarts.
+func (mc *Client) ConnectedSince() time.Time {
+	if mc == nil {
+		return time.Time{}
+	}
+	ns := mc.connectedSinceUnix.Load()
+	if ns <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ns)
+}
+
+// BeginCall registers one real tool/prompt dispatch as in flight. The sleep
+// policy refuses to cut a server while this count is non-zero.
+func (mc *Client) BeginCall() {
+	if mc == nil {
+		return
+	}
+	mc.idleSleepInFlight.Add(1)
+}
+
+// EndCall unregisters one dispatch. The compare-and-swap loop makes an
+// unmatched EndCall a no-op instead of driving the count negative; callers
+// normally pair it with BeginCall via defer.
+func (mc *Client) EndCall() {
+	if mc == nil {
+		return
+	}
+	for {
+		cur := mc.idleSleepInFlight.Load()
+		if cur <= 0 {
+			return
+		}
+		if mc.idleSleepInFlight.CompareAndSwap(cur, cur-1) {
+			return
+		}
+	}
+}
+
+// InFlightCalls reports how many tool/prompt dispatches are currently in
+// flight. It is a lock-free read intended for the supervisor's reconcile tick.
+func (mc *Client) InFlightCalls() int {
+	if mc == nil {
+		return 0
+	}
+	n := mc.idleSleepInFlight.Load()
+	if n <= 0 {
+		return 0
+	}
+	if max := int64(^uint(0) >> 1); n > max {
+		return int(max)
+	}
+	return int(n)
+}
+
 // WithConnectionEpoch runs fn while this client remains on expectedEpoch.
 // Connect and Disconnect serialize their epoch transitions through epochMu, so
 // callers that have already established the managed-client identity can make a
@@ -1078,6 +1182,17 @@ func (mc *Client) WithConnectionEpoch(expectedEpoch int64, fn func() error) (cur
 // IsConnecting returns whether the client is in a connecting state
 func (mc *Client) IsConnecting() bool {
 	return mc.StateManager.IsConnecting()
+}
+
+// IsReconnecting reports whether a reconnect attempt is running on this
+// client: the synchronous wake path (TryReconnectSyncEpoch) or the health
+// loop's tryReconnect. Service callbacks read it to leave a wake alone
+// (Spec 144 FR-042): a service transition must not tear down or redial the
+// connection a wake is opening.
+func (mc *Client) IsReconnecting() bool {
+	mc.reconnectMu.Lock()
+	defer mc.reconnectMu.Unlock()
+	return mc.reconnectInProgress
 }
 
 // GetState returns the current connection state
@@ -1738,6 +1853,23 @@ func (mc *Client) generationIs(expectedEpoch int64) bool {
 // callTool is the shared body of CallTool and CallToolOnEpoch; expectedEpoch
 // nil means unpinned.
 func (mc *Client) callTool(ctx context.Context, toolName string, args map[string]interface{}, expectedEpoch *int64) (*mcp.CallToolResult, error) {
+	// Idle-sleep bookkeeping lives HERE, in the client's own dispatch, so no
+	// route can forget it: call_tool_*, code execution, direct mode and REST
+	// replay all funnel through CallTool / CallToolOnEpoch. The in-flight count
+	// brackets the WHOLE call (admission wait included, so a long
+	// code_execution call stays protected) and is registered before any
+	// refusal; the activity edge is stamped at the END of an ADMITTED call
+	// (FR-007) -- a call refused before the transport is not activity -- and
+	// both deferred ends run on every return path.
+	mc.BeginCall()
+	defer mc.EndCall()
+	admitted := false
+	defer func() {
+		if admitted {
+			mc.NoteActivity()
+		}
+	}()
+
 	// A pinned call on a moved generation is refused before the connection
 	// check: a Disconnect bumps the epoch, so a dropped client fails here
 	// too, with the generation verdict rather than the not-connected one.
@@ -1812,6 +1944,9 @@ func (mc *Client) callTool(ctx context.Context, toolName string, args map[string
 	// wait (a queued call may outlive a reconnect), so a transport failure is
 	// only ever charged to the session that produced it (RC4-STDIO-001).
 	callEpoch := mc.connectionEpoch.Load()
+	// Every refusal above kept the call out of the transport; from here on it
+	// is an admitted call and its end stamps the activity edge (FR-007).
+	admitted = true
 	result, err := mc.callToolWithSession(core.WithConnectionGeneration(ctx, callEpoch), invoker, toolName, args, expectedEpoch)
 	if err != nil && mc.retired.Load() {
 		// Spec 116 PR4 (FR-026): the instance was retired while the call
@@ -2990,6 +3125,42 @@ func (mc *Client) tryReconnectWithin(parent context.Context, stop <-chan struct{
 //
 // Returns nil if reconnection succeeds, error otherwise.
 func (mc *Client) TryReconnectSync(ctx context.Context) error {
+	_, err := mc.TryReconnectSyncEpoch(ctx)
+	return err
+}
+
+// TryReconnectSyncEpoch is TryReconnectSync returning the connection epoch
+// captured under epochMu when the connect completed (0 on failure). A caller
+// that dispatches after the wake pins the dispatch to this epoch: sampling
+// ConnectionEpoch() afterwards could name a generation opened by a concurrent
+// Disconnect/Connect that the caller never observed.
+func (mc *Client) TryReconnectSyncEpoch(ctx context.Context) (int64, error) {
+	var epoch int64
+	err := mc.tryReconnectSync(ctx, &epoch)
+	return epoch, err
+}
+
+// captureConnectionEpoch records the live connection token under epochMu, the
+// same lock Connect/Disconnect use for epoch transitions.
+func (mc *Client) captureConnectionEpoch(out *int64) {
+	if out == nil {
+		return
+	}
+	mc.epochMu.Lock()
+	*out = mc.connectionEpoch.Load()
+	mc.epochMu.Unlock()
+}
+
+// ObservedConnectionEpoch returns the live connection token read under
+// epochMu, so a caller that pins a dispatch names a generation that cannot be
+// mid-transition while it is observed.
+func (mc *Client) ObservedConnectionEpoch() int64 {
+	var epoch int64
+	mc.captureConnectionEpoch(&epoch)
+	return epoch
+}
+
+func (mc *Client) tryReconnectSync(ctx context.Context, epochOut *int64) error {
 	if mc == nil {
 		return fmt.Errorf("client is nil")
 	}
@@ -3006,12 +3177,19 @@ func (mc *Client) TryReconnectSync(ctx context.Context) error {
 
 	// Skip if already connected
 	if mc.IsConnected() {
+		mc.captureConnectionEpoch(epochOut)
 		return nil
 	}
 
-	// Skip if currently connecting (another attempt is in progress)
+	// A connect another caller started (a concurrent wake, the health loop,
+	// the supervisor) is JOINED, never refused: the caller waits for the one
+	// attempt to settle and shares its result. A second call during a wake
+	// must get the wake's outcome instead of "currently connecting"
+	// (Spec 144 A4/FR-021). Only a live Connecting state is joined: an
+	// attempt the state machine already superseded (e.g. Error set while it
+	// dials) is still torn down below, as the reconnect helpers own it.
 	if mc.IsConnecting() {
-		return fmt.Errorf("reconnect skipped: connection already in progress")
+		return mc.waitForConnectSettled(ctx, epochOut)
 	}
 
 	// Acquire reconnect lock to prevent storms
@@ -3020,7 +3198,11 @@ func (mc *Client) TryReconnectSync(ctx context.Context) error {
 		mc.reconnectMu.Unlock()
 		// Another reconnect is in progress — wait for it to finish by polling
 		// with the context deadline rather than starting a duplicate attempt
-		return mc.waitForReconnectCompletion(ctx)
+		if err := mc.waitForReconnectCompletion(ctx); err != nil {
+			return err
+		}
+		mc.captureConnectionEpoch(epochOut)
+		return nil
 	}
 	mc.reconnectInProgress = true
 	mc.reconnectMu.Unlock()
@@ -3073,7 +3255,47 @@ func (mc *Client) TryReconnectSync(ctx context.Context) error {
 		zap.String("server", serverName),
 		zap.String("new_state", mc.StateManager.GetState().String()))
 
+	mc.captureConnectionEpoch(epochOut)
 	return nil
+}
+
+// AwaitConnect joins an in-flight connect attempt on this client: it waits
+// until the attempt settles (or ctx ends) and reports whether it connected.
+// It is a no-op when nothing is connecting. Concurrent callers of a wake share
+// the one attempt instead of being refused (Spec 144 A4/FR-021).
+func (mc *Client) AwaitConnect(ctx context.Context) error {
+	if mc == nil || mc.IsConnected() || !mc.IsConnecting() {
+		return nil
+	}
+	return mc.waitForConnectSettled(ctx, nil)
+}
+
+// waitForConnectSettled joins an in-flight connect attempt on this client:
+// it waits until the attempt settles (or ctx ends) and reports the settled
+// result, capturing the connection epoch when it connected. Concurrent
+// callers of a wake share the one attempt this way instead of the later ones
+// being refused while the first is inside the handshake (Spec 144 A4/FR-021).
+func (mc *Client) waitForConnectSettled(ctx context.Context, epochOut *int64) error {
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		if !mc.IsConnecting() && !mc.ConnectInProgress() {
+			if mc.IsConnected() {
+				mc.captureConnectionEpoch(epochOut)
+				return nil
+			}
+			if last := mc.GetLastError(); last != nil {
+				return fmt.Errorf("the concurrent connection attempt did not connect: %w", last)
+			}
+			return fmt.Errorf("the concurrent connection attempt finished without a connection (state: %s)", mc.StateManager.GetState().String())
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out waiting for the in-progress connection: %w", ctx.Err())
+		case <-ticker.C:
+		}
+	}
 }
 
 // waitForReconnectCompletion polls until an in-progress reconnect completes or the context expires.

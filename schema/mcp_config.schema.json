@@ -341,6 +341,13 @@
             ],
             "description": "InitTimeout overrides the global init_timeout for this server's MCP `initialize` handshake deadline (MCP-3322 / GH #760). *Duration tri-state: nil = inherit the global value (or 30s default), positive = that deadline. Resolved by Config.ResolveInitTimeout; validated to {0} ∪ [1s, 30m]. Raise this for upstreams that do legitimate first-run warmup (e.g. caching many channels/users) before responding to `initialize`. A duration such as \"30s\", \"5m\" or \"1h30m\"."
           },
+          "idle_sleep_timeout": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "IdleSleepTimeout overrides the global idle-sleep timeout for this server (issue #2098). Same JSON key as the global setting, snake_case mapstructure name as for the other per-server fields. nil = inherit the global/resolved value; a pointer to 0 explicitly disables sleep for this server. A duration such as \"30s\", \"5m\" or \"1h30m\"."
+          },
           "max_concurrent_requests": {
             "type": [
               "null",
@@ -771,6 +778,13 @@
         "string"
       ],
       "description": "A duration such as \"30s\", \"5m\" or \"1h30m\"."
+    },
+    "idle_sleep_timeout": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "description": "Idle sleep (issue #2098). *Duration tri-state: nil = inherit, pointer to 0 = explicitly disabled, positive = that interval. Validated to {0} ∪ [1m, 24h]. The per-server override uses the same JSON key name and resolves via ResolveIdleSleepTimeout. An unset key resolves to the built-in default (0 in v1: no sleep); an explicit 0 always wins. IdleSleepTimeout stops an idle upstream after the resolved interval. A duration such as \"30s\", \"5m\" or \"1h30m\"."
     },
     "init_timeout": {
       "type": [

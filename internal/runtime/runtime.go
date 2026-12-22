@@ -823,6 +823,18 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	// Spec 146 FR-001: every successful handshake's instructions are captured.
 	upstreamManager.SetInstructionsHook(rt.onUpstreamInstructions)
 
+	// Background ConnectAll retries and config reloads must leave a
+	// sleeping server alone. The supervisor's retained snapshot is the owner of
+	// the sleeping marker (CurrentSnapshot, not the StateView, which is updated
+	// by asynchronous events and can lag it); the manager only asks.
+	upstreamManager.SetSleepingChecker(func(name string) bool {
+		if rt.supervisor == nil {
+			return false
+		}
+		status, ok := rt.supervisor.CurrentSnapshot().Servers[name]
+		return ok && status.Sleeping
+	})
+
 	// Spec 115: one issuance and revocation path for client credentials and
 	// agent tokens (MCP, REST, CLI). Same mutex as the clients service.
 	rt.credentialsService = NewCredentialsService(CredentialsServiceDeps{
@@ -1661,6 +1673,17 @@ func (r *Runtime) NotifySecretsChanged(ctx context.Context, operation, secretNam
 		// secret change is no reason to undo the operator's disable.
 		if !server.Enabled {
 			continue
+		}
+		// Spec 144 FR-015/FR-021b: a sleeping server is never restarted by
+		// this background path. Its next wake resolves secrets afresh, so the
+		// change is picked up then without undoing the sleep.
+		if r.supervisor != nil {
+			if st, ok := r.supervisor.CurrentSnapshot().Servers[server.Name]; ok && st != nil && st.Sleeping {
+				r.logger.Info("Skipping secret-change restart: server is sleeping",
+					zap.String("server", server.Name),
+					zap.String("secret_name", secretName))
+				continue
+			}
 		}
 		if serverReferencesSecret(server, secretRef) {
 			affectedServers = append(affectedServers, server.Name)
@@ -3415,6 +3438,13 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			serverMap["reconnect_on_use"] = true
 		}
 
+		// Surface the sleeping marker on the projection that
+		// backs REST/SSE/MCP list responses. Emit only when true, matching the
+		// omitempty contract DTO; retained tools stay in the same row.
+		if serverStatus.Sleeping {
+			serverMap["sleeping"] = true
+		}
+
 		// Spec 116 FR-017: the committed generation and incarnation, so a
 		// client can bind an approval to the server identity it rendered
 		// (expected_incarnation).
@@ -3574,9 +3604,13 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			Name:        serverStatus.Name,
 			Enabled:     serverStatus.Enabled,
 			Quarantined: serverStatus.Quarantined,
-			State:       serverStatus.State,
-			Connected:   connected,
-			LastError:   lastError,
+			// Spec 144 FR-025: a sleeper is intentionally stopped, so the
+			// health object must say "sleeping" (healthy, usable) instead of
+			// reading the intentional disconnect as an error.
+			Sleeping:  serverStatus.Sleeping,
+			State:     serverStatus.State,
+			Connected: connected,
+			LastError: lastError,
 			// Only a URL-addressed server has an endpoint the user can edit; a
 			// stdio server's own network failures must not offer "Edit URL".
 			HasEndpointURL:        url != "",

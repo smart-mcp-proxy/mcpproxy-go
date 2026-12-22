@@ -6,6 +6,8 @@ export type StatusTone = 'ok' | 'review' | 'error' | 'busy' | 'off' | 'neutral'
 
 const TONES: Record<HealthStatusValue, StatusTone> = {
   ready: 'ok',
+  // Spec 144 FR-025/FR-029: sleeping is healthy on purpose, shown neutral.
+  sleeping: 'neutral',
   needs_review: 'review',
   connecting: 'busy',
   disabled: 'off',

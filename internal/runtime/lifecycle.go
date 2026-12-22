@@ -275,23 +275,35 @@ func (r *Runtime) connectAllWithRetry(ctx context.Context) {
 	}
 
 	stats := r.upstreamManager.GetStats()
-	connectedCount := 0
-	totalCount := 0
+	serverStats, _ := stats["servers"].(map[string]interface{})
 
-	if serverStats, ok := stats["servers"].(map[string]interface{}); ok {
-		totalCount = len(serverStats)
-		for _, serverStat := range serverStats {
-			if stat, ok := serverStat.(map[string]interface{}); ok {
-				if connected, ok := stat["connected"].(bool); ok && connected {
-					connectedCount++
-				}
+	// Sleeping is read from the supervisor's authoritative retained snapshot,
+	// re-read for each server: a wake running while this pass counts must not
+	// leave a stale "(N sleeping)" line behind.
+	var sleeping func(name string) bool
+	if r.supervisor != nil {
+		sleeping = func(name string) bool {
+			snapshot := r.supervisor.CurrentSnapshot()
+			if snapshot == nil {
+				return false
 			}
+			status, ok := snapshot.Servers[name]
+			return ok && status != nil && status.Sleeping && !status.Connected
 		}
 	}
+	connectedCount, sleepingCount, totalCount := connectionProgress(serverStats, sleeping)
+	settledCount := connectedCount + sleepingCount
 
-	if connectedCount < totalCount {
-		r.UpdatePhaseMessage(fmt.Sprintf("Connected to %d/%d servers, retrying...", connectedCount, totalCount))
+	// Publish a connection phase line when there is one, and clear only a
+	// line this loop rendered earlier: after a sleeper wakes (or disappears)
+	// the old "(%d sleeping)" text must go, but an unrelated status message
+	// ("Server is ready", a configuration notice) is not this loop's to erase.
+	message := connectionPhaseMessage(connectedCount, sleepingCount, totalCount)
+	if message != "" || strings.HasPrefix(r.CurrentStatus().Message, connectionPhasePrefix) {
+		r.UpdatePhaseMessage(message)
+	}
 
+	if settledCount < totalCount {
 		connectCtx, cancel := context.WithTimeout(ctx, connectAttemptTimeout)
 		defer cancel()
 
@@ -299,6 +311,49 @@ func (r *Runtime) connectAllWithRetry(ctx context.Context) {
 			r.logger.Warn("Some upstream servers failed to connect", zap.Error(err))
 		}
 	}
+}
+
+// connectionPhasePrefix starts every line the background connect loop
+// renders, so the loop can tell its own line from any other status message
+// before clearing it.
+const connectionPhasePrefix = "Connected to "
+
+// connectionPhaseMessage renders the /status line for the background connect
+// loop. The last case matters: once a sleeper wakes (or disappears), the old
+// "(%d sleeping)" line would otherwise stay on screen forever because no branch
+// overwrote it.
+func connectionPhaseMessage(connected, sleepingCount, total int) string {
+	switch {
+	case connected+sleepingCount < total:
+		return fmt.Sprintf("%s%d/%d servers, retrying...", connectionPhasePrefix, connected, total)
+	case sleepingCount > 0 && connected < total:
+		return fmt.Sprintf("%s%d/%d servers (%d sleeping)", connectionPhasePrefix, connected, total, sleepingCount)
+	case connected < total:
+		return fmt.Sprintf("%s%d/%d servers", connectionPhasePrefix, connected, total)
+	default:
+		return ""
+	}
+}
+
+// connectionProgress counts servers that are settled (connected or sleeping)
+// against the total the manager reports. A sleeping server is settled, not
+// pending: counting it as needing a connection made the 60 s retry loop call
+// ConnectAll forever, which used to reconnect it and shorten its sleep window.
+// sleeping may be nil (no supervisor yet); each entry is asked at most once.
+func connectionProgress(serverStats map[string]interface{}, sleeping func(name string) bool) (connected, sleepingCount, total int) {
+	total = len(serverStats)
+	for name, serverStat := range serverStats {
+		if stat, ok := serverStat.(map[string]interface{}); ok {
+			if isConnected, ok := stat["connected"].(bool); ok && isConnected {
+				connected++
+				continue
+			}
+		}
+		if sleeping != nil && sleeping(name) {
+			sleepingCount++
+		}
+	}
+	return connected, sleepingCount, total
 }
 
 // toolDiscoveryDisabledRecheckInterval is how long the indexing loop sleeps
@@ -3088,6 +3143,41 @@ func (r *Runtime) supervisorEventForwarder() {
 				r.emitServersChanged("server_state_changed", map[string]any{
 					"server": event.ServerName,
 				})
+
+			// Sleep and wake are lifecycle-visible to the UI,
+			// with the same reason carried in the SSE payload.
+			case supervisor.EventServerSleeping:
+				reason, _ := event.Payload["reason"].(string)
+				r.logger.Info("Server sleeping - emitting servers.changed event",
+					zap.String("server", event.ServerName),
+					zap.String("reason", reason))
+				r.emitServersChanged("server_sleeping", map[string]any{
+					"server": event.ServerName,
+					"reason": reason,
+				})
+				r.recordSleepCycleEvent(UpstreamServerSlept, event, UpstreamEventMetaIdleFor)
+
+			case supervisor.EventServerWoken:
+				reason, _ := event.Payload["reason"].(string)
+				r.logger.Info("Server woken - emitting servers.changed event",
+					zap.String("server", event.ServerName),
+					zap.String("reason", reason))
+				r.emitServersChanged("server_woken", map[string]any{
+					"server": event.ServerName,
+					"reason": reason,
+				})
+				r.recordSleepCycleEvent(UpstreamServerWoke, event, UpstreamEventMetaReason, UpstreamEventMetaWakeMS)
+
+			case supervisor.EventServerWakeFailed:
+				reason, _ := event.Payload["reason"].(string)
+				r.logger.Info("Server wake failed - emitting servers.changed event",
+					zap.String("server", event.ServerName),
+					zap.String("reason", reason))
+				r.emitServersChanged("server_wake_failed", map[string]any{
+					"server": event.ServerName,
+					"reason": reason,
+				})
+				r.recordSleepCycleEvent(UpstreamServerWakeFailed, event, UpstreamEventMetaReason, UpstreamEventMetaWakeMS)
 			}
 
 		case <-appCtx.Done():
@@ -3095,6 +3185,29 @@ func (r *Runtime) supervisorEventForwarder() {
 			return
 		}
 	}
+}
+
+// recordSleepCycleEvent writes the Spec 144 FR-030 activity row of a sleep
+// cycle event: the fixed kind plus the allow-listed detail keys the payload
+// carries. A nil activity service (early start or a bare runtime) is a no-op.
+func (r *Runtime) recordSleepCycleEvent(kind UpstreamEventKind, event supervisor.Event, keys ...string) {
+	if r.activityService == nil {
+		return
+	}
+	meta := make(map[string]string, len(keys))
+	for _, k := range keys {
+		v, ok := event.Payload[k]
+		if !ok || v == nil {
+			continue
+		}
+		meta[k] = fmt.Sprint(v)
+	}
+	r.activityService.RecordUpstreamEvent(UpstreamEvent{
+		Server: event.ServerName,
+		Kind:   kind,
+		At:     event.Timestamp,
+		Meta:   meta,
+	})
 }
 
 // configsEquivalent reports whether two configs marshal to the same JSON —

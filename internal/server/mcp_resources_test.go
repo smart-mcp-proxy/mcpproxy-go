@@ -46,6 +46,13 @@ type resourceUpstream struct {
 	// listEntered is told when one arrives.
 	listGate    chan struct{}
 	listEntered chan struct{}
+	// initializeCalls counts initialize handshakes. initializeGate, when set,
+	// holds every initialize AFTER the fixture's own first connect until it is
+	// closed; initializeEntered is told when one arrives. They let a test stop
+	// a wake inside the handshake.
+	initializeCalls   atomic.Int32
+	initializeGate    chan struct{}
+	initializeEntered chan struct{}
 }
 
 func (f *resourceUpstream) server() *mcpserver.MCPServer {
@@ -58,6 +65,16 @@ func (f *resourceUpstream) server() *mcpserver.MCPServer {
 	}
 	hooks := &mcpserver.Hooks{}
 	hooks.AddBeforeAny(func(_ context.Context, _ any, method mcp.MCPMethod, _ any) {
+		if method == mcp.MethodInitialize && f.initializeCalls.Add(1) > 1 {
+			// A wake's handshake: hold it while the test moves the sleep marker
+			// the way the supervisor does.
+			if f.initializeEntered != nil {
+				f.initializeEntered <- struct{}{}
+			}
+			if f.initializeGate != nil {
+				<-f.initializeGate
+			}
+		}
 		if method == mcp.MethodResourcesList || method == mcp.MethodResourcesTemplatesList {
 			f.lists.Add(1)
 			if f.listGate != nil {

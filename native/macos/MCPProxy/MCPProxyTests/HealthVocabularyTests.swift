@@ -141,7 +141,7 @@ final class HealthVocabularyTests: XCTestCase {
     }
 
     func testStatusLabelsCoverEveryStatus() {
-        let statuses = ["ready", "connecting", "sign_in_required", "needs_review", "needs_secret", "needs_config", "error", "disabled"]
+        let statuses = ["ready", "sleeping", "connecting", "sign_in_required", "needs_review", "needs_secret", "needs_config", "error", "disabled"]
         for status in statuses {
             XCTAssertNotNil(HealthStatus.statusLabels[status], "no label for status \(status)")
             XCTAssertFalse(HealthStatus.statusLabels[status]!.isEmpty)

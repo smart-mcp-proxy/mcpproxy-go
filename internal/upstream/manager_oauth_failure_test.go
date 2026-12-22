@@ -2,6 +2,7 @@ package upstream
 
 import (
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,9 +35,10 @@ func newFailureTestManager(t *testing.T, serverName string) (*Manager, *managed.
 
 	manager := &Manager{
 		clients:        make(map[string]*managed.Client),
-		logger:         logger,
+		loggerPtr:      atomic.Pointer[zap.Logger]{},
 		secretResolver: secret.NewTestWildcardResolver(),
 	}
+	manager.loggerPtr.Store(logger)
 
 	client, err := managed.NewClient(serverName, serverConfig, logger, nil, &config.Config{}, nil, secret.NewTestWildcardResolver())
 	require.NoError(t, err)

@@ -286,13 +286,13 @@ func (m *Manager) checkCommittedView(name string, gen int64) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, ErrStaleGeneration):
-		m.logger.Debug("Instance not built: the committed view moved on before construction",
+		m.logger().Debug("Instance not built: the committed view moved on before construction",
 			zap.String("server", name), zap.Int64("generation", gen))
 		return ErrStaleGeneration
 	default:
 		// Storage could not be read: the bound OAuth writes still guard the
 		// credentials, so a degraded store does not keep the server down.
-		m.logger.Warn("Committed-view check failed; building the instance anyway",
+		m.logger().Warn("Committed-view check failed; building the instance anyway",
 			zap.String("server", name), zap.Error(err))
 		return nil
 	}
@@ -373,7 +373,7 @@ func (m *Manager) installLocked(name string, client *managed.Client) {
 // the manager's callbacks and admission control into it before it becomes
 // reachable. Caller holds mu.
 func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen int64) (*managed.Client, error) {
-	client, err := managed.NewClientAt(id, cfg, gen, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, m.currentSecretResolver())
+	client, err := managed.NewClientAt(id, cfg, gen, m.logger(), m.logConfig, m.globalConfig.Load(), m.storage, m.currentSecretResolver())
 	if err != nil {
 		return nil, fmt.Errorf("failed to create client for server %s: %w", cfg.Name, err)
 	}
@@ -450,7 +450,7 @@ func (m *Manager) installAtLocked(id string, cfg *config.ServerConfig, gen int64
 	if existing, ok := m.clients[id]; ok && existing != nil {
 		d := m.desired[id]
 		if config.ConnectionEquivalent(existing.GetConfig(), cfg) && (d.binding.IsZero() || existing.CredentialBinding() == d.binding) {
-			m.logger.Debug("Server configuration unchanged, keeping existing client",
+			m.logger().Debug("Server configuration unchanged, keeping existing client",
 				zap.String("id", id),
 				zap.String("name", cfg.Name),
 				zap.Int64("generation", gen),
@@ -464,7 +464,7 @@ func (m *Manager) installAtLocked(id string, cfg *config.ServerConfig, gen int64
 			}
 			return existing, nil, nil
 		}
-		m.logger.Info("Server configuration changed, replacing existing client",
+		m.logger().Info("Server configuration changed, replacing existing client",
 			zap.String("id", id),
 			zap.String("name", cfg.Name),
 			zap.Int64("generation", gen),
@@ -477,7 +477,7 @@ func (m *Manager) installAtLocked(id string, cfg *config.ServerConfig, gen int64
 		return nil, unregistered, err
 	}
 	m.installLocked(id, client)
-	m.logger.Info("Added upstream server configuration",
+	m.logger().Info("Added upstream server configuration",
 		zap.String("id", id),
 		zap.String("name", cfg.Name),
 		zap.Int64("generation", gen),
@@ -536,7 +536,7 @@ func (m *Manager) AddServerAt(id string, serverConfig *config.ServerConfig, gen 
 		return err
 	}
 	if !serverConfig.Enabled {
-		m.logger.Debug("Skipping connection for disabled server",
+		m.logger().Debug("Skipping connection for disabled server",
 			zap.String("id", id),
 			zap.String("name", serverConfig.Name))
 		return nil
@@ -582,7 +582,7 @@ func (m *Manager) DisconnectServerAt(name string, gen int64, inst managed.Instan
 		return ErrStaleGeneration
 	}
 	if err := client.Disconnect(); err != nil {
-		m.logger.Warn("Error during server disconnect",
+		m.logger().Warn("Error during server disconnect",
 			zap.String("server", name),
 			zap.Error(err))
 	}
@@ -621,7 +621,7 @@ func (m *Manager) RemoveServerAt(name string, gen int64) error {
 	m.retireServerConcurrency(name)
 	m.limiterPubMu.Unlock()
 	if old != nil {
-		m.logger.Info("Removing upstream server",
+		m.logger().Info("Removing upstream server",
 			zap.String("id", name),
 			zap.String("state", old.GetState().String()))
 		_ = old.Disconnect()
@@ -685,7 +685,7 @@ func (m *Manager) ReplaceInstanceAt(name string, gen int64, expected *managed.Cl
 	if err != nil {
 		return nil, err
 	}
-	m.logger.Info("Replaced upstream server instance",
+	m.logger().Info("Replaced upstream server instance",
 		zap.String("server", name),
 		zap.Int64("generation", gen),
 		zap.Uint64("old_instance", uint64(expected.InstanceID())),
@@ -720,13 +720,13 @@ func (m *Manager) connectInstanceCtx(parent context.Context, name string, inst *
 	}
 	if cfg != nil && cfg.Quarantined && launchesLocally(cfg) && !core.QuarantineInspection(parent) {
 		// Connecting would start the command of a server nobody approved.
-		m.logger.Debug("Skipping connection for quarantined launched server",
+		m.logger().Debug("Skipping connection for quarantined launched server",
 			zap.String("id", name),
 			zap.String("name", serverName))
 		return nil
 	}
 	if inst.IsConnected() {
-		m.logger.Debug("Server is already connected, skipping connection attempt",
+		m.logger().Debug("Server is already connected, skipping connection attempt",
 			zap.String("id", name),
 			zap.String("name", serverName))
 		return nil
@@ -741,23 +741,23 @@ func (m *Manager) connectInstanceCtx(parent context.Context, name string, inst *
 	}
 	switch {
 	case errors.Is(err, managed.ErrConnectAlreadyActive):
-		m.logger.Debug("Connect already in progress or established, not starting another",
+		m.logger().Debug("Connect already in progress or established, not starting another",
 			zap.String("id", name),
 			zap.String("name", serverName),
 			zap.String("state", inst.GetState().String()))
 		return nil
 	case errors.As(err, new(*types.ServiceWait)):
-		m.logger.Debug("Connect deferred until a service is ready",
+		m.logger().Debug("Connect deferred until a service is ready",
 			zap.String("id", name),
 			zap.Error(err))
 		return nil
 	case errors.Is(err, managed.ErrConnectAborted):
-		m.logger.Debug("Connect superseded by a concurrent disconnect",
+		m.logger().Debug("Connect superseded by a concurrent disconnect",
 			zap.String("id", name),
 			zap.String("name", serverName))
 		return nil
 	case errors.Is(err, managed.ErrInstanceUnregistered):
-		m.logger.Debug("Connect skipped: the instance was superseded by a newer commit or replacement",
+		m.logger().Debug("Connect skipped: the instance was superseded by a newer commit or replacement",
 			zap.String("id", name),
 			zap.String("name", serverName),
 			zap.Uint64("instance", uint64(inst.InstanceID())))
@@ -766,7 +766,7 @@ func (m *Manager) connectInstanceCtx(parent context.Context, name string, inst *
 	errStr := err.Error()
 	// A launch error quotes the child's output, which can say "OAuth" too.
 	if !core.IsLaunchError(err) && (strings.Contains(errStr, "OAuth") || strings.Contains(errStr, "oauth") || strings.Contains(errStr, "authorization required")) {
-		m.logger.Info("Server requires OAuth authorization - connection will complete after OAuth login",
+		m.logger().Info("Server requires OAuth authorization - connection will complete after OAuth login",
 			zap.String("id", name),
 			zap.String("name", serverName),
 			zap.Error(err))
@@ -859,7 +859,7 @@ func (m *Manager) RemoveServer(id string) {
 	m.retireServerConcurrency(name)
 	m.limiterPubMu.Unlock()
 	if old != nil {
-		m.logger.Info("Removing upstream server",
+		m.logger().Info("Removing upstream server",
 			zap.String("id", id),
 			zap.String("state", old.GetState().String()))
 		_ = old.Disconnect()

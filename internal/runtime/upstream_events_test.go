@@ -810,3 +810,28 @@ func TestUpstreamEvent_ConnectAfterLoginIsNotALoginRequirement(t *testing.T) {
 		assert.False(t, ok, "from %s", from)
 	}
 }
+
+// Spec 144 FR-030: the sleep-cycle rows carry their detail and are not
+// collapsed with each other.
+func TestUpstreamEvent_SleepCycleRows(t *testing.T) {
+	svc, store := eventService(t)
+	svc.RecordUpstreamEvent(UpstreamEvent{Server: "sleeper", Kind: UpstreamServerSlept, At: evBase,
+		Meta: map[string]string{UpstreamEventMetaIdleFor: "15m0s"}})
+	svc.RecordUpstreamEvent(UpstreamEvent{Server: "sleeper", Kind: UpstreamServerWoke, At: evBase.Add(time.Second),
+		Meta: map[string]string{UpstreamEventMetaReason: "call", UpstreamEventMetaWakeMS: "42"}})
+	svc.RecordUpstreamEvent(UpstreamEvent{Server: "sleeper", Kind: UpstreamServerWakeFailed, At: evBase.Add(2 * time.Second),
+		Meta: map[string]string{UpstreamEventMetaReason: "call"}})
+
+	rows := upstreamEventRows(t, store, "sleeper")
+	require.Len(t, rows, 3, "each kind gets its own row")
+	assert.Equal(t, string(UpstreamServerSlept), rows[0].Metadata[UpstreamEventMetaKind])
+	assert.Equal(t, "15m0s", rows[0].Metadata[UpstreamEventMetaIdleFor])
+	assert.Equal(t, storage.ActivityStatusSuccess, rows[0].Status)
+	assert.Equal(t, string(UpstreamServerWoke), rows[1].Metadata[UpstreamEventMetaKind])
+	assert.Equal(t, "call", rows[1].Metadata[UpstreamEventMetaReason])
+	assert.Equal(t, "42", rows[1].Metadata[UpstreamEventMetaWakeMS])
+	assert.Equal(t, storage.ActivityStatusSuccess, rows[1].Status)
+	assert.Equal(t, string(UpstreamServerWakeFailed), rows[2].Metadata[UpstreamEventMetaKind])
+	assert.Equal(t, storage.ActivityStatusError, rows[2].Status)
+	assert.NotEmpty(t, rows[2].ErrorMessage)
+}

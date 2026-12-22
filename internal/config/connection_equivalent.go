@@ -19,7 +19,10 @@ import "reflect"
 // hashes), so including it would reconnect every server on the next tick.
 // Also excluded are settings that do not affect the connection itself — trust
 // mode, tool allow/deny lists, concurrency limits, output formatting — which are
-// applied in place without a redial.
+// applied in place without a redial. This function is an ALLOWLIST: any field
+// absent from the comparison below is excluded. idle_sleep_timeout is
+// deliberately absent so changing only sleep policy cannot force a reconnect.
+// Do not add it here without changing that contract.
 func ConnectionEquivalent(a, b *ServerConfig) bool {
 	if a == nil || b == nil {
 		return a == b

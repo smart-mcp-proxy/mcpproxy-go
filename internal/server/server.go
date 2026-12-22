@@ -1960,6 +1960,13 @@ func upstreamStatsFromSnapshot(snapshot *stateview.ServerStatusSnapshot, reveal 
 			entry["name"] = name
 		}
 
+		// Spec 144: the same sleep marker the server list carries, so
+		// /api/v1/status cannot describe an intentionally stopped server as
+		// merely disconnected. Omitted when awake, matching the list DTO.
+		if status.Sleeping {
+			entry["sleeping"] = true
+		}
+
 		if status.Config != nil {
 			if status.Config.URL != "" {
 				entry["url"] = status.Config.URL
@@ -2069,6 +2076,39 @@ func (s *Server) GetUpstreamStats() map[string]interface{} {
 	return stats
 }
 
+// IdleSleepStates exposes the lifecycle timestamps behind the REST `sleep`
+// object (Spec 144 FR-026). The httpapi enrichment reaches it through an
+// optional interface, like the other side-channel providers on this
+// controller; unit-test doubles simply do not implement it.
+//
+// The supervisor's retained snapshot is the authoritative lifecycle state: a
+// sleeping entry keeps the time it entered sleep (cleared on every wake path),
+// and LastActivity is the edge the idle timer itself observes.
+func (s *Server) IdleSleepStates() map[string]contracts.IdleSleepState {
+	if s.runtime == nil {
+		return nil
+	}
+	supervisor := s.runtime.Supervisor()
+	if supervisor == nil {
+		return nil
+	}
+	snapshot := supervisor.CurrentSnapshot()
+	if snapshot == nil {
+		return nil
+	}
+	states := make(map[string]contracts.IdleSleepState, len(snapshot.Servers))
+	for name, state := range snapshot.Servers {
+		if state == nil {
+			continue
+		}
+		states[name] = contracts.IdleSleepState{
+			SleepingSince:  state.SleepingSince,
+			LastActivityAt: state.LastActivity,
+		}
+	}
+	return states
+}
+
 // GetAllServers returns information about all upstream servers for tray UI.
 // Phase 6: Uses lock-free StateView for instant responses (<1ms) even during tool indexing.
 func (s *Server) GetAllServers() ([]map[string]interface{}, error) {
@@ -2168,10 +2208,15 @@ func (s *Server) GetAllServers() ([]map[string]interface{}, error) {
 			Name:        serverStatus.Name,
 			Enabled:     serverStatus.Enabled,
 			Quarantined: serverStatus.Quarantined,
-			State:       status,
-			Connected:   connected,
-			LastError:   serverStatus.LastError,
-			ToolCount:   serverStatus.ToolCount,
+			// Spec 144 FR-025: must be supplied at every CalculateHealth call
+			// site or the tray/legacy REST fallback reports a sleeper as a
+			// broken disconnected server while the runtime projection says
+			// healthy/sleeping.
+			Sleeping:  serverStatus.Sleeping,
+			State:     status,
+			Connected: connected,
+			LastError: serverStatus.LastError,
+			ToolCount: serverStatus.ToolCount,
 			// Extract missing secret and OAuth config error from last error
 			MissingSecret:  health.ExtractMissingSecret(serverStatus.LastError),
 			OAuthConfigErr: health.ExtractOAuthConfigError(serverStatus.LastError),
@@ -2278,6 +2323,13 @@ func (s *Server) GetAllServers() ([]map[string]interface{}, error) {
 			serverMap["retry_stopped"] = true
 			serverMap["retry_stopped_code"] = serverStatus.RetryStoppedCode
 			serverMap["retry_stopped_reason"] = serverStatus.RetryStoppedReason
+		}
+
+		// The tray/legacy-REST projection reads the same
+		// stateview marker as the runtime projection. Omitted when awake so
+		// existing payload shapes stay unchanged.
+		if serverStatus.Sleeping {
+			serverMap["sleeping"] = true
 		}
 
 		// Spec 039: Add security scan summary if available
@@ -2621,6 +2673,16 @@ func applyServerUpdates(existing, updates *config.ServerConfig) {
 	// the second half of the nil-preserve contract.
 	if updates.InitTimeout != nil {
 		existing.InitTimeout = updates.InitTimeout
+	}
+
+	// IdleSleepTimeout (Spec 144) is tri-state like InitTimeout, plus a CLEAR
+	// mark: a nil pointer alone means "leave unchanged", so an explicit null
+	// on REST PATCH is carried as IdleSleepRemoved. Never write the built-in
+	// default here: an unset server must stay unset (FR-034).
+	if updates.IdleSleepRemoved() {
+		existing.IdleSleepTimeout = nil
+	} else if updates.IdleSleepTimeout != nil {
+		existing.IdleSleepTimeout = updates.IdleSleepTimeout
 	}
 
 	// F9 / Spec 093: tri-state pointers the PATCH handler resolves against the
@@ -5082,23 +5144,50 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 	// dispatch is pinned to that generation, so a reconnect between this
 	// check and the transport is refused by the managed client.
 	client, exists := s.mcpProxy.upstreamManager.GetClient(original.ServerName)
-	if !exists || !client.IsConnected() {
+	if !exists {
 		message := fmt.Sprintf("Server '%s' is not connected - use 'upstream_servers' tool to check server configuration", original.ServerName)
-		if exists {
-			message = fmt.Sprintf("Server '%s' is not connected (state: %s) - use 'upstream_servers' tool to check server configuration", original.ServerName, client.GetState().String())
-		}
+		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, message, telemetry.BlockReasonToolNotCallable)
+	}
+	// A sleeping server is intentionally disconnected. Wake it through the same
+	// eligibility and pinning the other front-door routes use. A second caller
+	// during a wake is admitted too: the wake path joins the attempt already in
+	// flight and returns its result (Spec 144 A4/FR-021), and an
+	// erroring/backing-off server keeps its fast not-connected answer.
+	wakeAdmitted := !client.IsConnected() && (client.IsReconnecting() || (!client.IsConnecting() && s.mcpProxy.canWakeOnUse(client, original.ServerName)))
+	if !client.IsConnected() && !wakeAdmitted {
+		message := fmt.Sprintf("Server '%s' is not connected (state: %s) - use 'upstream_servers' tool to check server configuration", original.ServerName, client.GetState().String())
 		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, message, telemetry.BlockReasonToolNotCallable)
 	}
 	discoveryWindow := unresolvedToolIdentityMessage(original.ServerName, original.ToolName, false)
-	if !identity.certified() {
+	// A sleeping client is disconnected by definition, so its retained
+	// identity can never be "certified" (that needs a connected live client).
+	// The wake path below re-resolves the tool on the connection it opens, so
+	// the strict pre-wake certification applies only when no wake is admitted.
+	if !wakeAdmitted && !identity.certified() {
 		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, discoveryWindow, telemetry.BlockReasonToolNotCallable)
 	}
 	certified, message, refuse := s.mcpProxy.liveIdentityRefusal(gate.serverConfig, original.ServerName, original.ToolName, identity, client)
 	if refuse {
 		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, message, telemetry.BlockReasonToolNotCallable)
 	}
-	if !certified.certified() || certified.DiscoveryEpoch != identity.DiscoveryEpoch {
+	if !wakeAdmitted && (!certified.certified() || certified.DiscoveryEpoch != identity.DiscoveryEpoch) {
 		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, discoveryWindow, telemetry.BlockReasonToolNotCallable)
+	}
+	// Wake AFTER the live check, exactly as handleCallToolVariant does: while
+	// the client is disconnected the live check stands aside, and the epoch the
+	// wake opens is what the dispatch pins to (the recheck after the wake
+	// re-resolves the tool on that connection).
+	var pinnedEpoch int64
+	if wakeAdmitted {
+		var wakeErr error
+		pinnedEpoch, wakeErr = s.mcpProxy.wakeForDispatch(ctx, client, original.ServerName, original.ToolName, true, gate.approval)
+		if wakeErr != nil {
+			return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, wakeErr.Error(), telemetry.BlockReasonToolNotCallable)
+		}
+	}
+	dispatchEpoch := certified.DiscoveryEpoch
+	if !certified.certified() && pinnedEpoch != 0 {
+		dispatchEpoch = pinnedEpoch
 	}
 
 	// Spec 107 (round-3 cross-review finding, PR-D): the persisted record's
@@ -5135,7 +5224,7 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 	replayCtx, _ := transport.WithCallRecorder(ctx)
 	result, err := s.runtime.ReplayToolCallWithOptions(replayCtx, id, dispatchArgs, runtime.ReplayOptions{
 		PinEpoch: true,
-		Epoch:    certified.DiscoveryEpoch,
+		Epoch:    dispatchEpoch,
 	})
 	callDecision.settleDispatch(replayCtx)
 	durationMs := time.Since(startTime).Milliseconds()
@@ -6225,6 +6314,16 @@ func (p *configServerInfoProvider) GetAllServerTools() (map[string][]map[string]
 func (p *configServerInfoProvider) EnsureConnected(ctx context.Context, serverName string) error {
 	if p.server == nil {
 		return fmt.Errorf("server instance not available")
+	}
+
+	// Spec 144 FR-015: a background scan never starts a sleeping server.
+	// A person-started scan's wake authority (FR-023) is not threaded here
+	// yet - that is a deferred follow-up - so the caller is told to wake the
+	// server instead of having the scan undo the sleep.
+	if supervisor := p.server.runtime.Supervisor(); supervisor != nil {
+		if ss, exists := supervisor.StateView().Snapshot().Servers[serverName]; exists && ss != nil && ss.Sleeping {
+			return fmt.Errorf("server %s is sleeping; wake it with a call or 'mcpproxy upstream restart %s' before scanning", serverName, serverName)
+		}
 	}
 
 	// For quarantined servers, grant inspection exemption before restart.

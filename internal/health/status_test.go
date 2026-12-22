@@ -407,6 +407,22 @@ func TestCalculateHealth_StatusVocabulary(t *testing.T) {
 			wantLevel:   LevelHealthy,
 			wantActions: []string{},
 		},
+		{
+			// Spec 144 FR-025: a sleeping server is disconnected on purpose and
+			// may carry the error of the stop, but it must read as healthy.
+			name: "sleeping beats the error state it deliberately carries",
+			input: HealthCalculatorInput{
+				Enabled:   true,
+				Sleeping:  true,
+				State:     "error",
+				LastError: "connection refused",
+			},
+			wantStatus:  StatusSleeping,
+			wantUsable:  true,
+			wantAction:  ActionNone,
+			wantLevel:   LevelHealthy,
+			wantActions: []string{},
+		},
 	}
 
 	for _, tc := range cases {

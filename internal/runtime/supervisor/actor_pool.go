@@ -152,6 +152,27 @@ func (p *ActorPoolSimple) DisconnectServerAt(name string, gen int64, inst manage
 	return p.manager.DisconnectServerAt(name, gen, inst)
 }
 
+// DisconnectServerAtIfIdle implements the supervisor's optional
+// activityCheckedDisconnector capability. A tool/prompt
+// call can arrive between the supervisor's pre-fetched reconcile snapshot and
+// the sleep dispatch; such a call must not be disconnected. Returning
+// upstream.ErrStaleGeneration is a no-op for the supervisor, and the existing
+// generation/instance checks still guard the actual disconnect below.
+func (p *ActorPoolSimple) DisconnectServerAtIfIdle(name string, gen int64, inst managed.InstanceID, expectedActivity time.Time) error {
+	if client, exists := p.manager.GetClient(name); exists && client != nil {
+		last := client.LastActivity()
+		if last.After(expectedActivity) || client.InFlightCalls() > 0 {
+			p.logger.Debug("Sleep skipped: activity advanced after the decision",
+				zap.String("name", name),
+				zap.Time("expected_activity", expectedActivity),
+				zap.Time("last_activity", last),
+				zap.Int("in_flight", client.InFlightCalls()))
+			return upstream.ErrStaleGeneration
+		}
+	}
+	return p.DisconnectServerAt(name, gen, inst)
+}
+
 // ConnectAll tells the manager to connect all servers.
 func (p *ActorPoolSimple) ConnectAll(ctx context.Context) error {
 	p.logger.Debug("Connecting all servers via manager")
@@ -216,6 +237,10 @@ func (p *ActorPoolSimple) GetAllStates() map[string]*ServerState {
 			Connected:       connected,
 			ConnectionEpoch: client.ConnectionEpoch(),
 			InstanceID:      client.InstanceID(),
+			// Policy inputs stamped by the managed client (phase 4).
+			InFlight:     client.InFlightCalls(),
+			LastActivity: client.LastActivity(),
+			ConnectedAt:  client.ConnectedSince(),
 		}
 
 		if client.GetConfig().Quarantined {

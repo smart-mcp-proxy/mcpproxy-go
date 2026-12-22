@@ -192,6 +192,31 @@ Both cadences are configurable globally, and can be overridden per server (see [
 - **Hot reload**: interval changes take effect on the next cycle without a full restart.
 - These intervals are also editable in the Web UI and macOS app under **Settings → Advanced → Tool discovery & health checks**.
 
+### Idle Sleep
+
+An enabled server can be put to sleep when it is not being used. The server stays enabled and its last-good tool list stays visible; only the upstream process is disconnected. The next tool call (or prompt fetch) wakes it through the existing `reconnect_on_use` path. Idle sleep is **off by default**: it is armed only by an explicit positive `idle_sleep_timeout`, and `reconnect_on_use` keeps its historical opt-in default (`false`).
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `idle_sleep_timeout` | duration | unset (off) | Sleep after this much time without a tool call. Accepts `0s` or `1m`–`24h`. |
+| `reconnect_on_use` | boolean | `false` | Per-server wake-on-use. Required for sleep: without it the server is never slept. |
+
+`idle_sleep_timeout` is the only v1 sleep key. It is tri-state: unset follows the built-in default (currently off), an explicit `0s` is an explicit opt-out, and a positive value arms the timer. Resolution order is per-server → global → default, so a per-server `"0s"` overrides a positive global value and vice versa. An unset key stays distinct from `"0s"`: both resolve to off today, but a future built-in default only changes the unset case. Changing only sleep keys never triggers a reconnect.
+
+```json
+{
+  "idle_sleep_timeout": "15m",
+  "mcpServers": [
+    { "name": "global-timer" },
+    { "name": "short-timer", "idle_sleep_timeout": "5m" },
+    { "name": "always-on", "idle_sleep_timeout": "0s" },
+    { "name": "wake-enabled", "reconnect_on_use": true }
+  ]
+}
+```
+
+**Guards and observability:** a server is never slept unless `reconnect_on_use` is true, a tool list has been captured, and no call is in flight; quarantined, disabled, logged-out and tool-less servers are also exempt. Every sleep and wake writes a log entry and a lifecycle event with the reason (`idle`); REST server status exposes `sleeping`. A wake refresh emits `notifications/tools/list_changed` only when the tool set actually changed.
+
 ### Code Execution Settings
 
 | Option | Type | Default | Description |

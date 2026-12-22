@@ -21,12 +21,14 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/callerr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/hash"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/headerfwd"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 )
 
@@ -140,10 +142,129 @@ func (p *MCPProxyServer) buildDirectModeTools() ([]mcpserver.ServerTool, *direct
 // discoverDirectTools lists the upstream tools for a direct rebuild and names
 // the connected servers whose listing failed (see directDiscovery).
 func (p *MCPProxyServer) discoverDirectTools(ctx context.Context) ([]*config.ToolMetadata, []string, error) {
+	var (
+		tools    []*config.ToolMetadata
+		unlisted []string
+		err      error
+	)
 	if p.directDiscovery != nil {
-		return p.directDiscovery(ctx)
+		tools, unlisted, err = p.directDiscovery(ctx)
+	} else {
+		tools, unlisted, err = p.upstreamManager.DiscoverToolsWithFailures(ctx)
 	}
-	return p.upstreamManager.DiscoverToolsWithFailures(ctx)
+	if err != nil {
+		return tools, unlisted, err
+	}
+	// Live discovery only lists CONNECTED servers. An intentionally sleeping
+	// server is stopped but still enabled, and must keep its tools on the direct
+	// surface so tools/list stays stable and a tools/call can still reach the
+	// unpinned Manager.CallTool path that wakes it (reconnect_on_use).
+	return p.mergeSleepingDirectTools(tools), unlisted, nil
+}
+
+// mergeSleepingDirectTools adds the last-good tool set of every sleeping server
+// to a live discovery result. The tools come from the supervisor's StateView,
+// which the supervisor retains across sleep (a real disconnect, by contrast,
+// clears them). The StateView -> ToolMetadata field mapping is the same one the
+// retained-tool reader in internal/runtime uses: raw names stay raw, the input
+// schema is marshalled back to ParamsJSON, and annotations are carried through
+// so the callability filters keep their existing decisions.
+//
+// No sleeping statuses (the default-off case) is a no-op. Duplicates with live
+// results are skipped by (server, tool) display name; the catalog's own
+// collision handling still applies to genuinely distinct origins.
+// Built-ins and callability filtering are untouched: this only feeds the tool
+// projection that buildDirectCatalog consumes.
+func (p *MCPProxyServer) mergeSleepingDirectTools(tools []*config.ToolMetadata) []*config.ToolMetadata {
+	if p.mainServer == nil || p.mainServer.runtime == nil {
+		return tools
+	}
+	supervisor := p.mainServer.runtime.Supervisor()
+	if supervisor == nil || supervisor.StateView() == nil {
+		return tools
+	}
+	snapshot := supervisor.StateView().Snapshot()
+	if snapshot == nil {
+		return tools
+	}
+
+	// Sorted for a deterministic projection: the snapshot is a map, and a
+	// different append order would show up in the published tool ordering.
+	names := make([]string, 0, len(snapshot.Servers))
+	for name, status := range snapshot.Servers {
+		if status != nil && status.Sleeping {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return tools
+	}
+	slices.Sort(names)
+
+	seen := make(map[string]struct{}, len(tools))
+	for _, tool := range tools {
+		if tool == nil || tool.Name == "" {
+			continue
+		}
+		seen[FormatDirectToolName(tool.ServerName, tool.Name)] = struct{}{}
+	}
+
+	// Count first so a sleeping server with no tools does not force a copy of
+	// the live slice.
+	added := 0
+	for _, name := range names {
+		added += len(snapshot.Servers[name].Tools)
+	}
+	if added == 0 {
+		return tools
+	}
+	merged := make([]*config.ToolMetadata, 0, len(tools)+added)
+	merged = append(merged, tools...)
+
+	for _, name := range names {
+		status := snapshot.Servers[name]
+		for i := range status.Tools {
+			info := status.Tools[i]
+			if info.Name == "" {
+				continue
+			}
+			display := FormatDirectToolName(name, info.Name)
+			if _, duplicate := seen[display]; duplicate {
+				continue
+			}
+			seen[display] = struct{}{}
+
+			paramsJSON := ""
+			if info.InputSchema != nil {
+				if raw, marshalErr := json.Marshal(info.InputSchema); marshalErr == nil {
+					paramsJSON = string(raw)
+				}
+			}
+			// Discovery stamps the same hash from the same contract fields.
+			// Reusing that value keeps the routing fingerprint (which includes
+			// Hash) stable across a sleep event: without it the rebuild would
+			// look like a dispatch change and push an unnecessary
+			// notifications/tools/list_changed. Deferred-mode signature
+			// lookup is keyed by this hash too.
+			merged = append(merged, &config.ToolMetadata{
+				ServerName:       name,
+				Name:             info.Name,
+				RawName:          info.Name, // StateView holds raw names (Spec 105 FR-009)
+				Description:      info.Description,
+				ParamsJSON:       paramsJSON,
+				OutputSchemaJSON: info.OutputSchemaJSON,
+				Hash:             hash.ComputeToolHashWithOutputSchema(name, info.Name, info.Description, info.InputSchema, info.OutputSchemaJSON),
+				Annotations:      info.Annotations,
+				// Listing extras are not part of Hash. Carry them so a sleeping
+				// tool keeps the same metadata as its live counterpart; the
+				// StateView holds no digest, so derive it the same way discovery
+				// does instead of leaving an empty one behind.
+				Listing:       info.Listing,
+				ListingDigest: toollisting.ListingDigest(info.Listing),
+			})
+		}
+	}
+	return merged
 }
 
 const (
@@ -747,9 +868,11 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		// toolGate.serverConfig capture on the call_tool_* paths. A minimal
 		// unit-test proxy without storage keeps the default detailed behavior.
 		var argumentMode string
+		var directApproval *storage.ToolApprovalRecord
 		if p.storage != nil {
 			decision := newDirectCallabilityEvaluator(p).evaluate(serverName, toolName)
 			argumentMode = argumentErrorMode(decision.serverConfig)
+			directApproval = decision.approval
 			if blocked, reasonKey := p.directToolCallabilityBlockForDecision(ctx, decision, enrichedArgs); blocked != nil {
 				p.emitActivityPolicyDecision(ctx, serverName, toolName, sessionID, requestID, "blocked", "direct tool is not callable", reasonKey)
 				return blocked, nil
@@ -847,8 +970,35 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		// BEFORE the dispatch so a remove + re-add while the call is in flight
 		// cannot reclassify its outcome against the replacement.
 		callInc := p.toolCallIncarnation(serverName)
+		// A sleeping server is woken through the ONE wake helper before the
+		// dispatch, independent of reconnect_on_use, and the dispatch is
+		// pinned to the generation the wake opened. The approval record was
+		// captured by the gate above, before the wake, so the post-wake
+		// re-check compares the fresh definition with the definition the gate
+		// actually admitted (never with the title-stripped StateView copy).
+		var pinnedWakeEpoch int64
+		if client, exists := p.upstreamManager.GetClient(serverName); exists && client != nil {
+			// A second caller during a wake is admitted: the wake path joins
+			// the attempt already in flight and returns its result instead of
+			// answering "currently connecting" (Spec 144 A4/FR-021).
+			wakeAdmitted := !client.IsConnected() && (client.IsReconnecting() || (!client.IsConnecting() && p.canWakeOnUse(client, serverName)))
+			if wakeAdmitted {
+				var wakeErr error
+				pinnedWakeEpoch, wakeErr = p.wakeForDispatch(dispatchCtx, client, serverName, toolName, true, directApproval)
+				if wakeErr != nil {
+					auditNoteErrorClass(ctx, audit.ErrorClassUpstreamUnavailable)
+					callerr.NoteOutcome(ctx, callerr.UnavailableOutcome())
+					p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", wakeErr.Error(),
+						runtime.NotMeasuredAfter(time.Since(startTime)), enrichedArgs, "", false, "", nil,
+						contracts.ContentTrustForTool(annotations), "", 0, 0, "", nil, "")
+					return mcp.NewToolResultError(wakeErr.Error()), nil
+				}
+			}
+		}
 		if epoch, ok := p.liveConnectionEpoch(serverName); ok {
 			result, err = p.upstreamManager.CallToolOnEpoch(dispatchCtx, qualifiedName, args, epoch)
+		} else if pinnedWakeEpoch != 0 {
+			result, err = p.upstreamManager.CallToolOnEpoch(dispatchCtx, qualifiedName, args, pinnedWakeEpoch)
 		} else {
 			result, err = p.upstreamManager.CallTool(dispatchCtx, qualifiedName, args)
 		}

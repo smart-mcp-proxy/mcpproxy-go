@@ -33,6 +33,11 @@ const (
 	UpstreamLoginRequired      UpstreamEventKind = "login_required"
 	UpstreamConnectionRestored UpstreamEventKind = "connection_restored"
 	UpstreamOAuthRefreshFailed UpstreamEventKind = "oauth_refresh_failed"
+	// Spec 144 FR-030: the idle-sleep cycle. They are not collapsed with
+	// each other: the collapser keys rows by kind.
+	UpstreamServerSlept      UpstreamEventKind = "server_slept"
+	UpstreamServerWoke       UpstreamEventKind = "server_woke"
+	UpstreamServerWakeFailed UpstreamEventKind = "server_wake_failed"
 )
 
 // Metadata keys of an upstream_event row.
@@ -42,6 +47,10 @@ const (
 	UpstreamEventMetaCount   = "count"
 	UpstreamEventMetaFirstAt = "first_at"
 	UpstreamEventMetaLastAt  = "last_at"
+	// Spec 144 FR-030: the sleep-cycle details.
+	UpstreamEventMetaIdleFor = "idle_for"
+	UpstreamEventMetaReason  = "reason"
+	UpstreamEventMetaWakeMS  = "wake_ms"
 )
 
 const (
@@ -77,6 +86,9 @@ type UpstreamEvent struct {
 	// Count is how many occurrences the event stands for; zero means one.
 	// Only the replay of a folded transition sets it.
 	Count int
+	// Meta carries extra scalar detail for the row (Spec 144 FR-030:
+	// idle_for, reason, wake_ms). Keys are fixed constants, never free text.
+	Meta map[string]string
 }
 
 // occurrences is the event's count, at least one.
@@ -94,6 +106,9 @@ var fixedUpstreamMessages = map[UpstreamEventKind]string{
 	UpstreamLoginRequired:      "The upstream server needs a new login.",
 	UpstreamConnectionRestored: "The connection to the upstream server was restored.",
 	UpstreamOAuthRefreshFailed: "Refreshing the upstream server's OAuth token failed.",
+	UpstreamServerSlept:        "The upstream server was put to sleep after being idle.",
+	UpstreamServerWoke:         "The upstream server was woken from sleep.",
+	UpstreamServerWakeFailed:   "The upstream server could not be woken from sleep.",
 }
 
 // upstreamEventMessage returns the allow-listed text of an event: the
@@ -328,6 +343,9 @@ type upstreamRow struct {
 	lastAt  time.Time
 	count   int
 	code    string
+	// meta carries the row's extra scalar detail (Spec 144 FR-030). Later
+	// occurrences update it in place.
+	meta map[string]string
 }
 
 // upstreamEventCollapser turns a stream of events into a bounded number of
@@ -519,6 +537,12 @@ func (c *upstreamEventCollapser) rowFor(key upstreamRowKey, e UpstreamEvent) (*u
 		if e.At.After(last.lastAt) {
 			last.lastAt = e.At
 		}
+		for k, v := range e.Meta {
+			if last.meta == nil {
+				last.meta = make(map[string]string, len(e.Meta))
+			}
+			last.meta[k] = v
+		}
 		return last, false
 	}
 	if hour < c.forgottenBefore {
@@ -537,6 +561,12 @@ func (c *upstreamEventCollapser) rowFor(key upstreamRowKey, e UpstreamEvent) (*u
 		return nil, false
 	}
 	row := &upstreamRow{id: ulid.Make().String(), firstAt: e.At, lastAt: e.At, count: e.occurrences(), code: e.Code}
+	if len(e.Meta) > 0 {
+		row.meta = make(map[string]string, len(e.Meta))
+		for k, v := range e.Meta {
+			row.meta[k] = v
+		}
+	}
 	c.latest[key] = row
 	hours[hour] = used + 1
 	return row, true
@@ -673,7 +703,8 @@ func (s *ActivityService) RecordUpstreamEvent(e UpstreamEvent) {
 		return
 	}
 	status := storage.ActivityStatusError
-	if e.Kind == UpstreamConnectionRestored {
+	switch e.Kind {
+	case UpstreamConnectionRestored, UpstreamServerSlept, UpstreamServerWoke:
 		status = storage.ActivityStatusSuccess
 	}
 	record := &storage.ActivityRecord{
@@ -698,6 +729,10 @@ func (s *ActivityService) RecordUpstreamEvent(e UpstreamEvent) {
 	}
 	if row.code != "" {
 		record.Metadata[UpstreamEventMetaCode] = row.code
+	}
+	// Spec 144 FR-030: the sleep-cycle detail (idle_for, reason, wake_ms).
+	for k, v := range row.meta {
+		record.Metadata[k] = v
 	}
 	// The key is (first time, id), so saving the row again rewrites it in
 	// place with the new count and last time.

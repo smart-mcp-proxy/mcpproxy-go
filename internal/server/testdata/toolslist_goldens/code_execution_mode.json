@@ -640,6 +640,10 @@
           "description": "Server id within the registry - required for add_from_registry.",
           "type": "string"
         },
+        "idle_sleep_timeout": {
+          "description": "Per-server idle-sleep timeout as a duration string (e.g. '15m', '0s'). Stops this server after it is idle that long while staying enabled. '0s' explicitly disables sleep for this server even when the global value is set; omit to leave it unchanged (update/patch) or inherit (add). Send JSON null with update/patch to CLEAR the override back to unset (inherit the global value). Bounds: 0s or 1m–24h. Used with add/update/patch.",
+          "type": "string"
+        },
         "init_timeout": {
           "description": "Per-server MCP `initialize` handshake deadline as a duration string (e.g. '120s', '3m'). Raise this for upstreams that do legitimate first-run warmup (cache/index build) before responding to `initialize`, so they are not killed mid-startup. Unset → global default (30s). Bounds: 1s–30m. Used with add/update/patch.",
           "type": "string"

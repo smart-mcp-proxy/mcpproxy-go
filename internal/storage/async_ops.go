@@ -209,6 +209,7 @@ func (am *AsyncManager) saveServerSync(serverConfig *config.ServerConfig) error 
 		HealthCheckInterval:      serverConfig.HealthCheckInterval,
 		ToolDiscoveryInterval:    serverConfig.ToolDiscoveryInterval,
 		InitTimeout:              serverConfig.InitTimeout,
+		IdleSleepTimeout:         (*config.Duration)(serverConfig.IdleSleepTimeout),
 		ToonOutput:               serverConfig.ToonOutput,
 		MaxConcurrentRequests:    serverConfig.MaxConcurrentRequests,
 		QueueSize:                serverConfig.QueueSize,

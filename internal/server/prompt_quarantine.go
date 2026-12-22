@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -241,6 +242,56 @@ func (p *MCPProxyServer) checkPromptApprovalsAt(prompts []mcp.Prompt, incs map[s
 			zap.Int("pending", res.pending), zap.Int("changed", res.changed))
 	}
 	return res
+}
+
+// wakePromptForGet wakes a sleeping server before a prompts/get and, after
+// the wake, re-checks the prompt against the fresh listing: it must still be
+// offered, and it must pass the same approval verdict a refresh would give it,
+// so a prompt that changed while the server slept is withheld instead of being
+// fetched under its retained approval (Spec 144 FR-018, FR-020).
+func (p *MCPProxyServer) wakePromptForGet(ctx context.Context, serverName, qualifiedName string) error {
+	if p.upstreamManager == nil {
+		return nil
+	}
+	_, woke, err := p.upstreamManager.WakeIfSleeping(ctx, serverName)
+	if !woke {
+		return nil
+	}
+	if err != nil {
+		if message, refused := serviceWaitRefusal(ctx, err); refused {
+			return errors.New(message)
+		}
+		return fmt.Errorf("server '%s' is asleep and could not be woken: %w", serverName, err)
+	}
+	recheckCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	prompts, lerr := p.upstreamManager.ListPrompts(recheckCtx)
+	if lerr != nil {
+		return fmt.Errorf("server '%s' woke but its prompt list could not be re-read; refusing the retained prompt: %w", serverName, lerr)
+	}
+	var fresh []mcp.Prompt
+	for _, pr := range prompts {
+		if pr.Name == qualifiedName {
+			fresh = append(fresh, pr)
+		}
+	}
+	if len(fresh) == 0 {
+		return fmt.Errorf("prompt '%s' is no longer offered by server '%s' after the wake; refusing to get it", qualifiedName, serverName)
+	}
+	// The ordinary refresh runs the TPA poisoning scan BEFORE the approval
+	// baseline (mcp_routing.go RefreshPrompts); the wake path must run the same
+	// scan before it can approve or fetch a prompt whose definition may have
+	// changed while the server slept (Spec 144 FR-020). Otherwise an
+	// auto-trust or quarantine-off server would release a poisoned prompt.
+	fresh = p.scanAggregatedPrompts(fresh)
+	if len(fresh) == 0 {
+		return fmt.Errorf("prompt '%s' was withheld by the content scan after the wake; refusing to get it", qualifiedName)
+	}
+	approval := p.checkPromptApprovalsAt(fresh, p.capturePromptIncarnations())
+	if _, blocked := approval.blocked[qualifiedName]; blocked {
+		return fmt.Errorf("prompt '%s' changed while the server was sleeping; the new definition needs review before it can be used", qualifiedName)
+	}
+	return nil
 }
 
 // checkServerPromptApprovalsHeld decides and records one server's prompts.

@@ -91,6 +91,45 @@ func (d Duration) Duration() time.Duration {
 	return time.Duration(d)
 }
 
+// IdleSleepDuration is the idle-sleep timeout value (issue #2098): a Duration
+// that also accepts a bare numeric 0 on decode. FR-033 allows 0 as the
+// explicit "off" and a bare 0 is its natural spelling; every other duration
+// key keeps the strict string-only decoding of Duration.
+// @swaggertype string
+type IdleSleepDuration Duration
+
+// MarshalJSON writes the value as a duration string, like Duration.
+func (d IdleSleepDuration) MarshalJSON() ([]byte, error) {
+	return Duration(d).MarshalJSON()
+}
+
+// UnmarshalJSON accepts a duration string ("15m", "0s") or a bare numeric 0
+// (explicit off). Any other number is rejected: it has no unit.
+func (d *IdleSleepDuration) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] != '"' {
+		var n json.Number
+		if err := json.Unmarshal(trimmed, &n); err == nil {
+			if f, ferr := n.Float64(); ferr == nil && f == 0 {
+				*d = 0
+				return nil
+			}
+		}
+		return fmt.Errorf("invalid idle sleep duration %s: write a duration string such as \"15m\", or 0 to disable", data)
+	}
+	var dur Duration
+	if err := dur.UnmarshalJSON(trimmed); err != nil {
+		return err
+	}
+	*d = IdleSleepDuration(dur)
+	return nil
+}
+
+// Duration returns the underlying time.Duration.
+func (d IdleSleepDuration) Duration() time.Duration {
+	return time.Duration(d)
+}
+
 // Built-in defaults for the discovery/health-check loops (spec 074). They live
 // here (not in DefaultConfig) so an unset key resolves to the historical
 // behaviour and existing configs are unchanged (SC-005).
@@ -101,6 +140,10 @@ const (
 	// `initialize` handshake when no per-server or global override is set
 	// (MCP-3322 / GH #760). It preserves the historical ~30s behaviour.
 	defaultInitTimeout = 30 * time.Second
+	// Validation bounds for idle sleep: a user may choose 0 (off) or any
+	// interval in [1m, 24h].
+	minIdleSleepInterval = time.Minute
+	maxIdleSleepInterval = 24 * time.Hour
 
 	// Built-in defaults for the HTTP server's request deadlines (GH #965).
 	// Like the intervals above they live here (not in DefaultConfig) so an
@@ -122,6 +165,16 @@ const (
 	defaultHTTPWriteTimeout = 120 * time.Second
 	defaultHTTPIdleTimeout  = 180 * time.Second
 )
+
+// defaultIdleSleepTimeout is the idle-sleep built-in default (issue #2098).
+// It lives in the resolver, not in DefaultConfig, because REST write paths
+// decode zero-valued Config documents that never see the constructor.
+//
+// v1 keeps only idle_sleep_timeout. The built-in default is 0: an UNSET key
+// means NO sleep. An explicit pointer to 0 is still an explicit opt-out,
+// distinct from unset, so a future non-zero built-in default can change the
+// unset case without re-enabling a deliberate 0s.
+const defaultIdleSleepTimeout time.Duration = 0
 
 // resolveHTTPTimeout applies the tri-state contract shared by the three HTTP
 // server deadlines (GH #965): nil = the built-in default, a pointer to 0 =
@@ -219,6 +272,42 @@ func (c *Config) ResolveInitTimeout(sc *ServerConfig) time.Duration {
 		return defaultInitTimeout
 	}
 	return resolved
+}
+
+// resolveIdleSleep applies the per-server → global → default precedence for
+// the idle-sleep timeout. def is a parameter (not read from the constant
+// directly) so the FR-039 test can exercise the resolver with another built-in
+// default while the shipped default stays a constant (FR-035).
+func resolveIdleSleep(server, global *IdleSleepDuration, def time.Duration) time.Duration {
+	if server != nil {
+		return server.Duration()
+	}
+	if global != nil {
+		return global.Duration()
+	}
+	return def
+}
+
+// ResolveIdleSleepTimeout resolves the idle-sleep timeout: a non-nil
+// per-server pointer wins (including a pointer to 0, which explicitly disables
+// sleep for that server), else the global pointer, else the built-in default.
+// In v1 the built-in default is 0 (no sleep): an unset key never arms the
+// timer. Unset and an explicit 0s resolve the same today but stay distinct
+// inputs so a future built-in default only affects the unset case.
+func (c *Config) ResolveIdleSleepTimeout(sc *ServerConfig) time.Duration {
+	var server *IdleSleepDuration
+	if sc != nil {
+		server = sc.IdleSleepTimeout
+	}
+	return resolveIdleSleep(server, c.IdleSleepTimeout, defaultIdleSleepTimeout)
+}
+
+// ValidateIdleSleepTimeout validates one idle-sleep value against the same
+// {0} ∪ [1m, 24h] bound ValidateDetailed applies, for the write doors that
+// accept a single server field outside a full config document (REST per-server
+// POST/PATCH, MCP merge).
+func ValidateIdleSleepTimeout(d *IdleSleepDuration) *ValidationError {
+	return validateIdleSleepBound("idle_sleep_timeout", d, minIdleSleepInterval, maxIdleSleepInterval)
 }
 
 // isValidToonOutput reports whether s is an acceptable toon_output value
@@ -363,6 +452,14 @@ type Config struct {
 	// in Validate(): health-check ∈ {0} ∪ [5s,1h]; tool-discovery ∈ {0} ∪ [30s,24h].
 	HealthCheckInterval   *Duration `json:"health_check_interval,omitempty" mapstructure:"health-check-interval" swaggertype:"string"`
 	ToolDiscoveryInterval *Duration `json:"tool_discovery_interval,omitempty" mapstructure:"tool-discovery-interval" swaggertype:"string"`
+
+	// Idle sleep (issue #2098). *Duration tri-state: nil = inherit,
+	// pointer to 0 = explicitly disabled, positive = that interval. Validated
+	// to {0} ∪ [1m, 24h]. The per-server override uses the same JSON key name
+	// and resolves via ResolveIdleSleepTimeout. An unset key resolves to the
+	// built-in default (0 in v1: no sleep); an explicit 0 always wins.
+	// IdleSleepTimeout stops an idle upstream after the resolved interval.
+	IdleSleepTimeout *IdleSleepDuration `json:"idle_sleep_timeout,omitempty" mapstructure:"idle-sleep-timeout" swaggertype:"string"`
 
 	// InitTimeout is the global default deadline for an upstream's MCP
 	// `initialize` handshake (MCP-3322 / GH #760). *Duration tri-state: nil =
@@ -818,6 +915,11 @@ type ServerConfig struct {
 	// PATCH with `"oauth": null`), which a nil OAuth ("leave unchanged")
 	// cannot say. Never decoded or persisted.
 	oauthRemoved bool
+	// idleSleepRemoved marks a partial update that CLEARS the per-server
+	// idle-sleep override (an explicit null on REST PATCH, Spec 144 FR-037).
+	// A nil IdleSleepTimeout alone means "leave unchanged", so the clear
+	// needs its own bit, exactly like oauthRemoved. Never decoded or persisted.
+	idleSleepRemoved bool
 	// SkipQuarantine is DEPRECATED (MCP-2930): use AutoApproveToolChanges instead.
 	// Kept for back-compat parsing; on config load a legacy skip_quarantine:true is
 	// migrated to auto_approve_tool_changes:true only when the new field is unset
@@ -920,6 +1022,13 @@ type ServerConfig struct {
 	// this for upstreams that do legitimate first-run warmup (e.g. caching many
 	// channels/users) before responding to `initialize`.
 	InitTimeout *Duration `json:"init_timeout,omitempty" mapstructure:"init_timeout" swaggertype:"string"`
+
+	// IdleSleepTimeout overrides the global idle-sleep timeout for this server
+	// (issue #2098). Same JSON key as the global setting, snake_case
+	// mapstructure name as for the other per-server fields. nil = inherit the
+	// global/resolved value; a pointer to 0 explicitly disables sleep for this
+	// server.
+	IdleSleepTimeout *IdleSleepDuration `json:"idle_sleep_timeout,omitempty" mapstructure:"idle_sleep_timeout" swaggertype:"string"`
 
 	// Per-server concurrency overrides — scope (c) of FR-020 (spec 093, #955).
 	// Tri-state per setting, exactly like HealthCheckInterval: absent = inherit
@@ -2254,6 +2363,20 @@ func (sc *ServerConfig) OAuthRemoved() bool {
 	return sc != nil && sc.oauthRemoved
 }
 
+// MarkIdleSleepRemoved marks a partial update that clears the per-server
+// idle-sleep override back to unset (Spec 144 FR-037).
+func (sc *ServerConfig) MarkIdleSleepRemoved() {
+	if sc != nil {
+		sc.idleSleepRemoved = true
+	}
+}
+
+// IdleSleepRemoved reports whether a partial update clears the per-server
+// idle-sleep override. A nil IdleSleepTimeout without this bit means "keep".
+func (sc *ServerConfig) IdleSleepRemoved() bool {
+	return sc != nil && sc.idleSleepRemoved
+}
+
 // QuarantineDefaultForServer resolves the add-time Quarantined default for a
 // specific new server from its trust_mode (spec 086 stage 3, FR-011). Secure by
 // default: a server is admitted UNQUARANTINED only under trust_mode auto; scan
@@ -3007,6 +3130,11 @@ func (c *Config) validateDetailedCore() []ValidationError {
 		errors = append(errors, *e)
 	}
 
+	// Idle sleep: {0} ∪ [1m, 24h]; 0 means "off".
+	if e := validateIdleSleepBound("idle_sleep_timeout", c.IdleSleepTimeout, minIdleSleepInterval, maxIdleSleepInterval); e != nil {
+		errors = append(errors, *e)
+	}
+
 	// HTTP server request deadlines (GH #965). {0} ∪ [1s, 24h]; 0 means
 	// "no deadline", which validateIntervalBound already accepts.
 	if e := validateIntervalBound("http_read_timeout", c.HTTPReadTimeout, time.Second, 24*time.Hour); e != nil {
@@ -3264,6 +3392,11 @@ func (c *Config) validateDetailedCore() []ValidationError {
 		if e := validateIntervalBound(fieldPrefix+".init_timeout", server.InitTimeout, time.Second, 30*time.Minute); e != nil {
 			errors = append(errors, *e)
 		}
+		// Idle sleep: the per-server override is validated with the same
+		// rules as its global counterpart.
+		if e := validateIdleSleepBound(fieldPrefix+".idle_sleep_timeout", server.IdleSleepTimeout, minIdleSleepInterval, maxIdleSleepInterval); e != nil {
+			errors = append(errors, *e)
+		}
 	}
 
 	// Validate DataDir exists (if specified and not empty).
@@ -3345,6 +3478,16 @@ func validateIntervalBound(field string, d *Duration, minVal, maxVal time.Durati
 		}
 	}
 	return nil
+}
+
+// validateIdleSleepBound is validateIntervalBound for the idle-sleep pointer
+// type: the bound check is shared, only the wrapper type differs.
+func validateIdleSleepBound(field string, d *IdleSleepDuration, minVal, maxVal time.Duration) *ValidationError {
+	if d == nil {
+		return nil
+	}
+	v := Duration(*d)
+	return validateIntervalBound(field, &v, minVal, maxVal)
 }
 
 // isValidListenAddr checks if the listen address format is valid

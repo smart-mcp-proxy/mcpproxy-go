@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 )
@@ -155,7 +156,7 @@ func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, 
 			sctx = core.WithResourceSendCheck(sctx, live)
 			items, listing, err := list(sctx, c)
 			if err != nil {
-				m.logger.Warn("Failed to list "+what+" from server", zap.String("server", name), zap.Error(err))
+				m.logger().Warn("Failed to list "+what+" from server", zap.String("server", name), zap.Error(err))
 				return
 			}
 			n := 0
@@ -168,7 +169,7 @@ func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, 
 				return
 			}
 			if n > budget {
-				m.logger.Warn("aggregated upstream "+what+" exceeded the listing byte budget; server's listing dropped",
+				m.logger().Warn("aggregated upstream "+what+" exceeded the listing byte budget; server's listing dropped",
 					zap.String("server", name), zap.Int("budget_bytes", maxAggregatedListingBytes))
 				out[i] = listOutcome[T]{ok: true}
 				return
@@ -228,7 +229,8 @@ func metadataSize(v any) int {
 
 // ListResources aggregates the resources of every eligible server. Entries
 // past the total cap are not kept (only counted), and their server is then
-// not complete.
+// not complete. A sleeping server contributes its retained listing (Spec 144
+// FR-014/FR-016).
 func (m *Manager) ListResources(ctx context.Context) (ResourceInventory, error) {
 	clients := m.resourceEligibleClients()
 	per := listEach(ctx, m, clients, "resources", func(c context.Context, mc *managed.Client) ([]mcp.Resource, managed.StampedListing, error) {
@@ -241,6 +243,7 @@ func (m *Manager) ListResources(ctx context.Context) (ResourceInventory, error) 
 			continue
 		}
 		name := clients[i].name
+		m.retainResourceListing(name, o.items, nil, o.stamp, o.complete)
 		inv.Listed[name] = true
 		inv.Stamp[name] = o.stamp
 		complete := o.complete
@@ -256,14 +259,16 @@ func (m *Manager) ListResources(ctx context.Context) (ResourceInventory, error) 
 			inv.Complete[name] = true
 		}
 	}
+	m.appendRetainedResources(&inv, false)
 	if dropped > 0 {
-		m.logger.Warn("aggregated upstream resource count exceeded cap; extra resources dropped",
+		m.logger().Warn("aggregated upstream resource count exceeded cap; extra resources dropped",
 			zap.Int("cap", maxAggregatedResources), zap.Int("dropped", dropped))
 	}
 	return inv, nil
 }
 
 // ListResourceTemplates aggregates the templates of every eligible server.
+// A sleeping server contributes its retained templates (Spec 144 FR-014).
 func (m *Manager) ListResourceTemplates(ctx context.Context) (ResourceInventory, error) {
 	clients := m.resourceEligibleClients()
 	per := listEach(ctx, m, clients, "resource templates", func(c context.Context, mc *managed.Client) ([]mcp.ResourceTemplate, managed.StampedListing, error) {
@@ -276,6 +281,7 @@ func (m *Manager) ListResourceTemplates(ctx context.Context) (ResourceInventory,
 			continue
 		}
 		name := clients[i].name
+		m.retainResourceListing(name, nil, o.items, o.stamp, o.complete)
 		inv.Listed[name] = true
 		inv.Stamp[name] = o.stamp
 		complete := o.complete
@@ -291,16 +297,130 @@ func (m *Manager) ListResourceTemplates(ctx context.Context) (ResourceInventory,
 			inv.Complete[name] = true
 		}
 	}
+	m.appendRetainedResources(&inv, true)
 	if dropped > 0 {
-		m.logger.Warn("aggregated upstream resource template count exceeded cap; extra templates dropped",
+		m.logger().Warn("aggregated upstream resource template count exceeded cap; extra templates dropped",
 			zap.Int("cap", maxAggregatedResourceTemplates), zap.Int("dropped", dropped))
 	}
 	return inv, nil
 }
 
+// retainResourceListing stores one server's successful listing for its next
+// sleep window. In memory only: a restart re-lists every server at its first
+// start. The two halves keep their own completeness: a resources refresh does
+// not erase the retained templates and the reverse, and each half's Complete
+// stays truthful.
+func (m *Manager) retainResourceListing(serverName string, resources []mcp.Resource, templates []mcp.ResourceTemplate, stamp ResourceStamp, complete bool) {
+	m.retainedResourcesMu.Lock()
+	defer m.retainedResourcesMu.Unlock()
+	if m.retainedResourceStamps == nil {
+		m.retainedResourceStamps = make(map[string]ResourceStamp)
+		m.retainedResources = make(map[string][]mcp.Resource)
+		m.retainedResourceTemplates = make(map[string][]mcp.ResourceTemplate)
+		m.retainedResourceComplete = make(map[string]bool)
+		m.retainedResourceTemplateComplete = make(map[string]bool)
+	}
+	if resources != nil {
+		m.retainedResources[serverName] = append([]mcp.Resource(nil), resources...)
+		m.retainedResourceComplete[serverName] = complete
+	} else {
+		m.retainedResourceTemplates[serverName] = append([]mcp.ResourceTemplate(nil), templates...)
+		m.retainedResourceTemplateComplete[serverName] = complete
+	}
+	m.retainedResourceStamps[serverName] = stamp
+}
+
+// appendRetainedResources adds the retained listing of every sleeping server
+// to inv, filtered by the current config (enabled, not quarantined,
+// expose_resources), so a sleep does not make its entries disappear from the
+// aggregate and a config change applies to them at once (Spec 144 FR-016).
+func (m *Manager) appendRetainedResources(inv *ResourceInventory, templates bool) {
+	isSleeping := m.sleepingCheckerSnapshot()
+	if isSleeping == nil {
+		return
+	}
+	m.mu.RLock()
+	var names []string
+	for _, c := range m.clients {
+		if c == nil {
+			continue
+		}
+		cfg := c.GetConfig()
+		if cfg == nil || !cfg.Enabled || cfg.Quarantined {
+			continue
+		}
+		if cfg.ExposeResources != nil && !*cfg.ExposeResources {
+			continue
+		}
+		// A connected client is awake whatever the retained marker still
+		// says (it is cleared at the connect edge): its fresh listing owns
+		// the stamp and must not be overwritten by the retained one.
+		if c.IsConnected() {
+			continue
+		}
+		if isSleeping(cfg.Name) {
+			names = append(names, cfg.Name)
+		}
+	}
+	m.mu.RUnlock()
+
+	for _, name := range names {
+		m.retainedResourcesMu.Lock()
+		stamp, ok := m.retainedResourceStamps[name]
+		complete := m.retainedResourceComplete[name]
+		resources := append([]mcp.Resource(nil), m.retainedResources[name]...)
+		tmpls := append([]mcp.ResourceTemplate(nil), m.retainedResourceTemplates[name]...)
+		if templates {
+			complete = m.retainedResourceTemplateComplete[name]
+		}
+		m.retainedResourcesMu.Unlock()
+		if !ok {
+			continue
+		}
+		inv.Listed[name] = true
+		inv.Stamp[name] = stamp
+		if templates {
+			for _, t := range tmpls {
+				if len(inv.Templates) >= maxAggregatedResourceTemplates {
+					complete = false
+					break
+				}
+				inv.Templates = append(inv.Templates, ServerResourceTemplate{Server: name, Template: t})
+			}
+		} else {
+			for _, r := range resources {
+				if len(inv.Resources) >= maxAggregatedResources {
+					complete = false
+					break
+				}
+				inv.Resources = append(inv.Resources, ServerResource{Server: name, Resource: r})
+			}
+		}
+		if complete {
+			inv.Complete[name] = true
+		}
+	}
+}
+
 // CurrentResourceStamp reports what a listing of the named server would be
-// read from now. ok is false when the server has no eligible client.
+// read from now. ok is false when the server has no eligible client. A
+// sleeping server reports the stamp of its retained listing, which is what the
+// aggregate publishes for it (Spec 144 FR-016) -- unless its client is already
+// connected again: the retained marker is cleared at the connect edge, and a
+// connected client is awake whatever the marker still says, so a wake that
+// just completed reports its new connection, never the session it slept on.
 func (m *Manager) CurrentResourceStamp(serverName string) (ResourceStamp, bool) {
+	if m.serverIsSleeping(serverName) {
+		if c := m.clientByServerName(serverName); c != nil && c.IsConnected() {
+			return ResourceStamp{client: c, epoch: c.ConnectionEpoch(), session: c.SessionGeneration()}, true
+		}
+		m.retainedResourcesMu.Lock()
+		stamp, ok := m.retainedResourceStamps[serverName]
+		m.retainedResourcesMu.Unlock()
+		if ok {
+			return stamp, true
+		}
+	}
 	c, err := m.resourceClient(serverName)
 	if err != nil || c == nil {
 		return ResourceStamp{}, false
@@ -310,8 +430,17 @@ func (m *Manager) CurrentResourceStamp(serverName string) (ResourceStamp, bool) 
 
 // ServerOffersResources reports whether the named server is enabled, not
 // quarantined, not opted out with expose_resources:false, connected and
-// announcing the resources capability.
+// announcing the resources capability. A sleeping server reports the
+// capability of its retained listing: it stays addressable for listings and
+// for the pre-wake check, while a read still wakes it (Spec 144 FR-016,
+// FR-018).
 func (m *Manager) ServerOffersResources(serverName string) bool {
+	if m.serverIsSleeping(serverName) {
+		m.retainedResourcesMu.Lock()
+		_, ok := m.retainedResourceStamps[serverName]
+		m.retainedResourcesMu.Unlock()
+		return ok
+	}
 	c, _ := m.resourceClient(serverName)
 	return c != nil && c.SupportsResources()
 }
@@ -348,16 +477,86 @@ func (m *Manager) resourceClient(serverName string) (*managed.Client, error) {
 }
 
 // ReadResource reads uri from the named server. The server must exist, be
-// enabled, not quarantined, not opted out and connected; a disconnected
-// server is not reconnected for a resource read, because its announced
-// capabilities (a skills server is never read) are unknown until it is.
-// Every such refusal wraps ErrResourceServerUnavailable.
+// enabled, not quarantined, not opted out and connected; a sleeping server is
+// woken first through the same wake helper as every other route (independent
+// of reconnect_on_use), while a server down for any other reason is not
+// reconnected for a resource read, because its announced capabilities (a
+// skills server is never read) are unknown until it is. Every such refusal
+// wraps ErrResourceServerUnavailable.
 func (m *Manager) ReadResource(ctx context.Context, serverName, uri string) (*mcp.ReadResourceResult, error) {
+	if m.serverIsSleeping(serverName) {
+		if client := m.clientByServerName(serverName); client != nil &&
+			wakeEligible(client.GetConfig(), client.IsUserLoggedOut(), client.NeedsSignIn()) {
+			// A failed wake falls through: resourceClient answers the
+			// established unavailable refusal for a still-disconnected server.
+			if _, wakeErr := m.wakeClient(ctx, client, serverName, uri, wakeReasonSleep); wakeErr == nil {
+				// Spec 144 FR-018/FR-020: after the wake the address must still
+				// be offered by the fresh listing before anything is read.
+				if recheckErr := m.recheckResourceAfterWake(ctx, client, serverName, uri); recheckErr != nil {
+					return nil, recheckErr
+				}
+			}
+		}
+	}
 	target, err := m.resourceClient(serverName)
 	if err != nil {
 		return nil, err
 	}
 	return target.ReadResource(ctx, uri)
+}
+
+// recheckResourceAfterWake re-lists the woken connection and confirms uri is
+// still offered, exactly or through a template, before the read is sent. The
+// retained listing is listing-only and never certifies a dispatch (Spec 144
+// FR-016, FR-020).
+func (m *Manager) recheckResourceAfterWake(ctx context.Context, client *managed.Client, serverName, uri string) error {
+	recheckCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	resources, _, err := client.ListResources(recheckCtx)
+	if err != nil {
+		return fmt.Errorf("server '%s' woke but its resource list could not be re-read; refusing the retained address: %w", serverName, err)
+	}
+	for _, r := range resources {
+		if r.URI == uri {
+			return nil
+		}
+	}
+	templates, _, err := client.ListResourceTemplates(recheckCtx)
+	if err != nil {
+		return fmt.Errorf("server '%s' woke but its resource template list could not be re-read; refusing the retained address: %w", serverName, err)
+	}
+	for _, t := range templates {
+		if t.URITemplate != nil && t.URITemplate.Template != nil && t.URITemplate.Match(uri) != nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("resource '%s' is no longer offered by server '%s' after the wake; refusing to read it", uri, serverName)
+}
+
+// JoinWakeTool joins an in-flight wake of serverName and applies the same
+// post-wake release rule as WakeToolIfSleeping: once the shared connect attempt
+// settles, the called tool is re-listed and compared with the approval record
+// captured before the wake. The front door uses it when the retained sleep
+// marker no longer admits a wake (a concurrent wake owns the connect) but the
+// caller still shares that wake instead of being refused: a joiner must never
+// dispatch a tool that changed while the server slept under its old approval.
+// It returns the connection epoch the wake opened.
+func (m *Manager) JoinWakeTool(ctx context.Context, serverName, toolName string, approval *storage.ToolApprovalRecord) (int64, error) {
+	client := m.clientByServerName(serverName)
+	if client == nil {
+		return 0, fmt.Errorf("server '%s' has no client to join", serverName)
+	}
+	epoch, err := client.TryReconnectSyncEpoch(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !client.IsConnected() {
+		return 0, fmt.Errorf("server '%s' did not connect", serverName)
+	}
+	if err := m.recheckToolAfterWake(ctx, serverName, toolName, approval); err != nil {
+		return 0, err
+	}
+	return epoch, nil
 }
 
 // SetSessionReinitializedCallback sets the callback invoked after an
