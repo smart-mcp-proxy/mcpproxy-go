@@ -6,17 +6,48 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
+
+func TestKeyringRecoveryKeepsOrdinaryProvider(t *testing.T) {
+	clearHeadlessEnv(t)
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+	require.NoError(t, os.Unsetenv("DBUS_SESSION_BUS_ADDRESS"))
+	require.Equal(t, "/run/user/"+strconv.Itoa(os.Getuid())+"/bus", localBusSocket(os.Getenv("DBUS_SESSION_BUS_ADDRESS")))
+	require.Empty(t, localBusSocket("tcp:host=invalid"))
+	require.Equal(t, "/tmp/test bus", localBusSocket("unix:path=/tmp/test%20bus,guid=test"))
+
+	withKeyringMocks(t, func(_, _ string) (string, error) {
+		return "  synthetic value  ", nil
+	}, nil, nil)
+	r := NewTestWildcardResolver()
+	background := r.ForKeyringRecovery()
+	env := struct{ Env map[string]string }{map[string]string{"TOKEN": "${keyring:fixture}"}}
+	require.Empty(t, r.ExpandStructSecretsCollectErrors(t.Context(), &env))
+	require.Equal(t, "  synthetic value  ", env.Env["TOKEN"])
+
+	// An invalid explicit address must fail closed in the background,
+	// without falling through to the working interactive provider.
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+filepath.Join(t.TempDir(), "missing"))
+	ref := Ref{Type: SecretTypeKeyring, Name: "fixture"}
+	_, err := background.Resolve(t.Context(), ref)
+	require.ErrorIs(t, err, ErrKeyringReadUnavailable)
+	v, err := r.Resolve(t.Context(), ref)
+	require.NoError(t, err)
+	require.Equal(t, "  synthetic value  ", v)
+}
 
 // Run against a private D-Bus and a disposable GNOME login collection, not
 // the developer's desktop bus or their credentials. No GUI is necessary.
 func TestLinuxKeyringPrivateSession(t *testing.T) {
 	if phase := os.Getenv("MCPPROXY_PRIVATE_KEYRING_PHASE"); phase != "" {
-		r := NewResolverWithOptions(ResolverOptions{Scope: ScopeUpstream})
+		r := NewResolverWithOptions(ResolverOptions{Scope: ScopeUpstream}).ForKeyringRecovery()
 		value, err := r.Resolve(context.Background(), Ref{Type: "keyring", Name: "keyring-fixture"})
-		want := map[string]error{"unavailable": ErrKeyringReadUnavailable, "missing": ErrKeyringReadMissing, "locked": ErrKeyringReadLocked, "present": nil}
+		want := map[string]error{"unavailable": ErrKeyringReadUnavailable, "missing": ErrKeyringReadMissing, "blank": ErrKeyringReadMissing, "locked": ErrKeyringReadLocked, "present": nil}
 		expected, known := want[phase]
 		if !known || !errors.Is(err, expected) {
 			t.Fatalf("phase %s: unexpected diagnostic %s", phase, KeyringReadReason(err))
@@ -99,6 +130,8 @@ probe unavailable
 start
 [[ "$(locked)" == "b false" ]]
 probe missing
+printf '  \t ' | secret-tool store --label="MCPProxy synthetic fixture" service mcpproxy username keyring-fixture
+probe blank
 printf '%s' synthetic-keyring-fixture | secret-tool store --label="MCPProxy synthetic fixture" service mcpproxy username keyring-fixture
 probe present
 busctl --address="$DBUS_SESSION_BUS_ADDRESS" call org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service Lock ao 1 /org/freedesktop/secrets/collection/login >/dev/null

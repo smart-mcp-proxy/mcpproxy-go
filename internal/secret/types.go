@@ -34,9 +34,10 @@ type Provider interface {
 
 // Resolver manages secret resolution using multiple providers
 type Resolver struct {
-	providers  map[string]Provider
-	scope      ResolveScope
-	filePolicy *FilePolicy
+	providers         map[string]Provider
+	scope             ResolveScope
+	filePolicy        *FilePolicy
+	backgroundKeyring bool
 }
 
 // ResolveResult contains the result of secret resolution

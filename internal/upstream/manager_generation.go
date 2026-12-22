@@ -12,6 +12,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
@@ -372,8 +373,8 @@ func (m *Manager) installLocked(name string, client *managed.Client) {
 // newWiredClientLocked builds an instance for cfg stamped with gen and wires
 // the manager's callbacks and admission control into it before it becomes
 // reachable. Caller holds mu.
-func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen int64) (*managed.Client, error) {
-	client, err := managed.NewClientAt(id, cfg, gen, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, m.currentSecretResolver())
+func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen int64, resolver *secret.Resolver) (*managed.Client, error) {
+	client, err := managed.NewClientAt(id, cfg, gen, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, resolver)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create client for server %s: %w", cfg.Name, err)
 	}
@@ -472,7 +473,7 @@ func (m *Manager) installAtLocked(id string, cfg *config.ServerConfig, gen int64
 			zap.Bool("is_connected", existing.IsConnected()))
 		unregistered = m.unregisterLocked(id)
 	}
-	client, err := m.newWiredClientLocked(id, cfg, gen)
+	client, err := m.newWiredClientLocked(id, cfg, gen, m.currentSecretResolver())
 	if err != nil {
 		return nil, unregistered, err
 	}
@@ -564,7 +565,7 @@ func (m *Manager) ConnectServerAt(ctx context.Context, name string, gen int64) e
 	// Wire secrets are expanded at construction. An ordinary reconnect
 	// cannot clear the unresolved error. Replace only the failed instance
 	// at the observed generation after its dependency becomes available.
-	recover, err := client.ProbeUnresolvedSecrets(ctx, m.currentSecretResolver())
+	recover, err := client.ProbeUnresolvedSecrets(ctx, m.currentSecretResolver().ForKeyringRecovery())
 	if errors.Is(err, managed.ErrConnectAlreadyActive) || errors.Is(err, managed.ErrConnectAborted) {
 		return nil
 	}
@@ -695,7 +696,13 @@ func (m *Manager) replaceInstanceAt(name string, gen int64, expected *managed.Cl
 		return nil, ErrStaleGeneration
 	}
 	old := m.unregisterLocked(name)
-	client, err := m.newWiredClientLocked(name, cfg, gen)
+	resolver := m.currentSecretResolver()
+	if recoveringSecret {
+		// Construction expands the configuration again. A keyring relocked
+		// since the probe must still never open an unlock dialog.
+		resolver = resolver.ForKeyringRecovery()
+	}
+	client, err := m.newWiredClientLocked(name, cfg, gen, resolver)
 	if err == nil {
 		m.installLocked(name, client)
 	}

@@ -44,6 +44,25 @@ func resolverWith(k mapKeyring) *secret.Resolver {
 	return r
 }
 
+func TestUnresolvedWireSecret_BlankKeyringValue(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	t.Cleanup(srv.Close)
+	cfg := &config.ServerConfig{Name: "blank", URL: srv.URL, Protocol: "http", Enabled: true,
+		Headers: map[string]string{"Authorization": "Bearer ${keyring:token}"}}
+	for _, value := range []string{"", "  ", "\t\n"} {
+		r := secret.NewTestWildcardResolver()
+		r.RegisterProvider("keyring", mapKeyring{"token": value})
+		c, err := NewClient(cfg.Name, cfg, zap.NewNop(), nil, &config.Config{}, nil, r)
+		require.NoError(t, err)
+		require.True(t, IsUnresolvedSecretError(c.Connect(t.Context())))
+		require.Zero(t, hits.Load())
+	}
+}
+
 // Release QA F9, at the client: every way the client talks to an HTTP upstream
 // or its authorization server is refused before a request, the error names only
 // the references that failed, and no value is logged.

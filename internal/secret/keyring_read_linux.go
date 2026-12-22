@@ -12,9 +12,8 @@ import (
 	"github.com/zalando/go-keyring/secret_service"
 )
 
-// The daemon must not open an Unlock prompt while resolving an upstream
-// credential. Use an owned, deadline-bound connection to the local user bus;
-// never fall back to autolaunch, a different bus, or plaintext storage.
+// A recovery attempt must never prompt for unlock or activate a service.
+// Use an owned, deadline-bound connection to the local user bus.
 func readUpstreamKeyring(parent context.Context, provider *KeyringProvider, ref Ref) (string, error, bool) {
 	// Keep the provider's CI opt-out, including on runners with a session bus.
 	switch strings.ToLower(os.Getenv("CI")) {
@@ -125,13 +124,19 @@ func readUpstreamKeyring(parent context.Context, provider *KeyringProvider, ref 
 		}
 		return "", ErrKeyringReadUnavailable, true
 	}
-	if len(result.Value) == 0 {
+	valueText := string(result.Value)
+	if strings.TrimSpace(valueText) == "" {
 		return "", ErrKeyringReadMissing, true
 	}
-	return string(result.Value), nil, true
+	return valueText, nil, true
 }
 
 func localBusSocket(address string) string {
+	// systemd user services may inherit no address. Never fall back to a
+	// different bus when the caller supplied an explicit address.
+	if address == "" {
+		return "/run/user/" + strconv.Itoa(os.Getuid()) + "/bus"
+	}
 	for _, endpoint := range strings.Split(address, ";") {
 		if !strings.HasPrefix(endpoint, "unix:") {
 			continue
