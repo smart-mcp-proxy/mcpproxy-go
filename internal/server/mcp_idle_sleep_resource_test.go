@@ -1,6 +1,6 @@
 package server
 
-// mcp_idle_sleep_resource_test.go - the maintainer's resources/read check on a
+// mcp_idle_sleep_resource_test.go - resources/read on a
 // sleeping server: the read wakes the server, and the FIRST read must succeed
 // instead of answering not-found for the connection the wake opened
 // (Spec 144 FR-014/FR-018/FR-020).
