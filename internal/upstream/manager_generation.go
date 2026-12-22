@@ -551,6 +551,15 @@ func (m *Manager) AddServerAt(id string, serverConfig *config.ServerConfig, gen 
 var keyringRecoverySlots = make(chan struct{}, 4)
 
 func (m *Manager) recoverSecretAt(ctx context.Context, name string, gen int64, client *managed.Client) (*managed.Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	release, ok := client.TryBeginSecretRecovery()
+	if !ok {
+		return nil, managed.ErrConnectAlreadyActive
+	}
+	defer release()
+
 	select {
 	case keyringRecoverySlots <- struct{}{}:
 		defer func() { <-keyringRecoverySlots }()
@@ -559,6 +568,11 @@ func (m *Manager) recoverSecretAt(ctx context.Context, name string, gen int64, c
 	}
 	if gen > 0 && client.Generation() != gen {
 		return nil, ErrStaleGeneration
+	}
+	// The supervisor planned this attempt before the slot wait. A failure
+	// or Retry-After since then may have moved the retry deadline.
+	if info := client.GetConnectionInfo(); !info.ShouldAutoReconnect(time.Now()) {
+		return nil, managed.ErrConnectAborted
 	}
 	ready, err := client.ProbeUnresolvedSecrets(ctx, m.currentSecretResolver().ForKeyringRecovery())
 	if err != nil || !ready {

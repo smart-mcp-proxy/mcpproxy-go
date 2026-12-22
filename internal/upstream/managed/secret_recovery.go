@@ -16,6 +16,15 @@ func (mc *Client) HasRecoverableSecrets() bool {
 	return mc != nil && mc.coreClient != nil && types.RecoverableSecretDependency(mc.coreClient.UnresolvedSecrets())
 }
 
+// TryBeginSecretRecovery reserves this instance before the manager waits
+// for a shared keyring slot. On success, defer release through replacement.
+func (mc *Client) TryBeginSecretRecovery() (release func(), ok bool) {
+	if !mc.secretRecoveryMu.TryLock() {
+		return nil, false
+	}
+	return mc.secretRecoveryMu.Unlock, true
+}
+
 // ProbeUnresolvedSecrets rechecks the dependency of an immutable failed
 // instance. Only the generation-bound manager may replace it. A failed
 // probe updates the diagnostic and retry time without another futile dial.
@@ -33,10 +42,6 @@ func (mc *Client) ProbeUnresolvedSecrets(parent context.Context, resolver *secre
 	if !errors.As(mc.coreClient.UnresolvedSecrets(), &unresolved) || !unresolved.RecoverableSecretDependency() {
 		return false, nil
 	}
-	if !mc.secretRecoveryMu.TryLock() {
-		return false, ErrConnectAlreadyActive
-	}
-	defer mc.secretRecoveryMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()

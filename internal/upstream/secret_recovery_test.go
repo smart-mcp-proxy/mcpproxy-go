@@ -87,6 +87,8 @@ func TestSecretRecoveryAt(t *testing.T) {
 	require.Error(t, manager.ConnectServerAt(ctx, cfg.Name, 1))
 	require.Zero(t, hits.Load())
 	require.Same(t, first, registered(t, manager, cfg.Name))
+	// Clear the previous failure's backoff to simulate the next eligible tick.
+	first.StateManager.Reset()
 	// Provider ready but actual entry absent: no replacement or network call.
 	p.available.Store(true)
 	p.present.Store(false)
@@ -103,6 +105,7 @@ func TestSecretRecoveryAt(t *testing.T) {
 
 	// The existing supervisor's generation-bound ConnectServerAt path
 	// re-resolves and replaces the failed instance without a manual restart.
+	first.StateManager.Reset()
 	p.present.Store(true)
 	var wg sync.WaitGroup
 	for range 12 {
@@ -165,6 +168,7 @@ func TestSecretRecoveryDuringManualLogin(t *testing.T) {
 	require.Error(t, m.ConnectServerAt(t.Context(), name, 1))
 	p.available.Store(true)
 	p.present.Store(true)
+	old.StateManager.Reset() // Allow the supervisor probe to exercise the login pin.
 	result, err := m.StartManualOAuthQuick(name)
 	require.NoError(t, err)
 	require.NotEmpty(t, result.AuthURL)
@@ -206,6 +210,73 @@ func (p *blockedKeyring) waitForRead(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("keyring read did not start")
 	}
+}
+
+func TestSecretRecoveryQueuedOncePerInstance(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("automatic keyring probes require Linux Secret Service")
+	}
+	m := newGenTestManager(t)
+	p := &blockedKeyring{entered: make(chan struct{}, 2), release: make(chan struct{})}
+	finishRead := sync.OnceFunc(func() { close(p.release) })
+	r := secret.NewTestWildcardResolver()
+	r.RegisterProvider("keyring", p)
+	m.SetSecretResolver(r)
+	cfg := &config.ServerConfig{Name: "queued", URL: "http://127.0.0.1:1", Protocol: "http", Enabled: true,
+		Headers: map[string]string{"X-Token": "${keyring:fixture}"}}
+	m.AdvanceGenerations([]GenerationChange{present(cfg.Name, 1, cfg)})
+	require.NoError(t, m.AddServerConfigAt(cfg.Name, cfg, 1))
+	client := registered(t, m, cfg.Name)
+	p.available.Store(true)
+
+	// Leave no capacity for the first attempt. Only the duplicate can finish.
+	for range cap(keyringRecoverySlots) {
+		keyringRecoverySlots <- struct{}{}
+	}
+	release := sync.OnceFunc(func() {
+		for range cap(keyringRecoverySlots) {
+			<-keyringRecoverySlots
+		}
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		release()
+		finishRead()
+		wg.Wait()
+	}()
+	done := make(chan error, 2)
+	for range 2 {
+		wg.Go(func() { done <- m.ConnectServerAt(ctx, cfg.Name, 1) })
+	}
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("duplicate queued behind the shared limit")
+	}
+
+	// A new deadline while queued must prevent both the lookup and a stale dial.
+	client.StateManager.SetRetryAfter(time.Now().Add(time.Minute))
+	release()
+	require.NoError(t, <-done)
+	require.Zero(t, p.reads.Load())
+	require.Zero(t, client.GetConnectionInfo().RetryCount)
+
+	// Once eligible, keep the same guard while the read is in progress.
+	client.StateManager.Reset()
+	wg.Go(func() { done <- m.ConnectServerAt(ctx, cfg.Name, 1) })
+	p.waitForRead(t)
+	duplicate, stop := context.WithTimeout(ctx, 2*time.Second)
+	defer stop()
+	require.NoError(t, m.ConnectServerAt(duplicate, cfg.Name, 1))
+	finishRead()
+	require.Error(t, <-done)
+
+	// A stale tick after the failed read must respect the new backoff.
+	require.NoError(t, m.ConnectServerAt(ctx, cfg.Name, 1))
+	require.EqualValues(t, 1, p.reads.Load())
 }
 
 func TestSecretRecoverySharedLimit(t *testing.T) {
