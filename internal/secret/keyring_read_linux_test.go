@@ -1,8 +1,9 @@
 package secret
 
 import (
+	"bufio"
 	"context"
-	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,41 +45,6 @@ func TestKeyringRecoveryKeepsOrdinaryProvider(t *testing.T) {
 // Run against a private D-Bus and a disposable GNOME login collection, not
 // the developer's desktop bus or their credentials. No GUI is necessary.
 func TestLinuxKeyringPrivateSession(t *testing.T) {
-	if phase := os.Getenv("MCPPROXY_PRIVATE_KEYRING_PHASE"); phase != "" {
-		r := NewResolverWithOptions(ResolverOptions{Scope: ScopeUpstream}).ForKeyringRecovery()
-		value, err := r.Resolve(context.Background(), Ref{Type: "keyring", Name: "keyring-fixture"})
-		want := map[string]error{"unavailable": ErrKeyringReadUnavailable, "missing": ErrKeyringReadMissing, "blank": ErrKeyringReadMissing, "locked": ErrKeyringReadLocked, "present": nil}
-		expected, known := want[phase]
-		if !known || !errors.Is(err, expected) {
-			t.Fatalf("phase %s: unexpected diagnostic %s", phase, KeyringReadReason(err))
-		}
-		if phase == "present" && value != "synthetic-keyring-fixture" {
-			t.Fatal("wrong fixture secret")
-		}
-		if phase != "present" && value != "" {
-			t.Fatal("secret returned during failure")
-		}
-		if phase == "present" {
-			t.Setenv("CI", "true")
-			value, err = r.Resolve(context.Background(), Ref{Type: "keyring", Name: "keyring-fixture"})
-			if value != "" || !errors.Is(err, ErrKeyringReadUnavailable) {
-				t.Fatal("CI should not read the user's keyring")
-			}
-		}
-		if phase == "locked" {
-			start := time.Now()
-			for range 20 {
-				_, err := r.Resolve(context.Background(), Ref{Type: "keyring", Name: "keyring-fixture"})
-				if !errors.Is(err, ErrKeyringReadLocked) {
-					t.Fatal("locked state changed during read-only probes")
-				}
-			}
-			if time.Since(start) > 5*time.Second {
-				t.Fatal("locked reads waited for a prompt")
-			}
-		}
-		return
-	}
 	for _, tool := range []string{"dbus-run-session", "gnome-keyring-daemon", "secret-tool", "busctl", "bash"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("private fixture requires %s", tool)
@@ -94,25 +60,79 @@ func TestLinuxKeyringPrivateSession(t *testing.T) {
 	if err := os.WriteFile(password, []byte("synthetic-fixture-password"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "dbus-run-session", "--", "bash", "-c", privateKeyringScript)
 	cmd.Env = []string{
 		"PATH=" + os.Getenv("PATH"), "LANG=C", "HOME=" + filepath.Join(dir, "home"),
 		"XDG_RUNTIME_DIR=" + filepath.Join(dir, "runtime"), "XDG_DATA_HOME=" + filepath.Join(dir, "data"),
-		"XDG_CONFIG_HOME=" + filepath.Join(dir, "config"), "FIXTURE_EXE=" + exe, "FIXTURE_PASSWORD=" + password,
+		"XDG_CONFIG_HOME=" + filepath.Join(dir, "config"), "FIXTURE_PASSWORD=" + password,
 	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("private keyring fixture: %v\n%s", err, out)
+	// Run the reads in this test process so the race detector and Go's
+	// coverage profile observe the actual Linux reader. Only the fixture
+	// runs in the child. It pauses between changes to the collection.
+	cmd.Stderr = os.Stderr
+	cmd.WaitDelay = time.Second
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	ack, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	defer func() {
+		_ = ack.Close()
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("private keyring fixture: %v", err)
+		}
+	}()
+
+	lines := bufio.NewScanner(stdout)
+	require.True(t, lines.Scan(), "missing private bus address")
+	require.NotEmpty(t, lines.Text())
+	require.NotEmpty(t, localBusSocket(lines.Text()))
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", lines.Text())
+	t.Setenv("CI", "")
+	r := NewTestWildcardResolver().ForKeyringRecovery()
+	ref := Ref{Type: SecretTypeKeyring, Name: "keyring-fixture"}
+	for _, step := range []struct {
+		phase string
+		want  error
+	}{
+		{"unavailable", ErrKeyringReadUnavailable},
+		{"missing", ErrKeyringReadMissing},
+		{"blank", ErrKeyringReadMissing},
+		{"present", nil},
+		{"locked", ErrKeyringReadLocked},
+		{"present", nil},
+	} {
+		require.True(t, lines.Scan(), "fixture stopped before %s", step.phase)
+		require.Equal(t, step.phase, lines.Text())
+		value, err := r.Resolve(ctx, ref)
+		require.ErrorIs(t, err, step.want, step.phase)
+		if step.want == nil {
+			require.Equal(t, "synthetic-keyring-fixture", value)
+			t.Setenv("CI", "true")
+			_, err = r.Resolve(ctx, ref)
+			require.ErrorIs(t, err, ErrKeyringReadUnavailable)
+			t.Setenv("CI", "")
+		} else {
+			require.Empty(t, value)
+		}
+		if step.phase == "locked" {
+			start := time.Now()
+			for range 20 {
+				_, err = r.Resolve(ctx, ref)
+				require.ErrorIs(t, err, ErrKeyringReadLocked)
+			}
+			require.Less(t, time.Since(start), 5*time.Second, "locked reads waited for a prompt")
+		}
+		_, err = io.WriteString(ack, "next\n")
+		require.NoError(t, err)
 	}
 }
 
 const privateKeyringScript = `set -euo pipefail
-probe() { MCPPROXY_PRIVATE_KEYRING_PHASE="$1" "$FIXTURE_EXE" -test.run '^TestLinuxKeyringPrivateSession$'; }
+printf '%s\n' "$DBUS_SESSION_BUS_ADDRESS"
+probe() { printf '%s\n' "$1"; read -r ack; }
 pid=""
 stop() { if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; pid=""; fi; }
 trap stop EXIT

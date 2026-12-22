@@ -3,6 +3,7 @@ package secret
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"runtime"
 	"testing"
@@ -10,6 +11,23 @@ import (
 
 	"github.com/zalando/go-keyring"
 )
+
+func TestKeyringReadReasonRedactsProviderDetail(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		want  string
+	}{
+		{ErrKeyringReadUnavailable, "keyring_unavailable"},
+		{ErrKeyringReadLocked, "keyring_locked"},
+		{ErrKeyringReadMissing, "keyring_missing"},
+		{ErrKeyringReadAmbiguous, "keyring_ambiguous"},
+		{errors.New("unrecognized failure"), ""},
+	} {
+		if got := KeyringReadReason(fmt.Errorf("private provider detail: %w", tc.cause)); got != tc.want {
+			t.Errorf("unexpected diagnostic for %T, want %q", tc.cause, tc.want)
+		}
+	}
+}
 
 // withKeyringMocks swaps the package-level keyring function variables for
 // the duration of a test and restores them afterwards.

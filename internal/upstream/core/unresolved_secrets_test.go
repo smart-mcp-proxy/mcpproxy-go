@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -42,6 +43,15 @@ func resolverWith(k mapKeyring) *secret.Resolver {
 	r := secret.NewResolver()
 	r.RegisterProvider("keyring", k)
 	return r
+}
+
+func TestUnresolvedSecretRecoveryRequiresOnlyKeyringReferences(t *testing.T) {
+	e := &UnresolvedSecretError{}
+	require.False(t, e.RecoverableSecretDependency())
+	e.Refs = []UnresolvedSecretRef{{Type: "keyring"}, {Type: "keyring"}}
+	require.Equal(t, runtime.GOOS == "linux", e.RecoverableSecretDependency())
+	e.Refs = append(e.Refs, UnresolvedSecretRef{Type: "file"})
+	require.False(t, e.RecoverableSecretDependency())
 }
 
 func TestUnresolvedWireSecret_BlankKeyringValue(t *testing.T) {
