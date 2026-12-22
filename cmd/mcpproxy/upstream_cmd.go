@@ -630,7 +630,7 @@ func runUpstreamListFromConfig(globalConfig *config.Config) error {
 		}
 		effective := globalConfig.ResolveIdleSleepTimeout(srv)
 		servers[i]["idle_sleep_timeout_effective"] = effective.String()
-		servers[i]["idle_sleep_timeout_source"] = idleSleepSource(globalConfig.IdleSleepTimeout, srv.IdleSleepTimeout)
+		servers[i]["idle_sleep_timeout_source"] = idleSleepSource((*config.Duration)(globalConfig.IdleSleepTimeout), (*config.Duration)(srv.IdleSleepTimeout))
 	}
 
 	return outputServers(servers)

@@ -25,9 +25,8 @@ type Decision struct {
 type Input struct {
 	Now, LastActivity time.Time
 
-	Enabled, Quarantined, UserLoggedOut bool
-	ReconnectOnUse, Connected, HasTools bool
-	InFlight                            int
+	Enabled, Quarantined, UserLoggedOut, Connected bool
+	InFlight                                       int
 
 	IdleTimeout time.Duration
 }
@@ -41,8 +40,7 @@ func Evaluate(in Input) Decision {
 }
 
 func guardsPass(in Input) bool {
-	if !in.Enabled || in.Quarantined || in.UserLoggedOut || !in.ReconnectOnUse ||
-		!in.Connected || !in.HasTools || in.InFlight > 0 {
+	if !in.Enabled || in.Quarantined || in.UserLoggedOut || !in.Connected || in.InFlight > 0 {
 		return false
 	}
 	return in.IdleTimeout > 0

@@ -67,6 +67,21 @@ func TestCalculateHealth_Sleeping(t *testing.T) {
 		assert.True(t, result.Usable)
 	})
 
+	t.Run("a failed wake is reported as a failure, not as sleeping", func(t *testing.T) {
+		result := CalculateHealth(HealthCalculatorInput{
+			Name:       "sleepy",
+			Enabled:    true,
+			Sleeping:   true,
+			State:      "error",
+			LastError:  "connection refused",
+			RetryCount: 1,
+		}, nil)
+
+		assert.NotEqual(t, StatusSleeping, result.Status, "a failed wake must not read as sleeping")
+		assert.NotEqual(t, LevelHealthy, result.Level, "a failed wake is unhealthy")
+		assert.NotEqual(t, ActionNone, result.Action, "a failed wake offers a remedy")
+	})
+
 	t.Run("disabled wins over sleeping", func(t *testing.T) {
 		result := CalculateHealth(HealthCalculatorInput{
 			Name:     "sleepy",

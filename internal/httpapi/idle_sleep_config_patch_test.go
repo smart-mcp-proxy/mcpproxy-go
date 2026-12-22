@@ -105,7 +105,7 @@ func TestPatchConfig_IdleSleepTriState(t *testing.T) {
 func TestGetConfig_IdleSleepRawEffectiveSource(t *testing.T) {
 	cases := []struct {
 		name       string
-		global     *config.Duration
+		global     *config.IdleSleepDuration
 		wantRaw    bool
 		wantEff    string
 		wantSource string

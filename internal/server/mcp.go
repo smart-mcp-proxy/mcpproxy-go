@@ -3332,6 +3332,21 @@ func (p *MCPProxyServer) wakeForDispatch(ctx context.Context, client *managed.Cl
 		return 0, err
 	}
 	if !woke {
+		// The caller may have been admitted while a wake was already in
+		// flight: the connect edge clears the retained sleep marker as the
+		// attempt completes, so the manager can report nothing to wake while
+		// the client is still finishing it. Join that one attempt through
+		// JoinWakeTool instead of refusing this caller (Spec 144 A4/FR-021);
+		// it applies the same post-wake approval re-check WakeToolIfSleeping
+		// does, so a joiner can never dispatch a tool that changed while the
+		// server slept under its old approval.
+		if client.IsReconnecting() || client.IsConnecting() {
+			joined, joinErr := p.upstreamManager.JoinWakeTool(ctx, serverName, toolName, approval)
+			if joinErr != nil {
+				return 0, joinErr
+			}
+			return joined, nil
+		}
 		return 0, fmt.Errorf("server '%s' is asleep and could not be woken; refusing to dispatch under the retained approval", serverName)
 	}
 	if client.IsConnected() {
@@ -3897,8 +3912,10 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		// A sleeping server is intentionally disconnected. When
 		// reconnect_on_use is enabled the manager wakes it on dispatch, so the
 		// not-connected verdict must not refuse the call before it gets there.
-		// A connecting client keeps the wait message (the wake is in flight).
-		wakeAdmitted := !client.IsConnected() && !client.IsConnecting() && p.canWakeOnUse(client, serverName)
+		// A second caller during a wake is admitted too: the wake path joins
+		// the attempt already in flight and returns its result (Spec 144
+		// A4/FR-021) instead of answering "currently connecting".
+		wakeAdmitted := !client.IsConnected() && (client.IsReconnecting() || (!client.IsConnecting() && p.canWakeOnUse(client, serverName)))
 		if !client.IsConnected() && !wakeAdmitted {
 			state := client.GetState()
 			errMsg := ""
@@ -4570,7 +4587,9 @@ func (p *MCPProxyServer) handleCallTool(ctx context.Context, request mcp.CallToo
 			zap.Bool("is_connected", client.IsConnected()),
 			zap.String("state", client.GetState().String()))
 
-		wakeAdmitted := !client.IsConnected() && !client.IsConnecting() && p.canWakeOnUse(client, serverName)
+		// A second caller during a wake is admitted so the wake path joins the
+		// attempt in flight (Spec 144 A4/FR-021).
+		wakeAdmitted := !client.IsConnected() && (client.IsReconnecting() || (!client.IsConnecting() && p.canWakeOnUse(client, serverName)))
 		if !client.IsConnected() && !wakeAdmitted {
 			state := client.GetState()
 			errMsg := ""
@@ -6811,7 +6830,7 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 		Isolation:             isolation,
 		OAuth:                 oauth,
 		InitTimeout:           initTimeout,
-		IdleSleepTimeout:      idleSleepTimeout,
+		IdleSleepTimeout:      (*config.IdleSleepDuration)(idleSleepTimeout),
 		TrustMode:             trustMode, // spec 086: carry the per-server trust_mode through on create
 		ToolArgumentErrorMode: argumentErrorMode,
 	}
@@ -7423,7 +7442,7 @@ func (p *MCPProxyServer) buildPatchConfigFromRequest(request mcp.CallToolRequest
 					return nil, opts, fmt.Errorf("invalid idle_sleep_timeout %q: %v (expected a duration like '15m' or '0s')", v, perr)
 				}
 				dv := config.Duration(d)
-				patch.IdleSleepTimeout = &dv
+				patch.IdleSleepTimeout = (*config.IdleSleepDuration)(&dv)
 			default:
 				return nil, opts, fmt.Errorf("invalid idle_sleep_timeout: must be a duration string or null, got %T", raw)
 			}

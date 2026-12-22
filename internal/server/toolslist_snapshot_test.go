@@ -191,9 +191,10 @@ func TestToolsListSnapshot_MatchesMergeBaseGoldens(t *testing.T) {
 //     values in the `changes` diff they return, which an agent reading the diff
 //     back can observe, so the description says so. Spec 112 additionally adds
 //     forward_headers_json; argument privacy adds tool_argument_error_mode;
-//     oauth_json's description says update/patch replace the OAuth block.
-//     assertUpstreamServersDelta in mcp_menu_surface_test.go pins these two
-//     optional inputs and every remaining schema field.
+//     oauth_json's description says update/patch replace the OAuth block;
+//     Spec 144 adds idle_sleep_timeout. assertUpstreamServersDelta in
+//     mcp_menu_surface_test.go pins these optional inputs and every remaining
+//     schema field.
 //   - code_execution       — v0.66.0 ships enable_code_execution=true. The frozen
 //     goldens were captured with the flag off, when the two routing-mode
 //     surfaces advertised a refusing "Code Execution (Disabled)" stub (retired
@@ -491,6 +492,9 @@ func TestCodeExecutionDescriptions_EnumerationIsAdminOnly(t *testing.T) {
 					assert.Contains(t, props, "expose_resources",
 						"surface %s: upstream_servers carries the spec 139 parameter", surface)
 					delete(props, "expose_resources")
+					assert.Contains(t, props, "idle_sleep_timeout",
+						"surface %s: upstream_servers carries the spec 144 parameter", surface)
+					delete(props, "idle_sleep_timeout")
 					assert.NotContains(t, props, "depends_on_json",
 						"surface %s: upstream_servers must not carry a services parameter", surface)
 					var preM map[string]interface{}
@@ -499,7 +503,7 @@ func TestCodeExecutionDescriptions_EnumerationIsAdminOnly(t *testing.T) {
 					trimmed, err := json.Marshal(postM)
 					require.NoError(t, err)
 					assert.JSONEq(t, string(pre), string(trimmed),
-						"surface %s: upstream_servers may differ from pre-105 only by forward_headers_json, tool_argument_error_mode, expose_skills and expose_resources", surface)
+						"surface %s: upstream_servers may differ from pre-105 only by forward_headers_json, tool_argument_error_mode, expose_skills, expose_resources and idle_sleep_timeout", surface)
 					continue
 				}
 				if name == "retrieve_tools" {

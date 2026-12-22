@@ -12,13 +12,11 @@ func ago(d time.Duration) time.Time { return fakeNow.Add(-d) }
 
 func validInput() Input {
 	return Input{
-		Now:            fakeNow,
-		LastActivity:   ago(20 * time.Minute),
-		Enabled:        true,
-		ReconnectOnUse: true,
-		Connected:      true,
-		HasTools:       true,
-		IdleTimeout:    15 * time.Minute,
+		Now:          fakeNow,
+		LastActivity: ago(20 * time.Minute),
+		Enabled:      true,
+		Connected:    true,
+		IdleTimeout:  15 * time.Minute,
 	}
 }
 
@@ -39,9 +37,7 @@ func TestEvaluate_HardGuards(t *testing.T) {
 		{"disabled", func(in *Input) { in.Enabled = false }},
 		{"quarantined", func(in *Input) { in.Quarantined = true }},
 		{"user_logged_out", func(in *Input) { in.UserLoggedOut = true }},
-		{"reconnect_on_use_off", func(in *Input) { in.ReconnectOnUse = false }},
 		{"not_connected", func(in *Input) { in.Connected = false }},
-		{"no_tools", func(in *Input) { in.HasTools = false }},
 		{"in_flight", func(in *Input) { in.InFlight = 1 }},
 		{"zero_timeout", func(in *Input) { in.IdleTimeout = 0 }},
 		{"negative_timeout", func(in *Input) { in.IdleTimeout = -time.Second }},
@@ -53,6 +49,14 @@ func TestEvaluate_HardGuards(t *testing.T) {
 			check(t, in, Decision{Act: ActNone})
 		})
 	}
+}
+
+// A prompt-only or resource-only server has no tools, and reconnect_on_use is
+// a separate feature: neither may keep a sleeping server awake (FR-011).
+// The policy has no such inputs at all, so the zero-value defaults sleep.
+func TestEvaluate_NoToolsAndReconnectOnUseIrrelevant(t *testing.T) {
+	in := validInput()
+	check(t, in, Decision{Act: ActSleep, Reason: ReasonIdle})
 }
 
 func TestEvaluate_FixedBoundary(t *testing.T) {

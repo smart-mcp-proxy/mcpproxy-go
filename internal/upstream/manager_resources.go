@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 )
@@ -351,6 +352,12 @@ func (m *Manager) appendRetainedResources(inv *ResourceInventory, templates bool
 		if cfg.ExposeResources != nil && !*cfg.ExposeResources {
 			continue
 		}
+		// A connected client is awake whatever the retained marker still
+		// says (it is cleared at the connect edge): its fresh listing owns
+		// the stamp and must not be overwritten by the retained one.
+		if c.IsConnected() {
+			continue
+		}
 		if isSleeping(cfg.Name) {
 			names = append(names, cfg.Name)
 		}
@@ -398,9 +405,15 @@ func (m *Manager) appendRetainedResources(inv *ResourceInventory, templates bool
 // CurrentResourceStamp reports what a listing of the named server would be
 // read from now. ok is false when the server has no eligible client. A
 // sleeping server reports the stamp of its retained listing, which is what the
-// aggregate publishes for it (Spec 144 FR-016).
+// aggregate publishes for it (Spec 144 FR-016) -- unless its client is already
+// connected again: the retained marker is cleared at the connect edge, and a
+// connected client is awake whatever the marker still says, so a wake that
+// just completed reports its new connection, never the session it slept on.
 func (m *Manager) CurrentResourceStamp(serverName string) (ResourceStamp, bool) {
 	if m.serverIsSleeping(serverName) {
+		if c := m.clientByServerName(serverName); c != nil && c.IsConnected() {
+			return ResourceStamp{client: c, epoch: c.ConnectionEpoch(), session: c.SessionGeneration()}, true
+		}
 		m.retainedResourcesMu.Lock()
 		stamp, ok := m.retainedResourceStamps[serverName]
 		m.retainedResourcesMu.Unlock()
@@ -518,6 +531,32 @@ func (m *Manager) recheckResourceAfterWake(ctx context.Context, client *managed.
 		}
 	}
 	return fmt.Errorf("resource '%s' is no longer offered by server '%s' after the wake; refusing to read it", uri, serverName)
+}
+
+// JoinWakeTool joins an in-flight wake of serverName and applies the same
+// post-wake release rule as WakeToolIfSleeping: once the shared connect attempt
+// settles, the called tool is re-listed and compared with the approval record
+// captured before the wake. The front door uses it when the retained sleep
+// marker no longer admits a wake (a concurrent wake owns the connect) but the
+// caller still shares that wake instead of being refused: a joiner must never
+// dispatch a tool that changed while the server slept under its old approval.
+// It returns the connection epoch the wake opened.
+func (m *Manager) JoinWakeTool(ctx context.Context, serverName, toolName string, approval *storage.ToolApprovalRecord) (int64, error) {
+	client := m.clientByServerName(serverName)
+	if client == nil {
+		return 0, fmt.Errorf("server '%s' has no client to join", serverName)
+	}
+	epoch, err := client.TryReconnectSyncEpoch(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !client.IsConnected() {
+		return 0, fmt.Errorf("server '%s' did not connect", serverName)
+	}
+	if err := m.recheckToolAfterWake(ctx, serverName, toolName, approval); err != nil {
+		return 0, err
+	}
+	return epoch, nil
 }
 
 // SetSessionReinitializedCallback sets the callback invoked after an

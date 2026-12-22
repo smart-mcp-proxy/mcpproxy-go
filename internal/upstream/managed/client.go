@@ -1855,13 +1855,20 @@ func (mc *Client) generationIs(expectedEpoch int64) bool {
 func (mc *Client) callTool(ctx context.Context, toolName string, args map[string]interface{}, expectedEpoch *int64) (*mcp.CallToolResult, error) {
 	// Idle-sleep bookkeeping lives HERE, in the client's own dispatch, so no
 	// route can forget it: call_tool_*, code execution, direct mode and REST
-	// replay all funnel through CallTool / CallToolOnEpoch. The activity edge
-	// is stamped before any refusal, and the in-flight count brackets the WHOLE
-	// call (admission wait included, so a long code_execution call stays
-	// protected). The deferred end runs on every return path.
-	mc.NoteActivity()
+	// replay all funnel through CallTool / CallToolOnEpoch. The in-flight count
+	// brackets the WHOLE call (admission wait included, so a long
+	// code_execution call stays protected) and is registered before any
+	// refusal; the activity edge is stamped at the END of an ADMITTED call
+	// (FR-007) -- a call refused before the transport is not activity -- and
+	// both deferred ends run on every return path.
 	mc.BeginCall()
 	defer mc.EndCall()
+	admitted := false
+	defer func() {
+		if admitted {
+			mc.NoteActivity()
+		}
+	}()
 
 	// A pinned call on a moved generation is refused before the connection
 	// check: a Disconnect bumps the epoch, so a dropped client fails here
@@ -1937,6 +1944,9 @@ func (mc *Client) callTool(ctx context.Context, toolName string, args map[string
 	// wait (a queued call may outlive a reconnect), so a transport failure is
 	// only ever charged to the session that produced it (RC4-STDIO-001).
 	callEpoch := mc.connectionEpoch.Load()
+	// Every refusal above kept the call out of the transport; from here on it
+	// is an admitted call and its end stamps the activity edge (FR-007).
+	admitted = true
 	result, err := mc.callToolWithSession(core.WithConnectionGeneration(ctx, callEpoch), invoker, toolName, args, expectedEpoch)
 	if err != nil && mc.retired.Load() {
 		// Spec 116 PR4 (FR-026): the instance was retired while the call
@@ -3171,9 +3181,15 @@ func (mc *Client) tryReconnectSync(ctx context.Context, epochOut *int64) error {
 		return nil
 	}
 
-	// Skip if currently connecting (another attempt is in progress)
+	// A connect another caller started (a concurrent wake, the health loop,
+	// the supervisor) is JOINED, never refused: the caller waits for the one
+	// attempt to settle and shares its result. A second call during a wake
+	// must get the wake's outcome instead of "currently connecting"
+	// (Spec 144 A4/FR-021). Only a live Connecting state is joined: an
+	// attempt the state machine already superseded (e.g. Error set while it
+	// dials) is still torn down below, as the reconnect helpers own it.
 	if mc.IsConnecting() {
-		return fmt.Errorf("reconnect skipped: connection already in progress")
+		return mc.waitForConnectSettled(ctx, epochOut)
 	}
 
 	// Acquire reconnect lock to prevent storms
@@ -3241,6 +3257,45 @@ func (mc *Client) tryReconnectSync(ctx context.Context, epochOut *int64) error {
 
 	mc.captureConnectionEpoch(epochOut)
 	return nil
+}
+
+// AwaitConnect joins an in-flight connect attempt on this client: it waits
+// until the attempt settles (or ctx ends) and reports whether it connected.
+// It is a no-op when nothing is connecting. Concurrent callers of a wake share
+// the one attempt instead of being refused (Spec 144 A4/FR-021).
+func (mc *Client) AwaitConnect(ctx context.Context) error {
+	if mc == nil || mc.IsConnected() || !mc.IsConnecting() {
+		return nil
+	}
+	return mc.waitForConnectSettled(ctx, nil)
+}
+
+// waitForConnectSettled joins an in-flight connect attempt on this client:
+// it waits until the attempt settles (or ctx ends) and reports the settled
+// result, capturing the connection epoch when it connected. Concurrent
+// callers of a wake share the one attempt this way instead of the later ones
+// being refused while the first is inside the handshake (Spec 144 A4/FR-021).
+func (mc *Client) waitForConnectSettled(ctx context.Context, epochOut *int64) error {
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		if !mc.IsConnecting() && !mc.ConnectInProgress() {
+			if mc.IsConnected() {
+				mc.captureConnectionEpoch(epochOut)
+				return nil
+			}
+			if last := mc.GetLastError(); last != nil {
+				return fmt.Errorf("the concurrent connection attempt did not connect: %w", last)
+			}
+			return fmt.Errorf("the concurrent connection attempt finished without a connection (state: %s)", mc.StateManager.GetState().String())
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out waiting for the in-progress connection: %w", ctx.Err())
+		case <-ticker.C:
+		}
+	}
 }
 
 // waitForReconnectCompletion polls until an in-progress reconnect completes or the context expires.

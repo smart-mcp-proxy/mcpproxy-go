@@ -16,8 +16,8 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 )
 
-func sleepDuration(d time.Duration) *config.Duration {
-	v := config.Duration(d)
+func sleepDuration(d time.Duration) *config.IdleSleepDuration {
+	v := config.IdleSleepDuration(d)
 	return &v
 }
 
@@ -278,6 +278,7 @@ func TestIdleSleep_SnapshotRetainsToolsAcrossSleep(t *testing.T) {
 	case ev := <-events:
 		require.Equal(t, EventServerSleeping, ev.Type)
 		require.Equal(t, idlesleep.ReasonIdle, ev.Payload["reason"])
+		require.Equal(t, "16m0s", ev.Payload["idle_for"], "the sleep event uses the activity writer's key")
 	default:
 		t.Fatal("sleep event not emitted")
 	}
@@ -361,8 +362,8 @@ func TestIdleSleep_WakeClearsMarkerAndEmitsEvent(t *testing.T) {
 	select {
 	case ev := <-events:
 		require.Equal(t, EventServerWoken, ev.Type)
-		require.Equal(t, wakeReasonOnUse, ev.Payload["reason"])
-		require.Equal(t, "reconnect_on_use", ev.Payload["reason"], "canonical reason string")
+		require.Equal(t, wakeReasonRetry, ev.Payload["reason"], "a reconcile-planned wake names its trigger")
+		require.Contains(t, ev.Payload, "wake_ms", "the woken event reports the wake duration")
 	default:
 		t.Fatal("wake event not emitted")
 	}
@@ -385,7 +386,8 @@ func TestIdleSleep_ToolCallWakeEventFromConnectNotification(t *testing.T) {
 	select {
 	case ev := <-events:
 		require.Equal(t, EventServerWoken, ev.Type)
-		require.Equal(t, wakeReasonOnUse, ev.Payload["reason"])
+		require.Equal(t, wakeReasonCall, ev.Payload["reason"], "a tool/prompt wake names the call")
+		require.Contains(t, ev.Payload, "wake_ms", "the woken event reports the wake duration")
 	default:
 		t.Fatal("tool-call wake emitted no server.woken event")
 	}

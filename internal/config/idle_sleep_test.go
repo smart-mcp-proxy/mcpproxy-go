@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-func idleSleepDur(d time.Duration) *Duration {
-	v := Duration(d)
+func idleSleepDur(d time.Duration) *IdleSleepDuration {
+	v := IdleSleepDuration(d)
 	return &v
 }
 
@@ -25,8 +25,8 @@ func hasValidationField(errs []ValidationError, field string) bool {
 func TestResolveIdleSleepTimeout(t *testing.T) {
 	cases := []struct {
 		name   string
-		global *Duration
-		server *Duration
+		global *IdleSleepDuration
+		server *IdleSleepDuration
 		want   time.Duration
 	}{
 		{"both unset → no sleep", nil, nil, 0},
@@ -90,6 +90,42 @@ func TestIdleSleepDefaults_ExplicitBeatsDefaults(t *testing.T) {
 	}
 }
 
+// TestIdleSleepNumericZeroLoads: a bare numeric 0 is the explicit opt-out
+// (FR-033), the same as "0s", at both idle-sleep levels; a bare non-zero
+// number is rejected because it has no unit.
+func TestIdleSleepNumericZeroLoads(t *testing.T) {
+	var cfg Config
+	raw := `{"idle_sleep_timeout":0,"mcpServers":[{"name":"s","enabled":true,"idle_sleep_timeout":0}]}`
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		t.Fatalf("numeric 0 must load as explicit off: %v", err)
+	}
+	if cfg.IdleSleepTimeout == nil || cfg.IdleSleepTimeout.Duration() != 0 {
+		t.Fatalf("global numeric 0 = %v, want an explicit 0 pointer", cfg.IdleSleepTimeout)
+	}
+	if got := cfg.ResolveIdleSleepTimeout(cfg.Servers[0]); got != 0 {
+		t.Errorf("server numeric 0 = %v, want disabled", got)
+	}
+
+	var bad Config
+	if err := json.Unmarshal([]byte(`{"idle_sleep_timeout":15}`), &bad); err == nil {
+		t.Fatal("a bare non-zero number must be rejected: it has no unit")
+	}
+}
+
+// TestOtherDurationsRejectNumericZero: the numeric-0 spelling belongs to the
+// idle-sleep type alone; every other Duration key keeps strict string decoding,
+// so a bare 0 is a load error, not a silent "0s".
+func TestOtherDurationsRejectNumericZero(t *testing.T) {
+	var cfg Config
+	if err := json.Unmarshal([]byte(`{"tool_discovery_interval":0}`), &cfg); err == nil {
+		t.Fatal("tool_discovery_interval must reject a bare numeric 0")
+	}
+	var d Duration
+	if err := json.Unmarshal([]byte(`0`), &d); err == nil {
+		t.Fatal("Duration itself must keep rejecting bare numbers")
+	}
+}
+
 // TestValidateIdleSleepTimeout covers {0} ∪ [1m, 24h] at both levels with JSON
 // key names in every reported field.
 func TestValidateIdleSleepTimeout(t *testing.T) {
@@ -132,7 +168,7 @@ func TestCopyServerConfigIdleSleep(t *testing.T) {
 	if dst == src || dst.IdleSleepTimeout == src.IdleSleepTimeout {
 		t.Fatal("copy must not alias the timeout pointer")
 	}
-	*dst.IdleSleepTimeout = Duration(time.Second)
+	*dst.IdleSleepTimeout = IdleSleepDuration(time.Second)
 	if src.IdleSleepTimeout.Duration() != 15*time.Minute {
 		t.Errorf("mutating the copy changed the source: %v", src.IdleSleepTimeout.Duration())
 	}

@@ -14,8 +14,8 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
-func idlePtr(d time.Duration) *config.Duration {
-	v := config.Duration(d)
+func idlePtr(d time.Duration) *config.IdleSleepDuration {
+	v := config.IdleSleepDuration(d)
 	return &v
 }
 
@@ -74,7 +74,7 @@ func TestHandleAddServer_IdleSleepTimeout(t *testing.T) {
 	cases := []struct {
 		name string
 		body map[string]any
-		want *config.Duration
+		want *config.IdleSleepDuration
 	}{
 		{"absent", map[string]any{"name": "s", "command": "uvx"}, nil},
 		{"null", map[string]any{"name": "s", "command": "uvx", "idle_sleep_timeout": nil}, nil},

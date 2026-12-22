@@ -63,8 +63,8 @@ func TestIdleSleepVisibility_StorageRoundTrip(t *testing.T) {
 	assert.Equal(t, 10*time.Minute, asyncGot.IdleSleepTimeout.Duration())
 }
 
-func durationPtr(d time.Duration) *config.Duration {
-	v := config.Duration(d)
+func durationPtr(d time.Duration) *config.IdleSleepDuration {
+	v := config.IdleSleepDuration(d)
 	return &v
 }
 

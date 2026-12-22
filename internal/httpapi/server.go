@@ -2313,12 +2313,12 @@ func (s *Server) enrichServersWithIdleSleep(servers []contracts.Server) {
 			continue
 		}
 		if sc.IdleSleepTimeout != nil {
-			raw := *sc.IdleSleepTimeout
+			raw := config.Duration(*sc.IdleSleepTimeout)
 			servers[i].IdleSleepTimeout = &raw
 		}
 		effective := config.Duration(cfg.ResolveIdleSleepTimeout(sc))
 		servers[i].IdleSleepTimeoutEffective = &effective
-		servers[i].IdleSleepTimeoutSource = idleSleepSource(cfg.IdleSleepTimeout, sc.IdleSleepTimeout)
+		servers[i].IdleSleepTimeoutSource = idleSleepSource((*config.Duration)(cfg.IdleSleepTimeout), (*config.Duration)(sc.IdleSleepTimeout))
 	}
 }
 
@@ -2882,7 +2882,7 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 	// Spec 144: a JSON null on CREATE has no meaning (there is nothing to
 	// clear); only a value creates the idle-sleep key.
 	if req.IdleSleepTimeout.Set && req.IdleSleepTimeout.Value != nil {
-		serverConfig.IdleSleepTimeout = req.IdleSleepTimeout.Value
+		serverConfig.IdleSleepTimeout = (*config.IdleSleepDuration)(req.IdleSleepTimeout.Value)
 	}
 	// Spec 093: carry the per-server concurrency overrides through on create.
 	// Tri-state pointers — only set when the caller actually provided them, so
@@ -3252,7 +3252,7 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 		if req.IdleSleepTimeout.Value == nil {
 			updates.MarkIdleSleepRemoved()
 		} else {
-			updates.IdleSleepTimeout = req.IdleSleepTimeout.Value
+			updates.IdleSleepTimeout = (*config.IdleSleepDuration)(req.IdleSleepTimeout.Value)
 		}
 		hasUpdates = true
 	} else if existingSrv != nil {
@@ -6477,7 +6477,7 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	// to the raw document, which keeps the key only when the user set it.
 	globalEffective := config.Duration(cfg.ResolveIdleSleepTimeout(nil))
 	response.IdleSleepTimeoutEffective = &globalEffective
-	response.IdleSleepTimeoutSource = idleSleepSource(cfg.IdleSleepTimeout, nil)
+	response.IdleSleepTimeoutSource = idleSleepSource((*config.Duration)(cfg.IdleSleepTimeout), nil)
 
 	s.writeSuccess(w, response)
 }

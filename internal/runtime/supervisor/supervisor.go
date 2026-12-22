@@ -32,11 +32,34 @@ import (
 // errors used to hang it.
 const maxLastErrorLen = 500
 
-// wakeReasonOnUse is the canonical reason on server.woken when a tool/prompt
-// call wakes a sleeping server through the reconnect_on_use path.
-// Every emitter — the reconcile ActionConnect branch and the event fast
-// path — must use this same string.
-const wakeReasonOnUse = "reconnect_on_use"
+// Wake reasons carried on server.woken. They name the actual trigger of a
+// wake and never the reconnect_on_use flag: waking a sleeping server is
+// independent of it (Spec 144 v1).
+const (
+	// wakeReasonCall: a tool/prompt call woke the sleeping server (the
+	// synchronous wake path in the manager closes through the connect
+	// notification).
+	wakeReasonCall = "call"
+	// wakeReasonRetry: a reconcile-planned connect/reconnect woke it.
+	wakeReasonRetry = "retry"
+)
+
+// wakeDuration measures a wake from the activity stamp the wake request
+// leaves (the manager stamps activity before it reconnects) to the observed
+// connect edge. ok is false when there is no usable stamp: a connect that no
+// wake request preceded must not report a bogus duration. The upper bound is
+// the dispatch wake budget (15 s in the upstream manager) plus slack for the
+// connect to complete.
+func wakeDuration(start, connectAt time.Time) (ms int64, ok bool) {
+	if start.IsZero() || !connectAt.After(start) {
+		return 0, false
+	}
+	d := connectAt.Sub(start)
+	if d > 30*time.Second {
+		return 0, false
+	}
+	return d.Milliseconds(), true
+}
 
 // truncateLastError caps an upstream error for status.LastError without
 // splitting a multi-byte rune.
@@ -680,12 +703,11 @@ func (s *Supervisor) idleSleepInput(global *config.Config, desired *config.Serve
 	}
 
 	in := idlesleep.Input{
-		Now:            now,
-		Enabled:        desired.Enabled,
-		Quarantined:    desired.Quarantined && !s.IsInspectionExempted(desired.Name),
-		UserLoggedOut:  loggedOut,
-		ReconnectOnUse: desired.ReconnectOnUse,
-		IdleTimeout:    global.ResolveIdleSleepTimeout(desired),
+		Now:           now,
+		Enabled:       desired.Enabled,
+		Quarantined:   desired.Quarantined && !s.IsInspectionExempted(desired.Name),
+		UserLoggedOut: loggedOut,
+		IdleTimeout:   global.ResolveIdleSleepTimeout(desired),
 	}
 	// Spec 144 FR-005: an ineligible server ignores the setting entirely. Zero
 	// the timeout so Evaluate's guards answer "none" without adding an
@@ -704,27 +726,27 @@ func (s *Supervisor) idleSleepInput(global *config.Config, desired *config.Serve
 		lastActivity = actual.LastActivity
 	}
 	if current != nil {
-		// Only a completed discovery pass for THIS connection certifies
-		// the retained tool set. The adapter does not populate actual.Tools,
-		// so deriving HasTools from it (or from tools alone) let a newly
-		// reconnected server be slept on the previous connection's list
-		// before its fresh discovery pass had published.
-		in.HasTools = len(current.Tools) > 0 && current.ToolsDiscovered &&
-			current.DiscoveryEpoch == current.ConnectionEpoch
+		// Only a completed discovery pass for THIS connection certifies the
+		// retained state. The adapter does not populate actual.Tools, so
+		// without this gate a newly reconnected server could be slept on the
+		// previous connection's activity before its fresh discovery pass had
+		// published. Zero the timeout (the same encoding as the eligibility
+		// gate above) so the policy stays pure and knows nothing about tools:
+		// an empty tool set is fine, prompt-only and resource-only servers
+		// sleep too (FR-011).
+		if !current.ToolsDiscovered || current.DiscoveryEpoch != current.ConnectionEpoch {
+			in.IdleTimeout = 0
+			return in
+		}
 		if lastActivity.IsZero() {
 			lastActivity = current.LastActivity
 		}
+	} else {
+		in.IdleTimeout = 0
+		return in
 	}
 	in.LastActivity = lastActivity
 	return in
-}
-
-// idleSleepEnabled reports whether the idle-sleep timer is armed for srv.
-func idleSleepEnabled(global *config.Config, srv *config.ServerConfig) bool {
-	if global == nil {
-		return false
-	}
-	return global.ResolveIdleSleepTimeout(srv) > 0
 }
 
 // idleSleepEligible implements Spec 144 FR-005: only a stdio server that
@@ -890,7 +912,7 @@ func (s *Supervisor) executeAction(serverName string, planned plannedAction, con
 						ServerName: serverName,
 						Timestamp:  time.Now(),
 						Payload: map[string]interface{}{
-							"reason":  wakeReasonOnUse,
+							"reason":  wakeReasonRetry,
 							"wake_ms": time.Since(wakeStart).Milliseconds(),
 						},
 					})
@@ -904,13 +926,13 @@ func (s *Supervisor) executeAction(serverName string, planned plannedAction, con
 					ServerName: serverName,
 					Timestamp:  time.Now(),
 					Payload: map[string]interface{}{
-						"reason":  wakeReasonOnUse,
+						"reason":  wakeReasonRetry,
 						"wake_ms": time.Since(wakeStart).Milliseconds(),
 					},
 				})
 				s.logger.Info("Server woken from idle sleep",
 					zap.String("server", serverName),
-					zap.String("reason", wakeReasonOnUse))
+					zap.String("reason", wakeReasonRetry))
 			}
 		}
 
@@ -950,14 +972,14 @@ func (s *Supervisor) executeAction(serverName string, planned plannedAction, con
 			Payload: map[string]interface{}{
 				"reason":        reason,
 				"timeout":       planned.SleepTimeout.String(),
-				"idle_duration": planned.IdleDuration.String(),
+				"idle_for": planned.IdleDuration.String(),
 			},
 		})
 		s.logger.Info("Server put to sleep",
 			zap.String("server", serverName),
 			zap.String("reason", reason),
 			zap.Duration("timeout", planned.SleepTimeout),
-			zap.Duration("idle_duration", planned.IdleDuration))
+			zap.Duration("idle_for", planned.IdleDuration))
 		return nil
 
 	case ActionDisconnect:
@@ -1101,12 +1123,12 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 			activityEdge := !previousActivity.IsZero() && !state.LastActivity.IsZero() && state.LastActivity.After(previousActivity)
 			// A wake attempt can fail: the manager still reports disconnected,
 			// but the call that tried to wake has already advanced
-			// LastActivity. Leaving the marker in place would make every
-			// later reconcile plan ActionNone and suppress reconnect
-			// forever, so the activity edge clears it. It is NOT a wake
-			// though: the server stayed down, and reporting server.woken here
-			// would tell the UI and the activity log that it came back. Only
-			// an observed connect edge is a wake and emits the event.
+			// LastActivity. Keeping the marker would leave health saying
+			// healthy/sleeping and the plan settled, with no retry (FR-022:
+			// a failed wake is a real failure). Clear it so the ordinary
+			// error state and today's retry policy own the server again. It
+			// is NOT a wake: no server.woken is emitted, only a real connect
+			// edge reports one.
 			if state.Sleeping && activityEdge && !state.Connected {
 				state.Sleeping = false
 				s.logger.Debug("Sleep marker cleared after a wake attempt that did not connect",
@@ -1119,17 +1141,19 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 				// clear the marker and emit first; this covers a dropped
 				// connect event under stateMu, where the edge is still
 				// precise and duplicate-free.
+				payload := map[string]interface{}{"reason": wakeReasonRetry}
+				if ms, ok := wakeDuration(state.LastActivity, now); ok {
+					payload["wake_ms"] = ms
+				}
 				s.emitEvent(Event{
 					Type:       EventServerWoken,
 					ServerName: srv.Name,
 					Timestamp:  now,
-					Payload: map[string]interface{}{
-						"reason": wakeReasonOnUse,
-					},
+					Payload:    payload,
 				})
 				s.logger.Info("Server woken from idle sleep",
 					zap.String("server", srv.Name),
-					zap.String("reason", wakeReasonOnUse))
+					zap.String("reason", wakeReasonRetry))
 			}
 			state.ConnectionGeneration = existing.ConnectionGeneration
 			// Reconcile is authoritative for Connected, so it is authoritative
@@ -1977,17 +2001,19 @@ func (s *Supervisor) updateSnapshotFromEvent(event Event) {
 			// ActionNone for an already-connected server.
 			if connected && sleeping {
 				state.Sleeping = false
+				payload := map[string]interface{}{"reason": wakeReasonCall}
+				if ms, ok := wakeDuration(state.LastActivity, event.Timestamp); ok {
+					payload["wake_ms"] = ms
+				}
 				s.emitEvent(Event{
 					Type:       EventServerWoken,
 					ServerName: event.ServerName,
 					Timestamp:  event.Timestamp,
-					Payload: map[string]interface{}{
-						"reason": wakeReasonOnUse,
-					},
+					Payload:    payload,
 				})
 				s.logger.Info("Server woken from idle sleep",
 					zap.String("server", event.ServerName),
-					zap.String("reason", wakeReasonOnUse))
+					zap.String("reason", wakeReasonCall))
 			}
 
 			// Update stateview

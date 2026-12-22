@@ -98,7 +98,7 @@ func (r *Runtime) onServiceStateChange(svc config.ServiceConfig, from, to servic
 			// never starts a sleeper, never tears down a sleeping server (its
 			// retained lists stay published, and there is no loss row), and
 			// never disconnects or redials a wake that is running.
-			if r.sleepHoldsServiceChange(name, client.IsReconnecting()) {
+			if r.sleepHoldsServiceChange(name) {
 				continue
 			}
 			if to == services.StateRunning {
@@ -116,12 +116,10 @@ func (r *Runtime) onServiceStateChange(svc config.ServiceConfig, from, to servic
 // service keeps running and is still wanted; the service's own state changes
 // never wake it and never disconnect it (its retained lists stay published and
 // no loss row is written). A wake in progress is neither torn down nor
-// redialed: its own connect meets the service gate (FR-043). reconnecting is
-// the client's wake/reconnect flag, read by the caller.
-func (r *Runtime) sleepHoldsServiceChange(name string, reconnecting bool) bool {
-	if reconnecting {
-		return true
-	}
+// redialed: the sleep marker stays set until the connect edge, so it covers the
+// wake too. Only a sleeping server is held: an ordinary reconnect is not a wake
+// and keeps the normal teardown/redial behavior.
+func (r *Runtime) sleepHoldsServiceChange(name string) bool {
 	if r.supervisor == nil {
 		return false
 	}

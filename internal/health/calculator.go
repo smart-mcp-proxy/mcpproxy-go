@@ -368,11 +368,17 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 	// disconnected on purpose and must never read as error/unhealthy. Disabled
 	// and quarantined returned above and still take precedence.
 	//
+	// Spec 144 FR-022: a FAILED wake is a real failure, and health shows it as
+	// one. The sleep marker can still be set while the client sits in its
+	// error state with failed attempts behind it, so that reads through to the
+	// connection-state branches below. A clean sleeper has no failed attempts:
+	// the error left behind by the stop is not a failure.
+	//
 	// Spec 144 FR-044: the service wait outranks sleeping, unchanged. It is
 	// the server's current depends_on doing its thing, not a fault of the
 	// sleeping server: the underlying state stays Sleeping, and the row reads
 	// sleeping again once the service is ready, with no connect in between.
-	if input.Sleeping {
+	if input.Sleeping && !wakeFailed(input) {
 		if status := serviceWaitStatus(input); status != nil {
 			return status
 		}
@@ -1385,6 +1391,14 @@ const scopedServiceWaitSummary = "Waiting for a service"
 // ordinary wait is healthy/connecting; a wait with a problem is degraded/error.
 // Both are usable:false with no action, and neither changes the underlying
 // sleeping marker. Nil when the server is not waiting for anything.
+// wakeFailed reports whether the sleep marker coexists with a real failure:
+// the client is in its error state with failed attempts behind it. A failed
+// wake is a real failure (Spec 144 FR-022), unlike the error a clean sleep
+// stop leaves behind.
+func wakeFailed(input HealthCalculatorInput) bool {
+	return strings.EqualFold(input.State, "error") && input.RetryCount > 0
+}
+
 func serviceWaitStatus(input HealthCalculatorInput) *contracts.HealthStatus {
 	if input.WaitingForService == "" || input.Connected {
 		return nil

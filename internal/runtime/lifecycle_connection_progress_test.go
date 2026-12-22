@@ -54,8 +54,8 @@ func TestConnectionPhaseMessage(t *testing.T) {
 	}{
 		{"retrying", 1, 1, 4, "Connected to 1/4 servers, retrying..."},
 		{"sleeper settled, nothing pending", 3, 1, 4, "Connected to 3/4 servers (1 sleeping)"},
-		{"sleeper woke", 4, 0, 4, "Connected to 4/4 servers"},
-		{"sleeper left", 3, 0, 3, "Connected to 3/3 servers"},
+		{"sleeper woke", 4, 0, 4, ""},
+		{"sleeper left", 3, 0, 3, ""},
 		{"no servers", 0, 0, 0, ""},
 	}
 	for _, tc := range cases {

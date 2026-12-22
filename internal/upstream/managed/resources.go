@@ -79,11 +79,17 @@ func (mc *Client) SupportsResources() bool {
 // session included, so nothing reaches a session the proxy has not admitted.
 func (mc *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourceResult, error) {
 	// Idle-sleep bookkeeping in the client's own dispatch (see callTool): the
-	// activity edge moves before any refusal and the in-flight count brackets
-	// the whole read request, with the deferred end on every return path.
-	mc.NoteActivity()
+	// in-flight count brackets the whole read request, and the activity edge is
+	// stamped at the END of an admitted one (FR-007); a read refused before the
+	// transport is not activity. Both deferred ends run on every return path.
 	mc.BeginCall()
 	defer mc.EndCall()
+	admitted := false
+	defer func() {
+		if admitted {
+			mc.NoteActivity()
+		}
+	}()
 
 	if !mc.IsConnected() {
 		return nil, fmt.Errorf("%w: client not connected (state: %s)", core.ErrResourceReadRefused, mc.StateManager.GetState().String())
@@ -96,6 +102,7 @@ func (mc *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResour
 	}
 	ctx, sent := core.WithResourceSentRecorder(ctx)
 	epoch := mc.connectionEpoch.Load()
+	admitted = true
 	var res *mcp.ReadResourceResult
 	err := mc.withSession(ctx, string(mcp.MethodResourcesRead), func() (e error) {
 		res, e = mc.coreClient.ReadResource(ctx, uri)

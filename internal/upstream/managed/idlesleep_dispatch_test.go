@@ -75,7 +75,8 @@ func TestIdleSleepBookkeeping_BracketsPromptDispatch(t *testing.T) {
 	}
 	require.Eventually(t, func() bool { return mc.InFlightCalls() == 1 }, time.Second, 5*time.Millisecond,
 		"the in-flight count must be set for the whole prompt request")
-	assert.False(t, mc.LastActivity().IsZero(), "prompts/get must stamp activity")
+	assert.True(t, mc.LastActivity().IsZero(),
+		"prompts/get stamps activity at the end of the call, not when it starts")
 
 	close(release)
 	select {
@@ -84,6 +85,7 @@ func TestIdleSleepBookkeeping_BracketsPromptDispatch(t *testing.T) {
 		t.Fatal("timed out waiting for GetPrompt to return")
 	}
 	assert.Zero(t, mc.InFlightCalls(), "the deferred EndCall must clear the count")
+	assert.False(t, mc.LastActivity().IsZero(), "an admitted prompts/get stamps activity at its end")
 }
 
 func TestIdleSleepBookkeeping_BracketsResourceRead(t *testing.T) {
@@ -112,7 +114,8 @@ func TestIdleSleepBookkeeping_BracketsResourceRead(t *testing.T) {
 	}
 	require.Eventually(t, func() bool { return mc.InFlightCalls() == 1 }, time.Second, 5*time.Millisecond,
 		"the in-flight count must be set for the whole resource read")
-	assert.False(t, mc.LastActivity().IsZero(), "resources/read must stamp activity")
+	assert.True(t, mc.LastActivity().IsZero(),
+		"resources/read stamps activity at the end of the call, not when it starts")
 
 	close(release)
 	select {
@@ -121,4 +124,31 @@ func TestIdleSleepBookkeeping_BracketsResourceRead(t *testing.T) {
 		t.Fatal("timed out waiting for ReadResource to return")
 	}
 	assert.Zero(t, mc.InFlightCalls(), "the deferred EndCall must clear the count")
+	assert.False(t, mc.LastActivity().IsZero(), "an admitted resources/read stamps activity at its end")
+}
+
+// A prompt or resource request refused before the transport is not activity:
+// the idle clock must not move and the in-flight count must stay balanced.
+func TestIdleSleepBookkeeping_RefusedDispatchesDoNotStamp(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call func(*Client) error
+	}{
+		{"GetPrompt", func(mc *Client) error {
+			_, err := mc.GetPrompt(context.Background(), "p", nil)
+			return err
+		}},
+		{"ReadResource", func(mc *Client) error {
+			_, err := mc.ReadResource(context.Background(), "file:///x")
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mc := newTestClientForHealth(t)
+			mc.StateManager.Reset() // disconnected: refused before the transport
+			require.Error(t, tc.call(mc))
+			assert.True(t, mc.LastActivity().IsZero(), "a refused request must not stamp the idle clock")
+			assert.Zero(t, mc.InFlightCalls(), "the deferred EndCall must clear the count on the refusal path too")
+		})
+	}
 }

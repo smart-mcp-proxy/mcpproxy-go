@@ -278,6 +278,15 @@ func (p *MCPProxyServer) wakePromptForGet(ctx context.Context, serverName, quali
 	if len(fresh) == 0 {
 		return fmt.Errorf("prompt '%s' is no longer offered by server '%s' after the wake; refusing to get it", qualifiedName, serverName)
 	}
+	// The ordinary refresh runs the TPA poisoning scan BEFORE the approval
+	// baseline (mcp_routing.go RefreshPrompts); the wake path must run the same
+	// scan before it can approve or fetch a prompt whose definition may have
+	// changed while the server slept (Spec 144 FR-020). Otherwise an
+	// auto-trust or quarantine-off server would release a poisoned prompt.
+	fresh = p.scanAggregatedPrompts(fresh)
+	if len(fresh) == 0 {
+		return fmt.Errorf("prompt '%s' was withheld by the content scan after the wake; refusing to get it", qualifiedName)
+	}
 	approval := p.checkPromptApprovalsAt(fresh, p.capturePromptIncarnations())
 	if _, blocked := approval.blocked[qualifiedName]; blocked {
 		return fmt.Errorf("prompt '%s' changed while the server was sleeping; the new definition needs review before it can be used", qualifiedName)

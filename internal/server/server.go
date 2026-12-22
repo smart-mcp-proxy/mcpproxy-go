@@ -5101,10 +5101,11 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, message, telemetry.BlockReasonToolNotCallable)
 	}
 	// A sleeping server is intentionally disconnected. Wake it through the same
-	// eligibility and pinning the other front-door routes use. A connecting
-	// client keeps the wait message (the wake is in flight), and an
+	// eligibility and pinning the other front-door routes use. A second caller
+	// during a wake is admitted too: the wake path joins the attempt already in
+	// flight and returns its result (Spec 144 A4/FR-021), and an
 	// erroring/backing-off server keeps its fast not-connected answer.
-	wakeAdmitted := !client.IsConnected() && !client.IsConnecting() && s.mcpProxy.canWakeOnUse(client, original.ServerName)
+	wakeAdmitted := !client.IsConnected() && (client.IsReconnecting() || (!client.IsConnecting() && s.mcpProxy.canWakeOnUse(client, original.ServerName)))
 	if !client.IsConnected() && !wakeAdmitted {
 		message := fmt.Sprintf("Server '%s' is not connected (state: %s) - use 'upstream_servers' tool to check server configuration", original.ServerName, client.GetState().String())
 		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, message, telemetry.BlockReasonToolNotCallable)

@@ -131,50 +131,45 @@ func TestIdleSleepNoDefaultWrite(t *testing.T) {
 	})
 }
 
-// TestIdleSleepDefaultFlip is the FR-039 proof: with the built-in default
-// flipped to on, an unset server follows it, a server under a global value
-// follows the global, and an explicit 0s stays off. The save that follows does
-// not materialize the flipped default into the file.
+// TestIdleSleepDefaultFlip is the FR-039 proof: the resolver takes the
+// built-in default as a parameter, so it is exercised with the default OFF and
+// with it ON (1h). An unset server follows the default, a server under a global
+// value follows the global, and an explicit 0s stays off in every case. The
+// shipped default itself stays a constant (FR-035). The save that follows does
+// not materialize the default into the file.
 func TestIdleSleepDefaultFlip(t *testing.T) {
-	prev := defaultIdleSleepTimeout
-	t.Cleanup(func() { defaultIdleSleepTimeout = prev })
-
 	global := idleSleepDur(15 * time.Minute)
 	off := idleSleepDur(0)
-	unset := &ServerConfig{Name: "unset", Enabled: true}
-	explicitOff := &ServerConfig{Name: "off", Enabled: true, IdleSleepTimeout: off}
-	noGlobal := &Config{}
-	withGlobal := &Config{IdleSleepTimeout: global}
+	var unset, explicitOff *IdleSleepDuration
+	explicitOff = off
 
-	defaultIdleSleepTimeout = 0
-	if got := noGlobal.ResolveIdleSleepTimeout(unset); got != 0 {
-		t.Errorf("default off: unset = %v, want 0", got)
-	}
-	if got := withGlobal.ResolveIdleSleepTimeout(unset); got != 15*time.Minute {
-		t.Errorf("default off: global = %v, want 15m", got)
-	}
-	if got := withGlobal.ResolveIdleSleepTimeout(explicitOff); got != 0 {
-		t.Errorf("default off: explicit 0s = %v, want 0", got)
-	}
-
-	defaultIdleSleepTimeout = time.Hour
-	if got := noGlobal.ResolveIdleSleepTimeout(unset); got != time.Hour {
-		t.Errorf("default on: unset = %v, want 1h", got)
-	}
-	if got := withGlobal.ResolveIdleSleepTimeout(unset); got != 15*time.Minute {
-		t.Errorf("default on: global = %v, want 15m", got)
-	}
-	if got := withGlobal.ResolveIdleSleepTimeout(explicitOff); got != 0 {
-		t.Errorf("default on: explicit 0s = %v, want 0 (must stay off)", got)
+	for _, tc := range []struct {
+		name string
+		def  time.Duration
+	}{
+		{"default off", 0},
+		{"default on", time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveIdleSleep(unset, nil, tc.def); got != tc.def {
+				t.Errorf("unset = %v, want the built-in default %v", got, tc.def)
+			}
+			if got := resolveIdleSleep(unset, global, tc.def); got != 15*time.Minute {
+				t.Errorf("global = %v, want 15m", got)
+			}
+			if got := resolveIdleSleep(explicitOff, global, tc.def); got != 0 {
+				t.Errorf("explicit 0s = %v, want 0 (must stay off)", got)
+			}
+		})
 	}
 
-	// The flipped default is resolved, never persisted: the file keeps only the
+	// The default is resolved, never persisted: the file keeps only the
 	// global value and the explicit opt-out.
 	cfg := DefaultConfig()
 	cfg.IdleSleepTimeout = global
 	cfg.Servers = []*ServerConfig{
 		{Name: "unset", Enabled: true},
-		explicitOff,
+		{Name: "off", Enabled: true, IdleSleepTimeout: off},
 	}
 	path := filepath.Join(t.TempDir(), "mcp_config.json")
 	got := saveAndRead(t, path, cfg)

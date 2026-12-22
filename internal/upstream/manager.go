@@ -1822,6 +1822,13 @@ func (m *Manager) wakeIfSleeping(ctx context.Context, serverName, target string)
 	if client.IsConnected() {
 		return client.ObservedConnectionEpoch(), true, nil
 	}
+	// FR-022: a failed wake is a real failure and the server is back on the
+	// ordinary retry policy. An on-demand wake is still admitted, but it must
+	// not redial before the client's backoff window elapses. A cleanly slept
+	// server has no failure history and passes.
+	if info := client.GetConnectionInfo(); !info.ShouldAutoReconnect(time.Now()) {
+		return 0, false, nil
+	}
 	// Spec 144 FR-043: the wake meets the service gate before it stamps
 	// activity or launches anything. A wait refuses the caller at once; the
 	// server stays Sleeping and no backoff starts, because the server itself
@@ -2082,47 +2089,27 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 			return nil, managed.ErrConnectionGenerationChanged
 		}
 
-		// A sleeping server is woken through the one wake helper,
-		// independent of reconnect_on_use; a server down for any other
-		// reason keeps that flag's old meaning. A wake pins the dispatch to
-		// the generation it opened, after re-checking the called tool against
-		// its approval record.
+		// A sleeping server is woken by the front-door wake path
+		// (WakeToolIfSleeping), which re-checks the called tool against the
+		// approval record the dispatch gate read. This route carries no such
+		// record, so it must not wake one: a tool whose definition changed
+		// while the server slept would be dispatched under an approval that
+		// never saw it (A5). A server down for another reason keeps
+		// reconnect_on_use's old meaning.
 		reconnected := false
-		wakeAttempted := false
-		var reconnectErr error
 		if m.serverIsSleeping(serverName) {
-			wakeAttempted = true
-			var epoch int64
-			epoch, reconnectErr = m.wakeClient(ctx, targetClient, serverName, actualToolName, wakeReasonSleep)
-			if reconnectErr == nil {
-				if recheckErr := m.recheckToolAfterWake(ctx, serverName, actualToolName, nil); recheckErr != nil {
-					return nil, recheckErr
-				}
-				expectedEpoch = &epoch
-				reconnected = true
-			}
+			return nil, fmt.Errorf("server '%s' is asleep and this call cannot wake it safely; retry the call", serverName)
 		} else if targetClient.GetConfig().ReconnectOnUse &&
 			!targetClient.IsUserLoggedOut() &&
 			!targetClient.GetConfig().Quarantined {
-			wakeAttempted = true
-			_, reconnectErr = m.wakeClient(ctx, targetClient, serverName, actualToolName, wakeReasonReconnectOnUse)
-			reconnected = reconnectErr == nil
+			_, err := m.wakeClient(ctx, targetClient, serverName, actualToolName, wakeReasonReconnectOnUse)
+			reconnected = err == nil
 		}
 
 		if !reconnected {
-			// A wake was attempted and failed: name the budget in the error so
-			// the client can tell a slow start from a broken configuration.
-			// OAuth-specific errors below keep their established wording.
-			wakeError := func(lastError error) error {
-				cause := lastError
-				if cause == nil {
-					cause = reconnectErr
-				}
-				if cause == nil {
-					return fmt.Errorf("server '%s' is not connected (asleep) and did not wake within 15s - check server configuration", serverName)
-				}
-				return fmt.Errorf("server '%s' is not connected (asleep) and did not wake within 15s: %s", serverName, cause)
-			}
+			// OAuth-specific errors below keep their established wording; an
+			// ordinary reconnect_on_use failure is not a wake and keeps the
+			// ordinary not-connected wording.
 
 			// Include last error if available with enhanced context
 			if lastError := targetClient.GetLastError(); lastError != nil {
@@ -2138,14 +2125,7 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 					return nil, fmt.Errorf("server '%s' does not provide valid OAuth configuration endpoints. This server may not support OAuth or requires manual authentication setup: %s", serverName, lastError.Error())
 				}
 
-				if wakeAttempted {
-					return nil, wakeError(lastError)
-				}
 				return nil, fmt.Errorf("server '%s' is not connected (state: %s) - connection failed with error: %s", serverName, state.String(), lastError.Error())
-			}
-
-			if wakeAttempted {
-				return nil, wakeError(nil)
 			}
 			return nil, fmt.Errorf("server '%s' is not connected (state: %s) - use 'upstream_servers' tool to check server configuration", serverName, state.String())
 		}

@@ -114,7 +114,8 @@ func TestIdleSleepBookkeeping_BracketsToolDispatch(t *testing.T) {
 			}
 			require.Eventually(t, func() bool { return mc.InFlightCalls() == 1 }, time.Second, 5*time.Millisecond,
 				"the idle-sleep in-flight count must be set for the whole blocked dispatch")
-			assert.False(t, mc.LastActivity().IsZero(), "the dispatch must stamp activity")
+			assert.True(t, mc.LastActivity().IsZero(),
+				"the activity edge is stamped at the end of the call, not when the transport is entered")
 
 			close(fake.release)
 			select {
@@ -123,6 +124,23 @@ func TestIdleSleepBookkeeping_BracketsToolDispatch(t *testing.T) {
 				t.Fatal("timed out waiting for the call to return")
 			}
 			assert.Zero(t, mc.InFlightCalls(), "the deferred EndCall must clear the count")
+			assert.False(t, mc.LastActivity().IsZero(), "an admitted call stamps activity at its end")
 		})
 	}
+}
+
+// TestIdleSleepBookkeeping_RefusedToolDispatchDoesNotStamp is the other half of
+// FR-007: a call the client refuses before the transport (here: not connected)
+// is not activity, so the idle clock must not move and the in-flight count must
+// still be balanced.
+func TestIdleSleepBookkeeping_RefusedToolDispatchDoesNotStamp(t *testing.T) {
+	mc := newTestClientForHealth(t)
+	mc.StateManager.Reset() // disconnected: the call is refused before the transport
+	require.False(t, mc.IsConnected())
+
+	res, err := mc.CallTool(context.Background(), "t", nil)
+	require.Error(t, err)
+	assert.Nil(t, res)
+	assert.True(t, mc.LastActivity().IsZero(), "a refused call must not stamp the idle clock")
+	assert.Zero(t, mc.InFlightCalls(), "the deferred EndCall must clear the count on the refusal path too")
 }

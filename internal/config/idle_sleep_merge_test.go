@@ -11,10 +11,10 @@ import (
 func TestMergeServerConfig_IdleSleepTimeout(t *testing.T) {
 	cases := []struct {
 		name     string
-		base     *Duration
-		patch    *Duration
+		base     *IdleSleepDuration
+		patch    *IdleSleepDuration
 		remove   bool
-		want     *Duration
+		want     *IdleSleepDuration
 		wantDiff bool
 		wantDrop bool
 	}{
@@ -61,14 +61,14 @@ func TestMergeServerConfig_IdleSleepTimeout(t *testing.T) {
 	}
 }
 
-func sameDurationPtr(a, b *Duration) bool {
+func sameDurationPtr(a, b *IdleSleepDuration) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
 	return *a == *b
 }
 
-func fmtDuration(d *Duration) string {
+func fmtDuration(d *IdleSleepDuration) string {
 	if d == nil {
 		return "unset"
 	}

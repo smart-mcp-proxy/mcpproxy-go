@@ -1104,8 +1104,12 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 	// bypass Manager.callTool's reconnect_on_use branch. Before an unpinned
 	// dispatch, wake a sleeping server (the same eligibility and pinning the
 	// front-door gates use). A pinned dispatch never reconnects: a new
-	// generation would invalidate the identity it certified.
-	wakeAdmitted := !certified.certified() && !client.IsConnected() && u.proxy != nil && u.proxy.canWakeOnUse(client, serverName)
+	// generation would invalidate the identity it certified. A second caller
+	// during a wake is admitted too: the wake path joins the attempt already
+	// in flight and returns its result (Spec 144 A4/FR-021) instead of
+	// falling through to a not-connected error.
+	wakeAdmitted := !certified.certified() && !client.IsConnected() && u.proxy != nil &&
+		(client.IsReconnecting() || (!client.IsConnecting() && u.proxy.canWakeOnUse(client, serverName)))
 	if wakeAdmitted {
 		var wakeErr error
 		pinnedEpoch, wakeErr = u.proxy.wakeForDispatch(dispatchCtx, client, serverName, toolName, true, gate.approval)

@@ -277,19 +277,29 @@ func (r *Runtime) connectAllWithRetry(ctx context.Context) {
 	stats := r.upstreamManager.GetStats()
 	serverStats, _ := stats["servers"].(map[string]interface{})
 
-	// Sleeping is read from the supervisor's authoritative retained snapshot.
+	// Sleeping is read from the supervisor's authoritative retained snapshot,
+	// re-read for each server: a wake running while this pass counts must not
+	// leave a stale "(N sleeping)" line behind.
 	var sleeping func(name string) bool
 	if r.supervisor != nil {
-		snapshot := r.supervisor.CurrentSnapshot()
 		sleeping = func(name string) bool {
+			snapshot := r.supervisor.CurrentSnapshot()
+			if snapshot == nil {
+				return false
+			}
 			status, ok := snapshot.Servers[name]
-			return ok && status.Sleeping && !status.Connected
+			return ok && status != nil && status.Sleeping && !status.Connected
 		}
 	}
 	connectedCount, sleepingCount, totalCount := connectionProgress(serverStats, sleeping)
 	settledCount := connectedCount + sleepingCount
 
-	if message := connectionPhaseMessage(connectedCount, sleepingCount, totalCount); message != "" {
+	// Publish a connection phase line when there is one, and clear only a
+	// line this loop rendered earlier: after a sleeper wakes (or disappears)
+	// the old "(%d sleeping)" text must go, but an unrelated status message
+	// ("Server is ready", a configuration notice) is not this loop's to erase.
+	message := connectionPhaseMessage(connectedCount, sleepingCount, totalCount)
+	if message != "" || strings.HasPrefix(r.CurrentStatus().Message, connectionPhasePrefix) {
 		r.UpdatePhaseMessage(message)
 	}
 
@@ -303,6 +313,11 @@ func (r *Runtime) connectAllWithRetry(ctx context.Context) {
 	}
 }
 
+// connectionPhasePrefix starts every line the background connect loop
+// renders, so the loop can tell its own line from any other status message
+// before clearing it.
+const connectionPhasePrefix = "Connected to "
+
 // connectionPhaseMessage renders the /status line for the background connect
 // loop. The last case matters: once a sleeper wakes (or disappears), the old
 // "(%d sleeping)" line would otherwise stay on screen forever because no branch
@@ -310,11 +325,11 @@ func (r *Runtime) connectAllWithRetry(ctx context.Context) {
 func connectionPhaseMessage(connected, sleepingCount, total int) string {
 	switch {
 	case connected+sleepingCount < total:
-		return fmt.Sprintf("Connected to %d/%d servers, retrying...", connected, total)
+		return fmt.Sprintf("%s%d/%d servers, retrying...", connectionPhasePrefix, connected, total)
 	case sleepingCount > 0 && connected < total:
-		return fmt.Sprintf("Connected to %d/%d servers (%d sleeping)", connected, total, sleepingCount)
-	case total > 0:
-		return fmt.Sprintf("Connected to %d/%d servers", connected, total)
+		return fmt.Sprintf("%s%d/%d servers (%d sleeping)", connectionPhasePrefix, connected, total, sleepingCount)
+	case connected < total:
+		return fmt.Sprintf("%s%d/%d servers", connectionPhasePrefix, connected, total)
 	default:
 		return ""
 	}

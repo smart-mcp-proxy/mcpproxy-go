@@ -74,7 +74,7 @@ func TestUpstreamServers_IdleSleepTimeout(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, res.IsError, fwdResultText(t, res))
 
-	stored := func(t *testing.T) *config.Duration {
+	stored := func(t *testing.T) *config.IdleSleepDuration {
 		t.Helper()
 		sc, err := p.storage.GetUpstreamServer("sleeper")
 		require.NoError(t, err)

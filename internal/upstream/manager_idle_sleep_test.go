@@ -577,3 +577,38 @@ func TestIdleSleep_ListResourcesKeepsSleepingServerResources(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, inv.Resources)
 }
+
+// FR-022: after a failed wake the server is back on its ordinary retry
+// policy, so an on-demand wake must not redial before the backoff elapses.
+func TestIdleSleep_WakeRespectsBackoff(t *testing.T) {
+	m, client := createTestManagerWithClient(t, idleSleepCfg("idle-sleep", false))
+	m.SetSleepingChecker(func(name string) bool { return name == "idle-sleep" })
+	// A failed wake leaves the client in its error state with a running
+	// backoff ladder (each failure moves LastRetryTime forward).
+	for i := 0; i < 5; i++ {
+		client.StateManager.SetError(fmt.Errorf("dial refused"))
+	}
+
+	_, woke, err := m.WakeToolIfSleeping(context.Background(), "idle-sleep", "any_tool", nil)
+	require.NoError(t, err)
+	require.False(t, woke, "no redial before the backoff window")
+
+	// Control: a cleanly slept server (no failure history) still wakes; the
+	// wake itself fails here because there is no upstream to connect to.
+	m2, _ := createTestManagerWithClient(t, idleSleepCfg("idle-sleep", false))
+	m2.SetSleepingChecker(func(name string) bool { return name == "idle-sleep" })
+	_, woke, _ = m2.WakeToolIfSleeping(context.Background(), "idle-sleep", "any_tool", nil)
+	require.True(t, woke, "a sleeper with no failure history is woken")
+}
+
+// callTool carries no approval record to re-check the tool against after a
+// wake, so it refuses to wake a sleeper: the front-door wake path owns that.
+func TestIdleSleep_CallToolRefusesToWakeSleeper(t *testing.T) {
+	m, _ := createTestManagerWithClient(t, idleSleepCfg("idle-sleep", true))
+	m.SetSleepingChecker(func(name string) bool { return name == "idle-sleep" })
+
+	_, err := m.CallTool(context.Background(), "idle-sleep:any_tool", nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot wake it safely")
+	assert.NotContains(t, err.Error(), "(asleep) and did not wake")
+}

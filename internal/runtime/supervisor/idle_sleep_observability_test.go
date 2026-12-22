@@ -10,6 +10,7 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 )
 
 func drainWakeEvents(ch <-chan Event) []Event {
@@ -114,4 +115,29 @@ func TestIdleSleep_ActivityEdgeBeforeConnectEventDoesNotReportWoken(t *testing.T
 	sup.updateSnapshotFromEvent(connectionEvent("s", true))
 	require.Empty(t, drainWakeEvents(events))
 	require.False(t, sup.serverSleeping("s"))
+}
+
+// A failed wake returns the server to the ordinary retry policy (FR-022): the
+// sleep marker no longer suppresses the plan, and the client's backoff still
+// paces the next attempt.
+func TestIdleSleep_FailedWakeFollowsRetryPolicy(t *testing.T) {
+	now := time.Now()
+	old := now.Add(-time.Hour)
+	srv := &config.ServerConfig{Name: "s", Enabled: true, IdleSleepTimeout: sleepDuration(time.Minute)}
+	retained := retainedConnected(true, old, old)
+	retained.Connected = false
+	retained.Sleeping = true
+	sup, _, snap := idleSleepFixture(t, &config.Config{}, srv, retained)
+
+	actual := &ServerState{Name: "s", Connected: false, LastActivity: now, ConnectedAt: old}
+	sup.updateSnapshot(snap, map[string]*ServerState{"s": actual})
+	plan := sup.computeReconcilePlan(snap, map[string]*ServerState{"s": actual}, map[string]bool{})
+	require.Equal(t, ActionConnect, plan.Actions["s"], "no sleep marker may suppress the retry")
+
+	// Inside the backoff window the ordinary policy waits.
+	backoff := &ServerState{Name: "s", Connected: false, LastActivity: now,
+		ConnectionInfo: &types.ConnectionInfo{State: types.StateError, RetryCount: 5, LastRetryTime: now}}
+	sup.updateSnapshot(snap, map[string]*ServerState{"s": backoff})
+	plan = sup.computeReconcilePlan(snap, map[string]*ServerState{"s": backoff}, map[string]bool{})
+	require.Equal(t, ActionNone, plan.Actions["s"], "the backoff window is respected")
 }
