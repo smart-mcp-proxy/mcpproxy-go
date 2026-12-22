@@ -137,28 +137,30 @@ func localBusSocket(address string) string {
 	if address == "" {
 		return "/run/user/" + strconv.Itoa(os.Getuid()) + "/bus"
 	}
-	for _, endpoint := range strings.Split(address, ";") {
-		if !strings.HasPrefix(endpoint, "unix:") {
+	// godbus may connect to the first endpoint. Skipping it could read
+	// a credential from a different session bus than the ordinary provider.
+	endpoint, _, _ := strings.Cut(address, ";")
+	attributes, ok := strings.CutPrefix(endpoint, "unix:")
+	if !ok {
+		return ""
+	}
+	for _, attribute := range strings.Split(attributes, ",") {
+		key, raw, ok := strings.Cut(attribute, "=")
+		if !ok {
 			continue
 		}
-		for _, attribute := range strings.Split(strings.TrimPrefix(endpoint, "unix:"), ",") {
-			key, raw, ok := strings.Cut(attribute, "=")
-			if !ok {
-				continue
+		value, err := url.PathUnescape(raw)
+		if err != nil || strings.ContainsRune(value, 0) {
+			continue
+		}
+		switch key {
+		case "path":
+			if strings.HasPrefix(value, "/") {
+				return value
 			}
-			value, err := url.PathUnescape(raw)
-			if err != nil || strings.ContainsRune(value, 0) {
-				continue
-			}
-			switch key {
-			case "path":
-				if strings.HasPrefix(value, "/") {
-					return value
-				}
-			case "abstract":
-				if value != "" {
-					return "\x00" + value
-				}
+		case "abstract":
+			if value != "" {
+				return "\x00" + value
 			}
 		}
 	}

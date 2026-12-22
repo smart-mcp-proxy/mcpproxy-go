@@ -14,6 +14,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestLocalBusSocketUsesOnlyFirstEndpoint(t *testing.T) {
+	require.Empty(t, localBusSocket("tcp:host=localhost;unix:path=/tmp/second"))
+	require.Empty(t, localBusSocket("unix:path=relative;unix:path=/tmp/second"))
+	require.Equal(t, "/tmp/first", localBusSocket("unix:path=/tmp/first;tcp:host=localhost"))
+	require.Equal(t, "\x00first", localBusSocket("unix:abstract=first;unix:path=/tmp/second"))
+}
+
 func TestKeyringRecoveryKeepsOrdinaryProvider(t *testing.T) {
 	clearHeadlessEnv(t)
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
@@ -110,6 +117,13 @@ func TestLinuxKeyringPrivateSession(t *testing.T) {
 		require.ErrorIs(t, err, step.want, step.phase)
 		if step.want == nil {
 			require.Equal(t, "synthetic-keyring-fixture", value)
+			// A later, working bus must not supply a credential for a different endpoint.
+			address := os.Getenv("DBUS_SESSION_BUS_ADDRESS")
+			t.Setenv("DBUS_SESSION_BUS_ADDRESS", "tcp:host=localhost;"+address)
+			value, err = r.Resolve(ctx, ref)
+			require.ErrorIs(t, err, ErrKeyringReadUnavailable)
+			require.Empty(t, value)
+			t.Setenv("DBUS_SESSION_BUS_ADDRESS", address)
 			t.Setenv("CI", "true")
 			_, err = r.Resolve(ctx, ref)
 			require.ErrorIs(t, err, ErrKeyringReadUnavailable)
