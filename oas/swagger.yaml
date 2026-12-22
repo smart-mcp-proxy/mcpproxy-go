@@ -4093,6 +4093,8 @@ components:
           $ref: '#/components/schemas/contracts.SecurityScanSummary'
         should_retry:
           type: boolean
+        sleep:
+          $ref: '#/components/schemas/contracts.SleepInfo'
         sleeping:
           description: |-
             Sleeping reports an enabled server stopped by the idle-sleep timer
@@ -4445,6 +4447,24 @@ components:
           uniqueItems: false
         success:
           type: boolean
+      type: object
+    contracts.SleepInfo:
+      description: |-
+        Sleep is the structured idle-sleep state of this server (Spec 144
+        FR-026): whether the timer is enabled, its resolved timeout, and the
+        lifecycle markers. The flat idle_sleep_timeout* fields remain for the
+        FR-036 readback.
+      properties:
+        enabled:
+          type: boolean
+        last_activity_at:
+          type: string
+        since:
+          type: string
+        sleeping:
+          type: boolean
+        timeout:
+          type: string
       type: object
     contracts.SuccessResponse:
       allOf:

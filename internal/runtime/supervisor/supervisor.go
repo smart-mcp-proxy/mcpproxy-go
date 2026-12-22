@@ -1111,6 +1111,10 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 			// stale marker cannot keep showing "Sleeping" on that row or
 			// suppress its reconnect after re-enabling (Spec 144 FR-025).
 			state.Sleeping = existing.Sleeping && srv.Enabled && !srv.Quarantined
+			if state.Sleeping {
+				// Same sleep episode: keep its start time (FR-026 `since`).
+				state.SleepingSince = existing.SleepingSince
+			}
 			if state.LastActivity.IsZero() {
 				state.LastActivity = previousActivity
 			}
@@ -1131,12 +1135,14 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 			// edge reports one.
 			if state.Sleeping && activityEdge && !state.Connected {
 				state.Sleeping = false
+				state.SleepingSince = time.Time{}
 				s.logger.Debug("Sleep marker cleared after a wake attempt that did not connect",
 					zap.String("server", srv.Name),
 					zap.Time("last_activity", state.LastActivity))
 			}
 			if state.Connected && state.Sleeping {
 				state.Sleeping = false
+				state.SleepingSince = time.Time{}
 				// The upstream connect handler and executeAction normally
 				// clear the marker and emit first; this covers a dropped
 				// connect event under stateMu, where the edge is still
@@ -2001,6 +2007,7 @@ func (s *Supervisor) updateSnapshotFromEvent(event Event) {
 			// ActionNone for an already-connected server.
 			if connected && sleeping {
 				state.Sleeping = false
+				state.SleepingSince = time.Time{}
 				payload := map[string]interface{}{"reason": wakeReasonCall}
 				if ms, ok := wakeDuration(state.LastActivity, event.Timestamp); ok {
 					payload["wake_ms"] = ms
@@ -2201,13 +2208,20 @@ func (s *Supervisor) SetSleepingMarkerForTest(name string, sleeping bool) {
 		if serverName == name {
 			copyState.Sleeping = sleeping
 			if sleeping {
+				copyState.SleepingSince = time.Now()
 				copyState.Connected = false
+			} else {
+				copyState.SleepingSince = time.Time{}
 			}
 		}
 		next.Servers[serverName] = &copyState
 	}
 	if _, ok := next.Servers[name]; !ok {
-		next.Servers[name] = &ServerState{Name: name, Sleeping: sleeping}
+		entry := &ServerState{Name: name, Sleeping: sleeping}
+		if sleeping {
+			entry.SleepingSince = time.Now()
+		}
+		next.Servers[name] = entry
 	}
 	s.snapshot.Store(next)
 }
@@ -2246,7 +2260,10 @@ func (s *Supervisor) setSleepingMarker(name string, sleeping bool) {
 		if serverName == name {
 			copyState.Sleeping = sleeping
 			if sleeping {
+				copyState.SleepingSince = time.Now()
 				copyState.Connected = false
+			} else {
+				copyState.SleepingSince = time.Time{}
 			}
 		}
 		next.Servers[serverName] = &copyState

@@ -2292,14 +2292,27 @@ func idleSleepSource(global, server *config.Duration) string {
 	}
 }
 
+// idleSleepStateProvider is implemented by a controller that can expose the
+// lifecycle timestamps behind the REST `sleep` object (Spec 144 FR-026).
+// Optional: controllers that cannot (test doubles, older embeddings) still
+// serve the rest of the payload, with the timestamps omitted.
+type idleSleepStateProvider interface {
+	IdleSleepStates() map[string]contracts.IdleSleepState
+}
+
 // enrichServersWithIdleSleep adds the RAW per-server override (absent stays
 // absent) plus the resolved timeout and its source to each REST server
-// payload (Spec 144 FR-036). Servers the desired config does not know are left
-// untouched rather than given a fabricated value.
+// payload (Spec 144 FR-036), and the structured `sleep` object (Spec 144
+// FR-026). Servers the desired config does not know are left untouched rather
+// than given a fabricated value.
 func (s *Server) enrichServersWithIdleSleep(servers []contracts.Server) {
 	cfg := s.controller.GetCurrentConfig()
 	if cfg == nil {
 		return
+	}
+	var sleepStates map[string]contracts.IdleSleepState
+	if provider, ok := s.controller.(idleSleepStateProvider); ok {
+		sleepStates = provider.IdleSleepStates()
 	}
 	for i := range servers {
 		var sc *config.ServerConfig
@@ -2316,9 +2329,37 @@ func (s *Server) enrichServersWithIdleSleep(servers []contracts.Server) {
 			raw := config.Duration(*sc.IdleSleepTimeout)
 			servers[i].IdleSleepTimeout = &raw
 		}
-		effective := config.Duration(cfg.ResolveIdleSleepTimeout(sc))
+		resolved := cfg.ResolveIdleSleepTimeout(sc)
+		effective := config.Duration(resolved)
 		servers[i].IdleSleepTimeoutEffective = &effective
 		servers[i].IdleSleepTimeoutSource = idleSleepSource((*config.Duration)(cfg.IdleSleepTimeout), (*config.Duration)(sc.IdleSleepTimeout))
+
+		// FR-026: timer state from the effective config, lifecycle state from
+		// the core, reported independently. A server asleep when its timeout
+		// became 0s reads {enabled:false, sleeping:true} until its next start.
+		sleep := contracts.SleepInfo{
+			Enabled:  resolved > 0,
+			Sleeping: servers[i].Sleeping,
+		}
+		if sleep.Enabled {
+			sleep.Timeout = resolved.String()
+			if state, ok := sleepStates[servers[i].Name]; ok {
+				if !state.LastActivityAt.IsZero() {
+					lastActivity := state.LastActivityAt
+					sleep.LastActivityAt = &lastActivity
+				}
+				if sleep.Sleeping && !state.SleepingSince.IsZero() {
+					since := state.SleepingSince
+					sleep.Since = &since
+				}
+			}
+		}
+		servers[i].Sleep = &sleep
+		// A sleeping server is disconnected on purpose; connected:true would
+		// contradict the lifecycle state this object reports.
+		if sleep.Sleeping {
+			servers[i].Connected = false
+		}
 	}
 }
 

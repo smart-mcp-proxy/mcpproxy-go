@@ -225,6 +225,12 @@ func TestIdleSleep_SetSleepingMarkerBumpsVersion(t *testing.T) {
 	after := sup.CurrentSnapshot()
 	require.True(t, after.Servers["s"].Sleeping)
 	require.Greater(t, after.Version, before, "a published marker change must move the snapshot version")
+	require.False(t, after.Servers["s"].SleepingSince.IsZero(), "entering sleep records the episode start (FR-026 since)")
+
+	sup.setSleepingMarker("s", false)
+	woken := sup.CurrentSnapshot()
+	require.False(t, woken.Servers["s"].Sleeping)
+	require.True(t, woken.Servers["s"].SleepingSince.IsZero(), "a wake clears the episode start")
 }
 
 type staleSleepUpstream struct {

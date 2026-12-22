@@ -94,6 +94,11 @@ type Server struct {
 	// "server", "global" or "default".
 	IdleSleepTimeoutEffective *config.Duration `json:"idle_sleep_timeout_effective,omitempty" swaggertype:"string"`
 	IdleSleepTimeoutSource    string           `json:"idle_sleep_timeout_source,omitempty"`
+	// Sleep is the structured idle-sleep state of this server (Spec 144
+	// FR-026): whether the timer is enabled, its resolved timeout, and the
+	// lifecycle markers. The flat idle_sleep_timeout* fields remain for the
+	// FR-036 readback.
+	Sleep *SleepInfo `json:"sleep,omitempty"`
 	// AutoApproveToolChanges mirrors config.ServerConfig.AutoApproveToolChanges
 	// (MCP-2930): the per-server intent to auto-approve new/changed tools past
 	// the trust baseline. Tri-state *bool — nil means "never set" (omitted from
@@ -172,6 +177,36 @@ type Server struct {
 	MaxConcurrentRequests *int             `json:"max_concurrent_requests,omitempty"`
 	QueueSize             *int             `json:"queue_size,omitempty"`
 	QueueTimeout          *config.Duration `json:"queue_timeout,omitempty" swaggertype:"string"`
+}
+
+// SleepInfo is the structured idle-sleep state of one server on the REST
+// payload (Spec 144 FR-026).
+//
+// Enabled describes the TIMER, resolved from the effective configuration (an
+// effective timeout above zero), never the server's admin enabled flag.
+// Sleeping is the lifecycle marker, reported independently: a server that was
+// asleep when its timeout became 0s keeps reading {enabled:false,
+// sleeping:true} until its next start, matching health.status sleeping.
+// Timeout is present only when the timer is enabled; Since only while
+// sleeping; LastActivityAt whenever the core knows the last activity edge.
+type SleepInfo struct {
+	Enabled        bool       `json:"enabled"`
+	Timeout        string     `json:"timeout,omitempty"`
+	Sleeping       bool       `json:"sleeping"`
+	Since          *time.Time `json:"since,omitempty"`
+	LastActivityAt *time.Time `json:"last_activity_at,omitempty"`
+}
+
+// IdleSleepState carries the lifecycle timestamps behind SleepInfo. It is
+// transport between the core and the REST enrichment, not a wire type: the
+// controller hands it over through an optional interface, and the enrichment
+// folds it into each server's SleepInfo.
+type IdleSleepState struct {
+	// SleepingSince is when the server last entered sleep; zero while awake.
+	SleepingSince time.Time
+	// LastActivityAt is the last activity edge the idle timer observed; zero
+	// when unknown.
+	LastActivityAt time.Time
 }
 
 // Diagnostic is the REST-API representation of a classified server failure.

@@ -378,6 +378,17 @@ export interface PreflightResponse {
   max_concurrent_requests?: number;
   queue_size?: number;
   queue_timeout?: string; // Go duration string, e.g. '30s'
+  // Spec 144 FR-026 structured idle-sleep state. The flat timeout fields are
+  // a separate readback (FR-036).
+  sleep?: SleepInfo;
+}
+
+export interface SleepInfo {
+  enabled: boolean; // idle-sleep timer enabled for this server (effective timeout > 0)
+  timeout?: string; // Go duration string; present only when enabled
+  sleeping: boolean; // lifecycle marker, independent of enabled
+  since?: string; // ISO date string; present only while sleeping
+  last_activity_at?: string; // ISO date string
 }
 
 export interface SecurityScanSummary {

@@ -2076,6 +2076,39 @@ func (s *Server) GetUpstreamStats() map[string]interface{} {
 	return stats
 }
 
+// IdleSleepStates exposes the lifecycle timestamps behind the REST `sleep`
+// object (Spec 144 FR-026). The httpapi enrichment reaches it through an
+// optional interface, like the other side-channel providers on this
+// controller; unit-test doubles simply do not implement it.
+//
+// The supervisor's retained snapshot is the authoritative lifecycle state: a
+// sleeping entry keeps the time it entered sleep (cleared on every wake path),
+// and LastActivity is the edge the idle timer itself observes.
+func (s *Server) IdleSleepStates() map[string]contracts.IdleSleepState {
+	if s.runtime == nil {
+		return nil
+	}
+	supervisor := s.runtime.Supervisor()
+	if supervisor == nil {
+		return nil
+	}
+	snapshot := supervisor.CurrentSnapshot()
+	if snapshot == nil {
+		return nil
+	}
+	states := make(map[string]contracts.IdleSleepState, len(snapshot.Servers))
+	for name, state := range snapshot.Servers {
+		if state == nil {
+			continue
+		}
+		states[name] = contracts.IdleSleepState{
+			SleepingSince:  state.SleepingSince,
+			LastActivityAt: state.LastActivity,
+		}
+	}
+	return states
+}
+
 // GetAllServers returns information about all upstream servers for tray UI.
 // Phase 6: Uses lock-free StateView for instant responses (<1ms) even during tool indexing.
 func (s *Server) GetAllServers() ([]map[string]interface{}, error) {

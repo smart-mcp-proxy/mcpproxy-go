@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 )
 
 func idlePtr(d time.Duration) *config.IdleSleepDuration {
@@ -133,10 +134,18 @@ type idleSleepServersController struct {
 	baseController
 	apiKey string
 	cfg    *config.Config
+	rows   []map[string]interface{}
+	states map[string]contracts.IdleSleepState
 }
 
 func (m *idleSleepServersController) GetCurrentConfig() *config.Config { return m.cfg }
+func (m *idleSleepServersController) IdleSleepStates() map[string]contracts.IdleSleepState {
+	return m.states
+}
 func (m *idleSleepServersController) GetAllServers() ([]map[string]interface{}, error) {
+	if m.rows != nil {
+		return m.rows, nil
+	}
 	return []map[string]interface{}{
 		{"name": "with-override", "protocol": "stdio", "enabled": true},
 		{"name": "inherits", "protocol": "stdio", "enabled": true},
@@ -234,4 +243,101 @@ func TestHandleAddServer_IdleSleepTimeoutBounds(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
 	assert.Contains(t, w.Body.String(), "must be 0s (disabled) or between 1m0s and 24h0m0s")
 	assert.Nil(t, ctrl.captured, "a rejected value reaches no controller")
+}
+
+// TestGetServers_IdleSleepObject is Spec 144 FR-026: the structured `sleep`
+// object is built from the effective configuration (enabled/timeout) and the
+// lifecycle state (sleeping/since), independently, and a sleeping server is
+// never reported connected. The flat FR-036 fields stay alongside it.
+func TestGetServers_IdleSleepObject(t *testing.T) {
+	lastActivity := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	since := time.Date(2026, 5, 1, 11, 0, 0, 0, time.UTC)
+
+	ctrl := &idleSleepServersController{
+		apiKey: "test-key",
+		cfg: &config.Config{
+			APIKey:           "test-key",
+			IdleSleepTimeout: idlePtr(15 * time.Minute),
+			Servers: []*config.ServerConfig{
+				{Name: "off", IdleSleepTimeout: idlePtr(0)},
+				{Name: "off-asleep", IdleSleepTimeout: idlePtr(0)},
+				{Name: "on-awake"},
+				{Name: "on-sleepy"},
+			},
+		},
+		rows: []map[string]interface{}{
+			{"name": "off", "protocol": "stdio", "enabled": true, "connected": true},
+			{"name": "off-asleep", "protocol": "stdio", "enabled": true, "connected": true, "sleeping": true},
+			{"name": "on-awake", "protocol": "stdio", "enabled": true, "connected": true},
+			{"name": "on-sleepy", "protocol": "stdio", "enabled": true, "connected": true, "sleeping": true},
+		},
+		states: map[string]contracts.IdleSleepState{
+			"on-awake":  {LastActivityAt: lastActivity},
+			"on-sleepy": {LastActivityAt: lastActivity, SleepingSince: since},
+		},
+	}
+	srv := NewServer(ctrl, zap.NewNop().Sugar(), nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/servers", nil)
+	req.Header.Set("X-API-Key", "test-key")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+
+	var resp struct {
+		Data struct {
+			Servers []map[string]interface{} `json:"servers"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	byName := map[string]map[string]interface{}{}
+	for _, s := range resp.Data.Servers {
+		byName[s["name"].(string)] = s
+	}
+	sleepOf := func(name string) map[string]interface{} {
+		t.Helper()
+		row, ok := byName[name]
+		require.True(t, ok, "missing row %q", name)
+		sleep, ok := row["sleep"].(map[string]interface{})
+		require.True(t, ok, "%q carries no sleep object: %#v", name, row)
+		return sleep
+	}
+
+	// Sleep off: only the two state keys, no timeout and no timestamps.
+	off := sleepOf("off")
+	assert.Equal(t, false, off["enabled"])
+	assert.Equal(t, false, off["sleeping"])
+	assert.NotContains(t, off, "timeout")
+	assert.NotContains(t, off, "since")
+	assert.NotContains(t, off, "last_activity_at")
+	assert.Equal(t, true, byName["off"]["connected"], "an awake server keeps its connected value")
+
+	// Asleep when the timeout became 0s: the timer is off, the lifecycle
+	// marker stays until the next start, and connected is false.
+	offAsleep := sleepOf("off-asleep")
+	assert.Equal(t, false, offAsleep["enabled"])
+	assert.Equal(t, true, offAsleep["sleeping"])
+	assert.NotContains(t, offAsleep, "timeout")
+	assert.Equal(t, false, byName["off-asleep"]["connected"])
+
+	// Sleep on, awake: timer details and last activity, no `since`.
+	onAwake := sleepOf("on-awake")
+	assert.Equal(t, true, onAwake["enabled"])
+	assert.Equal(t, "15m0s", onAwake["timeout"])
+	assert.Equal(t, false, onAwake["sleeping"])
+	assert.Equal(t, lastActivity.Format(time.RFC3339), onAwake["last_activity_at"])
+	assert.NotContains(t, onAwake, "since")
+	assert.Equal(t, true, byName["on-awake"]["connected"])
+
+	// Sleep on, sleeping: both timestamps, connected forced false.
+	onSleepy := sleepOf("on-sleepy")
+	assert.Equal(t, true, onSleepy["enabled"])
+	assert.Equal(t, "15m0s", onSleepy["timeout"])
+	assert.Equal(t, true, onSleepy["sleeping"])
+	assert.Equal(t, since.Format(time.RFC3339), onSleepy["since"])
+	assert.Equal(t, lastActivity.Format(time.RFC3339), onSleepy["last_activity_at"])
+	assert.Equal(t, false, byName["on-sleepy"]["connected"])
+
+	// FR-036 flat fields are untouched by the structured object.
+	assert.Equal(t, "0s", byName["off"]["idle_sleep_timeout_effective"])
+	assert.Equal(t, "15m0s", byName["on-sleepy"]["idle_sleep_timeout_effective"])
 }

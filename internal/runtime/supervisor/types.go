@@ -69,10 +69,14 @@ type ServerState struct {
 	// server whose process was intentionally stopped after a sleep decision;
 	// its retained Tools stay readable. LastActivity and InFlight come from
 	// the managed client.
-	Sleeping     bool
-	LastActivity time.Time
-	ConnectedAt  time.Time
-	InFlight     int
+	Sleeping bool
+	// SleepingSince is when Sleeping last became true; zero while awake. It
+	// backs the REST `sleep.since` field (Spec 144 FR-026) and is cleared on
+	// every wake path so a new sleep episode never reports the old time.
+	SleepingSince time.Time
+	LastActivity  time.Time
+	ConnectedAt   time.Time
+	InFlight      int
 
 	// Reconciliation metadata
 	DesiredVersion int64 // Config version that defines this desired state
