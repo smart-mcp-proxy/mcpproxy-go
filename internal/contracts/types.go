@@ -287,9 +287,10 @@ type FindingCounts struct {
 
 // QuarantineStats represents tool quarantine metrics for a server.
 type QuarantineStats struct {
-	PendingCount int `json:"pending_count"` // Number of newly discovered tools awaiting approval
-	ChangedCount int `json:"changed_count"` // Number of tools whose description/schema changed since approval
-	BlockedCount int `json:"blocked_count"` // Number of disabled (blocked) tools
+	PendingCount      int  `json:"pending_count"`                 // Number of newly discovered tools awaiting approval
+	ChangedCount      int  `json:"changed_count"`                 // Number of tools whose description/schema changed since approval
+	BlockedCount      int  `json:"blocked_count"`                 // Disabled tools in the catalog, or all disabled records when stale
+	BlockedCountStale bool `json:"blocked_count_stale,omitempty"` // Catalog unavailable; blocked_count may include removed tools
 }
 
 // OAuthConfig represents OAuth configuration for a server

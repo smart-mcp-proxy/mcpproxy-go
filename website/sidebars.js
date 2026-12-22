@@ -39,6 +39,7 @@ const sidebars = {
         'guides/diagnose-unavailable-tool',
         'guides/discover-tools-on-demand',
         'guides/review-tool-before-use',
+        'guides/agent-managed-access',
       ],
     },
     {

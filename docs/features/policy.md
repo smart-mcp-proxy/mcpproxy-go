@@ -268,6 +268,19 @@ On the first start of this version, when your configuration has `profiles`, an `
 
 The conversion changes no access decision. Builds before the all-servers scope read `"*"` in a profile's `servers` as a server named `*`, which matched nothing, so the migration drops that entry (a profile with only `"*"` gets `servers: []`) and warns (`all_servers_not_migrated`); add `servers: ["*"]` and `requires: [all_servers]` to `policy.yaml` to opt in. It runs once: later starts load the file. A configuration with no profiles and no bindings writes no file; the first profile you create (through any door) creates it. If the migration fails, the existing configuration stays in force and keeps working as before (profiles are still read from `mcp_config.json`), and `mcpproxy doctor` reports why.
 
+### The notice you get
+
+The migration is automatic: there is no Migrate button and no step to run. When it writes a revision, MCPProxy leaves a one-time notice, until you dismiss it:
+
+> Your profiles now live in policy.yaml. Access is unchanged. A backup of the previous configuration is at `<path>`.
+
+- **Web UI**: an info block on **Profiles** and on the dashboard, with **View policy file**, **See the revision** (the revision history) and **Dismiss**.
+- **`mcpproxy doctor`**: the same text as an informational finding (`policy.notice.policy_migration`) until you dismiss it or it is 30 days old.
+- **macOS tray**: one notification on the first start after the migration.
+- **Dismiss from a terminal**: `mcpproxy policy notices dismiss policy_migration`.
+
+Nothing is shown when the migration wrote nothing (no profiles and no bindings), nor on an install that migrated before this notice existed. Only administrators see it; agent tokens never do. Until the notice is dismissed, hand edits to `profiles` in `mcp_config.json` are reverted (the copy there is generated from the policy file); edit `policy.yaml` instead.
+
 ## Editing the file by hand
 
 Edit `policy.yaml` with any editor. MCPProxy watches the file and loads a saved edit within a moment, as a new revision with the source `file`; sessions whose tools change are told so. Every load is checked first:
@@ -287,7 +300,7 @@ Every change is a new revision made against a **base** revision; a write whose b
 
 - **CLI**: `mcpproxy policy show | diff | apply | rule | history | rollback | proposals` ([Policy commands](../cli/policy-commands.md)).
 - **REST**: `/api/v1/policy…` ([REST API](../api/rest-api.md#policy)).
-- **MCP**: the `policy` tool (`read`, `schema`, `validate`, `diff`, `explain`, `submit`, `proposal_status`), listed for administrators and for agents whose profile has `capabilities.policy: propose`.
+- **MCP**: the `policy` tool (`read`, `schema`, `validate`, `diff`, `explain`, `suggest`, `submit`, `proposal_status`), listed for administrators and for agents whose profile has `capabilities.policy: propose`.
 
 Each change is labelled **narrowing** (it can only take access away) or **widening** (anything else, including description and title changes, a changed classification, a removed profile and a moved binding). A widening change from an agent does not take effect: it becomes a **proposal** that an administrator approves (`mcpproxy policy proposals approve <id>`), which applies it on the revision it was made against. This holds for an administrator credential on MCP too, and for the `profiles` tool: its widening writes answer with the proposal instead of changing anything.
 
@@ -298,7 +311,7 @@ profiles:
       policy: propose   # agents bound to "work" may propose rule changes for "work"
 ```
 
-A proposer sends per-rule operations on its own profile only, and sees only the effect of its own operations. Every write attempt, applied or not, is a `policy_change` [activity](activity-log.md) row visible to administrators only.
+A proposer sends per-rule operations on its own profile only, and sees only the effect of its own operations. For the whole flow with a setup agent and working agents, see [Let an agent set up access for other agents](../guides/agent-managed-access.md). Every write attempt, applied or not, is a `policy_change` [activity](activity-log.md) row visible to administrators only.
 
 ## What happens to mcp_config.json
 

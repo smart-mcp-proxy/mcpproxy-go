@@ -456,3 +456,49 @@ func TestPolicyREST_ExistingDoorRefusalLeavesOneRow(t *testing.T) {
 		assert.Equal(t, storage.PolicyChangeRejected, rows[0].PolicyChange.Outcome, name)
 	}
 }
+
+func notices(out map[string]any) []any {
+	h, _ := dataOf(out)["health"].(map[string]any)
+	n, _ := h["notices"].([]any)
+	return n
+}
+
+func TestPolicyREST_MigrationNoticeAndDismiss(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	key := f.mint("ro-agent", "work-readonly")
+
+	code, out := f.req(http.MethodGet, "/api/v1/policy", restV3AdminKey, "", nil, "")
+	require.Equal(t, http.StatusOK, code, out)
+	ns := notices(out)
+	require.Len(t, ns, 1, out)
+	n := ns[0].(map[string]any)
+	assert.Equal(t, "policy_migration", n["id"])
+	assert.EqualValues(t, 1, n["revision"])
+	assert.NotEmpty(t, n["at"])
+
+	// Scoped callers never see notices, on /policy or /status.
+	code, out = f.req(http.MethodGet, "/api/v1/policy", key, "", nil, "")
+	require.Equal(t, http.StatusOK, code)
+	raw, _ := json.Marshal(out)
+	assert.NotContains(t, string(raw), "notices")
+	code, out = f.req(http.MethodGet, "/api/v1/status", key, "", nil, "")
+	require.Equal(t, http.StatusOK, code)
+	raw, _ = json.Marshal(out)
+	assert.NotContains(t, string(raw), "notices")
+
+	// Dismiss is administrator-only.
+	code, _ = f.req(http.MethodPost, "/api/v1/policy/notices/policy_migration/dismiss", key, "", nil, "")
+	assert.Equal(t, http.StatusForbidden, code)
+	_, out = f.req(http.MethodGet, "/api/v1/policy", restV3AdminKey, "", nil, "")
+	require.Len(t, notices(out), 1)
+
+	for i := 0; i < 2; i++ { // idempotent
+		code, out = f.req(http.MethodPost, "/api/v1/policy/notices/policy_migration/dismiss", restV3AdminKey, "", nil, "")
+		require.Equal(t, http.StatusOK, code, out)
+	}
+	_, out = f.req(http.MethodGet, "/api/v1/policy", restV3AdminKey, "", nil, "")
+	assert.Empty(t, notices(out))
+
+	code, _ = f.req(http.MethodPost, "/api/v1/policy/notices/nope/dismiss", restV3AdminKey, "", nil, "")
+	assert.Equal(t, http.StatusNotFound, code)
+}

@@ -1467,6 +1467,9 @@ struct StatusResponse: Codable {
     /// Spec 109 FR-044a: the effective telemetry state (env opt-out vs config
     /// vs default). Omitted for scoped callers and by a core that predates it.
     let telemetry: TelemetryStateDTO?
+    /// Spec 149: the policy block. `notices` lists the undismissed one-time
+    /// notices (administrators only; omitted otherwise and by an older core).
+    let policy: StatusPolicy?
 
     enum CodingKeys: String, CodingKey {
         case running
@@ -1478,6 +1481,7 @@ struct StatusResponse: Codable {
         case defaultInstructions = "default_instructions"
         case features
         case telemetry
+        case policy
     }
 
     /// Whether the core accepts the Spec 108 `profile`/`client`/`token`
@@ -1485,6 +1489,24 @@ struct StatusResponse: Codable {
     var scopeFiltersAvailable: Bool {
         !(features?.scopeFilters ?? []).isEmpty
     }
+}
+
+/// `GET /api/v1/status` → `policy`.
+struct StatusPolicy: Codable, Equatable {
+    let state: String?
+    let revision: Int?
+    let notices: [StatusPolicyNotice]?
+
+    /// The first-start migration notice, while it is undismissed.
+    var migrationNotice: StatusPolicyNotice? {
+        notices?.first { $0.id == "policy_migration" }
+    }
+}
+
+struct StatusPolicyNotice: Codable, Equatable {
+    let id: String
+    let revision: Int
+    let backup: String?
 }
 
 /// `GET /api/v1/status` → `features`.

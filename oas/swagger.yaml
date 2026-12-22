@@ -3645,8 +3645,12 @@ components:
       description: Tool quarantine metrics for this server
       properties:
         blocked_count:
-          description: Number of disabled (blocked) tools
+          description: Disabled tools in the catalog, or all disabled records when
+            stale
           type: integer
+        blocked_count_stale:
+          description: Catalog unavailable; blocked_count may include removed tools
+          type: boolean
         changed_count:
           description: Number of tools whose description/schema changed since approval
           type: integer
@@ -12070,6 +12074,42 @@ paths:
       - ApiKeyAuth: []
       - ApiKeyQuery: []
       summary: Run or preview the policy migration
+      tags:
+      - policy
+  /api/v1/policy/notices/{id}/dismiss:
+    post:
+      description: 'Administrators only. Idempotent: dismissing a dismissed notice
+        succeeds. An id that was never recorded is 404. Notice ids: policy_migration.'
+      parameters:
+      - description: Notice id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{id, dismissed}'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Agent tokens cannot dismiss notices
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Unknown notice
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Dismiss a one-time policy notice
       tags:
       - policy
   /api/v1/policy/proposals:

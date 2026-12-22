@@ -36,7 +36,7 @@ func TestLauncherOAuthServerHelper(t *testing.T) {
 		t.Skip("helper process only")
 	}
 	oauthserver.StartOnPort(t, port, oauthserver.Options{})
-	select {}
+	runUntilKilled()
 }
 
 // TestLauncherSleepHelper is a launched child that runs until killed.
@@ -44,7 +44,18 @@ func TestLauncherSleepHelper(t *testing.T) {
 	if os.Getenv(launcherSleepHelper) == "" {
 		t.Skip("helper process only")
 	}
-	select {}
+	runUntilKilled()
+}
+
+// runUntilKilled blocks a helper process for good. A bare `select {}` does
+// not: with every goroutine asleep and no timer pending the Go runtime ends
+// the process ("all goroutines are asleep - deadlock!") at a moment of its
+// own choosing, 60 ms to a minute after start, and the test then sees its
+// child exit on its own. A pending timer keeps the detector quiet.
+func runUntilKilled() {
+	for {
+		time.Sleep(time.Hour)
+	}
 }
 
 func freeLoopbackPort(t *testing.T) int {

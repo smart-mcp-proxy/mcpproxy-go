@@ -459,6 +459,10 @@ class APIService {
     return this.data<PolicyDocumentData>(`/api/v1/policy${queryString({ revision: opts.revision })}`)
   }
 
+  async dismissPolicyNotice(id: string): Promise<void> {
+    await this.data<unknown>(`/api/v1/policy/notices/${encodeURIComponent(id)}/dismiss`, { method: 'POST' })
+  }
+
   validatePolicy(candidate: { document?: PolicyDocument; ops?: PolicyRuleOp[] }): Promise<PolicyCandidateView> {
     return this.data<PolicyCandidateView>('/api/v1/policy/validate', { method: 'POST', body: JSON.stringify(candidate) })
   }

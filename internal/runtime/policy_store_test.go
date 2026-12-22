@@ -112,6 +112,35 @@ func TestPolicyMigration_ConvertsProfilesOnce(t *testing.T) {
 	assert.Equal(t, snap.Hash, g.rt.PolicySnapshot().Hash)
 }
 
+// #2388: a "*" servers entry matched nothing before the all-servers scope, so
+// the migration drops it. That difference is the migration's own, not a hand
+// edit of the generated copy.
+func TestPolicyMigration_DroppedStarIsNotAHandEdit(t *testing.T) {
+	g := newPolicyRig(t, func(cfg *config.Config) {
+		cfg.Profiles = append(cfg.Profiles, config.ProfileConfig{Name: "star", Servers: []string{"*"}})
+	})
+	require.Len(t, g.revisions(), 1)
+	assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State, "a first migration reports no hand edit")
+
+	g.rt.policyAfterBoot()
+	cfg, err := config.LoadFromFile(g.cfgPath)
+	require.NoError(t, err)
+	require.NotNil(t, cfg.PolicyMirror, "the generated copy is still written")
+	found := false
+	for _, p := range cfg.Profiles {
+		if p.Name == "star" {
+			found = true
+			assert.Empty(t, p.Servers, "the copy carries the migrated profile")
+		}
+	}
+	assert.True(t, found, "the migrated profile stays in the copy")
+	assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State, "writing the copy reports no hand edit")
+
+	// The next start reads the generated copy: still no hand edit.
+	g.restart()
+	assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State)
+}
+
 func TestPolicyMigration_NothingToMigrateWritesNoFile(t *testing.T) {
 	g := newPolicyRig(t, func(cfg *config.Config) { cfg.Profiles = nil })
 	_, err := os.Stat(g.policyPath())
@@ -390,4 +419,35 @@ func TestPolicyBindings_MintedPinIsSyncedIntoTheDocument(t *testing.T) {
 // resolves deny-all as a dangling pin does (Spec 108 FR-020).
 func TestPolicyPendingPinIsNeverAProfileName(t *testing.T) {
 	assert.False(t, config.IsValidProfileSlug(storage.PolicyPendingPin))
+}
+
+func TestPolicyMigration_RecordsNoticeOnce(t *testing.T) {
+	g := newPolicyRig(t, nil)
+
+	notices := g.rt.PolicyHealth().Notices
+	require.Len(t, notices, 1)
+	n := notices[0]
+	assert.Equal(t, "policy_migration", n.ID)
+	assert.Equal(t, g.revisions()[0].ID, n.Revision)
+	backups, _ := filepath.Glob(g.cfgPath + policyBackupSuffix + "*.bak")
+	require.Len(t, backups, 1)
+	assert.Equal(t, backups[0], n.Backup)
+	assert.False(t, n.At.IsZero())
+
+	// A restart does not invent a second one; dismissal sticks.
+	found, err := g.rt.DismissPolicyNotice("policy_migration")
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Empty(t, g.rt.PolicyHealth().Notices, "dismissed notices are not reported")
+	g.restart()
+	assert.Empty(t, g.rt.PolicyHealth().Notices)
+
+	found, err = g.rt.DismissPolicyNotice("nope")
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
+func TestPolicyMigration_NothingMigratedNoNotice(t *testing.T) {
+	g := newPolicyRig(t, func(cfg *config.Config) { cfg.Profiles = nil })
+	assert.Empty(t, g.rt.PolicyHealth().Notices)
 }

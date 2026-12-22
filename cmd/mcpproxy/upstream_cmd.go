@@ -825,7 +825,11 @@ func serverHoldSummary(srv map[string]interface{}) (count int, label string) {
 		parts = append(parts, fmt.Sprintf("%d changed", changed))
 	}
 	if blocked > 0 {
-		parts = append(parts, fmt.Sprintf("%d blocked", blocked))
+		label := fmt.Sprintf("%d blocked", blocked)
+		if stale, _ := q["blocked_count_stale"].(bool); stale {
+			label += " (stale)"
+		}
+		parts = append(parts, label)
 	}
 	if len(parts) == 0 {
 		return 0, ""

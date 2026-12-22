@@ -4568,6 +4568,14 @@ func (s *Server) GetTokenSavings() (*contracts.ServerTokenMetrics, error) {
 	return s.runtime.CalculateTokenSavings()
 }
 
+// DiscoveredToolNames provides the same catalog to REST as to servers.changed.
+func (s *Server) DiscoveredToolNames(name string) (map[string]bool, bool) {
+	if s.runtime == nil {
+		return nil, false
+	}
+	return s.runtime.DiscoveredToolNames(name)
+}
+
 // GetServerTools returns tools for a specific server
 func (s *Server) GetServerTools(serverName string) ([]map[string]interface{}, error) {
 	return s.serverToolMapsBound(serverName, false, true)

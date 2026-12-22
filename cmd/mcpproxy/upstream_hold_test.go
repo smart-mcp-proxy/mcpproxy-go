@@ -30,6 +30,17 @@ func TestServerHoldSummary(t *testing.T) {
 		assert.Equal(t, "1 changed", label)
 	})
 
+	t.Run("unavailable catalog", func(t *testing.T) {
+		count, label := serverHoldSummary(map[string]interface{}{
+			"quarantine": map[string]interface{}{
+				"blocked_count":       float64(2),
+				"blocked_count_stale": true,
+			},
+		})
+		assert.Equal(t, 2, count)
+		assert.Equal(t, "2 blocked (stale)", label)
+	})
+
 	t.Run("mixed", func(t *testing.T) {
 		count, label := serverHoldSummary(map[string]interface{}{
 			"quarantine": map[string]interface{}{

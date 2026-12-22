@@ -3378,6 +3378,7 @@ function bumpStoreBlockedCount(delta: number) {
       delete (s as Server & { quarantine?: unknown }).quarantine
     } else {
       s.quarantine = {
+        ...current,
         pending_count: pending,
         changed_count: changed,
         blocked_count: nextBlocked,
@@ -3439,6 +3440,7 @@ async function bulkToggleAllTools(enabled: boolean) {
       delete (s as Server & { quarantine?: unknown }).quarantine
     } else {
       s.quarantine = {
+        ...current,
         pending_count: pending,
         changed_count: changed,
         blocked_count: nextBlocked,

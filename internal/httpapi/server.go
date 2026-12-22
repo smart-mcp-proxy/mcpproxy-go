@@ -2366,6 +2366,7 @@ func (s *Server) enrichServersWithIdleSleep(servers []contracts.Server) {
 // enrichServersWithQuarantineStats adds quarantine metrics (pending/changed tool counts)
 // to each server in the list. This enables the frontend to show quarantine badges.
 func (s *Server) enrichServersWithQuarantineStats(servers []contracts.Server) {
+	provider, _ := s.controller.(internalRuntime.DiscoveredToolProvider)
 	for i := range servers {
 		records, err := s.controller.ListToolApprovals(servers[i].Name)
 		if err != nil {
@@ -2374,26 +2375,7 @@ func (s *Server) enrichServersWithQuarantineStats(servers []contracts.Server) {
 			continue
 		}
 
-		var pending, changed, blocked int
-		for _, rec := range records {
-			if rec.Disabled {
-				blocked++
-			}
-			switch rec.Status {
-			case storage.ToolApprovalStatusPending:
-				pending++
-			case storage.ToolApprovalStatusChanged:
-				changed++
-			}
-		}
-
-		if pending > 0 || changed > 0 || blocked > 0 {
-			servers[i].Quarantine = &contracts.QuarantineStats{
-				PendingCount: pending,
-				ChangedCount: changed,
-				BlockedCount: blocked,
-			}
-		}
+		servers[i].Quarantine = internalRuntime.ServerQuarantineStats(&servers[i], records, provider)
 	}
 }
 

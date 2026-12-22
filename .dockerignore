@@ -20,3 +20,6 @@ Thumbs.db
 mcpproxy
 mcpproxy-tray
 mcpproxy-dev
+# Personal-image staging from release.yml; staged before the server build
+personal-archives
+personal-image

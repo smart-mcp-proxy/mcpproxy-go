@@ -19,6 +19,7 @@ func testDetector() *channelDetector {
 		statFile:       func(string) error { return os.ErrNotExist },
 		readBuildInfo:  func() (*debug.BuildInfo, bool) { return nil, false },
 		rpmOwnsBinary:  func() bool { return false },
+		getenv:         func(string) string { return "" },
 	}
 }
 
@@ -225,10 +226,10 @@ func TestDetectChannel_RPMRequiresBothSignals(t *testing.T) {
 		d := testDetector()
 		d.execPath = func() (string, error) { return "/usr/bin/mcpproxy", nil }
 		d.statFile = func(string) error { return nil } // everything exists
-		// Note statFile(nil-for-everything) also matches /.dockerenv, which is
-		// checked first; scope it to the deb/rpm probes only.
+		// Note statFile(nil-for-everything) also matches the container files,
+		// which are checked first; scope it to the deb/rpm probes only.
 		d.statFile = func(p string) error {
-			if p == "/.dockerenv" {
+			if p == "/.dockerenv" || p == "/run/.containerenv" {
 				return os.ErrNotExist
 			}
 			return nil
@@ -383,6 +384,22 @@ func TestPromoteGoInstallVersion(t *testing.T) {
 		}
 	})
 
+	t.Run("go install build in a container keeps its version checks", func(t *testing.T) {
+		// A container signal turns the channel into docker; the module
+		// version must still replace "development" or checks are skipped.
+		got := promoteGoInstallVersion("development", ChannelDocker, buildInfo("v0.47.0"))
+		if got != "v0.47.0" {
+			t.Errorf("promoteGoInstallVersion() = %q, want %q", got, "v0.47.0")
+		}
+	})
+
+	t.Run("stamped docker build keeps the ldflags version", func(t *testing.T) {
+		got := promoteGoInstallVersion("v0.47.0", ChannelDocker, buildInfo("v0.46.0"))
+		if got != "v0.47.0" {
+			t.Errorf("promoteGoInstallVersion() = %q, want %q", got, "v0.47.0")
+		}
+	})
+
 	t.Run("other channels keep the ldflags version", func(t *testing.T) {
 		got := promoteGoInstallVersion("v0.47.0", ChannelHomebrew, buildInfo("v0.46.0"))
 		if got != "v0.47.0" {
@@ -424,5 +441,66 @@ func TestDetectChannel_EvalSymlinksErrorUsesRawPath(t *testing.T) {
 func TestDetectChannel_DefaultUnknown(t *testing.T) {
 	if got := testDetector().detect(); got != ChannelUnknown {
 		t.Errorf("detect() = %q, want %q", got, ChannelUnknown)
+	}
+}
+
+// A container is not always Docker: containerd under Kubernetes and Podman
+// create no /.dockerenv. Each signal alone must resolve to the docker channel,
+// also for a tarball-stamped binary (the personal image copies the release
+// archive binary), so `mcpproxy update` never offers a self-update there.
+func TestDetectChannel_ContainerSignals(t *testing.T) {
+	tests := []struct {
+		name string
+		file string
+		env  map[string]string
+		want string
+	}{
+		{name: "podman containerenv", file: "/run/.containerenv", want: ChannelDocker},
+		{name: "kubernetes service env", env: map[string]string{"KUBERNETES_SERVICE_HOST": "10.0.0.1"}, want: ChannelDocker},
+		{name: "image marker", env: map[string]string{installChannelEnv: "docker"}, want: ChannelDocker},
+		{name: "image marker is trimmed and case-insensitive", env: map[string]string{installChannelEnv: " Docker "}, want: ChannelDocker},
+		// The variable can only say "container". Any other value is ignored, so
+		// it can never switch a package-manager install to self-update.
+		{name: "env cannot claim tarball", env: map[string]string{installChannelEnv: "tarball"}, want: ChannelUnknown},
+		{name: "env cannot claim homebrew", env: map[string]string{installChannelEnv: "homebrew"}, want: ChannelUnknown},
+		{name: "empty kubernetes env", env: map[string]string{"KUBERNETES_SERVICE_HOST": ""}, want: ChannelUnknown},
+		{name: "no signal", want: ChannelUnknown},
+	}
+	for _, tt := range tests {
+		for _, marker := range []string{"", ChannelTarball} {
+			t.Run(tt.name+"/marker="+marker, func(t *testing.T) {
+				d := testDetector()
+				d.marker = marker
+				d.statFile = func(p string) error {
+					if tt.file != "" && p == tt.file {
+						return nil
+					}
+					return os.ErrNotExist
+				}
+				d.getenv = func(k string) string { return tt.env[k] }
+				want := tt.want
+				if want == ChannelUnknown && marker == ChannelTarball {
+					want = ChannelTarball
+				}
+				if got := d.detect(); got != want {
+					t.Errorf("detect() = %q, want %q", got, want)
+				}
+			})
+		}
+	}
+}
+
+// Homebrew still wins over a container signal, as it does over /.dockerenv.
+func TestDetectChannel_HomebrewBeatsContainerEnv(t *testing.T) {
+	d := testDetector()
+	d.execPath = func() (string, error) { return "/home/linuxbrew/.linuxbrew/bin/mcpproxy", nil }
+	d.getenv = func(k string) string {
+		if k == "KUBERNETES_SERVICE_HOST" {
+			return "10.0.0.1"
+		}
+		return ""
+	}
+	if got := d.detect(); got != ChannelHomebrew {
+		t.Errorf("detect() = %q, want %q", got, ChannelHomebrew)
 	}
 }

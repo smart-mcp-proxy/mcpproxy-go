@@ -1,7 +1,7 @@
 ---
 title: Guides
 slug: /guides
-description: "Complete MCPProxy tasks: share one setup across clients, diagnose unavailable tools, discover tools on demand, and review tool definitions before use."
+description: "Complete MCPProxy tasks: share one setup across clients, diagnose unavailable tools, discover tools on demand, review tool definitions before use, and let an agent manage access."
 ---
 
 # What do you want to do?
@@ -15,6 +15,7 @@ New to MCPProxy? [Install it first](/getting-started/installation), then follow 
 | [Find out why an agent cannot use a tool](/guides/diagnose-unavailable-tool) | A diagnosed connection, approval, access or call failure, followed by a verified retry. |
 | [Discover tools on demand](/guides/discover-tools-on-demand) | A measured comparison of initial tool definitions and a successful call through discovery. |
 | [Review a tool before use](/guides/review-tool-before-use) | A deliberate approval decision for a new server and a changed tool definition. |
+| [Let an agent set up access for other agents](/guides/agent-managed-access) | A working agent confined to a profile that a setup agent drafted and you approved. |
 
 ## Choose the right reference
 
