@@ -15,9 +15,13 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/smart-mcp-proxy/mcpproxy-go/tests/oauthserver"
 )
 
 type recoveryProvider struct {
@@ -122,6 +126,58 @@ func TestSecretRecoveryAt(t *testing.T) {
 	require.Contains(t, string(encoded), "recovered")
 	require.NoError(t, manager.ConnectServerAt(ctx, cfg.Name, 1))
 	require.Same(t, fresh, registered(t, manager, cfg.Name))
+}
+
+// A login can already resolve the header while the registered instance
+// still has the old missing-secret error. A supervisor tick must leave the
+// login's gate alive until its callback has exchanged and stored the token.
+func TestSecretRecoveryDuringManualLogin(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("automatic keyring probes require Linux Secret Service")
+	}
+	t.Setenv("MCPPROXY_DISABLE_OAUTH", "")
+	t.Setenv("HEADLESS", "1")
+	t.Setenv("CI", "")
+	srv := oauthserver.Start(t, oauthserver.Options{MCPPerMethodAuth: true})
+	t.Cleanup(func() { _ = srv.Shutdown() })
+	db, err := storage.NewBoltDB(t.TempDir(), zap.NewNop().Sugar())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	const name = "recovery-during-login"
+	t.Cleanup(func() {
+		if mgr := oauth.GetGlobalCallbackManager(); mgr != nil {
+			_ = mgr.StopCallbackServer(name)
+		}
+	})
+
+	p := &recoveryProvider{}
+	r := secret.NewTestWildcardResolver()
+	r.RegisterProvider("keyring", p)
+	m := NewManager(zap.NewNop(), &config.Config{}, db, r, nil)
+	t.Cleanup(func() { m.shutdownCancel(); _ = m.DisconnectAll() })
+	cfg := &config.ServerConfig{Name: name, URL: srv.MCPURL, Protocol: "http", Enabled: true,
+		Headers: map[string]string{"X-Token": "${keyring:fixture}"},
+		OAuth:   &config.OAuthConfig{ClientID: srv.ClientID, ClientSecret: srv.ClientSecret, Scopes: []string{"read"}}}
+	m.AdvanceGenerations([]GenerationChange{present(name, 1, cfg)})
+	require.NoError(t, m.AddServerConfigAt(name, cfg, 1))
+	old := registered(t, m, name)
+	require.Error(t, m.ConnectServerAt(t.Context(), name, 1))
+	p.available.Store(true)
+	p.present.Store(true)
+	result, err := m.StartManualOAuthQuick(name)
+	require.NoError(t, err)
+	require.NotEmpty(t, result.AuthURL)
+	require.NoError(t, m.ConnectServerAt(t.Context(), name, 1))
+	require.Same(t, old, registered(t, m, name))
+	require.False(t, old.Retired())
+
+	completeTestSignIn(t, srv, result.AuthURL)
+	require.Eventually(t, func() bool {
+		rec, err := db.GetOAuthToken(oauth.GenerateServerKey(name, srv.MCPURL))
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		return err == nil && rec != nil && rec.AccessToken != "" && m.manualLogins[old.InstanceID()] == 0
+	}, 10*time.Second, 25*time.Millisecond, "callback stores the token and releases the login")
 }
 
 func TestSecretRecoveryAdministrativeFence(t *testing.T) {

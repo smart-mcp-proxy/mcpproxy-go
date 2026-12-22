@@ -574,6 +574,9 @@ func (m *Manager) ConnectServerAt(ctx context.Context, name string, gen int64) e
 	}
 	if recover {
 		fresh, err := m.replaceInstanceAt(name, gen, client, nil, true)
+		if errors.Is(err, managed.ErrConnectAlreadyActive) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -686,6 +689,13 @@ func (m *Manager) replaceInstanceAt(name string, gen int64, expected *managed.Cl
 		m.mu.Unlock()
 		m.captureMu.Unlock()
 		return nil, ErrStaleGeneration
+	}
+	// A transient manual login uses this instance's gate until callback
+	// exchange completes. Never retire it underneath the user's sign-in.
+	if recoveringSecret && m.manualLogins[expected.InstanceID()] > 0 {
+		m.mu.Unlock()
+		m.captureMu.Unlock()
+		return nil, managed.ErrConnectAlreadyActive
 	}
 	// Automatic dependency recovery must not override an administrative
 	// logout or replace a connection that is already working.
