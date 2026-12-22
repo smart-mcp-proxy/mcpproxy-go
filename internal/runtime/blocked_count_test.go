@@ -9,6 +9,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/supervisor"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -39,6 +40,23 @@ func TestServersChangedBlockedCount(t *testing.T) {
 	names, current := rt.DiscoveredToolNames("demo")
 	require.True(t, current)
 	require.Equal(t, map[string]bool{"present": true}, names)
+	check(&contracts.QuarantineStats{BlockedCount: 1})
+	// A successful same-connection empty list supersedes the last name
+	// for counting, even though lenient discovery keeps the index intact.
+	capture := supervisor.DiscoveryCapture{}
+	sup := rt.Supervisor()
+	sup.MarkServersToolsDiscovered([]string{"demo"}, map[string]supervisor.DiscoveryCapture{"demo": capture})
+	names, current = rt.DiscoveredToolNames("demo")
+	require.True(t, current)
+	require.Empty(t, names)
+	check(nil)
+	retained, ok := view.GetServer("demo")
+	require.True(t, ok)
+	require.Len(t, retained.Tools, 1)
+	require.Equal(t, "present", retained.Tools[0].Name)
+	published, err := sup.RefreshServerToolsFromDiscovery("demo", []*config.ToolMetadata{{ServerName: "demo", Name: "present"}}, capture)
+	require.NoError(t, err)
+	require.True(t, published)
 	check(&contracts.QuarantineStats{BlockedCount: 1})
 	view.UpdateServer("demo", func(st *stateview.ServerStatus) { st.ToolsDiscovered = false })
 	check(&contracts.QuarantineStats{BlockedCount: 2, BlockedCountStale: true})

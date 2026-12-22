@@ -56,6 +56,9 @@ type ServerStatus struct {
 	// window and a genuinely tool-less server both fail CLOSED instead of
 	// admitting any name with the destructive-tier fallback.
 	ToolsDiscovered bool
+	// RetainedAfterEmptyList separates the latest successful empty list
+	// from the last-good tools retained for routing on this connection.
+	RetainedAfterEmptyList bool
 	// DiscoveryEpoch is the live client's connection-instance token
 	// (managed.Client.ConnectionEpoch) captured BEFORE the tools/list that
 	// produced Tools, stamped together with ToolsDiscovered. Identity

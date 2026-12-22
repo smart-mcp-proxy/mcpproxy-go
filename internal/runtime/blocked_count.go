@@ -28,6 +28,9 @@ func (r *Runtime) DiscoveredToolNames(name string) (map[string]bool, bool) {
 			return nil, false
 		}
 	}
+	if status.RetainedAfterEmptyList {
+		return map[string]bool{}, true
+	}
 	names := make(map[string]bool, len(status.Tools))
 	for _, tool := range status.Tools {
 		names[tool.Name] = true
