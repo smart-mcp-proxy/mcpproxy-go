@@ -75,9 +75,9 @@ func (c *Config) policyFileErrors() []ValidationError {
 // anonymous_profile) mean something else than the projection the core
 // generates from the policy document (Spec 149 R6). The order of the profile
 // list and of a profile's set-like lists (servers, switchable_to, tools.allow,
-// tools.deny) has no meaning, and neither do repeats in them: a write
-// publishes them as written, a restart reads them back in canonical order. nil
-// and empty profile lists are equal.
+// tools.deny) has no meaning, and neither do repeats in them (except a
+// repeated "*", see sortedSet): a write publishes them as written, a restart
+// reads them back in canonical order. nil and empty profile lists are equal.
 func MirrorEdited(cfg *Config, profiles []ProfileConfig, anonymous string) bool {
 	if cfg == nil {
 		return false
@@ -129,8 +129,13 @@ func canonicalSets(in []ProfileConfig) []ProfileConfig {
 	return out
 }
 
+// A list holding "*" keeps its repeats: servers ["*"] is every server and
+// ["*", "*"] is none (ProfileConfig.AllServers).
 func sortedSet(in []string) []string {
 	out := slices.Clone(in)
 	slices.Sort(out)
+	if slices.Contains(out, ProfileAllServers) {
+		return out
+	}
 	return slices.Compact(out)
 }

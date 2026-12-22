@@ -67,6 +67,13 @@ func TestPolicyMirror_SetOrderIsNotAnEdit(t *testing.T) {
 	}
 }
 
+// ["*"] is every server, ["*","*"] is none (ProfileConfig.AllServers).
+func TestPolicyMirror_RepeatedStarIsAnEdit(t *testing.T) {
+	want := []ProfileConfig{{Name: "p", Servers: []string{"*"}}}
+	cfg := &Config{Profiles: []ProfileConfig{{Name: "p", Servers: []string{"*", "*"}}}}
+	assert.True(t, MirrorEdited(cfg, want, ""))
+}
+
 func TestPolicyFile_ResolveAndValidate(t *testing.T) {
 	abs := filepath.Join(t.TempDir(), "p.yaml") // absolute on every platform
 	cfg := &Config{PolicyFile: abs}

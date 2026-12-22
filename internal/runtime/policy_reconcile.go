@@ -198,7 +198,10 @@ func (r *Runtime) policyOverlayCommit(tx *CommitTx) {
 	if next == nil {
 		return
 	}
-	edited := config.MirrorEdited(next, snap.Profiles, snap.AnonymousProfile) &&
+	// The running projection is accepted only as written: it can be wider than
+	// the mirror (a conditional deny), so a reordering of it is not the
+	// runtime's own copy.
+	edited := config.ProfilesChanged(next.Profiles, next.AnonymousProfile, snap.Profiles, snap.AnonymousProfile) &&
 		config.MirrorEdited(next, snap.Mirror.Profiles, snap.Mirror.AnonymousProfile)
 	if closed := ps.closedMirror.Load(); edited && closed != nil {
 		edited = config.MirrorEdited(next, closed.Profiles, closed.AnonymousProfile)

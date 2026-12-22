@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -201,6 +202,31 @@ func TestPolicyMirror_ListOrderIsNotAHandEdit(t *testing.T) {
 			assert.Equal(t, PolicyStateMirrorEdited, g.rt.PolicyHealth().State)
 		})
 	}
+}
+
+// A conditional deny is wider in the running projection than in the generated
+// copy, so a reordering of the projection pasted into the file is an edit.
+func TestPolicyMirror_ReorderedProjectionIsStillReported(t *testing.T) {
+	g := newPolicyRig(t, nil)
+	editPolicyFile(t, g.rt, func(doc *policy.Document) {
+		doc.Requires = append(doc.Requires, policy.FeatureArgs)
+		p := doc.Profiles["full"]
+		p.Rules = &[]policy.Rule{{ID: "d", Effect: policy.EffectDeny, Tools: []string{"b:x"},
+			Args: map[string]policy.Matcher{"repo": {Glob: strPtr("acme/*")}}}}
+		doc.Profiles["full"] = p
+	})
+
+	cfg, err := config.LoadFromFile(g.cfgPath)
+	require.NoError(t, err)
+	cfg.Profiles = cloneProfileList(g.rt.PolicySnapshot().Profiles)
+	for i := range cfg.Profiles {
+		slices.Reverse(cfg.Profiles[i].Servers)
+	}
+	cfg.AnonymousProfile = g.rt.PolicySnapshot().AnonymousProfile
+	require.NoError(t, config.SaveConfig(cfg, g.cfgPath))
+	require.NoError(t, g.rt.ReloadConfiguration())
+
+	assert.Equal(t, PolicyStateMirrorEdited, g.rt.PolicyHealth().State)
 }
 
 func TestPolicyMigration_NothingToMigrateWritesNoFile(t *testing.T) {
