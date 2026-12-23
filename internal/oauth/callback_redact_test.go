@@ -1,9 +1,11 @@
 package oauth
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -148,4 +150,37 @@ func TestStateFingerprintCorrelatesWithoutDisclosing(t *testing.T) {
 	assert.Equal(t, fp, StateFingerprint(state), "the same flow must render the same handle on every line")
 	assert.NotEqual(t, fp, StateFingerprint(state+"x"), "two live flows must stay distinguishable")
 	assert.Equal(t, "(none)", StateFingerprint(""))
+}
+
+// Issue #2410: a request value shaped like one of our config references is not
+// a reference. In a configured URL it still is.
+func TestRequestValuesShapedLikeConfigReferencesAreMasked(t *testing.T) {
+	const value = "${env:AUTHCODEqq81mVzZlPd0}"
+	query := "code=" + url.QueryEscape(value)
+
+	assert.NotContains(t, callbackParamField("code", value), "AUTHCODE")
+	assert.NotContains(t, LogSafeCallbackQuery(query), "AUTHCODE")
+	assert.NotContains(t, LogSafeQueryString(query), "AUTHCODE")
+	assert.Equal(t, "https://example.com/mcp?code="+value, RedactURLQueryParams("https://example.com/mcp?code="+value))
+}
+
+func TestRedactSubmittedCode(t *testing.T) {
+	const code = "4/0Aean+S0echoed"
+	cause := errors.New("cause")
+
+	for name, echoed := range map[string]string{
+		"plain":        code,
+		"form-encoded": url.QueryEscape(code),
+		"JSON-escaped": `4\/0Aean+S0echoed`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := RedactSubmittedCode(fmt.Errorf("invalid_grant: bad code %s: %w", echoed, cause), code)
+			assert.Equal(t, "invalid_grant: bad code "+redactedMarker+": cause", err.Error())
+			assert.ErrorIs(t, err, cause)
+		})
+	}
+
+	assert.Same(t, cause, RedactSubmittedCode(cause, code), "nothing to remove")
+	assert.Same(t, cause, RedactSubmittedCode(cause, ""), "no code")
+	assert.NoError(t, RedactSubmittedCode(nil, code))
 }

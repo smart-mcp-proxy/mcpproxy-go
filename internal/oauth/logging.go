@@ -455,7 +455,7 @@ func RedactURLQueryParamsWith(rawURL string, mask func(string) string) string {
 	}
 
 	if u.RawQuery != "" {
-		if masked := redactRawQueryParams(u.RawQuery, mask); masked != u.RawQuery {
+		if masked := redactRawQueryParams(u.RawQuery, mask, false); masked != u.RawQuery {
 			u.RawQuery = masked
 			changed = true
 		}
@@ -486,7 +486,11 @@ func RedactURLQueryParamsWith(rawURL string, mask func(string) string) string {
 //
 // A component with no '=' has no name to judge and is left alone; the
 // value-shaped detector the callers run afterwards is what covers it.
-func redactRawQueryParams(rawQuery string, mask func(string) string) string {
+//
+// fromRequest says the query came from a request, not from our configuration.
+// Its `code` is an opaque authorization code, so it is masked even when it is
+// shaped like a ${env:…} reference (issue #2410).
+func redactRawQueryParams(rawQuery string, mask func(string) string, fromRequest bool) string {
 	if rawQuery == "" {
 		return rawQuery
 	}
@@ -509,10 +513,14 @@ func redactRawQueryParams(rawQuery string, mask func(string) string) string {
 		if valErr != nil {
 			decVal = part[eq+1:]
 		}
+		masked := mask(decVal)
 		if isConfigReference(decVal) {
-			continue
+			if !fromRequest || normalizeParamName(decKey) != "code" {
+				continue
+			}
+			masked = bulletMarker
 		}
-		parts[i] = key + "=" + url.QueryEscape(mask(decVal))
+		parts[i] = key + "=" + url.QueryEscape(masked)
 		changed = true
 	}
 	if !changed {
@@ -1139,7 +1147,7 @@ func LogSafeQueryString(rawQuery string, knownSecrets ...string) string {
 	}
 	rawQuery = redactKnownSecrets(rawQuery, knownSecrets)
 	rawQuery = capLogSafeRequestInput(rawQuery)
-	return AuditRedaction.finish(rawQuery, redactRawQueryParams(rawQuery, AuditRedaction.masker()))
+	return AuditRedaction.finish(rawQuery, redactRawQueryParams(rawQuery, AuditRedaction.masker(), true))
 }
 
 // LogSafeRequestURL renders a URL that arrived from an UNTRUSTED client for a
@@ -1357,6 +1365,34 @@ func LogSafeErrorText(err error) string {
 	return ScrubUpstreamText(err.Error())
 }
 
+// submittedCodeError is a token-exchange error whose text no longer contains
+// the authorization code. The original stays reachable for errors.Is/As.
+type submittedCodeError struct {
+	text string
+	err  error
+}
+
+func (e *submittedCodeError) Error() string { return e.text }
+func (e *submittedCodeError) Unwrap() error { return e.err }
+
+// RedactSubmittedCode removes the authorization code that was just submitted
+// from the text of an exchange error. Providers can echo it in their error
+// description or body, where neither a parameter name nor a known secret format
+// identifies it (issue #2410).
+func RedactSubmittedCode(err error, code string) error {
+	if err == nil || code == "" {
+		return err
+	}
+	text := err.Error()
+	for _, form := range []string{code, url.QueryEscape(code), strings.ReplaceAll(code, "/", `\/`)} {
+		text = strings.ReplaceAll(text, form, redactedMarker)
+	}
+	if text == err.Error() {
+		return err
+	}
+	return &submittedCodeError{text: text, err: err}
+}
+
 // StateFingerprint renders an OAuth `state` for a LOG FIELD or an error message
 // (issue #1158, review round 2 finding B1).
 //
@@ -1396,7 +1432,9 @@ func callbackParamField(name, value string) string {
 		if value == "" {
 			return ""
 		}
-		return AuditMaskValue(value)
+		// Not AuditMaskValue: it lets a value shaped like a config reference
+		// through, and nothing in a callback is one.
+		return bulletMarker
 	case "error", "error_description", "error_uri":
 		// Provider-authored free text: it has no enclosing key to judge it by
 		// and providers do echo request parameters back into it.

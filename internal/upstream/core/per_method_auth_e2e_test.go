@@ -75,7 +75,7 @@ func newPerMethodAuthClient(t *testing.T, srv *oauthserver.ServerResult, db *sto
 }
 
 func TestPerMethodAuthUpstream_OAuthBlockRoutesToOAuthStrategy(t *testing.T) {
-	srv := oauthserver.Start(t, oauthserver.Options{MCPPerMethodAuth: true})
+	srv := startOAuthServer(t, oauthserver.Options{MCPPerMethodAuth: true})
 	t.Cleanup(func() { _ = srv.Shutdown() }) // after the client's Disconnect (LIFO), or the open SSE stream stalls Shutdown 5s
 
 	db, err := storage.NewBoltDB(t.TempDir(), zap.NewNop().Sugar())
@@ -110,7 +110,7 @@ func TestPerMethodAuthUpstream_OAuthBlockRoutesToOAuthStrategy(t *testing.T) {
 // still wins and tools/call still 401s. This pins the contract the fix relies
 // on — the oauth block is what an operator adds for such an upstream.
 func TestPerMethodAuthUpstream_NoOAuthBlockStaysAnonymous(t *testing.T) {
-	srv := oauthserver.Start(t, oauthserver.Options{MCPPerMethodAuth: true})
+	srv := startOAuthServer(t, oauthserver.Options{MCPPerMethodAuth: true})
 	t.Cleanup(func() { _ = srv.Shutdown() }) // after the client's Disconnect (LIFO), or the open SSE stream stalls Shutdown 5s
 
 	db, err := storage.NewBoltDB(t.TempDir(), zap.NewNop().Sugar())
@@ -152,7 +152,7 @@ func newPerMethodAuthSSEClient(t *testing.T, srv *oauthserver.ServerResult, db *
 }
 
 func TestPerMethodAuthUpstream_SSE_OAuthBlockRoutesToOAuthStrategy(t *testing.T) {
-	srv := oauthserver.Start(t, oauthserver.Options{MCPPerMethodAuth: true})
+	srv := startOAuthServer(t, oauthserver.Options{MCPPerMethodAuth: true})
 	t.Cleanup(func() { _ = srv.Shutdown() }) // after the client's Disconnect (LIFO), or the open SSE stream stalls Shutdown 5s
 	db, err := storage.NewBoltDB(t.TempDir(), zap.NewNop().Sugar())
 	require.NoError(t, err)
@@ -174,7 +174,7 @@ func TestPerMethodAuthUpstream_SSE_OAuthBlockRoutesToOAuthStrategy(t *testing.T)
 }
 
 func TestPerMethodAuthUpstream_SSE_NoTokenParksInPendingAuth(t *testing.T) {
-	srv := oauthserver.Start(t, oauthserver.Options{MCPPerMethodAuth: true})
+	srv := startOAuthServer(t, oauthserver.Options{MCPPerMethodAuth: true})
 	t.Cleanup(func() { _ = srv.Shutdown() }) // after the client's Disconnect (LIFO), or the open SSE stream stalls Shutdown 5s
 	db, err := storage.NewBoltDB(t.TempDir(), zap.NewNop().Sugar())
 	require.NoError(t, err)
@@ -202,7 +202,7 @@ func TestPerMethodAuthUpstream_SSE_NoTokenParksInPendingAuth(t *testing.T) {
 // connected with no transport (a ghost connection). Invariant: a client that
 // reports Connect success must be able to call a tool.
 func TestPerMethodAuthUpstream_ConcurrentSameNameClients_NoGhostConnection(t *testing.T) {
-	srv := oauthserver.Start(t, oauthserver.Options{MCPPerMethodAuth: true})
+	srv := startOAuthServer(t, oauthserver.Options{MCPPerMethodAuth: true})
 	t.Cleanup(func() { _ = srv.Shutdown() })
 	db, err := storage.NewBoltDB(t.TempDir(), zap.NewNop().Sugar())
 	require.NoError(t, err)
@@ -253,7 +253,7 @@ func TestPerMethodAuthUpstream_ManualLoginProceedsWithValidToken(t *testing.T) {
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "")
 	t.Setenv("HEADLESS", "1") // never open a browser from a test
 
-	srv := oauthserver.Start(t, oauthserver.Options{MCPPerMethodAuth: true})
+	srv := startOAuthServer(t, oauthserver.Options{MCPPerMethodAuth: true})
 	t.Cleanup(func() { _ = srv.Shutdown() }) // after the client's Disconnect (LIFO), or the open SSE stream stalls Shutdown 5s
 	db, err := storage.NewBoltDB(t.TempDir(), zap.NewNop().Sugar())
 	require.NoError(t, err)

@@ -1775,7 +1775,7 @@ func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.O
 	} else {
 		exchangeErr = h.ProcessAuthorizationResponse(ctx, code, state, codeVerifier)
 	}
-	if err := c.annotateCodeExchangeError(h, exchangeErr); err != nil {
+	if err := c.annotateCodeExchangeError(h, oauth.RedactSubmittedCode(exchangeErr, code)); err != nil {
 		return false, err
 	}
 	return login.ClientID != "", nil

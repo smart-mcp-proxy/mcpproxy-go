@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -228,11 +229,18 @@ func completeOAuthFlow(ctx context.Context, authURL string) error {
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
+		// A failed redirect names the callback URL, which carries the code.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return fmt.Errorf("submit authorization form: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("authorization flow ended with status %d at %s", resp.StatusCode, resp.Request.URL)
+		at := *resp.Request.URL
+		at.RawQuery = "" // the callback query carries the code
+		return fmt.Errorf("authorization flow ended with status %d at %s", resp.StatusCode, at.String())
 	}
 	// The final URL must be the loopback callback, not an IdP error page.
 	if q := resp.Request.URL.Query(); q.Get("error") != "" {
