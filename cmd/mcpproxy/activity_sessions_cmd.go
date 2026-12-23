@@ -711,17 +711,18 @@ func timelineTableRow(row *contracts.WorkSessionTimelineRow) []string {
 	if act.BlockReason != "" {
 		detail = append(detail, act.BlockReason)
 	}
+	// Spec 149: the rule that refused the call, or what let it through.
+	// Ahead of the message: the cell is cut at its end.
+	if rule := act.PolicyRule; rule != nil {
+		detail = append(detail, "rule "+rule.RuleID+" ("+rule.Effect+")")
+	} else if adm := act.PolicyAdmission; adm != nil && adm.RuleID != "" {
+		detail = append(detail, "allowed by "+policyAdmissionText(adm.RuleID, adm.Effect, adm.Tier, adm.MaxTier, 0))
+	}
 	if act.ErrorMessage != "" {
 		detail = append(detail, act.ErrorMessage)
 	} else if reason, _ := act.Metadata["reason"].(string); reason != "" && row.Kind == contracts.TimelineKindPolicyDecision {
 		// A refusal by MCPProxy itself carries its reason here.
 		detail = append(detail, reason)
-	}
-	// Spec 149: the rule that refused the call, or what let it through.
-	if rule := act.PolicyRule; rule != nil {
-		detail = append(detail, "rule "+rule.RuleID+" ("+rule.Effect+")")
-	} else if adm := act.PolicyAdmission; adm != nil && adm.RuleID != "" {
-		detail = append(detail, "allowed by "+policyAdmissionText(adm.RuleID, adm.Effect, adm.Tier, adm.MaxTier, 0))
 	}
 	detailText := strings.Join(detail, ": ")
 	// A call made through call_tool_*: the built-in's row is folded into this

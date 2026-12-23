@@ -719,9 +719,6 @@ func (s *ActivityService) RecordToolCallRejected(evt Event) {
 		// limiter.LimitError.
 		ErrorClass:  "proxy_policy",
 		FaultDomain: "proxy",
-		// Spec 149 FR-021b: the policy let the call through before the
-		// limiter shed it.
-		PolicyAdmission: policyAdmissionFromPayload(evt.Payload),
 	}
 	// A rate_limited rejection names the agent token that ran out of budget
 	// (issue #1699); the concurrency sheds carry no caller and stay as they were.

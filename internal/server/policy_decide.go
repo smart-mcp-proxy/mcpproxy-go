@@ -80,6 +80,9 @@ type callPolicyResult struct {
 	inputRequired *mcp.CallToolResult
 
 	dispatched bool
+	// unsent is true once the dispatch is known to have handed nothing to
+	// the transport (settleDispatch).
+	unsent bool
 	// now is the budget clock (policy_limit.go); nil = no limit unit taken.
 	now func() time.Time
 }
@@ -101,7 +104,7 @@ func (r *callPolicyResult) MarkDispatched() {
 // call was not sent. MarkDispatched runs after askBeforeDispatch, so an ask
 // rule on a dispatched call was approved by a person.
 func (r *callPolicyResult) admission() *storage.PolicyAdmissionRef {
-	if r == nil || r.Refused || !r.dispatched || !r.Decision.Admitted {
+	if r == nil || r.Refused || !r.dispatched || r.unsent || !r.Decision.Admitted {
 		return nil
 	}
 	d := r.Decision
@@ -158,6 +161,7 @@ func (r *callPolicyResult) settleDispatch(dispatchCtx context.Context) {
 		return
 	}
 	if rec := transport.CallRecorderFrom(dispatchCtx); rec != nil && rec.Snapshot().Dispatches == 0 {
+		r.unsent = true
 		r.releaseUnsent()
 	}
 }

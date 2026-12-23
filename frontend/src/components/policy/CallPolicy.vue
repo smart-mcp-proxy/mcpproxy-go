@@ -10,7 +10,7 @@
       No policy decision is recorded on this row. Either the call was not sent to the server, an older version of MCPProxy wrote the row, or the rule is outside your access.
     </p>
     <p v-else class="text-sm text-base-content/70" data-test="call-policy-none">
-      No profile is recorded for this call. Without a profile, MCPProxy checks no policy rule.
+      No profile is recorded for this call, or you may not see it. Without a profile, MCPProxy checks no policy rule.
     </p>
   </div>
 </template>

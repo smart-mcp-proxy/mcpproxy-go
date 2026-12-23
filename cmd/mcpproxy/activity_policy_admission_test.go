@@ -30,6 +30,10 @@ func TestTimelineRowNamesThePolicyRule(t *testing.T) {
 	if got := detail(&contracts.ActivityRecord{PolicyAdmission: &contracts.ActivityPolicyAdmission{RuleID: "push-main", Effect: "allow"}}); !strings.Contains(got, "allowed by rule push-main (allow)") {
 		t.Errorf("admitted by a rule: %q", got)
 	}
+	// The detail cell is cut at the end: a long upstream error must not push the rule out.
+	if got := detail(&contracts.ActivityRecord{ErrorMessage: strings.Repeat("x", 200), PolicyAdmission: &contracts.ActivityPolicyAdmission{RuleID: "push-main", Effect: "allow"}}); !strings.Contains(got, "allowed by rule push-main (allow)") {
+		t.Errorf("a long error hides the rule: %q", got)
+	}
 	if got := detail(&contracts.ActivityRecord{PolicyRule: &contracts.ActivityPolicyRule{RuleID: "no-force", Effect: "deny"}}); !strings.Contains(got, "rule no-force (deny)") {
 		t.Errorf("refused by a rule: %q", got)
 	}

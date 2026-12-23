@@ -650,7 +650,6 @@ func (r *Runtime) EmitActivityToolCallRejectedAttributed(serverName, toolName, s
 	if a := attr.payload(); a != nil {
 		payload[attributionPayloadKey] = a
 	}
-	attr.putPolicyAdmission(payload)
 	evt := newEvent(EventTypeActivityToolCallRejected, payload)
 	r.activityService.RecordToolCallRejected(evt)
 	r.publishEvent(evt)

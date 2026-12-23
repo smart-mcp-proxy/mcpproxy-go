@@ -911,6 +911,7 @@ func activityToCSVRow(a *storage.ActivityRecord, redactForeign bool) string {
 		transportRequestID = ""
 	}
 	ruleID, ruleEffect, decisionStep := policyDecisionCells(a)
+	decisionReason, toolTier, maxTier := policyReasonCells(a)
 
 	return strings.Join([]string{
 		escapeCSV(a.ID),
@@ -939,6 +940,9 @@ func activityToCSVRow(a *storage.ActivityRecord, redactForeign bool) string {
 		escapeCSV(ruleID),
 		escapeCSV(ruleEffect),
 		escapeCSV(decisionStep),
+		escapeCSV(decisionReason),
+		escapeCSV(toolTier),
+		escapeCSV(maxTier),
 	}, ",") + "\n"
 }
 
@@ -987,6 +991,19 @@ func policyDecisionCells(a *storage.ActivityRecord) (ruleID, effect, step string
 	return "", "", ""
 }
 
+// policyReasonCells are the decision_reason, tool_tier and max_tier CSV cells:
+// why the policy refused or admitted the call, and for an admitted one the
+// tool's tier and the profile's cap.
+func policyReasonCells(a *storage.ActivityRecord) (reason, tier, maxTier string) {
+	switch {
+	case a.PolicyRule != nil:
+		return a.PolicyRule.Reason, "", ""
+	case a.PolicyAdmission != nil:
+		return a.PolicyAdmission.Reason, a.PolicyAdmission.Tier, a.PolicyAdmission.MaxTier
+	}
+	return "", "", ""
+}
+
 // contractPolicyAdmission copies what admitted a call (Spec 149 FR-021b).
 func contractPolicyAdmission(r *storage.PolicyAdmissionRef) *contracts.ActivityPolicyAdmission {
 	if r == nil {
@@ -1027,7 +1044,7 @@ func csvDurationUs(us *int64) string {
 
 // activityExportCSVHeader is the CSV export's header row. Columns are only
 // ever APPENDED (see handleExportActivity); duration_us is the last one.
-const activityExportCSVHeader = "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us,transport_request_id,policy_revision,policy_change_outcome,rule_id,rule_effect,decision_step\n"
+const activityExportCSVHeader = "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us,transport_request_id,policy_revision,policy_change_outcome,rule_id,rule_effect,decision_step,decision_reason,tool_tier,max_tier\n"
 
 // parsePeriodDuration converts a period string to a time.Duration.
 func parsePeriodDuration(period string) (time.Duration, error) {

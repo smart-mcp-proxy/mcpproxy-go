@@ -14,6 +14,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
 // Spec 149 FR-021b: the tool_call row of a dispatched call names what the
@@ -111,6 +112,8 @@ func TestPolicyAdmission_EveryDoorRecordsWhatLetTheCallThrough(t *testing.T) {
 			require.Equal(t, storage.PolicyAdmittedByRule, rule.PolicyAdmission.Reason)
 			require.Equal(t, revision, rule.PolicyAdmission.Revision)
 			require.Equal(t, "write", rule.PolicyAdmission.Tier)
+			require.Equal(t, "branch", rule.PolicyAdmission.ArgPath)
+			require.Equal(t, "equals", rule.PolicyAdmission.MatcherKind)
 			require.Equal(t, wantDoor[door.name], rule.PolicyAdmission.Door)
 		})
 	}
@@ -152,6 +155,16 @@ func TestPolicyAdmission_NothingToSay(t *testing.T) {
 	refused := admitted()
 	refused.Refused = true
 	require.Nil(t, refused.admission())
+	// Marked, but the transport was never handed the call: shed by the
+	// limiter, or cancelled while it waited for a slot.
+	ctx, _ := transport.WithCallRecorder(context.Background())
+	unsent := admitted()
+	unsent.settleDispatch(ctx)
+	require.Nil(t, unsent.admission(), "never handed to the transport")
+	transport.MarkDispatched(ctx)
+	sent := admitted()
+	sent.settleDispatch(ctx)
+	require.NotNil(t, sent.admission())
 	undecided := &callPolicyResult{dispatched: true}
 	require.Nil(t, undecided.admission(), "no profile in effect: the policy decided nothing")
 }

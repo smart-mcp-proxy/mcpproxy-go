@@ -97,7 +97,7 @@ func TestQAPilot_PolicyScopedReader_HidesEverything(t *testing.T) {
 	}
 	// The owner's CSV row names the rule.
 	own := activityToCSVRow(withPolicyRuleView(policyViewAgent("ci", "mcp_agt_ci01", "work"), rec), false)
-	if !strings.Contains(own, "main-only") || !strings.HasSuffix(strings.TrimSpace(own), "main-only,require,require") {
+	if !strings.Contains(own, "main-only") || !strings.HasSuffix(strings.TrimSpace(own), "main-only,require,require,requirement_failed,,") {
 		t.Fatalf("owner CSV row: %s", own)
 	}
 	if got, want := strings.Count(activityExportCSVHeader, ","), strings.Count(own, ","); got != want {
@@ -290,15 +290,15 @@ func TestPolicyAdmission_ScopedHidingOnEveryDoor(t *testing.T) {
 	}
 }
 
-// CSV: an admitted call fills the existing decision columns; the tier cap has
-// a revision and a step but no rule.
+// CSV: an admitted call fills the decision columns; the tier cap has a
+// revision, a step, a reason and the tiers, but no rule.
 func TestPolicyAdmission_CSVColumns(t *testing.T) {
 	rec := policyAdmissionRecord()
-	if row := strings.TrimSpace(activityToCSVRow(rec, false)); !strings.HasSuffix(row, ",7,,push-main,allow,admission") {
+	if row := strings.TrimSpace(activityToCSVRow(rec, false)); !strings.HasSuffix(row, ",7,,push-main,allow,admission,allowed_by_rule,write,read") {
 		t.Fatalf("rule row: %s", row)
 	}
 	rec.PolicyAdmission = &storage.PolicyAdmissionRef{Profile: "work", Step: "admission", Reason: storage.PolicyAdmittedByTier, Revision: 7, Tier: "read"}
-	if row := strings.TrimSpace(activityToCSVRow(rec, false)); !strings.HasSuffix(row, ",7,,,,admission") {
+	if row := strings.TrimSpace(activityToCSVRow(rec, false)); !strings.HasSuffix(row, ",7,,,,admission,within_max_tier,read,") {
 		t.Fatalf("tier row: %s", row)
 	}
 }
