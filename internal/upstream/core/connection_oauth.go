@@ -1775,7 +1775,9 @@ func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.O
 	} else {
 		exchangeErr = h.ProcessAuthorizationResponse(ctx, code, state, codeVerifier)
 	}
-	if err := c.annotateCodeExchangeError(h, exchangeErr); err != nil {
+	// Annotate first: the re-registration rule classifies the provider's own
+	// text, which redaction of a short code could alter.
+	if err := oauth.RedactSubmittedCode(c.annotateCodeExchangeError(h, exchangeErr), code); err != nil {
 		return false, err
 	}
 	return login.ClientID != "", nil

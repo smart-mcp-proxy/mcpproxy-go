@@ -96,7 +96,7 @@ func TestForceOAuthFlow_NoBrowserPrintsFullURL(t *testing.T) {
 			t.Setenv("HEADLESS", tc.headless)
 			t.Setenv("CI", "")
 
-			srv := oauthserver.Start(t, oauthserver.Options{})
+			srv := startOAuthServer(t, oauthserver.Options{})
 			t.Cleanup(func() { _ = srv.Shutdown() })
 			db, err := storage.NewBoltDB(t.TempDir(), zap.NewNop().Sugar())
 			require.NoError(t, err)

@@ -27,7 +27,7 @@ func TestHandleOAuthAuthorization_ShortCodeNeitherPanicsNorIsLogged(t *testing.T
 	t.Setenv("HEADLESS", "1") // never open a browser from a test
 	t.Setenv("CI", "")
 
-	srv := oauthserver.Start(t, oauthserver.Options{})
+	srv := startOAuthServer(t, oauthserver.Options{})
 	t.Cleanup(func() { _ = srv.Shutdown() })
 	db, err := storage.NewBoltDB(t.TempDir(), zap.NewNop().Sugar())
 	require.NoError(t, err)
@@ -97,5 +97,8 @@ func TestHandleOAuthAuthorization_ShortCodeNeitherPanicsNorIsLogged(t *testing.T
 		}
 	}
 	assert.Contains(t, rendered, "Exchanging authorization code for token")
+	for _, entry := range logs.FilterMessageSnippet("Exchanging authorization code for token").All() {
+		assert.NotContains(t, entry.ContextMap(), "code", "not even a shorter prefix of the code")
+	}
 	assert.NotContains(t, rendered, shortCode, "no part of an authorization code belongs in the log")
 }
