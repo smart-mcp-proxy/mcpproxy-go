@@ -171,6 +171,12 @@ components:
         code_execution_timeout_ms:
           description: 'Timeout in milliseconds (default: 120000, max: 600000)'
           type: integer
+        context_budget_tokens:
+          description: |-
+            ContextBudgetTokens (Spec 104) is the most tokens the initial tools/list
+            may cost under routing_mode "auto". Unset means 12000; zero and negative
+            values are rejected. Inert under every other routing mode. Hot-reloadable.
+          type: integer
         data_dir:
           description: Directory for the database, search index and certificates.
             Empty means ~/.mcpproxy
@@ -471,7 +477,8 @@ components:
         routing_mode:
           description: |-
             Routing mode (Spec 031): how MCP tools are exposed to clients
-            Valid values: "retrieve_tools" (default), "direct", "code_execution"
+            Valid values: "retrieve_tools" (default), "direct", "code_execution",
+            "auto" (Spec 104 preview: measured and recorded, not yet served)
           type: string
         secret_file_dirs:
           description: |-
@@ -13583,6 +13590,8 @@ paths:
         routing_mode is what /mcp is actually serving; pending_routing_mode carries a
         restart-pending value persisted on disk (empty when there is none).
         tool_response_mode and direct_tool_response_mode report the two serialization axes, resolved.
+        auto_routing (administrators, only while routing_mode is auto) carries the measured verdicts;
+        applied is false: the auto mode is a preview and /mcp serves the retrieve_tools surface.
       responses:
         "200":
           content:

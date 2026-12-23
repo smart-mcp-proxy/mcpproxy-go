@@ -773,6 +773,8 @@ func displaySecurityFeaturesStatus() {
 		fmt.Println("    All upstream tools exposed directly via /mcp endpoint")
 	case config.RoutingModeCodeExecution:
 		fmt.Println("    JS orchestration via code_execution tool")
+	case config.RoutingModeAuto:
+		fmt.Println("    Preview: records which tool surface fits context_budget_tokens (GET /api/v1/routing); /mcp serves retrieve_tools + call_tool variants")
 	default:
 		fmt.Println("    BM25 search via retrieve_tools + call_tool variants")
 	}

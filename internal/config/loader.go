@@ -1188,6 +1188,19 @@ func applyTLSEnvOverrides(cfg *Config) {
 	value = os.Getenv("MCPPROXY_DIRECT_TOOL_RESPONSE_MODE")
 	envOverride(b, cfg, FieldDirectToolResponseMode, value != "", value)
 
+	// Override the auto-routing token budget from environment (Spec 104). A
+	// malformed value becomes an invalid number rather than being ignored, so
+	// cfg.Validate() refuses it by name like a malformed file value.
+	if value = os.Getenv("MCPPROXY_CONTEXT_BUDGET_TOKENS"); value != "" {
+		budget, err := strconv.Atoi(value)
+		if err != nil {
+			budget = -1
+		}
+		envOverride(b, cfg, FieldContextBudgetTokens, true, &budget)
+	} else {
+		envOverride(b, cfg, FieldContextBudgetTokens, false, nil)
+	}
+
 	// Override the GLOBAL aggregate concurrency limiter from environment
 	// (spec 093 FR-022, GH #955). Only this scope has an env scheme: the
 	// per-server default set and per-server overrides are file/API-configured.
