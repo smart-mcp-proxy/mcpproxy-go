@@ -8,9 +8,49 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 )
+
+// newTestClientCountingDisconnects is newTestClientForHealth with a real core
+// client that never connected. The returned function reports how many times
+// that core client was told to disconnect, read from the line it logs at the
+// start of every disconnect.
+//
+// Do not go back to a nil coreClient and assert.Panics here: on Windows,
+// recovering a nil dereference can corrupt the Go runtime and kill the whole
+// test process (golang/go#81238, #1794).
+//
+// A tryReconnect or TryReconnectSync that gets past its teardown stops there:
+// the client is marked unregistered, so the replacement Connect is refused
+// before it touches the core client or the network.
+func newTestClientCountingDisconnects(t *testing.T) (*Client, func() int) {
+	t.Helper()
+	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
+
+	logCore, logs := observer.New(zap.InfoLevel)
+	cc, err := core.NewClient("inflight-guard-test", &config.ServerConfig{
+		Name:     "flap-server",
+		URL:      "http://127.0.0.1:1/mcp",
+		Protocol: "http",
+		Enabled:  true,
+	}, zap.New(logCore), nil, nil, nil, secret.NewTestWildcardResolver())
+	require.NoError(t, err)
+
+	mc := newTestClientForHealth(t)
+	mc.coreClient = cc
+	refuseConnect := func() { mc.unregistered.Store(true) }
+	mc.reconnectAfterTeardown.Store(&refuseConnect)
+
+	return mc, func() int {
+		return logs.FilterMessage("Disconnecting from upstream MCP server").Len()
+	}
+}
 
 // TestTryReconnect_SkipsDisconnectWhileCallInFlight is the round-1 review
 // finding for #1317: performHealthCheck's in-flight check happens strictly
@@ -18,18 +58,19 @@ import (
 // reach the unconditional Disconnect() with the OLD fix. tryReconnect()
 // itself must re-check right before disconnecting.
 //
-// newTestClientForHealth leaves mc.coreClient nil (see health_ping_test.go),
-// so reaching mc.coreClient.Disconnect() would panic -- that panic is the
-// proof the guard did NOT hold. No panic here means the guard worked.
+// The core client records every disconnect (newTestClientCountingDisconnects):
+// none here means the guard worked.
 func TestTryReconnect_SkipsDisconnectWhileCallInFlight(t *testing.T) {
-	mc := newTestClientForHealth(t)
+	mc, disconnects := newTestClientCountingDisconnects(t)
 	mc.StateManager.SetError(errors.New("context deadline exceeded"))
 
 	endCall := mc.beginInFlightCall()
 	defer endCall()
 
-	require.NotPanics(t, func() { mc.tryReconnect() },
-		"tryReconnect must not reach coreClient.Disconnect() while a call is in flight")
+	mc.tryReconnect()
+
+	assert.Zero(t, disconnects(),
+		"tryReconnect must not disconnect the core client while a call is in flight")
 
 	assert.Equal(t, types.StateError, mc.StateManager.GetState(),
 		"a skipped reconnect leaves the state as-is for the next tick to retry")
@@ -44,7 +85,7 @@ func TestTryReconnect_SkipsDisconnectWhileCallInFlight(t *testing.T) {
 func TestTryReconnect_ProceedsOnceSuppressionCapExceeded(t *testing.T) {
 	withInFlightSuppressionCap(t, 5*time.Millisecond)
 
-	mc := newTestClientForHealth(t)
+	mc, disconnects := newTestClientCountingDisconnects(t)
 	mc.StateManager.SetError(errors.New("context deadline exceeded"))
 
 	endCall := mc.beginInFlightCall()
@@ -54,8 +95,10 @@ func TestTryReconnect_ProceedsOnceSuppressionCapExceeded(t *testing.T) {
 	mc.trackInFlightSuppression()
 	time.Sleep(10 * time.Millisecond)
 
-	assert.Panics(t, func() { mc.tryReconnect() },
-		"once the suppression cap is exceeded, tryReconnect must reach coreClient.Disconnect() (nil coreClient panics -- that IS the proof)")
+	mc.tryReconnect()
+
+	assert.Equal(t, 1, disconnects(),
+		"once the suppression cap is exceeded, tryReconnect must disconnect the core client")
 }
 
 // TestTryReconnect_HardFailureEvictsImmediatelyEvenWithCallInFlight is the
@@ -66,14 +109,16 @@ func TestTryReconnect_ProceedsOnceSuppressionCapExceeded(t *testing.T) {
 // still evict immediately, in-flight call or not -- exactly like
 // performHealthCheck's own policy.
 func TestTryReconnect_HardFailureEvictsImmediatelyEvenWithCallInFlight(t *testing.T) {
-	mc := newTestClientForHealth(t)
+	mc, disconnects := newTestClientCountingDisconnects(t)
 	mc.StateManager.SetError(errors.New("dial tcp 127.0.0.1:65535: connect: connection refused"))
 
 	endCall := mc.beginInFlightCall()
 	defer endCall()
 
-	assert.Panics(t, func() { mc.tryReconnect() },
-		"a hard-failure-triggered reconnect must proceed to coreClient.Disconnect() immediately, regardless of any in-flight call")
+	mc.tryReconnect()
+
+	assert.Equal(t, 1, disconnects(),
+		"a hard-failure-triggered reconnect must disconnect the core client immediately, regardless of any in-flight call")
 }
 
 // TestTryReconnect_OAuthErrorEvictsImmediatelyEvenWithCallInFlight is a
@@ -83,14 +128,16 @@ func TestTryReconnect_HardFailureEvictsImmediatelyEvenWithCallInFlight(t *testin
 // an OAuth-triggered reconnect. The guard must exclude OAuth errors
 // explicitly via ConnectionInfo.IsOAuthError, not just by error text.
 func TestTryReconnect_OAuthErrorEvictsImmediatelyEvenWithCallInFlight(t *testing.T) {
-	mc := newTestClientForHealth(t)
+	mc, disconnects := newTestClientCountingDisconnects(t)
 	mc.StateManager.SetOAuthError(errors.New("OAuth authorization timeout"))
 
 	endCall := mc.beginInFlightCall()
 	defer endCall()
 
-	assert.Panics(t, func() { mc.tryReconnect() },
-		"an OAuth-error-triggered reconnect must proceed to coreClient.Disconnect() immediately, regardless of any in-flight call")
+	mc.tryReconnect()
+
+	assert.Equal(t, 1, disconnects(),
+		"an OAuth-error-triggered reconnect must disconnect the core client immediately, regardless of any in-flight call")
 }
 
 // TestTryReconnectSync_SkipsDisconnectWhileCallInFlight is the round-3
@@ -100,15 +147,15 @@ func TestTryReconnect_OAuthErrorEvictsImmediatelyEvenWithCallInFlight(t *testing
 // IsConnected()==false does not prove every call on the connection is
 // doomed. It must share tryReconnect()'s in-flight guard.
 func TestTryReconnectSync_SkipsDisconnectWhileCallInFlight(t *testing.T) {
-	mc := newTestClientForHealth(t)
+	mc, disconnects := newTestClientCountingDisconnects(t)
 	mc.StateManager.SetError(errors.New("context deadline exceeded"))
 
 	endCall := mc.beginInFlightCall()
 	defer endCall()
 
-	var err error
-	require.NotPanics(t, func() { err = mc.TryReconnectSync(context.Background()) },
-		"TryReconnectSync must not reach coreClient.Disconnect() while a call is in flight")
+	err := mc.TryReconnectSync(context.Background())
+	assert.Zero(t, disconnects(),
+		"TryReconnectSync must not disconnect the core client while a call is in flight")
 	assert.Error(t, err, "a deferred reconnect must report that it deferred, not silently succeed")
 }
 
@@ -118,15 +165,15 @@ func TestTryReconnectSync_SkipsDisconnectWhileCallInFlight(t *testing.T) {
 // third automatic reconnect path besides tryReconnect and TryReconnectSync
 // that disconnected unconditionally before this guard.
 func TestConnect_SkipsDisconnectWhileCallInFlight(t *testing.T) {
-	mc := newTestClientForHealth(t)
+	mc, disconnects := newTestClientCountingDisconnects(t)
 	mc.StateManager.SetError(errors.New("context deadline exceeded"))
 
 	endCall := mc.beginInFlightCall()
 	defer endCall()
 
-	var err error
-	require.NotPanics(t, func() { err = mc.Connect(context.Background()) },
-		"Connect must not reach coreClient.Disconnect() while a call is in flight")
+	err := mc.Connect(context.Background())
+	assert.Zero(t, disconnects(),
+		"Connect must not disconnect the core client while a call is in flight")
 	assert.Error(t, err, "a deferred connect must report that it deferred, not silently succeed")
 	assert.Equal(t, types.StateError, mc.StateManager.GetState(),
 		"a skipped connect leaves the state as-is for the next attempt to retry")
