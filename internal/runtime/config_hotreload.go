@@ -324,6 +324,12 @@ func DetectConfigChanges(oldCfg, newCfg *config.Config) *ConfigApplyResult {
 		result.ChangedFields = append(result.ChangedFields, "direct_tool_response_mode")
 	}
 
+	// Spec 104: the auto-routing budget is read at each initialize; reporting a
+	// change also resets the hysteresis history. Compared resolved.
+	if oldCfg.EffectiveContextBudgetTokens() != newCfg.EffectiveContextBudgetTokens() {
+		result.ChangedFields = append(result.ChangedFields, "context_budget_tokens")
+	}
+
 	// advertise_upstream_servers is read live per connect/tools/list; this
 	// clause makes a lone toggle emit config.reloaded so connected clients
 	// are re-listed (NotifyUpstreamInventoryChanged). Compared resolved:

@@ -1783,8 +1783,15 @@
     },
     "routing_mode": {
       "type": "string",
-      "description": "Routing mode (Spec 031): how MCP tools are exposed to clients Valid values: \"retrieve_tools\" (default), \"direct\", \"code_execution\".",
+      "description": "Routing mode (Spec 031): how MCP tools are exposed to clients Valid values: \"retrieve_tools\" (default), \"direct\", \"code_execution\", \"auto\" (Spec 104 preview: measured and recorded, not yet served).",
       "default": "retrieve_tools"
+    },
+    "context_budget_tokens": {
+      "type": [
+        "null",
+        "integer"
+      ],
+      "description": "ContextBudgetTokens (Spec 104) is the most tokens the initial tools/list may cost under routing_mode \"auto\". Unset means 12000; zero and negative values are rejected. Inert under every other routing mode. Hot-reloadable."
     },
     "tool_response_mode": {
       "type": "string",

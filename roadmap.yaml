@@ -487,7 +487,7 @@ epics:
 
   - id: auto-routing-mode
     title: "Auto routing mode: budget-fitted tool surface per session (spec 104)"
-    status: todo
+    status: in_progress
     priority: P1
     spec: specs/104-auto-routing-mode
     depends_on: [agent-scope-hardening, schema-deferred, token-bench]
@@ -495,7 +495,7 @@ epics:
     tasks:
       - id: auto-routing-p1
         title: "P1 (US1-4): per-session measurement of the three candidates on the scoped catalog, rung selection under the budget, stable sessions, decision record in routing API + doctor"
-        status: todo
+        status: in_progress
         priority: P1
         depends_on: []
       - id: auto-routing-p2

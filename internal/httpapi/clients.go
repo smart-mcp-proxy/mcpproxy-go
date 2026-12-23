@@ -244,6 +244,8 @@ func (s *Server) clientRoutingPayload() map[string]interface{} {
 		description = "All upstream tools exposed directly via serverName__toolName naming"
 	case config.RoutingModeCodeExecution:
 		description = "JavaScript orchestration via code_execution tool with tool catalog"
+	case config.RoutingModeAuto:
+		description = autoRoutingDescription
 	}
 	return map[string]interface{}{
 		"routing_mode":              routingMode,

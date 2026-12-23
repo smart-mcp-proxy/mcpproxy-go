@@ -31,6 +31,14 @@ const (
 	RoutingModeRetrieveTools = "retrieve_tools" // Default: BM25 search via retrieve_tools + call_tool_read/write/destructive
 	RoutingModeDirect        = "direct"         // All upstream tools exposed directly with serverName__toolName naming
 	RoutingModeCodeExecution = "code_execution" // JS orchestration via code_execution tool with tool catalog
+	// RoutingModeAuto (Spec 104, preview): measures per session which surface
+	// fits context_budget_tokens and records the verdict. /mcp still serves the
+	// retrieve_tools surface.
+	RoutingModeAuto = "auto"
+
+	// DefaultContextBudgetTokens is the Spec 104 tools/list budget when
+	// context_budget_tokens is unset.
+	DefaultContextBudgetTokens = 12000
 
 	// Tool response mode constants (Spec 085)
 	ToolResponseModeFull    = "full"    // Default: today's schema-bearing retrieve_tools entries
@@ -53,11 +61,19 @@ const (
 // mode nobody can act on.
 func ResolveRoutingMode(mode string) string {
 	switch mode {
-	case RoutingModeDirect, RoutingModeCodeExecution, RoutingModeRetrieveTools:
+	case RoutingModeDirect, RoutingModeCodeExecution, RoutingModeRetrieveTools, RoutingModeAuto:
 		return mode
 	default:
 		return RoutingModeRetrieveTools
 	}
+}
+
+// EffectiveContextBudgetTokens resolves the Spec 104 token budget.
+func (c *Config) EffectiveContextBudgetTokens() int {
+	if c == nil || c.ContextBudgetTokens == nil {
+		return DefaultContextBudgetTokens
+	}
+	return *c.ContextBudgetTokens
 }
 
 // Duration is a wrapper around time.Duration that can be marshaled to/from JSON.
@@ -652,8 +668,14 @@ type Config struct {
 	UpdateCheck *UpdateCheckConfig `json:"update_check,omitempty" mapstructure:"update-check"`
 
 	// Routing mode (Spec 031): how MCP tools are exposed to clients
-	// Valid values: "retrieve_tools" (default), "direct", "code_execution"
+	// Valid values: "retrieve_tools" (default), "direct", "code_execution",
+	// "auto" (Spec 104 preview: measured and recorded, not yet served)
 	RoutingMode string `json:"routing_mode,omitempty" mapstructure:"routing-mode"`
+
+	// ContextBudgetTokens (Spec 104) is the most tokens the initial tools/list
+	// may cost under routing_mode "auto". Unset means 12000; zero and negative
+	// values are rejected. Inert under every other routing mode. Hot-reloadable.
+	ContextBudgetTokens *int `json:"context_budget_tokens,omitempty" mapstructure:"context-budget-tokens"`
 
 	// Tool response mode (Spec 085): how retrieve_tools serializes results.
 	// Valid values: "" (= full), "full" (default: today's schema-bearing
@@ -3060,9 +3082,10 @@ func (c *Config) validateDetailedCore() []ValidationError {
 			RoutingModeRetrieveTools: true,
 			RoutingModeDirect:        true,
 			RoutingModeCodeExecution: true,
+			RoutingModeAuto:          true,
 		}
 		if !validRoutingModes[c.RoutingMode] {
-			msg := fmt.Sprintf("invalid routing mode: %s (must be retrieve_tools, direct, or code_execution)", c.RoutingMode)
+			msg := fmt.Sprintf("invalid routing mode: %s (must be retrieve_tools, direct, code_execution, or auto)", c.RoutingMode)
 			// Spec 102 FR-002: "schema_deferred" is the config shape proposed in
 			// issue #971. It is not a routing mode here — the same capability is
 			// a composition of an existing mode and the new serialization axis.
@@ -3090,6 +3113,14 @@ func (c *Config) validateDetailedCore() []ValidationError {
 		errors = append(errors, ValidationError{
 			Field:   "toon_min_savings_pct",
 			Message: "must be between 1 and 90 (or 0 for the default 15)",
+		})
+	}
+
+	// Validate the auto-routing budget (Spec 104). Unset is the default.
+	if c.ContextBudgetTokens != nil && *c.ContextBudgetTokens <= 0 {
+		errors = append(errors, ValidationError{
+			Field:   "context_budget_tokens",
+			Message: "must be a positive whole number of tokens, in the config file and in MCPPROXY_CONTEXT_BUDGET_TOKENS (leave it out for the default 12000)",
 		})
 	}
 

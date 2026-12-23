@@ -110,9 +110,9 @@ graph LR
   classDef in_review fill:#9a6700,stroke:#5c3d00,color:#ffffff;
   classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
   class sandbox_isolation,scanner_v2,analytics_dashboard,scanner_simplification,schema_deferred,agent_scope_hardening,sso,upstream_resilience,mcp_credential_lifecycle,config_commit_consistency,review_bound_approvals,quarantine_approval_pilot,auto_rescan_on_change,pin_visibility_boundary,scan_default_trust,scan_structural_gate,oauth_token_encryption,skills_over_mcp,skills_review_ux done;
-  class ux_audit,action_log_transparency,tpa_db,token_bench,telemetry_identity,telemetry_v7_churn,profiles_v3,ux_navigation_consistency,webui_simplify,oauth_client_hardening in_progress;
+  class ux_audit,action_log_transparency,tpa_db,auto_routing_mode,token_bench,telemetry_identity,telemetry_v7_churn,profiles_v3,ux_navigation_consistency,webui_simplify,oauth_client_hardening in_progress;
   class pending_call_outcome in_review;
-  class remote_access_tunnel,auto_routing_mode,tool_graph,profile_argument_rules,server_list_outcomes,per_user_upstream_credentials,tool_listing_fields todo;
+  class remote_access_tunnel,tool_graph,profile_argument_rules,server_list_outcomes,per_user_upstream_credentials,tool_listing_fields todo;
 ```
 
 **Independent epics** (19) — no cross-epic prerequisites; each stands alone:
@@ -273,6 +273,33 @@ graph LR
 | Signature DB format + loader (versioned, signed, bundled default) | 🟢 Done | #1701 |
 | Seed corpus: catalog known public TPA campaigns/patterns into the DB | 🟢 Done | #1702 |
 | Out-of-band refresh (offline-friendly: manual file drop + optional fetch), eval-gated | 🟢 Done | #1720 |
+
+</details>
+
+<details>
+<summary>🔵 Auto routing mode: budget-fitted tool surface per session (spec 104) — In progress · P1</summary>
+
+> routing_mode: auto measures, per session and on the catalog that session will actually see, the three candidate surfaces (direct full, direct deferred, retrieve compact — the Spec 103 bench cell names) with the real tokenizer and serves the richest rung under a 12,000-token budget, so the small-fleet developer gets the whole menu with schemas and the 1,000-tool fleet stays on search — the current default is strictly worse than no proxy for the first population. Decision record (rung, three measurements, budget, counts, scope label, reason, time) surfaces in the routing API, doctor, tray, Web UI and telemetry; hysteresis so a 1% catalog change never flips a live session. Spec: 14 astra rounds, ready-for-plan 2026-09-07; its fixed-surface corrections were split out as Spec 105 (FR-016 states the invariant 105 makes true), hence the hard dependency. P1 = US1-4 (rung selection, session stability, scoped measurement, routing API + doctor); P2 = US5-6 (hysteresis reporting, tray/Web UI rendering, telemetry).
+
+Spec: [104-auto-routing-mode](./specs/104-auto-routing-mode/)
+
+```mermaid
+graph LR
+  auto_routing_p1["P1 (US1-4): per-session measurement of the th…"]
+  auto_routing_p2["P2 (US5-6): hysteresis reporting on catalog c…"]
+
+  auto_routing_p1 --> auto_routing_p2
+
+  classDef in_progress fill:#1f6feb,stroke:#0b3d91,color:#ffffff;
+  classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
+  class auto_routing_p1 in_progress;
+  class auto_routing_p2 todo;
+```
+
+| Task | Status | Refs |
+| --- | --- | --- |
+| P1 (US1-4): per-session measurement of the three candidates on the scoped catalog, rung selection under the budget, stable sessions, decision record in routing API + doctor | 🔵 In progress | — |
+| P2 (US5-6): hysteresis reporting on catalog change, tray + Web UI rendering of the decision, telemetry counters | ⚪ Todo | — |
 
 </details>
 
@@ -682,31 +709,6 @@ PR: #1536
 > PR #1711 open since 2026-10-25; its specs/121-install-surfaces folder lives on the PR branch only (no spec: link until it merges).
 
 PR: #1711
-
-</details>
-
-<details>
-<summary>⚪ Auto routing mode: budget-fitted tool surface per session (spec 104) — Todo · P1</summary>
-
-> routing_mode: auto measures, per session and on the catalog that session will actually see, the three candidate surfaces (direct full, direct deferred, retrieve compact — the Spec 103 bench cell names) with the real tokenizer and serves the richest rung under a 12,000-token budget, so the small-fleet developer gets the whole menu with schemas and the 1,000-tool fleet stays on search — the current default is strictly worse than no proxy for the first population. Decision record (rung, three measurements, budget, counts, scope label, reason, time) surfaces in the routing API, doctor, tray, Web UI and telemetry; hysteresis so a 1% catalog change never flips a live session. Spec: 14 astra rounds, ready-for-plan 2026-09-07; its fixed-surface corrections were split out as Spec 105 (FR-016 states the invariant 105 makes true), hence the hard dependency. P1 = US1-4 (rung selection, session stability, scoped measurement, routing API + doctor); P2 = US5-6 (hysteresis reporting, tray/Web UI rendering, telemetry).
-
-Spec: [104-auto-routing-mode](./specs/104-auto-routing-mode/)
-
-```mermaid
-graph LR
-  auto_routing_p1["P1 (US1-4): per-session measurement of the th…"]
-  auto_routing_p2["P2 (US5-6): hysteresis reporting on catalog c…"]
-
-  auto_routing_p1 --> auto_routing_p2
-
-  classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
-  class auto_routing_p1,auto_routing_p2 todo;
-```
-
-| Task | Status | Refs |
-| --- | --- | --- |
-| P1 (US1-4): per-session measurement of the three candidates on the scoped catalog, rung selection under the budget, stable sessions, decision record in routing API + doctor | ⚪ Todo | — |
-| P2 (US5-6): hysteresis reporting on catalog change, tray + Web UI rendering of the decision, telemetry counters | ⚪ Todo | — |
 
 </details>
 
@@ -1410,6 +1412,7 @@ Spec: [130-skills-review-ux](./specs/130-skills-review-ux/) · PR: #1987 #1988
 | Release qualification gate (auto-QA matrix blocks the tag) | In progress | P0 | 4/4 (100%) | [081-release-qa-gate](./specs/081-release-qa-gate/) |  |
 | Action log / transparency — info at a glance | In progress | P1 | — |  |  |
 | tpa-db: versioned TPA signature database for the offline scanner | In progress | P1 | 117/117 (100%) | [101-tpa-db](./specs/101-tpa-db/) |  |
+| Auto routing mode: budget-fitted tool surface per session (spec 104) | In progress | P1 | 13/33 (39%) | [104-auto-routing-mode](./specs/104-auto-routing-mode/) |  |
 | Token-efficiency benchmark: measured savings, published results | In progress | P1 | 62/64 (97%) | [103-token-bench](./specs/103-token-bench/) |  |
 | Telemetry identity & data quality (machine_id + CI-filter hardening) | In progress | P1 | — |  |  |
 | Telemetry v7: honest funnel + churn instrumentation | In progress | P1 | — | [080-telemetry-v7-churn](./specs/080-telemetry-v7-churn/) |  |
@@ -1425,7 +1428,6 @@ Spec: [130-skills-review-ux](./specs/130-skills-review-ux/) · PR: #1987 #1988
 | Discovery-quality eval harness (Spec 065 second half) | In progress | P3 | — | [065-evaluation-foundation](./specs/065-evaluation-foundation/) |  |
 | Spec 114 typed pending-call outcome + call correlation for long-running stdio tool calls | In review | P2 | — |  | #1536 |
 | Spec 121 install surfaces: registry packages, winget/scoop, agent install prompt, install-channel telemetry (E7) | In review | P2 | — |  | #1711 |
-| Auto routing mode: budget-fitted tool surface per session (spec 104) | Todo | P1 | — | [104-auto-routing-mode](./specs/104-auto-routing-mode/) |  |
 | Spec 127 argument rules in profiles (deny a value, narrow values, path prefix, forbid) | Todo | P1 | — | [127-profile-argument-rules](./specs/127-profile-argument-rules/) |  |
 | Spec 128 server outcomes on retrieve_tools and tools/list (unavailable servers in reach, fixed vocabulary) | Todo | P1 | — | [128-server-list-outcomes](./specs/128-server-list-outcomes/) |  |
 | Spec 129 per-user upstream credentials (server edition): user slots, RFC 8693 / Entra OBO, injected oauth_connect | Todo | P1 | — | [129-per-user-upstream-credentials](./specs/129-per-user-upstream-credentials/) |  |
@@ -1580,7 +1582,7 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [101-tpa-db](./specs/101-tpa-db/) | `shipped` | 117/117 (100%) |
 | [102-schema-deferred](./specs/102-schema-deferred/) | `shipped` | 89/89 (100%) |
 | [103-token-bench](./specs/103-token-bench/) | `shipped` | 62/64 (97%) |
-| [104-auto-routing-mode](./specs/104-auto-routing-mode/) | — | — |
+| [104-auto-routing-mode](./specs/104-auto-routing-mode/) | `in-flight` | 13/33 (39%) |
 | [105-agent-scope-hardening](./specs/105-agent-scope-hardening/) | `shipped` | 112/113 (99%) |
 | [106-security-residual-fixes](./specs/106-security-residual-fixes/) | `shipped` | 18/19 (95%) |
 | [107-server-edition-sso-hardening](./specs/107-server-edition-sso-hardening/) | `shipped` | 126/126 (100%) |
@@ -1620,3 +1622,5 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [146-instructions-approval](./specs/146-instructions-approval/) | — | — |
 | [149-policy-language](./specs/149-policy-language/) | `shipped` | 155/157 (99%) |
 | [149-webui-base-path-framing](./specs/149-webui-base-path-framing/) | — | — |
+| [150-policy-templates](./specs/150-policy-templates/) | — | — |
+| [151-policy-review-rules](./specs/151-policy-review-rules/) | — | — |

@@ -1070,6 +1070,9 @@ func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
 		switch evt.Type {
 		case runtime.EventTypeServersChanged, runtime.EventTypeConfigReloaded, runtime.EventTypeConfigSaved:
 			s.warmProfileIndex()
+			if s.mcpProxy != nil && s.mcpProxy.autoRouting != nil {
+				s.mcpProxy.autoRouting.observeConfig()
+			}
 		}
 		switch evt.Type {
 		case runtime.EventTypeOAuthTokenRefreshed:
@@ -1562,6 +1565,10 @@ func (s *Server) Start(ctx context.Context) error {
 		// watcher hot-reloads — and reporting it would name a surface /mcp is
 		// not serving.
 		s.runtime.SetServedRoutingMode(config.ResolveRoutingMode(routingMode))
+		if routingMode == config.RoutingModeAuto {
+			s.logger.Warn("routing_mode \"auto\" is a preview: it records which tool surface would fit context_budget_tokens (GET /api/v1/routing), and /mcp still serves the retrieve_tools surface",
+				zap.Int("context_budget_tokens", cfg.EffectiveContextBudgetTokens()))
+		}
 		streamableServer := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(routingMode),
 			clientFacingStreamableOptions(s.liveConfig)...)
 
@@ -3760,7 +3767,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// Spec 107 T050: tag every MCP-mount request with {ClientIP, Mount: mcp}
 	// for the audit line (the mount is fixed here, never by a header).
 	tagMCP := httpapi.TagRequestMeta(reqcontext.MountMCP, s.trustedProxiesProvider())
-	mcpHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(streamableServer))))))
+	mcpHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(autoRoutedEndpoint(clientFacingEraGuard(streamableServer)))))))
 	routes.Handle("/mcp", mcpHandler)
 	routes.Handle("/mcp/", mcpHandler) // Handle trailing slash
 
