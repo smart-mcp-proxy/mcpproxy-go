@@ -96,6 +96,39 @@ func (r *callPolicyResult) MarkDispatched() {
 	r.dispatched = true
 }
 
+// admission is what let a dispatched call through, for its tool_call row
+// (Spec 149 FR-021b); nil when the policy document decided nothing or the
+// call was not sent. MarkDispatched runs after askBeforeDispatch, so an ask
+// rule on a dispatched call was approved by a person.
+func (r *callPolicyResult) admission() *storage.PolicyAdmissionRef {
+	if r == nil || r.Refused || !r.dispatched || !r.Decision.Admitted {
+		return nil
+	}
+	d := r.Decision
+	out := &storage.PolicyAdmissionRef{
+		Profile:  r.req.Resolution.Name,
+		Step:     policydoc.StepAdmission,
+		Reason:   storage.PolicyAdmittedByTier,
+		Revision: d.Revision,
+		Tier:     d.ProfileTier.String(),
+		Door:     r.req.Door,
+	}
+	if pol := r.req.Resolution.Policy; pol != nil && pol.Cap != profile.TierUnannotated {
+		out.MaxTier = pol.Cap.String()
+	}
+	rule := d.Rule
+	if rule != nil {
+		out.Reason = storage.PolicyAdmittedByRule
+	}
+	if d.Ask != nil {
+		rule, out.Step, out.Reason = d.Ask, policydoc.StepAsk, storage.PolicyAdmittedByApproval
+	}
+	if rule != nil {
+		out.RuleID, out.Effect, out.ArgPath, out.MatcherKind = rule.ID, rule.Effect, rule.ArgPath, rule.MatcherKind
+	}
+	return out
+}
+
 // withDispatchHook returns ctx with a transport dispatch hook that counts
 // the call's limit units from each hand-off to the upstream connection,
 // after any admission queue the call waits in (Spec 149 FR-055): a unit is
@@ -394,7 +427,8 @@ type callPolicyResultKey struct{}
 
 // withCallPolicyResult carries an admitted decision from a door's gate to its
 // dispatch (the nested code_execution bridge decides and dispatches in two
-// places).
+// places) and to the emitters of the call's activity row (activityAttribution
+// reads what admitted it).
 func withCallPolicyResult(ctx context.Context, r *callPolicyResult) context.Context {
 	return context.WithValue(ctx, callPolicyResultKey{}, r)
 }

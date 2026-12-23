@@ -220,3 +220,85 @@ func mustJSONString(t *testing.T, v interface{}) string {
 	}
 	return string(raw)
 }
+
+func policyAdmissionRecord() *storage.ActivityRecord {
+	return &storage.ActivityRecord{
+		ID: "act-2", Type: storage.ActivityTypeToolCall, ServerName: "github", ToolName: "push",
+		Status: "error", ErrorMessage: "remote rejected", TokenName: "ci", TokenPrefix: "mcp_agt_ci01",
+		Profile: "work", ProfileSource: "pin",
+		PolicyAdmission: &storage.PolicyAdmissionRef{Profile: "work", RuleID: "push-main", Effect: "allow",
+			Step: "admission", Reason: storage.PolicyAdmittedByRule, Revision: 7, Tier: "write", MaxTier: "read"},
+	}
+}
+
+// FR-021b: what admitted a call is visible to the callers a refusal's rule is
+// visible to. For everyone else only that field goes: the row's own error is
+// the upstream's, not a refusal.
+func TestPolicyAdmission_ScopedHidingOnEveryDoor(t *testing.T) {
+	admin := auth.WithAuthContext(context.Background(), auth.AdminContext())
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		want bool
+	}{
+		"administrator":       {admin, true},
+		"owner":               {policyViewAgent("ci", "mcp_agt_ci01", "work"), true},
+		"owner pinned away":   {policyViewAgent("ci", "mcp_agt_ci01", "other"), false},
+		"another token":       {policyViewAgent("dev", "mcp_agt_dev1", "work"), false},
+		"same name, new cred": {policyViewAgent("ci", "mcp_agt_zzzz", "work"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := policyAdmissionRecord()
+			view := withPolicyRuleView(tc.ctx, rec)
+			if view.ErrorMessage != "remote rejected" || view.Status != "error" || view.BlockReason != "" {
+				t.Fatalf("an admitted call was rewritten as a refusal: %+v", view)
+			}
+			docs := map[string]string{
+				"list, detail, timeline": mustJSONString(t, storageToContractActivity(view)),
+				"json export":            mustJSONString(t, storageToContractActivityForExport(view, false)),
+				"csv export":             activityToCSVRow(view, false),
+				"sse": mustJSONString(t, renderPolicyRuleForCaller(tc.ctx, internalRuntime.EventTypeActivityToolCallCompleted, map[string]interface{}{
+					"status": "error", "error_message": "remote rejected", "policy_admission": rec.PolicyAdmission,
+					"attribution": map[string]any{"_token_prefix": rec.TokenPrefix, "token_name": rec.TokenName, "profile": "work", "profile_source": "pin"},
+				})),
+			}
+			for door, doc := range docs {
+				if got := strings.Contains(doc, "push-main"); got != tc.want {
+					t.Errorf("%s names the rule = %v, want %v: %s", door, got, tc.want, doc)
+				}
+				if !strings.Contains(doc, "remote rejected") {
+					t.Errorf("%s lost the upstream error: %s", door, doc)
+				}
+				if !tc.want && strings.Contains(doc, "policy_admission") {
+					t.Errorf("%s keeps an empty admission: %s", door, doc)
+				}
+			}
+			for _, f := range []storage.ActivityFilter{{RuleID: "push-main"}, {PolicyRevision: 7}} {
+				f.PolicyRuleViewer = policyRuleViewer(tc.ctx)
+				f.Validate()
+				if got := f.Matches(rec); got != tc.want {
+					t.Errorf("filter rule=%q revision=%d matches = %v, want %v", f.RuleID, f.PolicyRevision, got, tc.want)
+				}
+			}
+			if rec.PolicyAdmission == nil {
+				t.Fatal("stored record changed")
+			}
+		})
+	}
+	// The server-edition projector has no caller to check: fail closed.
+	if withPolicyRuleHidden(policyAdmissionRecord()).PolicyAdmission != nil {
+		t.Fatal("the projector serves the admission")
+	}
+}
+
+// CSV: an admitted call fills the existing decision columns; the tier cap has
+// a revision and a step but no rule.
+func TestPolicyAdmission_CSVColumns(t *testing.T) {
+	rec := policyAdmissionRecord()
+	if row := strings.TrimSpace(activityToCSVRow(rec, false)); !strings.HasSuffix(row, ",7,,push-main,allow,admission") {
+		t.Fatalf("rule row: %s", row)
+	}
+	rec.PolicyAdmission = &storage.PolicyAdmissionRef{Profile: "work", Step: "admission", Reason: storage.PolicyAdmittedByTier, Revision: 7, Tier: "read"}
+	if row := strings.TrimSpace(activityToCSVRow(rec, false)); !strings.HasSuffix(row, ",7,,,,admission") {
+		t.Fatalf("tier row: %s", row)
+	}
+}

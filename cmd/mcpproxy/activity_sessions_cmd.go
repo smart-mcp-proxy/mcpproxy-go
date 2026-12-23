@@ -717,6 +717,12 @@ func timelineTableRow(row *contracts.WorkSessionTimelineRow) []string {
 		// A refusal by MCPProxy itself carries its reason here.
 		detail = append(detail, reason)
 	}
+	// Spec 149: the rule that refused the call, or what let it through.
+	if rule := act.PolicyRule; rule != nil {
+		detail = append(detail, "rule "+rule.RuleID+" ("+rule.Effect+")")
+	} else if adm := act.PolicyAdmission; adm != nil && adm.RuleID != "" {
+		detail = append(detail, "allowed by "+policyAdmissionText(adm.RuleID, adm.Effect, adm.Tier, adm.MaxTier, 0))
+	}
 	detailText := strings.Join(detail, ": ")
 	// A call made through call_tool_*: the built-in's row is folded into this
 	// one. Its name and the time the whole call took lead the detail.

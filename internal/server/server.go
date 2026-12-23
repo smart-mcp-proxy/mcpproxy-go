@@ -5051,6 +5051,7 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 		return nil, callDecision.blockedError()
 	}
 	defer callDecision.Release()
+	ctx = withCallPolicyResult(ctx, callDecision) // Spec 149 FR-021b: a shed replay's row names what admitted it
 
 	// Agent token authorization: replay dispatches a real call, so a scoped
 	// credential needs the TARGET tool's permission tier (fail closed to

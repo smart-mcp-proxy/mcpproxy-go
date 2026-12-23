@@ -245,6 +245,7 @@ An agent token that may reach two servers reads the session list. It sees its ow
 - **FR-060**: Activity → Sessions MUST show one row per work session with: agent token, client, project, started, duration, calls, failures, last failure, reason. It MUST offer a "Failed only" filter and sort by last failure.
 - **FR-061**: A session whose start was truncated MUST say so in its row and at the top of its timeline.
 - **FR-062**: Opening a session MUST show its timeline positioned per FR-043, with the failed row highlighted, upstream and session rows visually distinct from calls, timestamps to the millisecond, and previous-failure and next-failure controls with "failure N of M".
+- **FR-062a** (policy decision; added 2026-12-23): a row whose call a policy rule or the profile's tier decided (Spec 149 FR-021, FR-021b) MUST carry one compact chip that names it ("allowed by <rule>", "refused by <rule>", "allowed by tier: read"). Colour is used for the refusal only. The opened row MUST show the full rule reference of Spec 149 FR-045, read only when the row is opened. `mcpproxy activity session` MUST name the same rule. A row whose decision the caller may not see has no chip.
 - **FR-063**: The timeline MUST be linkable: its address identifies the session and the position, so that it can be shared and reloaded.
 - **FR-064**: The timeline MUST offer the equivalent CLI command for the current view.
 - **FR-065**: The existing link from a session to the Tool calls view filtered by that session MUST remain.

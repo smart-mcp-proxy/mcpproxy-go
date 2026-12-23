@@ -357,6 +357,14 @@ type ActivityRecord struct {
 	// capped (PolicyRule.ArgsComplete says whether they are whole).
 	PolicyRule *PolicyRuleRef `json:"policy_rule,omitempty"`
 
+	// PolicyAdmission is set on the tool_call row of a call the policy
+	// admitted and MCPProxy dispatched (Spec 149 FR-021b): the rule or the
+	// tier cap that let it through, and the revision it was decided at. nil
+	// when no policy document decided the call (no profile in effect) and on
+	// rows written before it was recorded. It is never a refusal: PolicyRule
+	// carries that.
+	PolicyAdmission *PolicyAdmissionRef `json:"policy_admission,omitempty"`
+
 	// BodiesRemoved is set when retention stripped Arguments and Response from
 	// this row to stay under the size cap while keeping the row (Spec 124
 	// FR-032).
@@ -667,8 +675,9 @@ type ActivityFilter struct {
 	// Default: true (to avoid duplicate entries in UI/CLI)
 	ExcludeCallToolSuccess bool
 
-	// RuleID and PolicyRevision select policy_decision rows by the rule
-	// that decided them (Spec 149 FR-021). For a scoped reader they match
+	// RuleID and PolicyRevision select rows by the rule that decided them:
+	// refusals (Spec 149 FR-021) and admitted calls (FR-021b). For a scoped
+	// reader they match
 	// only rows whose rule the reader may see (PolicyRuleViewer), so a
 	// filter on another profile's rule id yields zero rows and a zero count.
 	RuleID         string
@@ -912,17 +921,23 @@ func (f *ActivityFilter) Matches(record *ActivityRecord) bool {
 	// Spec 149 FR-021: rule filters match only rows whose rule the reader
 	// may see.
 	if f.RuleID != "" || f.PolicyRevision != 0 {
-		ref := record.PolicyRule
-		if ref == nil {
+		var ruleID string
+		var revision uint64
+		switch {
+		case record.PolicyRule != nil:
+			ruleID, revision = record.PolicyRule.RuleID, record.PolicyRule.Revision
+		case record.PolicyAdmission != nil:
+			ruleID, revision = record.PolicyAdmission.RuleID, record.PolicyAdmission.Revision
+		default:
 			return false
 		}
 		if f.PolicyRuleViewer != nil && !f.PolicyRuleViewer(record) {
 			return false
 		}
-		if f.RuleID != "" && ref.RuleID != f.RuleID {
+		if f.RuleID != "" && ruleID != f.RuleID {
 			return false
 		}
-		if f.PolicyRevision != 0 && ref.Revision != f.PolicyRevision {
+		if f.PolicyRevision != 0 && revision != f.PolicyRevision {
 			return false
 		}
 	}
@@ -1104,4 +1119,35 @@ type PolicyRuleRef struct {
 	// for (admin, anonymous, token, client, user): the budget a limit rule
 	// charged. Stored only; suggestions verify a raise against that budget.
 	CallerKind string `json:"caller_kind,omitempty"`
+}
+
+// Reasons a PolicyAdmissionRef gives for an admitted call (Spec 149 FR-021b).
+const (
+	// PolicyAdmittedByRule: an allow rule matched and its conditions held.
+	PolicyAdmittedByRule = "allowed_by_rule"
+	// PolicyAdmittedByTier: no allow rule decided; the tool's tier is within
+	// the profile's max_tier.
+	PolicyAdmittedByTier = "within_max_tier"
+	// PolicyAdmittedByApproval: an ask rule applied and a person approved.
+	PolicyAdmittedByApproval = "approved"
+)
+
+// PolicyAdmissionRef says what let an admitted call through (Spec 149
+// FR-021b): never an argument value. RuleID and Effect are empty when the
+// profile's tier cap decided. When a person approved the call, the ask rule
+// is named, because it decided last.
+type PolicyAdmissionRef struct {
+	Profile     string `json:"profile"`
+	RuleID      string `json:"rule_id,omitempty"`
+	Effect      string `json:"effect,omitempty"`
+	Step        string `json:"step"`
+	Reason      string `json:"reason"`
+	Revision    uint64 `json:"revision"`
+	ArgPath     string `json:"arg_path,omitempty"`
+	MatcherKind string `json:"matcher_kind,omitempty"`
+	// Tier is the tool's tier under the profile; MaxTier the profile's cap
+	// ("" when it has none).
+	Tier    string `json:"tier,omitempty"`
+	MaxTier string `json:"max_tier,omitempty"`
+	Door    string `json:"door,omitempty"`
 }

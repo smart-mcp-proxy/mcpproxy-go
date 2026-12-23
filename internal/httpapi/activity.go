@@ -505,6 +505,7 @@ func storageToContractActivity(a *storage.ActivityRecord) contracts.ActivityReco
 		WorkSessionID:      a.WorkSessionID,
 		PolicyChange:       contractPolicyChange(a.PolicyChange),
 		PolicyRule:         contractPolicyRule(a.PolicyRule),
+		PolicyAdmission:    contractPolicyAdmission(a.PolicyAdmission),
 		RequestID:          a.RequestID,
 		TransportRequestID: a.TransportRequestID,
 		ParentID:           a.ParentID,
@@ -690,6 +691,7 @@ func storageToContractActivityForExport(a *storage.ActivityRecord, includeBodies
 		WorkSessionID:      a.WorkSessionID,
 		PolicyChange:       contractPolicyChange(a.PolicyChange),
 		PolicyRule:         contractPolicyRule(a.PolicyRule),
+		PolicyAdmission:    contractPolicyAdmission(a.PolicyAdmission),
 		RequestID:          a.RequestID,
 		TransportRequestID: a.TransportRequestID,
 		ParentID:           a.ParentID,
@@ -908,6 +910,7 @@ func activityToCSVRow(a *storage.ActivityRecord, redactForeign bool) string {
 		profile, profileSource, clientID, tokenName = "", "", "", ""
 		transportRequestID = ""
 	}
+	ruleID, ruleEffect, decisionStep := policyDecisionCells(a)
 
 	return strings.Join([]string{
 		escapeCSV(a.ID),
@@ -931,11 +934,11 @@ func activityToCSVRow(a *storage.ActivityRecord, redactForeign bool) string {
 		escapeCSV(a.EffectiveBlockReason()),
 		csvDurationUs(a.DurationUs),
 		escapeCSV(transportRequestID),
-		policyRevisionCell(a.PolicyChange, a.PolicyRule),
+		policyRevisionCell(a),
 		escapeCSV(policyOutcomeCell(a.PolicyChange)),
-		escapeCSV(policyRuleCell(a.PolicyRule, func(r *storage.PolicyRuleRef) string { return r.RuleID })),
-		escapeCSV(policyRuleCell(a.PolicyRule, func(r *storage.PolicyRuleRef) string { return r.Effect })),
-		escapeCSV(policyRuleCell(a.PolicyRule, func(r *storage.PolicyRuleRef) string { return r.Step })),
+		escapeCSV(ruleID),
+		escapeCSV(ruleEffect),
+		escapeCSV(decisionStep),
 	}, ",") + "\n"
 }
 
@@ -952,25 +955,47 @@ func contractPolicyChange(p *storage.PolicyChangeRef) *contracts.ActivityPolicyC
 }
 
 // policyRevisionCell is the policy_revision CSV cell: the revision a
-// policy_change row made, or the revision a policy refusal was decided at;
-// empty otherwise.
-func policyRevisionCell(p *storage.PolicyChangeRef, rule *storage.PolicyRuleRef) string {
+// policy_change row made, or the revision a refused or admitted call was
+// decided at; empty otherwise.
+func policyRevisionCell(a *storage.ActivityRecord) string {
+	var rev uint64
 	switch {
-	case p != nil && p.Revision != 0:
-		return strconv.FormatUint(p.Revision, 10)
-	case rule != nil && rule.Revision != 0:
-		return strconv.FormatUint(rule.Revision, 10)
+	case a.PolicyChange != nil && a.PolicyChange.Revision != 0:
+		rev = a.PolicyChange.Revision
+	case a.PolicyRule != nil:
+		rev = a.PolicyRule.Revision
+	case a.PolicyAdmission != nil:
+		rev = a.PolicyAdmission.Revision
 	}
-	return ""
-}
-
-// policyRuleCell is one rule-reference CSV cell (Spec 149): empty on a row
-// with no rule reference or one the reader may not see.
-func policyRuleCell(rule *storage.PolicyRuleRef, field func(*storage.PolicyRuleRef) string) string {
-	if rule == nil {
+	if rev == 0 {
 		return ""
 	}
-	return field(rule)
+	return strconv.FormatUint(rev, 10)
+}
+
+// policyDecisionCells are the rule_id, rule_effect and decision_step CSV
+// cells (Spec 149): of the rule that refused the call, or of what admitted
+// it (no rule id when the tier cap did). Empty on a row with neither, or
+// when the reader may not see it.
+func policyDecisionCells(a *storage.ActivityRecord) (ruleID, effect, step string) {
+	switch {
+	case a.PolicyRule != nil:
+		return a.PolicyRule.RuleID, a.PolicyRule.Effect, a.PolicyRule.Step
+	case a.PolicyAdmission != nil:
+		return a.PolicyAdmission.RuleID, a.PolicyAdmission.Effect, a.PolicyAdmission.Step
+	}
+	return "", "", ""
+}
+
+// contractPolicyAdmission copies what admitted a call (Spec 149 FR-021b).
+func contractPolicyAdmission(r *storage.PolicyAdmissionRef) *contracts.ActivityPolicyAdmission {
+	if r == nil {
+		return nil
+	}
+	return &contracts.ActivityPolicyAdmission{
+		Profile: r.Profile, RuleID: r.RuleID, Effect: r.Effect, Step: r.Step, Reason: r.Reason,
+		Revision: r.Revision, ArgPath: r.ArgPath, MatcherKind: r.MatcherKind, Tier: r.Tier, MaxTier: r.MaxTier, Door: r.Door,
+	}
 }
 
 // contractPolicyRule copies a policy refusal row's rule reference (Spec 149).

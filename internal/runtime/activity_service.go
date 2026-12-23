@@ -719,6 +719,9 @@ func (s *ActivityService) RecordToolCallRejected(evt Event) {
 		// limiter.LimitError.
 		ErrorClass:  "proxy_policy",
 		FaultDomain: "proxy",
+		// Spec 149 FR-021b: the policy let the call through before the
+		// limiter shed it.
+		PolicyAdmission: policyAdmissionFromPayload(evt.Payload),
 	}
 	// A rate_limited rejection names the agent token that ran out of budget
 	// (issue #1699); the concurrency sheds carry no caller and stay as they were.
@@ -857,6 +860,7 @@ func (s *ActivityService) handleToolCallCompleted(evt Event) {
 		ErrorClass:         getStringPayload(evt.Payload, payloadKeyErrorClass),
 		FaultDomain:        getStringPayload(evt.Payload, payloadKeyFaultDomain),
 		UpstreamHTTPStatus: int(getInt64Payload(evt.Payload, payloadKeyUpstreamHTTPStatus)),
+		PolicyAdmission:    policyAdmissionFromPayload(evt.Payload),
 	}
 	// Spec 108 FR-029: the profile/client/token in effect when the call ran.
 	applyAttribution(record, attributionFromPayload(evt.Payload))

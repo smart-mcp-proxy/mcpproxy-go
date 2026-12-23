@@ -428,6 +428,20 @@ A call refused by a rule of the [policy file](policy.md) is a `policy_decision` 
 
 A non-administrator sees `policy_rule` only on its own rows decided under the profile in force for it (its pin, binding, URL or session profile). On every other row it can read, `policy_rule` is absent, `block_reason` and the reason metadata read `blocked_by_policy`, and the `rule_id` / `policy_revision` filters never match the row, so counts, export, CSV, SSE and the CLI reveal nothing about another profile's rules.
 
+### What let a call through
+
+The `tool_call` row of a call that ran under a [profile](profiles.md) carries `policy_admission`:
+
+| Field | Meaning |
+|-------|---------|
+| `reason` | `allowed_by_rule` (an `allow` rule matched), `within_max_tier` (no `allow` rule decided; the tool's tier is within what the profile allows) or `approved` (an `ask` rule matched and a person approved) |
+| `rule_id`, `effect` | The deciding rule; absent for `within_max_tier` |
+| `step`, `revision`, `door` | As in `policy_rule` |
+| `tier`, `max_tier` | The tool's tier, and the profile's limit when it has one |
+| `arg_path`, `matcher_kind` | The argument and matcher kind that decided; never the value |
+
+The field is absent when no profile applied, when the call was not sent to the server, and on rows written by an older version. The `rule_id` and `policy_revision` filters match allowed calls as well as refused ones, and the CSV columns `policy_revision`, `rule_id`, `rule_effect` and `decision_step` are filled for both. A non-administrator sees the field under the same conditions as `policy_rule`; on other rows only the field is missing. A REST replay writes no row of its own for a call that ran, so it records no decision.
+
 ### List Activity
 
 ```bash
