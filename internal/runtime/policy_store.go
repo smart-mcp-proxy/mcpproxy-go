@@ -123,6 +123,10 @@ type policyStore struct {
 	// mirrored keys instead of the snapshot's mirror (research R8 step 4).
 	closedMirror atomic.Pointer[policy.MirrorResult]
 
+	// expected, when set, is the mirror of a policy file that is on disk and
+	// not loaded yet, found in the config file (see expectMirrorOf).
+	expected atomic.Pointer[expectedMirror]
+
 	// hooks for crash-injection tests.
 	testHooks *policyTestHooks
 
@@ -177,6 +181,61 @@ func (s *policyStore) blocked() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.writeBlocked
+}
+
+// expectedMirror is the mirror of the policy file content with hash fileHash,
+// found while revision base was in force.
+type expectedMirror struct {
+	mirror   policy.MirrorResult
+	fileHash string
+	base     uint64
+}
+
+// expectMirrorOf reports whether the mirrored keys of cfg, as read from the
+// config file, are the mirror of a valid policy file that is not loaded yet.
+// Two files that arrive together (a git pull) are read one after the other:
+// between the two the mirror differs from the policy in force without being a
+// hand edit. Until that file is loaded or refused, config writes keep its
+// mirror (mirrorForDisk), so the shared config does not go back and forth.
+// Nothing here puts the file in force: its own load does, with every check.
+func (s *policyStore) expectMirrorOf(cfg *config.Config, opt policy.MirrorOptions) bool {
+	data, exists, err := s.readPolicyFile()
+	if err != nil || !exists {
+		return false
+	}
+	h := policyFileHash(data)
+	s.mu.Lock()
+	known, rejected := s.fileHash, s.rejectedHash
+	s.mu.Unlock()
+	if h == known || h == rejected {
+		return false
+	}
+	doc, err := loadDocument(data)
+	if err != nil {
+		return false
+	}
+	m := mirrorOf(doc, opt)
+	if config.MirrorEdited(cfg, m.Profiles, m.AnonymousProfile) {
+		return false
+	}
+	s.setOrderHint(cfg.Profiles)
+	s.expected.Store(&expectedMirror{mirror: m, fileHash: h, base: s.Snapshot().Revision})
+	return true
+}
+
+// mirrorForDisk is the mirror the next config write holds: the closed one of
+// a staged write, that of a policy file still to be loaded, or the one of the
+// policy in force.
+func (s *policyStore) mirrorForDisk(snap *PolicySnapshot) policy.MirrorResult {
+	if closed := s.closedMirror.Load(); closed != nil {
+		return *closed
+	}
+	if e := s.expected.Load(); e != nil && e.base == snap.Revision && e.fileHash != s.rejected() {
+		if h, ok, err := fileHashOf(s.path); err == nil && ok && h == e.fileHash {
+			return e.mirror
+		}
+	}
+	return snap.Mirror
 }
 
 // takeMirrorDirty reports and clears a pending startup mirror write.
@@ -314,8 +373,18 @@ func buildSnapshot(doc *policy.Document, rev uint64, hash string, opt policy.Mir
 		Compiled:         compiled,
 		Profiles:         proj.Profiles,
 		AnonymousProfile: proj.AnonymousProfile,
-		Mirror:           policy.Mirror(doc, opt),
+		Mirror:           mirrorOf(doc, opt),
 	}, nil
+}
+
+// mirrorOf is the legacy mirror of doc as it is written to the config file. It
+// depends on what the document means, not on the order its lists were written
+// in, so a machine that wrote the document and one that loaded it give the
+// same bytes (Spec 152 FR-003).
+func mirrorOf(doc *policy.Document, opt policy.MirrorOptions) policy.MirrorResult {
+	m := policy.Mirror(doc, opt)
+	m.Profiles = config.CanonicalProfiles(m.Profiles)
+	return m
 }
 
 // fileHash returns the hex SHA-256 of raw file bytes (research R3).

@@ -294,6 +294,17 @@ Edit `policy.yaml` with any editor. MCPProxy watches the file and loads a saved 
 
 MCPProxy writes the file without ever overwriting an edit it has not read. On macOS and Linux the new file is swapped in atomically; if an editor saved the file at that instant, the editor's file is kept as `policy.yaml.conflict-<UTC time>` and the health state is `conflict_file` until you have looked at it. Elsewhere MCPProxy moves the current file aside first and creates the new one only if nothing appeared meanwhile.
 
+### Keeping the file in a repository
+
+`policy.yaml` can be a link, for example into a dotfiles repository, next to a linked [`mcp_config.json`](../configuration/config-file.md). MCPProxy writes the file the link points to and leaves the link; an edit or a `git pull` of that file is loaded as fast as an edit of a regular file, and a conflict file is kept beside it.
+
+- **Only your own links are followed.** On Linux and macOS, when a link on the way belongs to another user, a write replaces the link with a regular file and leaves the other file alone. This is the rule of the main config file.
+- **A link to a file that does not exist yet**: the next policy write creates the file. When its directory is missing too (the repository is not cloned), the write is refused with a message that names the directory.
+- **Two machines on the same files** do not rewrite them in turn: what MCPProxy writes about the policy into `mcp_config.json` depends on the policy only. Revision numbers stay in each machine's `config.db`. A machine still on v0.78 or older writes its own revision number into the `policy_mirror` block.
+- **Pulling both files at once** is not reported as a hand edit of the copy in `mcp_config.json`. If the pulled `policy.yaml` is refused, that copy goes back to the policy in force.
+
+Bindings of clients and agent tokens are part of `policy.yaml`, so they are shared too. A binding for a credential that does not exist on a machine is kept and has no effect there.
+
 Each revision keeps the document, its source and author. The last 50 are kept in `config.db`.
 
 ## Changing the policy from the CLI, REST and agents
@@ -317,7 +328,7 @@ A proposer sends per-rule operations on its own profile only, and sees only the 
 
 ## What happens to mcp_config.json
 
-`profiles` and `anonymous_profile` stay in `mcp_config.json` as a generated copy, marked by a `policy_mirror` block, so that an older MCPProxy binary still enforces them after a downgrade. Do not edit them there: an edit is reported (`mirror_edited`) and rewritten from the policy file. Where the policy holds something the old format cannot express, the copy is narrower, never wider, than the policy.
+`profiles` and `anonymous_profile` stay in `mcp_config.json` as a generated copy, marked by a `policy_mirror` block (a note, no revision number), so that an older MCPProxy binary still enforces them after a downgrade. Do not edit them there: an edit is reported (`mirror_edited`) and rewritten from the policy file. Where the policy holds something the old format cannot express, the copy is narrower, never wider, than the policy.
 
 ## Credentials and bindings
 
