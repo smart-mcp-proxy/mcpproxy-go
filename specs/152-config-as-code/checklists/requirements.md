@@ -8,5 +8,5 @@
 - [x] Success criteria are measurable
 - [x] Scope, threat model and known limits are stated
 - [x] No [NEEDS CLARIFICATION] markers
-- [ ] Proposed decisions D4 to D10 approved by the maintainer
+- [x] Decisions D4 to D10 approved by the maintainer (2026-12-23)
 - [ ] Gaps in "Why" reproduced by failing tests (first task of each slice)

@@ -2,7 +2,7 @@
 
 **Feature Branch**: `152-config-as-code`
 **Created**: 2026-12-23
-**Status**: Draft
+**Status**: Approved (decisions D1 to D10, 2026-12-23)
 **Input**: Issue #1894 (keep the whole mcpproxy setup in a dotfiles repository, tool approvals included) and the maintainer's answers of 2026-12-23: start from the design "shared file, local file and a lock file", and a copied file may approve tools after one local confirmation.
 
 **Related**: Spec 032 (tool quarantine), Spec 086 (trust modes), Specs 116 and 117 (config commits, incarnations, baseline marker), Specs 119 and 120 (scan mode, structural gate), Spec 149 (policy document), Spec 151 (review settings in the policy document, not built yet), #2122 (sparse config file that keeps comments).
@@ -26,15 +26,15 @@ A user wants to keep the mcpproxy setup in git and use it on a second computer. 
 | D1 | The files stay the live source of truth: `mcp_config.json` and `policy.yaml`, plus a local override file and a lock file. No export bundle, no plan/apply folder. | Maintainer, 2026-12-23 |
 | D2 | A file from another machine may approve tools, after **one local confirmation** tied to a hash of what was shown. The file alone never approves anything. | Maintainer, 2026-12-23 |
 | D3 | A file may narrow access at once. It may widen access only after confirmation. | Follows from D2 |
-| D4 | The lock is opt-in. Without it, admission, baseline and reload behave as today, for containers and existing setups. | Proposed |
-| D5 | When the local file is in use, mcpproxy writes quarantine flags there and never into the shared file. A `false` that is already in the shared file is still obeyed when the lock is off. | Proposed |
-| D6 | With the lock on, a server definition changed through a file asks again before it runs. | Proposed |
-| D7 | With the lock on, a server dropped by a file edit keeps its records for 7 days, unusable. They come back only for an identical definition. | Proposed |
-| D8 | A headless machine confirms with a CLI command that names the digest. There is no "accept everything" flag. | Proposed |
-| D9 | Personal edition only. | Proposed |
-| D10 | Comments in `policy.yaml` are not preserved by mcpproxy's own writes in this spec. `description` fields are the place for notes. | Proposed |
+| D4 | The lock is opt-in. Without it, admission, baseline and reload behave as today, for containers and existing setups. | Maintainer, 2026-12-23 |
+| D5 | When the local file is in use, mcpproxy writes quarantine flags there and never into the shared file. A `false` that is already in the shared file is still obeyed when the lock is off. | Maintainer, 2026-12-23 |
+| D6 | With the lock on, a server definition changed through a file asks again before it runs. | Maintainer, 2026-12-23 |
+| D7 | With the lock on, a server dropped by a file edit keeps its records for 7 days, unusable. They come back only for an identical definition. | Maintainer, 2026-12-23 |
+| D8 | A headless machine confirms with a CLI command that names the digest. There is no "accept everything" flag. | Maintainer, 2026-12-23 |
+| D9 | Personal edition only. | Maintainer, 2026-12-23 |
+| D10 | Comments in `policy.yaml` are not preserved by mcpproxy's own writes in this spec. `description` fields are the place for notes. | Maintainer, 2026-12-23 |
 
-Approving this spec approves the proposed decisions.
+The maintainer approved D4 to D10 as proposed on 2026-12-23.
 
 ## Threat model
 
