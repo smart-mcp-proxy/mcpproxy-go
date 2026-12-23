@@ -143,5 +143,13 @@ func TestOwnedSymlinkTarget_DotDotAfterALinkedDirectory(t *testing.T) {
 		got, err := OwnedSymlinkTarget(link)
 		require.NoError(t, err)
 		assert.Equal(t, want, got, name)
+
+		// The directory is gone: no other file may take its place.
+		require.NoError(t, os.Rename(filepath.Join(root, "releases"), filepath.Join(root, "gone")))
+		_, err = OwnedSymlinkTarget(link)
+		require.Error(t, err, name)
+		assert.Equal(t, link, followOwnedSymlinks(link), "the main config keeps its rule for a dangling link")
+		assert.Equal(t, []string{link}, SymlinkHops(link))
+		require.NoError(t, os.Rename(filepath.Join(root, "gone"), filepath.Join(root, "releases")))
 	}
 }

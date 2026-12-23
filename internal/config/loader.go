@@ -1339,7 +1339,9 @@ func walkOwnedSymlinks(path string) (target string, exists, owned bool, err erro
 		if err != nil {
 			return cur, false, true, err
 		}
-		cur = symlinkHop(cur, link)
+		if cur, err = symlinkHop(cur, link); err != nil {
+			return path, false, true, err
+		}
 	}
 	return path, false, true, fmt.Errorf("%s: too many levels of symbolic links", path)
 }
@@ -1354,7 +1356,9 @@ func SymlinkHops(path string) []string {
 		if err != nil {
 			break
 		}
-		cur = symlinkHop(cur, link)
+		if cur, err = symlinkHop(cur, link); err != nil {
+			break
+		}
 		hops = append(hops, cur)
 	}
 	return hops
@@ -1363,17 +1367,20 @@ func SymlinkHops(path string) []string {
 // symlinkHop is the path the link at cur names. A ".." after a directory that
 // is itself a link goes to the parent of the real directory, which the text of
 // the path does not show, so a link with one has its directory resolved the
-// way the OS does it.
-func symlinkHop(cur, link string) string {
+// way the OS does it. When that directory cannot be resolved there is no path to
+// give: the cleaned text could name an unrelated file.
+func symlinkHop(cur, link string) (string, error) {
 	hop := link
 	if !filepath.IsAbs(link) {
 		hop = filepath.Dir(cur) + string(filepath.Separator) + link
 	}
 	if strings.Contains(link, "..") {
 		dir, base := filepath.Split(hop)
-		if real, err := filepath.EvalSymlinks(dir); err == nil {
-			return filepath.Join(real, base)
+		real, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return "", fmt.Errorf("%s is a link to %s, whose directory cannot be used: %w", cur, link, err)
 		}
+		return filepath.Join(real, base), nil
 	}
-	return filepath.Clean(hop)
+	return filepath.Clean(hop), nil
 }
