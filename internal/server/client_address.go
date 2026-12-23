@@ -32,7 +32,7 @@ func (s *Server) tagClientAddress(next http.Handler) http.Handler {
 func resolveClientAddress(r *http.Request, cfg *config.Config) clientaddr.Info {
 	peer, peerKnown := peerAddr(r)
 	loopback := !peerKnown || peer.IsLoopback()
-	forwarding := remoteingress.HasForwardingHeader(r.Header, nil)
+	forwarding := remoteingress.HasForwardingHeader(r.Header, []string{configuredClientIPHeader(cfg)})
 
 	if res, ok := remoteingress.FromContext(r.Context()); ok && res.Remote {
 		if addr, header := remoteReportedAddress(r, cfg); addr != "" {

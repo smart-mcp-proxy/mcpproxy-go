@@ -44,11 +44,39 @@ func TestRecordClientSeenStoresAddressWithTheSighting(t *testing.T) {
 	require.NotContains(t, state().ClientLastFrom, "cursor")
 
 	// An address never outlives its sighting.
-	r.RecordClientSeen("zed", a)
+	r.RecordClientSeen("claude-code", a)
 	require.NoError(t, mgr.UpdateOnboardingState(func(st *storage.OnboardingState) error {
-		delete(st.ClientLastSeen, "zed")
+		delete(st.ClientLastSeen, "claude-code")
 		return nil
 	}))
 	r.RecordClientSeen("windsurf", b)
-	require.NotContains(t, state().ClientLastFrom, "zed")
+	require.NotContains(t, state().ClientLastFrom, "claude-code")
+}
+
+// Spec 145 FR-054: the activity retention pass removes addresses older than
+// activity_retention_days and keeps the rest.
+func TestRetentionPassExpiresClientAddresses(t *testing.T) {
+	mgr, err := storage.NewManager(t.TempDir(), zap.NewNop().Sugar())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = mgr.Close() })
+	r := &Runtime{storageManager: mgr, logger: zap.NewNop()}
+	a := &clientaddr.Info{Kind: clientaddr.KindNetwork, Address: "192.168.1.20"}
+	r.RecordClientSeen("claude-code", a)
+	r.RecordClientSeen("cursor", a)
+	require.NoError(t, mgr.UpdateOnboardingState(func(st *storage.OnboardingState) error {
+		seen := st.ClientLastFrom["claude-code"]
+		seen.At = time.Now().Add(-48 * time.Hour)
+		st.ClientLastFrom["claude-code"] = seen
+		return nil
+	}))
+
+	svc := NewActivityService(mgr, zap.NewNop())
+	svc.SetRetentionConfig(24*time.Hour, 0, 0, 0)
+	svc.runRetentionCleanup()
+
+	st, err := mgr.GetOnboardingState()
+	require.NoError(t, err)
+	require.NotContains(t, st.ClientLastFrom, "claude-code")
+	require.Contains(t, st.ClientLastFrom, "cursor")
+	require.Contains(t, st.ClientLastSeen, "claude-code", "only the address expires")
 }

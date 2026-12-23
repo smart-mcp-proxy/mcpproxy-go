@@ -108,7 +108,7 @@ func fromCell(from *clientaddr.Info) string {
 	case clientaddr.KindProxy:
 		return "local proxy (address not trusted)"
 	case clientaddr.KindNetwork:
-		return dash(from.Address)
+		return dash(from.Address) + " (direct)"
 	case clientaddr.KindForwarded:
 		if from.Address == "" {
 			return "remote (address not reported)"
@@ -219,7 +219,9 @@ func runClientShow(_ *cobra.Command, args []string) error {
 		return err
 	}
 	fmt.Printf("Client: %s\nState: %s\nConfig path: %s\nReload: %s\n", row.DisplayName, row.State, row.ConfigPath, row.ReloadHint)
-	fmt.Printf("From: %s\n", fromCell(row.From))
+	if row.From != nil {
+		fmt.Printf("From: %s\n", fromCell(row.From))
+	}
 	if row.CredentialState != "" {
 		credential := row.CredentialState
 		switch {

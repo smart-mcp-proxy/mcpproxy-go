@@ -118,6 +118,8 @@ type SessionInfo struct {
 	// From is the latest client address of the session's requests (Spec 145
 	// FR-053); nil when none is known.
 	From *clientaddr.Info
+	// fromWrittenAt is when From was last written through to storage.
+	fromWrittenAt time.Time
 
 	// server is the MCP server instance that serves this session (one of the
 	// routing-mode servers), stamped from mcp-go's ServerFromContext at
@@ -962,16 +964,22 @@ func (s *SessionStore) UpdateSessionProfile(sessionID, profileName, source strin
 	}
 }
 
+// sessionAddressRefresh is how often an unchanged address is written again.
+const sessionAddressRefresh = time.Hour
+
 // UpdateSessionAddress records where a session's latest request came from
 // (Spec 145 FR-053). Like UpdateSessionProfile it writes a persisted row only
-// when the value changed; a nil address (stdio) changes nothing.
+// when the value changed, or after sessionAddressRefresh, so that an address the
+// retention pass removed from an idle session comes back when it is used again.
+// A nil address (stdio) changes nothing.
 func (s *SessionStore) UpdateSessionAddress(sessionID string, from *clientaddr.Info) {
 	if sessionID == "" || from == nil {
 		return
 	}
 	s.mu.Lock()
 	info, ok := s.sessions[sessionID]
-	if !ok || clientaddr.Equal(info.From, from) {
+	if !ok || (clientaddr.Equal(info.From, from) &&
+		(!info.persisted || time.Since(info.fromWrittenAt) < sessionAddressRefresh)) {
 		s.mu.Unlock()
 		return
 	}
@@ -979,6 +987,9 @@ func (s *SessionStore) UpdateSessionAddress(sessionID string, from *clientaddr.I
 	persisted := info.persisted
 	done := info.persistDone
 	mgr := s.storageManager
+	if persisted {
+		info.fromWrittenAt = time.Now()
+	}
 	s.mu.Unlock()
 
 	if !persisted || mgr == nil {

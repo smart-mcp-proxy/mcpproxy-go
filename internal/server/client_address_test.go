@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
@@ -96,6 +97,7 @@ func TestResolveClientAddress(t *testing.T) {
 		{"remote, configured header absent: no fallback", asRemote(addrReq(loop, map[string]string{"CF-Connecting-IP": "203.0.113.7"}), remoteingress.SignalHeader), remoteCfg("X-Visitor"), unknownRemote},
 		{"remote, XFF alone is not guessed", asRemote(addrReq(loop, map[string]string{"X-Forwarded-For": "203.0.113.7"}), remoteingress.SignalHeader), remoteCfg(""), unknownRemote},
 		{"remote, garbage value", asRemote(addrReq(loop, map[string]string{"CF-Connecting-IP": "x\"><b>"}), remoteingress.SignalHeader), remoteCfg(""), unknownRemote},
+		{"remote LAN peer, unusable custom header", asRemote(addrReq("192.168.1.20:5000", map[string]string{"X-My-Client": "junk"}), remoteingress.SignalPeer), remoteCfg("X-My-Client"), fwd("", "")},
 		{"remote claiming loopback", asRemote(addrReq(loop, map[string]string{"CF-Connecting-IP": "127.0.0.1"}), remoteingress.SignalHeader), remoteCfg(""), fwd("127.0.0.1", "CF-Connecting-IP")},
 		{"remote by public Host only", asRemote(addrReq(loop, nil), remoteingress.SignalAuthority), remoteCfg(""), unknownRemote},
 		{"remote lan peer without headers", asRemote(addrReq("192.168.1.20:4000", nil), remoteingress.SignalPeer), remoteCfg(""), network("192.168.1.20")},
@@ -144,6 +146,17 @@ func TestSessionClientAddress_PersistedAndUpdatedOnChange(t *testing.T) {
 	rec, err = mgr.GetSessionByID("s1")
 	require.NoError(t, err)
 	require.Equal(t, first, rec.From)
+
+	// An address the retention pass removed comes back once the idle session
+	// is used again from the same place.
+	require.NoError(t, mgr.SetSessionAddress("s1", nil))
+	store.mu.Lock()
+	store.sessions["s1"].fromWrittenAt = time.Now().Add(-2 * sessionAddressRefresh)
+	store.mu.Unlock()
+	store.UpdateSessionAddress("s1", second)
+	rec, err = mgr.GetSessionByID("s1")
+	require.NoError(t, err)
+	require.Equal(t, second, rec.From)
 }
 
 // Real requests against the daemon: the address reaches the session row and the

@@ -133,7 +133,7 @@ func TestFromCell(t *testing.T) {
 		{"never recorded", nil, "-"},
 		{"local", &clientaddr.Info{Kind: clientaddr.KindLocal}, "local"},
 		{"untrusted proxy headers", &clientaddr.Info{Kind: clientaddr.KindProxy}, "local proxy (address not trusted)"},
-		{"direct", &clientaddr.Info{Kind: clientaddr.KindNetwork, Address: "192.168.1.20"}, "192.168.1.20"},
+		{"direct", &clientaddr.Info{Kind: clientaddr.KindNetwork, Address: "192.168.1.20"}, "192.168.1.20 (direct)"},
 		{"reported", &clientaddr.Info{Kind: clientaddr.KindForwarded, Address: "2001:db8::7", Header: "CF-Connecting-IP"}, "2001:db8::7 (reported by CF-Connecting-IP)"},
 		{"reported loopback is not local", &clientaddr.Info{Kind: clientaddr.KindForwarded, Address: "127.0.0.1", Header: "X-Forwarded-For"}, "127.0.0.1 (reported by X-Forwarded-For)"},
 		{"remote, nothing usable", &clientaddr.Info{Kind: clientaddr.KindForwarded}, "remote (address not reported)"},
