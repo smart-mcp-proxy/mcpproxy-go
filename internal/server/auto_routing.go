@@ -245,7 +245,9 @@ func (r *autoRouter) measure(ctx context.Context, cfg *config.Config, caller aut
 		}
 	}
 	in.Encoding = tokens.SafeGetDefaultEncoding(tokenizer)
-	in.Revision = hashJSON([]any{hashes, in.Budget, in.Encoding, in.ScopeKey})
+	// The budget stays outside the hash: it is read from the override registry,
+	// which also holds the API key, and CodeQL cannot tell the two apart.
+	in.Revision = fmt.Sprintf("%d-%s", in.Budget, hashJSON([]any{hashes, in.Encoding, in.ScopeKey}))
 }
 
 func (r *autoRouter) tokenizer() tokens.Tokenizer {

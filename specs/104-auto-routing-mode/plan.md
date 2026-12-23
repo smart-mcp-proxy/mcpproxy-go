@@ -85,7 +85,7 @@ internal/httpapi/server.go   `auto_routing` on GET /api/v1/routing (administrato
    served ones. The direct candidates are rendered from the published direct
    catalog in both serializations.
 3. **Counting.** The result bytes are hashed; a known hash reuses its count.
-   The revision is the hash of the three payload hashes, the budget, the
+   The revision is the budget plus the hash of the three payload hashes, the
    encoding and the scope key. There is no invalidation to get wrong.
 4. **Decision and history** per FR-007 and FR-008 in `internal/autoroute`.
 5. **Settlement** per scope, from the state view and an admission clock fed by
