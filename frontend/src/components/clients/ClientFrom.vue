@@ -4,7 +4,8 @@
     <template v-else><span aria-hidden="true">—</span><span class="sr-only">Not recorded</span></template>
   </template>
   <template v-else>
-    <span class="break-all">{{ label.text }}</span>
+    <!-- Only a long IPv6 address may break. -->
+    <span :class="label.text.includes(':') ? 'break-all' : 'whitespace-nowrap'">{{ label.text }}</span>
     <template v-if="label.note">
       <template v-if="full">{{ ' ' }}<span class="text-base-content/70">({{ label.note }})</span></template>
       <span v-else class="block text-xs text-base-content/70 max-sm:inline">{{ ' ' }}{{ label.note }}</span>
