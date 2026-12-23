@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -377,4 +379,53 @@ func TestHandleGetRouting_CodeExecutionEnabled(t *testing.T) {
 		data := getRouting(t, &mockRoutingController{apiKey: "test-key", codeExecutionEnabled: true})
 		assert.Equal(t, true, data["code_execution_enabled"])
 	})
+}
+
+// autoRoutingController adds the Spec 104 verdicts to the routing mock.
+type autoRoutingController struct {
+	mockRoutingController
+	status *autoroute.Status
+}
+
+func (m *autoRoutingController) AutoRouting() *autoroute.Status { return m.status }
+
+// Spec 104: auto is reported as itself, with its verdicts, to administrators
+// only; the fixed modes gain no key.
+func TestHandleGetRouting_AutoRouting(t *testing.T) {
+	get := func(t *testing.T, mode string, status *autoroute.Status, ac *auth.AuthContext) map[string]interface{} {
+		t.Helper()
+		ctrl := &autoRoutingController{
+			mockRoutingController: mockRoutingController{apiKey: "test-key", routingMode: mode, servedMode: mode},
+			status:                status,
+		}
+		srv := NewServer(ctrl, zap.NewNop().Sugar(), nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/routing", nil)
+		w := httptest.NewRecorder()
+		srv.handleGetRouting(w, req.WithContext(auth.WithAuthContext(req.Context(), ac)))
+		require.Equal(t, http.StatusOK, w.Code)
+		var resp struct {
+			Data map[string]interface{} `json:"data"`
+		}
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+		return resp.Data
+	}
+	status := &autoroute.Status{BudgetTokens: 12000, State: autoroute.StateDecided, Snapshot: autoroute.Snapshot{
+		Latest: []autoroute.Record{{Rung: autoroute.DirectFull, Reason: autoroute.Fitted}}, Recent: []autoroute.Record{},
+	}}
+
+	admin := get(t, config.RoutingModeAuto, status, auth.AdminContext())
+	assert.Equal(t, "auto", admin["routing_mode"])
+	assert.Contains(t, admin["description"], "preview")
+	assert.NotContains(t, admin["available_modes"], "auto", "not offered while it is a preview")
+	assert.Equal(t, false, admin["restart_required"])
+	ar, ok := admin["auto_routing"].(map[string]interface{})
+	require.True(t, ok)
+	assert.Equal(t, false, ar["applied"])
+	assert.Equal(t, "decided", ar["state"])
+	assert.Equal(t, "direct_full", ar["latest"].([]interface{})[0].(map[string]interface{})["rung"])
+	assert.Equal(t, []interface{}{}, ar["recent"])
+
+	agent := get(t, config.RoutingModeAuto, status, &auth.AuthContext{Type: auth.AuthTypeAgent, AllowedServers: []string{"*"}})
+	assert.NotContains(t, agent, "auto_routing")
+	assert.NotContains(t, get(t, config.RoutingModeDirect, nil, auth.AdminContext()), "auto_routing")
 }

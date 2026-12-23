@@ -85,6 +85,7 @@ var (
 	FieldToolResponseLimit        = scalar("tool_response_limit", func(c *Config) *int { return &c.ToolResponseLimit })
 	FieldToolResponseMode         = scalar("tool_response_mode", func(c *Config) *string { return &c.ToolResponseMode })
 	FieldDirectToolResponseMode   = scalar("direct_tool_response_mode", func(c *Config) *string { return &c.DirectToolResponseMode })
+	FieldContextBudgetTokens      = scalar("context_budget_tokens", func(c *Config) **int { return &c.ContextBudgetTokens })
 	FieldDebugSearch              = scalar("debug_search", func(c *Config) *bool { return &c.DebugSearch })
 	FieldRequireMCPAuth           = scalar("require_mcp_auth", func(c *Config) *bool { return &c.RequireMCPAuth })
 	FieldReadOnlyMode             = scalar("read_only_mode", func(c *Config) *bool { return &c.ReadOnlyMode })
@@ -517,6 +518,14 @@ func overrideRank(s OverrideSource) int {
 		return 1
 	}
 	return 0
+}
+
+// envOverrideValue returns the value the environment set for f in this process.
+func envOverrideValue[T any](f Field[T]) (value T, ok bool) {
+	processOverridesMu.RLock()
+	defer processOverridesMu.RUnlock()
+	o, ok := processOverrides[overrideKey{f.Name, OverrideSourceEnv}].(typedOverride[T])
+	return o.process, ok
 }
 
 // ResetProcessOverrides forgets every recorded override. For tests.

@@ -23,6 +23,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/connect"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
@@ -1733,19 +1734,23 @@ func (s *Server) handleGetStatus(w http.ResponseWriter, r *http.Request) {
 	s.writeSuccess(w, response)
 }
 
+const autoRoutingDescription = "Records which tool surface fits context_budget_tokens (preview); serves retrieve_tools + call_tool variants"
+
 // handleGetRouting godoc
 // @Summary Get routing mode information
 // @Description Get the current routing mode and available MCP endpoints.
 // @Description routing_mode is what /mcp is actually serving; pending_routing_mode carries a
 // @Description restart-pending value persisted on disk (empty when there is none).
 // @Description tool_response_mode and direct_tool_response_mode report the two serialization axes, resolved.
+// @Description auto_routing (administrators, only while routing_mode is auto) carries the measured verdicts;
+// @Description applied is false: the auto mode is a preview and /mcp serves the retrieve_tools surface.
 // @Tags status
 // @Produce json
 // @Security ApiKeyAuth
 // @Security ApiKeyQuery
 // @Success 200 {object} contracts.SuccessResponse "Routing mode information"
 // @Router /api/v1/routing [get]
-func (s *Server) handleGetRouting(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleGetRouting(w http.ResponseWriter, r *http.Request) {
 	routingMode := config.RoutingModeRetrieveTools
 	if cfg, err := s.controller.GetConfig(); err == nil && cfg != nil && cfg.RoutingMode != "" {
 		routingMode = cfg.RoutingMode
@@ -1759,6 +1764,8 @@ func (s *Server) handleGetRouting(w http.ResponseWriter, _ *http.Request) {
 		description = "All upstream tools exposed directly via serverName__toolName naming"
 	case config.RoutingModeCodeExecution:
 		description = "JavaScript orchestration via code_execution tool with tool catalog"
+	case config.RoutingModeAuto:
+		description = autoRoutingDescription
 	default:
 		description = "BM25 search via retrieve_tools + call_tool variants (default)"
 	}
@@ -1812,6 +1819,13 @@ func (s *Server) handleGetRouting(w http.ResponseWriter, _ *http.Request) {
 		"direct_tool_response_mode": directToolResponseMode,
 		"pending_routing_mode":      pendingRoutingMode,
 		"restart_required":          restartRequired,
+	}
+	// Spec 104: the verdicts cover every caller's scope, so they are for
+	// administrators only.
+	if src, ok := s.controller.(interface{ AutoRouting() *autoroute.Status }); ok && !auth.IsScopedCaller(r.Context()) {
+		if status := src.AutoRouting(); status != nil {
+			response["auto_routing"] = status
+		}
 	}
 
 	s.writeSuccess(w, response)

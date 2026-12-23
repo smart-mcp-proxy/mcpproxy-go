@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 )
 
 // OAuthProvider defines the OAuth endpoints and behavior for an identity provider.
@@ -233,7 +234,7 @@ func (p *OAuthProvider) ExchangeCode(ctx context.Context, code, redirectURI, cli
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("token exchange failed (status %d): %s", resp.StatusCode, string(body))
+		return nil, oauth.RedactSubmittedCode(fmt.Errorf("token exchange failed (status %d): %s", resp.StatusCode, string(body)), code)
 	}
 
 	var tokenResp TokenResponse

@@ -1691,7 +1691,8 @@ Controls how upstream MCP tools are exposed to AI agents on the default `/mcp` e
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `routing_mode` | string | `"retrieve_tools"` | How tools are exposed: `retrieve_tools`, `direct`, or `code_execution` |
+| `routing_mode` | string | `"retrieve_tools"` | How tools are exposed: `retrieve_tools`, `direct`, `code_execution`, or `auto` (preview) |
+| `context_budget_tokens` | integer | `12000` | Most tokens the initial `tools/list` may cost. Used only by `routing_mode: "auto"`. Zero and negative values are rejected. Applies to the next session without a restart. Env: `MCPPROXY_CONTEXT_BUDGET_TOKENS` |
 
 **Available modes:**
 
@@ -1700,6 +1701,7 @@ Controls how upstream MCP tools are exposed to AI agents on the default `/mcp` e
 | `retrieve_tools` | BM25 search via `retrieve_tools` + `call_tool_read/write/destructive` (default, most token-efficient) |
 | `direct` | All upstream tools exposed directly as `serverName__toolName` |
 | `code_execution` | JavaScript orchestration via `code_execution` tool with tool catalog |
+| `auto` | Preview: records which surface fits `context_budget_tokens`; still serves `retrieve_tools`. See [Auto (Preview)](features/routing-modes.md#auto-preview) |
 
 All three modes are always available on dedicated endpoints regardless of config: `/mcp/all` (direct), `/mcp/code` (code_execution), `/mcp/call` (retrieve_tools).
 
@@ -2177,6 +2179,7 @@ Many configuration options can be overridden via environment variables:
 | `MCPPROXY_DATA` | `data_dir` | Override data directory only (legacy name; `MCPPROXY_DATA_DIR` wins) |
 | `MCPPROXY_TOOL_RESPONSE_MODE` | `tool_response_mode` | `retrieve_tools` serialization: `full` (default) or `compact` |
 | `MCPPROXY_DIRECT_TOOL_RESPONSE_MODE` | `direct_tool_response_mode` | Direct enumeration surface serialization: `full` (default) or `deferred` |
+| `MCPPROXY_CONTEXT_BUDGET_TOKENS` | `context_budget_tokens` | Token budget of `routing_mode: "auto"`; a value that is not a positive whole number stops the start. While it is set, a budget saved in the file or through the API has no effect |
 | `MCPPROXY_MAX_CONCURRENT_REQUESTS` | `max_concurrent_requests` | Global aggregate cap on concurrent upstream tool calls (`0` disables it). See [Concurrency Limits](#concurrency-limits--request-queueing) |
 | `MCPPROXY_QUEUE_SIZE` | `queue_size` | Global aggregate wait-queue length (`0` = shed at the cap) |
 | `MCPPROXY_QUEUE_TIMEOUT` | `queue_timeout` | Global aggregate queue wait budget, e.g. `30s` |

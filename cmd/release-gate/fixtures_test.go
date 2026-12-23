@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -50,5 +54,32 @@ func TestFixtureAlive_TrueUntilKilled(t *testing.T) {
 	}
 	if _, err := os.Stat(logPath); err != nil {
 		t.Errorf("fixture log missing after run: %v", err)
+	}
+}
+
+func TestCompleteOAuthFlow_ErrorsDoNotCarryTheCode(t *testing.T) {
+	const code = "echoed-authorization-code"
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "refused", http.StatusBadRequest)
+	}))
+	defer failing.Close()
+
+	for name, callback := range map[string]string{"callback refuses": failing.URL, "callback unreachable": closed.URL} {
+		t.Run(name, func(t *testing.T) {
+			idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, callback+"/oauth/callback?code="+code, http.StatusFound)
+			}))
+			defer idp.Close()
+
+			err := completeOAuthFlow(context.Background(), idp.URL+"/authorize?response_type=code")
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if strings.Contains(err.Error(), code) {
+				t.Errorf("the error carries the authorization code: %v", err)
+			}
+		})
 	}
 }

@@ -167,6 +167,9 @@ type MCPProxyServer struct {
 	sanitisationDetector *security.Detector          // Spec 054 Track B: secret detector for redact/block (nil when neither used)
 	logger               *zap.Logger
 	mainServer           *Server // Reference to main server for config persistence
+	// autoRouting measures and records the Spec 104 verdict; nil unless
+	// routing_mode is "auto".
+	autoRouting *autoRouter
 	// instructionsSource replaces Runtime.ApprovedInstructions (Spec 146);
 	// tests only.
 	instructionsSource func(server string) (text, hash string, ok bool)

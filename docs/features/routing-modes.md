@@ -37,9 +37,64 @@ Set the routing mode in your config file (`~/.mcpproxy/mcp_config.json`):
 
 | Field | Type | Default | Values |
 |-------|------|---------|--------|
-| `routing_mode` | string | `"retrieve_tools"` | `retrieve_tools`, `direct`, `code_execution` |
+| `routing_mode` | string | `"retrieve_tools"` | `retrieve_tools`, `direct`, `code_execution`, `auto` ([preview](#auto-preview)) |
+| `context_budget_tokens` | integer | `12000` | Any positive number; used by `auto` only |
 
 The configured routing mode determines which tools are served on the default `/mcp` endpoint. All three modes are always available on dedicated endpoints regardless of the config setting.
+
+## Auto (Preview)
+
+`"routing_mode": "auto"` finds out which tool surface fits a token budget, for
+each client session, on the tools that session can see.
+
+**It does not change what clients get yet.** `/mcp` serves the `retrieve_tools`
+surface, and a warning at startup says so. The verdict is only recorded, so you
+can see what your servers cost before the mode starts serving it.
+
+When a client initializes on `/mcp`, MCPProxy measures the real `tools/list` of
+three surfaces with its tokenizer and picks the first that fits
+`context_budget_tokens`:
+
+| Order | Surface | Same as |
+|-------|---------|---------|
+| 1 | `direct_full` | `/mcp/all` with full schemas |
+| 2 | `direct_deferred` | `/mcp/all` with `direct_tool_response_mode: "deferred"` |
+| 3 | `retrieve_compact` | `/mcp/call`; chosen when no other surface fits |
+
+`code_execution`, when enabled, is counted on all three.
+
+- **A 10% band keeps the choice stable.** A surface that fitted last time still
+  counts as fitting up to 110% of the budget. One that did not fit has to drop
+  below 90%. Changing the budget, or 24 hours without a new session, resets this.
+- **MCPProxy waits for servers that are still starting.** For up to 15 seconds
+  after a server is added, enabled, approved or reconfigured, the verdict is
+  `retrieve_compact` with the reason `catalog_pending`. A server that waits for
+  a service it depends on starts its 15 seconds when the service is ready.
+- **Each scope has its own verdict**: administrators, each agent-token scope and
+  each profile are measured on their own tools.
+
+Read the verdicts with the API key:
+
+```bash
+curl -H "X-API-Key: your-key" http://127.0.0.1:8080/api/v1/routing
+```
+
+`auto_routing.latest` has one record per scope and `auto_routing.recent` the last
+20 new verdicts. Each has the chosen surface, the reason, the three token counts,
+the budget, tool and server counts, the scope and the time. No record names a
+tool or a server. Agent tokens do not get `auto_routing`.
+
+| Reason | Meaning |
+|--------|---------|
+| `fitted` | The first surface that fits |
+| `held_by_hysteresis` | Kept from the previous verdict by the 10% band |
+| `budget_below_all` | No surface fits the budget |
+| `catalog_pending` | A server in scope has not published its tools yet |
+| `tokenizer_unavailable` | Token counting is off (`tokenizer.enabled: false`) or failed |
+| `measurement_error` | Measuring failed; the core log has the details |
+
+Verdicts are kept in memory and end with the process. A client that uses the
+2026-07-28 protocol does not initialize, so it gets no verdict.
 
 ## Dedicated Endpoints
 
@@ -50,7 +105,7 @@ Each routing mode has a dedicated MCP endpoint that is always available:
 | `/mcp/call` | `retrieve_tools` | BM25 search via `retrieve_tools` + `call_tool` variants |
 | `/mcp/all` | `direct` | All upstream tools with `serverName__toolName` naming |
 | `/mcp/code` | `code_execution` | JavaScript orchestration via `code_execution` tool |
-| `/mcp` | *(configured)* | Serves whichever mode is set in `routing_mode` |
+| `/mcp` | *(configured)* | Serves whichever mode is set in `routing_mode` (`auto` serves `retrieve_tools` during its preview) |
 
 This means you can point different AI clients at different endpoints. For example, Claude Desktop at `/mcp` (retrieve_tools mode for token savings) and a CI/CD agent at `/mcp/all` (direct mode for simplicity).
 

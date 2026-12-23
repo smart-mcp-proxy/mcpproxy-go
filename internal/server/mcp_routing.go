@@ -260,6 +260,9 @@ var builtinDirectToolNames = map[string]struct{}{
 	toolRetrieveSkills: {},
 	toolLoadSkill:      {},
 	toolReadSkillFile:  {},
+	// Listed on the direct rungs of routing_mode "auto" only (Spec 104);
+	// /mcp/all does not register it.
+	"code_execution": {},
 }
 
 // withDirectBuiltins appends the tools mcpproxy serves itself on the direct
@@ -295,6 +298,17 @@ func (p *MCPProxyServer) withDirectBuiltins(tools []mcpserver.ServerTool) []mcps
 // collision withheld by the catalog is absent from the listing for free, rather
 // than needing the same rule implemented twice.
 func (p *MCPProxyServer) renderDirectTools(cat *directCatalog) []mcpserver.ServerTool {
+	serverTools, signatureMisses := p.renderDirectCatalog(cat)
+	p.logger.Info("built direct mode tools",
+		zap.Int("tool_count", len(serverTools)),
+		zap.Bool("schema_deferred", cat.Mode() == config.DirectToolResponseModeDeferred),
+		zap.Int("signature_misses", signatureMisses))
+	return serverTools
+}
+
+// renderDirectCatalog is renderDirectTools without the log line; it also
+// returns how many deferred entries had no cached signature.
+func (p *MCPProxyServer) renderDirectCatalog(cat *directCatalog) ([]mcpserver.ServerTool, int) {
 	names := cat.DisplayNames()
 	serverTools := make([]mcpserver.ServerTool, 0, len(names))
 
@@ -363,12 +377,7 @@ func (p *MCPProxyServer) renderDirectTools(cat *directCatalog) []mcpserver.Serve
 		})
 	}
 
-	p.logger.Info("built direct mode tools",
-		zap.Int("tool_count", len(serverTools)),
-		zap.Bool("schema_deferred", deferred),
-		zap.Int("signature_misses", signatureMisses))
-
-	return serverTools
+	return serverTools, signatureMisses
 }
 
 // emptyDirectCatalog is the non-nil empty snapshot the failure paths publish,
@@ -1421,6 +1430,45 @@ func directCustomInstructions(cfg *config.Config) string {
 	return cfg.Instructions
 }
 
+// sharedToolFilterOptions are the tool filters of every routing-mode server.
+// Spec 104's measurement builds its candidate listings from the same options,
+// so a filter added here is measured too.
+func (p *MCPProxyServer) sharedToolFilterOptions() []mcpserver.ServerOption {
+	return []mcpserver.ServerOption{
+		// Spec 145 FR-022: a remote (tunnel) caller sees only the remote
+		// allow-list, on every routing-mode server. First, so no later filter
+		// can add anything back.
+		mcpserver.WithToolFilter(p.filterRemoteToolSurface),
+		mcpserver.WithToolFilter(p.filterProfileV3Tools),
+		// Name the caller's reachable servers in retrieve_tools' description
+		// (no-op on the direct surface, which has no retrieve_tools).
+		mcpserver.WithToolFilter(p.filterAdvertiseServersInRetrieveTools),
+	}
+}
+
+// directToolFilterOptions are the further filters of the direct surface. The
+// first two are agent-scoped discovery filters and belong only there (not on
+// the shared code-exec / call-tool servers): filterDirectModeToolsForAuth
+// enforces agent-token server/permission scope,
+// filterDirectToolsForAgentCallability hides tools the agent could not
+// actually invoke.
+func (p *MCPProxyServer) directToolFilterOptions() []mcpserver.ServerOption {
+	return []mcpserver.ServerOption{
+		mcpserver.WithToolFilter(p.filterDirectModeToolsForAuth),
+		mcpserver.WithToolFilter(p.filterDirectToolsForAgentCallability),
+		// Spec 137 FR-017a: the response-time title check, before the
+		// stamp strip because it reads the stamp.
+		mcpserver.WithToolFilter(p.filterDirectToolTitles),
+		// Spec 105 FR-008: TERMINAL filter, registered last so it runs after
+		// the ones above — mcp-go feeds each filter's output to the next, both
+		// for tools/list and for the call-time re-evaluation of one tool — and
+		// removes the internal identity stamp they authorize against, for
+		// EVERY caller including administrators, before any tool reaches the
+		// wire.
+		mcpserver.WithToolFilter(stripDirectToolStampFilter),
+	}
+}
+
 func (p *MCPProxyServer) initRoutingModeServers() {
 	// All routing mode servers share the same hooks for session tracking
 	opts := []mcpserver.ServerOption{
@@ -1479,34 +1527,12 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	// ("profiles", "credentials", "code_execution", "retrieve_tools", ...), and
 	// on /mcp/s/<server> every tool is an upstream tool carrying its bare name.
 	singleBase := append([]mcpserver.ServerOption{}, opts...)
-	// Spec 145 FR-022: a remote (tunnel) caller sees only the remote
-	// allow-list, on every routing-mode server. First, so no later filter can
-	// add anything back.
-	opts = append(opts, mcpserver.WithToolFilter(p.filterRemoteToolSurface))
-	opts = append(opts, mcpserver.WithToolFilter(p.filterProfileV3Tools))
-	// Name the caller's reachable servers in retrieve_tools' description
-	// (no-op on the direct surface, which has no retrieve_tools).
-	opts = append(opts, mcpserver.WithToolFilter(p.filterAdvertiseServersInRetrieveTools))
+	opts = append(opts, p.sharedToolFilterOptions()...)
 
-	// Create direct mode server. Both direct-mode tool filters are agent-scoped
-	// discovery filters and belong only on the direct server (not the shared
-	// code-exec / call-tool servers): filterDirectModeToolsForAuth enforces
-	// agent-token server/permission scope, filterDirectToolsForAgentCallability
-	// hides tools the agent could not actually invoke.
+	// Create direct mode server.
 	directOpts := append([]mcpserver.ServerOption{}, opts...)
+	directOpts = append(directOpts, p.directToolFilterOptions()...)
 	directOpts = append(directOpts,
-		mcpserver.WithToolFilter(p.filterDirectModeToolsForAuth),
-		mcpserver.WithToolFilter(p.filterDirectToolsForAgentCallability),
-		// Spec 137 FR-017a: the response-time title check, before the
-		// stamp strip because it reads the stamp.
-		mcpserver.WithToolFilter(p.filterDirectToolTitles),
-		// Spec 105 FR-008: TERMINAL filter, registered last so it runs after
-		// the two above — mcp-go feeds each filter's output to the next, both
-		// for tools/list and for the call-time re-evaluation of one tool — and
-		// removes the internal identity stamp those two authorize against, for
-		// EVERY caller including administrators, before any tool reaches the
-		// wire.
-		mcpserver.WithToolFilter(stripDirectToolStampFilter),
 		// FR-007: the in-band convention channel. The direct server gets its
 		// own text (plus the deferral legend); the code-execution and
 		// call-tool servers below share p.server's.
@@ -1524,12 +1550,7 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	// so they can never authorize more than /mcp/all would. They carry no
 	// static instructions: the caller-instructions hook substitutes the
 	// upstream server's own (instructionsForCaller).
-	p.singleServerOpts = append(singleBase,
-		mcpserver.WithToolFilter(p.filterDirectModeToolsForAuth),
-		mcpserver.WithToolFilter(p.filterDirectToolsForAgentCallability),
-		mcpserver.WithToolFilter(p.filterDirectToolTitles),
-		mcpserver.WithToolFilter(stripDirectToolStampFilter),
-	)
+	p.singleServerOpts = append(singleBase, p.directToolFilterOptions()...)
 
 	// The code-execution and call-tool servers carry the same initialize
 	// instructions as p.server. /mcp is served through GetMCPServerForMode,
@@ -1584,6 +1605,7 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	// reconcile, and a published (non-nil) catalog puts the discovery filters in
 	// deny-on-miss immediately instead of leaving them permissive until then.
 	p.RefreshDirectModeTools()
+	p.initAutoRouting()
 
 	p.logger.Info("routing mode servers initialized",
 		zap.String("default_mode", p.config.RoutingMode))
@@ -2227,7 +2249,7 @@ func (p *MCPProxyServer) GetMCPServerForMode(mode string) *mcpserver.MCPServer {
 		if p.codeExecServer != nil {
 			return p.codeExecServer
 		}
-	case config.RoutingModeRetrieveTools:
+	case config.RoutingModeRetrieveTools, config.RoutingModeAuto: // auto is a preview (Spec 104)
 		if p.callToolServer != nil {
 			return p.callToolServer
 		}
