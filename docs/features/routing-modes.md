@@ -338,6 +338,16 @@ When upstream servers connect, disconnect, or update their tools:
 - **Code execution mode**: The tool catalog in the `code_execution` description is refreshed.
 - **Retrieve tools mode**: The BM25 search index is updated.
 
+## Idle Sessions
+
+In every routing mode, an MCP session over HTTP ends 30 minutes after its last request completed. A session that sends nothing after `initialize` ends 30 minutes after it.
+
+- A running tool call keeps its session open, however long it takes.
+- An open `GET` stream does not keep a session open. It is closed when the session ends.
+- A request that names an ended session gets HTTP `404`, and the client initializes again, as the MCP specification asks. `mcpproxy stdio` does this by itself.
+
+Anything tied to the session, such as a profile chosen with `set_profile`, ends with it. The record of the session in the activity log stays.
+
 ## Security Considerations
 
 - **Direct mode** exposes all tools upfront, which increases the initial token cost but simplifies the interaction. Use agent tokens with server restrictions to limit exposure.

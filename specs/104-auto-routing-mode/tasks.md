@@ -35,10 +35,11 @@
 - [ ] T030 [US1] Serve the chosen rung per session on `/mcp`: dispatch by session id to one instance per rung, in `internal/server/auto_routing.go`
 - [ ] T031 [US2] Compact `retrieve_tools` on the floor, per-call `detail` kept, global serialization settings ignored (FR-015), in `internal/server/mcp.go`
 - [ ] T032 [US3] Second direct registry so full and deferred are both published from one catalog, in `internal/server/mcp_routing.go`
-- [ ] T033 [US3] Session bindings, live idle expiry for every HTTP session, history expiry counted from session end (FR-008, FR-017), in `internal/server/auto_routing.go`
+- [x] T033a [US3] Live idle expiry for every HTTP session (FR-004), in `internal/server/session_idle.go`
+- [ ] T033 [US3] Session bindings, history expiry counted from session end (FR-008, FR-017), in `internal/server/auto_routing.go`
 - [ ] T034 [US4] Per-recipient tool and prompt list notifications (FR-012, FR-016e) in `internal/server/auto_routing_notify.go`
 - [ ] T035 [US1] Per-session instructions with the rung line (FR-019) in `internal/server/mcp_agent_access.go`
-- [ ] T036 [US5] Startup-pin `disable_management` and `read_only_mode` (FR-004) in `internal/runtime/restart_gated.go`
+- [x] T036 [US5] Startup-pin `disable_management` and `read_only_mode` (FR-004) in `internal/runtime/restart_gated.go`
 - [ ] T037 [US4] Visibility parity and stability suites (FR-029, FR-030) and per-rung goldens (FR-028) in `internal/server/auto_routing_parity_test.go`
 - [ ] T038 [US1] Report `applied: true` and measure connect latency (SC-004) in `internal/server/auto_routing_bench_test.go`
 
