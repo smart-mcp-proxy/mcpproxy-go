@@ -1118,9 +1118,12 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 		}
 	}
 
-	// Get the OAuth handler from the error, or from the live transport when
-	// the probe failed for another OAuth reason (GH #2402).
-	oauthHandler := c.oauthHandlerForLogin(authErr)
+	// Get the OAuth handler from the error only. This is the automatic
+	// reconnect path: it must not fall back to the handler on the live
+	// transport as a requested login does (oauthHandlerForLogin), or an
+	// upstream 5xx during a background reconnect would start a browser
+	// sign-in nobody asked for.
+	oauthHandler := client.GetOAuthHandler(authErr)
 	if oauthHandler == nil {
 		return fmt.Errorf("failed to get OAuth handler from error")
 	}

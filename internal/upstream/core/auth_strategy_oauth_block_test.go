@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"testing"
@@ -137,4 +138,24 @@ func TestOAuthHandlerForLogin_FallsBackToTransport(t *testing.T) {
 	require.NoError(t, err)
 	c.client = plain
 	assert.Nil(t, c.oauthHandlerForLogin(refreshErr))
+}
+
+// The automatic reconnect path must keep taking the handler from the error
+// only. With the transport fallback a 5xx from the upstream during a
+// background reconnect would start a browser sign-in nobody asked for.
+func TestHandleOAuthAuthorization_AutomaticPathDoesNotFallBackToTransport(t *testing.T) {
+	oauthCfg := &client.OAuthConfig{ClientID: "id", RedirectURI: "http://127.0.0.1:1/cb"}
+	oauthClient, err := transport.CreateHTTPClient(&transport.HTTPTransportConfig{
+		URL:         "http://127.0.0.1:1/mcp",
+		UseOAuth:    true,
+		OAuthConfig: oauthCfg,
+	})
+	require.NoError(t, err)
+
+	c := &Client{client: oauthClient, logger: zap.NewNop(), config: &config.ServerConfig{Name: "auto-5xx"}}
+	serverErr := errors.New("request failed with status 500: internal server error")
+	require.NotNil(t, c.oauthHandlerForLogin(serverErr), "the transport does carry a handler")
+
+	err = c.handleOAuthAuthorization(context.Background(), serverErr, oauthCfg, nil)
+	require.EqualError(t, err, "failed to get OAuth handler from error")
 }
