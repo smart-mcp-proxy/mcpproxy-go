@@ -294,7 +294,7 @@ MCPProxy writes the file without ever overwriting an edit it has not read. On ma
 
 ### Keeping the file in a repository
 
-`policy.yaml` can be a link, for example into a dotfiles repository, next to a linked [`mcp_config.json`](../configuration.md). MCPProxy writes the file the link points to and leaves the link; an edit or a `git pull` of that file is loaded as fast as an edit of a regular file, and a conflict file is kept beside it.
+`policy.yaml` can be a link, for example into a dotfiles repository, next to a linked [`mcp_config.json`](../configuration/config-file.md). MCPProxy writes the file the link points to and leaves the link; an edit or a `git pull` of that file is loaded as fast as an edit of a regular file, and a conflict file is kept beside it.
 
 - **Only your own links are followed.** On Linux and macOS, when a link on the way belongs to another user, a write replaces the link with a regular file and leaves the other file alone. This is the rule of the main config file.
 - **A link to a file that does not exist yet**: the next policy write creates the file. When its directory is missing too (the repository is not cloned), the write is refused with a message that names the directory.
