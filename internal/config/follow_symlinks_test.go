@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -114,4 +115,33 @@ func TestOwnedSymlinkTarget_ForeignLink(t *testing.T) {
 	got, err = OwnedSymlinkTarget(mine)
 	require.NoError(t, err)
 	assert.Equal(t, mine, got, "one foreign link anywhere on the chain is enough")
+}
+
+// "current/.." where current is a link names the parent of what it points to.
+func TestOwnedSymlinkTarget_DotDotAfterALinkedDirectory(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "releases", "v2"), 0o700))
+	want := filepath.Join(root, "releases", "policy.yaml")
+	require.NoError(t, os.WriteFile(want, []byte("read by the OS"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "policy.yaml"), []byte("another file"), 0o600))
+	if err := os.Symlink(filepath.Join("releases", "v2"), filepath.Join(root, "current")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows resolves .. on the text of the path")
+	}
+	for name, to := range map[string]string{
+		"relative": "current/../policy.yaml",
+		"absolute": root + "/current/../policy.yaml",
+	} {
+		link := filepath.Join(root, name+".yaml")
+		require.NoError(t, os.Symlink(to, link))
+		read, err := os.ReadFile(link)
+		require.NoError(t, err)
+		require.Equal(t, "read by the OS", string(read))
+		got, err := OwnedSymlinkTarget(link)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, name)
+	}
 }

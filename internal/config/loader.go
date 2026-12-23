@@ -1360,18 +1360,20 @@ func SymlinkHops(path string) []string {
 	return hops
 }
 
-// symlinkHop is the path the link at cur names. A relative link is relative to
-// the real directory it is in: when that directory is itself reached through a
-// link, a ".." cannot be resolved on the text of the path.
+// symlinkHop is the path the link at cur names. A ".." after a directory that
+// is itself a link goes to the parent of the real directory, which the text of
+// the path does not show, so a link with one has its directory resolved the
+// way the OS does it.
 func symlinkHop(cur, link string) string {
-	if filepath.IsAbs(link) {
-		return link
+	hop := link
+	if !filepath.IsAbs(link) {
+		hop = filepath.Dir(cur) + string(filepath.Separator) + link
 	}
-	dir := filepath.Dir(cur)
-	if strings.HasPrefix(link, "..") {
+	if strings.Contains(link, "..") {
+		dir, base := filepath.Split(hop)
 		if real, err := filepath.EvalSymlinks(dir); err == nil {
-			dir = real
+			return filepath.Join(real, base)
 		}
 	}
-	return filepath.Join(dir, link)
+	return filepath.Clean(hop)
 }

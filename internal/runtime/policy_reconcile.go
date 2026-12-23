@@ -158,7 +158,14 @@ func (r *Runtime) persistPolicyMirror() error {
 			// The same file the legacy config writer uses (funnelConfigPath).
 			tx.setPath(path)
 		}
-		tx.ForceDisk()
+		if policyDiskHolds(path, r.policy.mirrorForDisk(r.policy.Snapshot())) {
+			// Only the running config needs the new profiles. A save would
+			// put its other settings over what the file holds now: a pull that
+			// changed both files is read policy first (the shorter debounce).
+			tx.skipDisk = true
+		} else {
+			tx.ForceDisk()
+		}
 		tx.noWorkers()
 		return nil
 	})
@@ -210,6 +217,9 @@ func (r *Runtime) policyOverlayCommit(tx *CommitTx) {
 	next := tx.next
 	if next == nil {
 		return
+	}
+	if (tx.reason == commitReasonFileReload || tx.reason == commitReasonBoot) && ps.orderHint.Load() != nil {
+		ps.setOrderHint(next.Profiles) // the file's own order, maybe another machine's
 	}
 	// The running projection is accepted only as written: it can be wider than
 	// the mirror (a conditional deny), so a reordering of it is not the

@@ -94,7 +94,7 @@ func (r *Runtime) runPolicyWatchLoop(ctx context.Context, w *fsnotify.Watcher, e
 				events = nil
 				continue
 			}
-			if names[filepath.Clean(ev.Name)] && ev.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename|fsnotify.Remove) != 0 {
+			if names[filepath.Base(ev.Name)] && ev.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename|fsnotify.Remove) != 0 {
 				debounce.Reset(time.Duration(policyWatchDebounce.Load()))
 			}
 		case _, ok := <-errs:
@@ -111,13 +111,14 @@ func (r *Runtime) runPolicyWatchLoop(ctx context.Context, w *fsnotify.Watcher, e
 
 // watchPolicyHops keeps the watcher on the directory of the policy file and,
 // when it is a link, of every file the link goes through (Spec 152 FR-002),
-// and returns the names to react to. The directory of abs stays watched; a
+// and returns the file names to react to: names only, because one directory
+// can be reached, and reported, under two paths. The directory of abs stays watched; a
 // directory that cannot be watched is left to the poll.
 func watchPolicyHops(w *fsnotify.Watcher, abs string) map[string]bool {
 	names := map[string]bool{}
 	dirs := map[string]bool{filepath.Dir(abs): true}
 	for _, hop := range config.SymlinkHops(abs) {
-		names[filepath.Clean(hop)] = true
+		names[filepath.Base(hop)] = true
 		dirs[filepath.Dir(hop)] = true
 	}
 	if w == nil {

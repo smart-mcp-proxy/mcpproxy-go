@@ -586,10 +586,20 @@ func policyDiskMirrorDiffers(path string, snap *PolicySnapshot) bool {
 	if err != nil {
 		return true
 	}
-	profiles, anonymous, err := config.MirrorKeysInFile(data)
+	onDisk, err := config.MirrorKeysInFile(data)
 	if err != nil {
 		return true
 	}
-	return config.MirrorEdited(&config.Config{Profiles: profiles, AnonymousProfile: anonymous},
-		snap.Mirror.Profiles, snap.Mirror.AnonymousProfile)
+	return config.MirrorEdited(onDisk, snap.Mirror.Profiles, snap.Mirror.AnonymousProfile)
+}
+
+// policyDiskHolds reports whether the config file already carries the mirror m
+// and its marker, so there is nothing to write into it.
+func policyDiskHolds(path string, m policy.MirrorResult) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	onDisk, err := config.MirrorKeysInFile(data)
+	return err == nil && onDisk.PolicyMirror != nil && !config.MirrorEdited(onDisk, m.Profiles, m.AnonymousProfile)
 }

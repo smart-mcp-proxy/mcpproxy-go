@@ -176,7 +176,7 @@ func TestPolicySymlink_WatchFollowsARetargetedLink(t *testing.T) {
 
 	names := watchPolicyHops(w, link)
 	assert.ElementsMatch(t, []string{home, first}, w.WatchList())
-	assert.True(t, names[link] && names[filepath.Join(first, "policy.yaml")])
+	assert.True(t, names["policy.yaml"])
 
 	mid := filepath.Join(second, "mid.yaml")
 	require.NoError(t, os.Symlink("real.yaml", mid))
@@ -184,7 +184,7 @@ func TestPolicySymlink_WatchFollowsARetargetedLink(t *testing.T) {
 	require.NoError(t, os.Symlink(mid, link))
 	names = watchPolicyHops(w, link)
 	assert.ElementsMatch(t, []string{home, second}, w.WatchList())
-	assert.Equal(t, map[string]bool{link: true, mid: true, filepath.Join(second, "real.yaml"): true}, names)
+	assert.Equal(t, map[string]bool{"policy.yaml": true, "mid.yaml": true, "real.yaml": true}, names)
 }
 
 // twoMachines gives two data directories with different policy histories that
@@ -278,9 +278,18 @@ func TestPolicyMirror_PulledFilesAreNotRewrittenBeforeTheyLoad(t *testing.T) {
 	assert.NotContains(t, names, "old")
 }
 
-// A pull while the core runs: the config file is reloaded before the policy
-// file is.
-func TestPolicyMirror_PullWhileRunningIsNotAHandEdit(t *testing.T) {
+// A pull while the core runs, in either order of the two watchers: nothing is
+// reported, and neither file is written over.
+func TestPolicyMirror_PullWhileRunning(t *testing.T) {
+	t.Run("config first", func(t *testing.T) {
+		testPullWhileRunning(t, (*Runtime).ReloadConfiguration, (*Runtime).ReloadPolicyFile)
+	})
+	t.Run("policy first", func(t *testing.T) {
+		testPullWhileRunning(t, (*Runtime).ReloadPolicyFile, (*Runtime).ReloadConfiguration)
+	})
+}
+
+func testPullWhileRunning(t *testing.T, reloads ...func(*Runtime) error) {
 	a, b, cfgFile, policyFile := twoMachines(t)
 	b.boot()
 	oldCfg, err := os.ReadFile(cfgFile)
@@ -296,6 +305,11 @@ func TestPolicyMirror_PullWhileRunningIsNotAHandEdit(t *testing.T) {
 	require.NoError(t, os.WriteFile(a.policyPath(), oldPolicy, 0o600))
 	a.boot()
 	require.NoError(t, addPolicyProfile(t, a.rt, "beta", "b", "a"))
+	_, _, err = a.rt.MutateConfig(context.Background(), funnelActor(), func(d *config.Config) (ChangeHint, error) {
+		d.ToolsLimit = 7
+		return ChangeHint{}, nil
+	}, TokenRewrite{})
+	require.NoError(t, err)
 	a.stop()
 	newCfg, err := os.ReadFile(a.cfgPath)
 	require.NoError(t, err)
@@ -305,10 +319,11 @@ func TestPolicyMirror_PullWhileRunningIsNotAHandEdit(t *testing.T) {
 	require.NoError(t, os.WriteFile(policyFile, newPolicy, 0o600))
 	require.NoError(t, os.WriteFile(cfgFile, newCfg, 0o600))
 	b.useHome()
-	require.NoError(t, b.rt.ReloadConfiguration())
-	assert.Equal(t, PolicyStateOK, b.rt.PolicyHealth().State)
-	require.NoError(t, b.rt.ReloadPolicyFile())
-	assert.Equal(t, PolicyStateOK, b.rt.PolicyHealth().State)
+	for _, reload := range reloads {
+		require.NoError(t, reload(b.rt))
+		assert.Equal(t, PolicyStateOK, b.rt.PolicyHealth().State)
+	}
+	assert.Equal(t, 7, b.rt.Config().ToolsLimit, "the pulled setting is in force")
 	assert.Contains(t, b.rt.PolicySnapshot().Document.Profiles, "beta")
 	got, err := os.ReadFile(cfgFile)
 	require.NoError(t, err)

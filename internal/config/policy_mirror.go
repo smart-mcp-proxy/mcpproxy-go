@@ -117,21 +117,22 @@ func sortedProfiles(in []ProfileConfig) []ProfileConfig {
 // NewPolicyMirror is the marker the core writes.
 func NewPolicyMirror() *PolicyMirror { return &PolicyMirror{Note: PolicyMirrorNote} }
 
-// MirrorKeysInFile reads the mirrored keys of config file bytes (comments and
-// trailing commas allowed, as when the config is loaded).
-func MirrorKeysInFile(data []byte) (profiles []ProfileConfig, anonymous string, err error) {
+// MirrorKeysInFile reads the mirrored keys and the marker of config file bytes
+// (comments and trailing commas allowed, as when the config is loaded).
+func MirrorKeysInFile(data []byte) (*Config, error) {
 	std, err := hujson.Standardize(bytes.Clone(data))
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	var onDisk struct {
 		Profiles         []ProfileConfig `json:"profiles"`
 		AnonymousProfile string          `json:"anonymous_profile"`
+		PolicyMirror     *PolicyMirror   `json:"policy_mirror"`
 	}
 	if err := json.Unmarshal(std, &onDisk); err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return onDisk.Profiles, onDisk.AnonymousProfile, nil
+	return &Config{Profiles: onDisk.Profiles, AnonymousProfile: onDisk.AnonymousProfile, PolicyMirror: onDisk.PolicyMirror}, nil
 }
 
 // CanonicalProfiles returns a copy of in with every set-like list sorted and
