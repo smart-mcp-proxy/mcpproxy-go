@@ -16,6 +16,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -52,6 +53,10 @@ const (
 	// revokeDetailInvalidClient is a 400 whose error code is invalid_client
 	// (RFC 6749 §5.2 allows 400 or 401 when the credentials were in the body).
 	revokeDetailInvalidClient = "http_status_400_invalid_client"
+	// revokeDetailUnresolvedSecret is a client id or secret that still holds
+	// a ${env:...} / ${keyring:...} reference. Sending the reference text
+	// would leak the name and the provider would refuse the request.
+	revokeDetailUnresolvedSecret = "unresolved_secret"
 )
 
 // Client authentication at the revocation endpoint (RFC 7009 §2.1, RFC 8414 §2).
@@ -156,6 +161,12 @@ func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken stor
 	clientID, clientSecret := rec.ClientID, rec.ClientSecret
 	if serverConfig.OAuth != nil && serverConfig.OAuth.ClientID != "" {
 		clientID, clientSecret = serverConfig.OAuth.ClientID, serverConfig.OAuth.ClientSecret
+	}
+	// Login and refresh refuse an unresolved reference. Logout still clears
+	// the local token, but the revocation must not post the reference text
+	// (issue #2396).
+	if secret.IsSecretRef(clientID) || secret.IsSecretRef(clientSecret) {
+		return contracts.TokenRevocation{Status: contracts.TokenRevocationSkipped, Detail: revokeDetailUnresolvedSecret}
 	}
 	method := revocationAuthMethod(clientSecret, f.methods)
 	httpClient := &http.Client{
