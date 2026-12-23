@@ -52,7 +52,7 @@ func (r *Runtime) loadPolicyAtStartup(cfg *config.Config) {
 		ps.mu.Unlock()
 		return
 	}
-	loaded := config.Config{Profiles: cfg.Profiles, AnonymousProfile: cfg.AnonymousProfile}
+	loaded := config.Config{Profiles: cfg.Profiles, AnonymousProfile: cfg.AnonymousProfile, PolicyMirror: cfg.PolicyMirror}
 	recovered := r.recoverPolicyPending()
 
 	head, headDoc, herr := ps.headRevision()
@@ -125,13 +125,18 @@ func (r *Runtime) loadPolicyAtStartup(cfg *config.Config) {
 		return
 	}
 	edited := config.MirrorEdited(&loaded, snap.Mirror.Profiles, snap.Mirror.AnonymousProfile)
+	if edited && ps.expectMirrorOf(&loaded, r.policyMirrorOptions()) {
+		// Both files came from another machine: the mirror is the one of the
+		// policy file that policyAfterBoot is about to load.
+		edited = false
+	}
 	overlayPolicyConfig(cfg, snap, nil)
 	if edited && !recovered && !migrated {
 		r.logger.Warn("the profiles or anonymous_profile in the config file were edited by hand; they are generated from the policy file and were rewritten",
 			zap.String("policy_file", ps.path))
 		ps.markMirrorEdited()
 	}
-	if edited || recovered || cfg.PolicyMirror == nil || cfg.PolicyMirror.Revision != snap.Revision {
+	if edited || recovered || loaded.PolicyMirror == nil {
 		if err := r.persistPolicyMirror(); err != nil {
 			r.logger.Warn("config mirror could not be written", zap.Error(err))
 		}
@@ -282,7 +287,7 @@ func overlayPolicyConfig(cfg *config.Config, snap *PolicySnapshot, order []confi
 	}
 	cfg.Profiles = orderProfilesLike(cloneProfileList(snap.Profiles), order)
 	cfg.AnonymousProfile = snap.AnonymousProfile
-	cfg.PolicyMirror = &config.PolicyMirror{Revision: snap.Revision, Hash: snap.Hash, Note: config.PolicyMirrorNote}
+	cfg.PolicyMirror = config.NewPolicyMirror()
 }
 
 // overlayPolicyMirror sets the Spec 108 keys of a config about to be saved to
@@ -296,7 +301,7 @@ func overlayPolicyMirror(cfg *config.Config, snap *PolicySnapshot, m policy.Mirr
 	}
 	cfg.Profiles = orderProfilesLike(cloneProfileList(m.Profiles), order)
 	cfg.AnonymousProfile = m.AnonymousProfile
-	cfg.PolicyMirror = &config.PolicyMirror{Revision: snap.Revision, Hash: snap.Hash, Note: config.PolicyMirrorNote}
+	cfg.PolicyMirror = config.NewPolicyMirror()
 }
 
 func cloneProfileList(in []config.ProfileConfig) []config.ProfileConfig {

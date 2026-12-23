@@ -29,6 +29,19 @@ import (
 //     edit is never overwritten);
 //   - no file: nothing to load; a write recreates it.
 func (r *Runtime) reconcilePolicyFileLocked() (string, error) {
+	h, err := r.loadPolicyFileLocked()
+	if ps := r.policy; ps != nil && ps.expected.Swap(nil) != nil && ps.Snapshot().Active &&
+		policyDiskMirrorDiffers(r.funnelConfigPath(), ps.Snapshot()) {
+		// The file the config's mirror was waiting for is not in force
+		// (refused, or gone again): the mirror goes back to the policy that is.
+		if perr := r.persistPolicyMirror(); perr != nil {
+			r.logger.Warn("config mirror could not be restored", zap.Error(perr))
+		}
+	}
+	return h, err
+}
+
+func (r *Runtime) loadPolicyFileLocked() (string, error) {
 	ps := r.policy
 	if ps == nil || ps.sm == nil {
 		return "", ErrPolicyUnavailable
@@ -145,7 +158,14 @@ func (r *Runtime) persistPolicyMirror() error {
 			// The same file the legacy config writer uses (funnelConfigPath).
 			tx.setPath(path)
 		}
-		tx.ForceDisk()
+		if policyDiskHolds(path, r.policy.mirrorForDisk(r.policy.Snapshot())) {
+			// Only the running config needs the new profiles. A save would
+			// put its other settings over what the file holds now: a pull that
+			// changed both files is read policy first (the shorter debounce).
+			tx.skipDisk = true
+		} else {
+			tx.ForceDisk()
+		}
 		tx.noWorkers()
 		return nil
 	})
@@ -198,6 +218,9 @@ func (r *Runtime) policyOverlayCommit(tx *CommitTx) {
 	if next == nil {
 		return
 	}
+	if (tx.reason == commitReasonFileReload || tx.reason == commitReasonBoot) && ps.orderHint.Load() != nil {
+		ps.setOrderHint(next.Profiles) // the file's own order, maybe another machine's
+	}
 	// The running projection is accepted only as written: it can be wider than
 	// the mirror (a conditional deny), so a reordering of it is not the
 	// runtime's own copy.
@@ -205,6 +228,9 @@ func (r *Runtime) policyOverlayCommit(tx *CommitTx) {
 		config.MirrorEdited(next, snap.Mirror.Profiles, snap.Mirror.AnonymousProfile)
 	if closed := ps.closedMirror.Load(); edited && closed != nil {
 		edited = config.MirrorEdited(next, closed.Profiles, closed.AnonymousProfile)
+	}
+	if edited && (tx.reason == commitReasonFileReload || tx.reason == commitReasonBoot) && ps.expectMirrorOf(next, r.policyMirrorOptions()) {
+		edited = false // pulled together with a policy file that loads next
 	}
 	if edited {
 		switch tx.reason {
@@ -296,12 +322,8 @@ func (r *Runtime) policyDiskConfig(cfg *config.Config) *config.Config {
 	if !snap.Active {
 		return cfg
 	}
-	m := snap.Mirror
-	if closed := r.policy.closedMirror.Load(); closed != nil {
-		m = *closed
-	}
 	out := cloneCommitConfig(cfg)
-	overlayPolicyMirror(out, snap, m, r.policy.orderFor(out.Profiles))
+	overlayPolicyMirror(out, snap, r.policy.mirrorForDisk(snap), r.policy.orderFor(out.Profiles))
 	return out
 }
 
