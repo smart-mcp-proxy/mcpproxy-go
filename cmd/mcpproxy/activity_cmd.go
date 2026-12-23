@@ -355,8 +355,8 @@ func (f *ActivityFilter) ToQueryParams() url.Values {
 
 // registerActivityRuleFlags adds the Spec 149 rule filters (list, export).
 func registerActivityRuleFlags(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&activityRule, "rule", "", "Filter refusals by the policy rule id that decided them")
-	cmd.Flags().Uint64Var(&activityPolicyRevision, "policy-revision", 0, "Filter refusals by the policy revision they were decided at")
+	cmd.Flags().StringVar(&activityRule, "rule", "", "Filter calls by the policy rule id that refused or allowed them")
+	cmd.Flags().Uint64Var(&activityPolicyRevision, "policy-revision", 0, "Filter calls by the policy revision they were decided at")
 }
 
 // errActivityClientNameUnsupported is the REST text for `client_name` on an
@@ -2455,6 +2455,33 @@ func displayScopeAttribution(activity map[string]interface{}) {
 		}
 		fmt.Printf("Decision id:  %s\n", getStringField(activity, "id"))
 	}
+	// Spec 149 FR-021b: what let an admitted call through.
+	if adm, ok := activity["policy_admission"].(map[string]interface{}); ok {
+		rev, _ := adm["revision"].(float64)
+		fmt.Printf("Allowed by:   %s\n", sanitizeCell(policyAdmissionText(
+			getStringField(adm, "rule_id"), getStringField(adm, "effect"),
+			getStringField(adm, "tier"), getStringField(adm, "max_tier"), uint64(rev)), 0))
+	}
+}
+
+// policyAdmissionText says what let a call through (Spec 149 FR-021b): the
+// allow rule, the ask rule a person approved, or the profile's tier cap.
+func policyAdmissionText(ruleID, effect, tier, maxTier string, revision uint64) string {
+	var line string
+	switch {
+	case ruleID != "" && effect == "ask":
+		line = "a person's approval, rule " + ruleID + " (ask)"
+	case ruleID != "":
+		line = "rule " + ruleID + " (" + effect + ")"
+	case maxTier != "":
+		line = tier + " tool within max tier " + maxTier + " (no allow rule)"
+	default:
+		line = tier + " tool, profile has no max tier (no allow rule)"
+	}
+	if revision > 0 {
+		line += fmt.Sprintf(", revision %d", revision)
+	}
+	return line
 }
 
 // runActivitySummary implements the activity summary command

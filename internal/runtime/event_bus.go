@@ -603,6 +603,7 @@ func (r *Runtime) EmitActivityToolCallCompletedAttributed(serverName, toolName, 
 	if a := attr.payload(); a != nil {
 		payload[attributionPayloadKey] = a
 	}
+	attr.putPolicyAdmission(payload)
 	// Spec 113-c FR-044/FR-045: call-error taxonomy, only on failed calls.
 	outcome.addTo(payload)
 	r.publishEvent(newEvent(EventTypeActivityToolCallCompleted, payload))

@@ -784,6 +784,8 @@ export interface ActivityRunFields {
   token_name?: string
   // Spec 149: the rule that refused the call, and a policy change's own fields.
   policy_rule?: { profile?: string; rule_id?: string; revision?: number } | null
+  // Spec 149 FR-021b: what let the call through.
+  policy_admission?: { profile?: string; rule_id?: string; reason?: string } | null
   policy_change?: ActivityPolicyChange
 }
 
@@ -867,6 +869,8 @@ const runIdentity = (a: ActivityRunFields): string => {
     // out: the same rule refusing the same call is one run (a re-created
     // profile gets a new revision); the lead's drawer shows its revision.
     a.policy_rule ? [a.policy_rule.profile ?? '', a.policy_rule.rule_id ?? ''] : '',
+    // The same holds for calls let through by different rules.
+    a.policy_admission ? [a.policy_admission.profile ?? '', a.policy_admission.rule_id ?? '', a.policy_admission.reason ?? ''] : '',
   ])
 }
 
