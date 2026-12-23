@@ -1118,7 +1118,11 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 		}
 	}
 
-	// Get the OAuth handler from the error (as shown in the example)
+	// Get the OAuth handler from the error only. This is the automatic
+	// reconnect path: it must not fall back to the handler on the live
+	// transport as a requested login does (oauthHandlerForLogin), or an
+	// upstream 5xx during a background reconnect would start a browser
+	// sign-in nobody asked for.
 	oauthHandler := client.GetOAuthHandler(authErr)
 	if oauthHandler == nil {
 		return fmt.Errorf("failed to get OAuth handler from error")
@@ -1500,8 +1504,9 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 		}
 	}
 
-	// Get the OAuth handler from the error
-	oauthHandler := client.GetOAuthHandler(authErr)
+	// Get the OAuth handler from the error, or from the live transport when
+	// the probe failed for another OAuth reason (GH #2402).
+	oauthHandler := c.oauthHandlerForLogin(authErr)
 	if oauthHandler == nil {
 		return result, fmt.Errorf("failed to get OAuth handler from error")
 	}
@@ -2222,6 +2227,19 @@ func (c *Client) StartOAuthFlowQuick(ctx context.Context) (*OAuthStartResult, er
 	return result, nil
 }
 
+// oauthHandlerForLogin returns the handler that builds the authorize URL.
+// mcp-go attaches it only to OAuthAuthorizationRequiredError: a 401 challenge,
+// or a refresh failure the token store already mapped to authorization
+// required. A provider that rejects the refresh with another error, such as
+// HTTP 403 access_denied, still leaves the handler on the live transport.
+// A login must use that handler instead of stopping (GH #2402).
+func (c *Client) oauthHandlerForLogin(authErr error) *uptransport.OAuthHandler {
+	if h := client.GetOAuthHandler(authErr); h != nil {
+		return h
+	}
+	return extractOAuthHandler(c.client)
+}
+
 // forcedAuthorizationRequired lets a manual login proceed against an upstream
 // that accepted initialize anonymously (GH #1271).
 //
@@ -2319,8 +2337,9 @@ func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *clie
 		return "", nil, "", "", nil, fmt.Errorf("initialization failed with non-OAuth error: %w", err)
 	}
 
-	// Get the OAuth handler from the error
-	oauthHandler := client.GetOAuthHandler(err)
+	// Get the OAuth handler from the error, or from the live transport when
+	// the probe failed for another OAuth reason (GH #2402).
+	oauthHandler := c.oauthHandlerForLogin(err)
 	if oauthHandler == nil {
 		return "", nil, "", "", nil, fmt.Errorf("failed to get OAuth handler from error")
 	}
