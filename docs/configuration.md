@@ -1078,8 +1078,8 @@ Fields: `name`, `command` or `image` (one is required; `image` runs a container 
 | `api_key` | string | Auto-generated | API key for REST API authentication. Required; if empty, one is auto-generated, enforced, and written back to this config file (printed to the terminal once on first run; never written to the log files) |
 | `trusted_hosts` | string[] | `[]` | Non-loopback `Host` header values accepted on loopback listeners (reverse-proxy deployments). See below |
 | `trusted_proxies` | string[] | `[]` (trust nobody) | CIDRs or IP addresses whose `X-Forwarded-For` / `X-Real-IP` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers are honoured; any other peer's forwarded headers are ignored and `RemoteAddr` is used. Env `MCPPROXY_TRUSTED_PROXIES`. Hot-reloadable. Invalid entry: `trusted_proxies[N] "value" is not a valid CIDR or IP address` (boot, PATCH and apply). See [Reverse Proxy Deployment](operations/reverse-proxy.md#trusted_proxies-forwarded-headers) |
-| `read_only_mode` | boolean | `false` | Prevent all configuration modifications |
-| `disable_management` | boolean | `false` | Disable server management operations (restart, enable, disable) |
+| `read_only_mode` | boolean | `false` | Prevent all configuration modifications. A change takes effect after a restart |
+| `disable_management` | boolean | `false` | Disable server management operations (restart, enable, disable). A change takes effect after a restart |
 | `allow_server_add` | boolean | `true` | Allow adding new servers via API/tools |
 | `allow_server_remove` | boolean | `true` | Allow removing servers via API/tools |
 

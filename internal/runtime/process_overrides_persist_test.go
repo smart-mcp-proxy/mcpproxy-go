@@ -319,7 +319,7 @@ func TestApplyConfig_UnrelatedEditAfterReloadKeepsHotFlags(t *testing.T) {
 
 	desired, err := rt.GetDesiredConfig()
 	require.NoError(t, err)
-	assert.True(t, desired.ReadOnlyMode, "GET /config shows the effective hot flag after a reload")
+	assert.False(t, desired.ReadOnlyMode, "a restart-gated flag shows the file's value after a reload, like listen")
 	assert.Equal(t, "compact", desired.ToolResponseMode)
 	desired.ToolsLimit = 99 // the unrelated edit
 	_, err = rt.ApplyConfig(desired, cfgPath)

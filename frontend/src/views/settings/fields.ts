@@ -241,8 +241,9 @@ export const SECURITY_FIELDS: SettingField[] = [
   {
     key: 'read_only_mode',
     label: 'Read-only mode',
-    help: 'Blocks every write and destructive tool call across all servers — agents can only read. Useful for safe exploration.',
+    help: 'Blocks every write and destructive tool call across all servers — agents can only read. Useful for safe exploration. Takes effect after restart.',
     control: 'toggle',
+    restart: true,
   },
   {
     key: 'sensitive_data_detection.enabled',
@@ -652,7 +653,7 @@ export const ADVANCED_ACCORDIONS: SettingsAccordion[] = [
     fields: [
       { key: 'max_result_size_chars', label: 'Max inline response to the client (characters)', help: 'Hard ceiling on a single response sent inline. 0 = no ceiling.', control: 'number', min: 0 },
       { key: 'oauth_expiry_warning_hours', label: 'Warn before OAuth token expires (hours)', help: 'How early a server is shown as “degraded” before its OAuth token expires.', control: 'number', min: 0, step: 0.5 },
-      { key: 'disable_management', label: 'Block agents from managing servers', help: 'Prevents agents from using the upstream_servers management tool.', control: 'toggle', danger: { confirmValue: true, message: 'This prevents agents from adding or removing servers via the management tool. Continue?' } },
+      { key: 'disable_management', label: 'Block agents from managing servers', help: 'Prevents agents from using the upstream_servers management tool.', control: 'toggle', restart: true, danger: { confirmValue: true, message: 'This prevents agents from adding or removing servers via the management tool. Continue?' } },
       { key: 'allow_server_add', label: 'Let agents add servers', control: 'toggle' },
       { key: 'allow_server_remove', label: 'Let agents remove servers', control: 'toggle' },
       { key: 'debug_search', label: 'Verbose tool-search debugging', control: 'toggle' },

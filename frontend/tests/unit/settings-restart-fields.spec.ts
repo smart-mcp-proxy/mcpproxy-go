@@ -51,6 +51,12 @@ describe('Settings restart-required surface (UX audit F16)', () => {
     expect(restartRequiredLabels()).toContain(field!.label)
   })
 
+  it('badges read_only_mode and disable_management — the management tools are registered at startup', () => {
+    for (const key of ['read_only_mode', 'disable_management']) {
+      expect(fieldByKey(key)?.restart).toBe(true)
+    }
+  })
+
   it('leaves the hot-reloadable code-execution limits unbadged', () => {
     for (const key of [
       'code_execution_timeout_ms',
