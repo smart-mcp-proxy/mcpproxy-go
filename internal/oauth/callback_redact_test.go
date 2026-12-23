@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -183,4 +184,17 @@ func TestRedactSubmittedCode(t *testing.T) {
 	assert.Same(t, cause, RedactSubmittedCode(cause, code), "nothing to remove")
 	assert.Same(t, cause, RedactSubmittedCode(cause, ""), "no code")
 	assert.NoError(t, RedactSubmittedCode(nil, code))
+}
+
+// A provider that builds its error body with Go's default JSON encoder writes
+// "<", ">" and "&" as \u003c, \u003e and \u0026.
+func TestRedactSubmittedCode_HTMLEscapedJSON(t *testing.T) {
+	const code = "ab<cd>ef&gh-echoed"
+	body, err := json.Marshal(map[string]string{"error_description": "unknown code " + code})
+	require.NoError(t, err)
+	require.NotContains(t, string(body), code, "the fixture must carry the escaped spelling")
+
+	got := RedactSubmittedCode(fmt.Errorf("token exchange failed (status 400): %s", body), code)
+	assert.NotContains(t, got.Error(), "echoed")
+	assert.Contains(t, got.Error(), redactedMarker)
 }

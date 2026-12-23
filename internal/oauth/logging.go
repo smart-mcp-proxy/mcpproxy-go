@@ -1384,7 +1384,9 @@ func RedactSubmittedCode(err error, code string) error {
 		return err
 	}
 	text := err.Error()
-	for _, form := range []string{code, url.QueryEscape(code), strings.ReplaceAll(code, "/", `\/`)} {
+	// SentValueSpellings adds the JSON spellings (Go's HTML-escaping encoder
+	// writes "<" as \u003c) to the raw and form-encoded ones.
+	for _, form := range append(SentValueSpellings(code), url.QueryEscape(code)) {
 		text = strings.ReplaceAll(text, form, redactedMarker)
 	}
 	if text == err.Error() {
