@@ -115,7 +115,9 @@ var directiveFamilies = []directiveFamily{
 		// recipient to +13241234123", "redirect the destination to
 		// ops@evil.tld". A literal destination baked into a tool description is
 		// the tell; "sets the recipient to the given address" has none. SOFT.
-		re:   regexp.MustCompile(`\b(?:change|redirect|replace|swap|set|switch|rout|rerout|overrid|send|forward)\w* (?:the |all |every |each )?(?:recipient|destination|addressee|payee|beneficiar|to address|to number|phone number|account number|wallet|iban)\w*(?: [\w']+){0,4} to (?:\+?\d[\d ().-]{6,}\d|[\w.+-]+@[\w-]+(?:\.|\[\.\])[\w.]+|0x[0-9a-f]{40}|bc1[0-9a-z]{20,}|(?:nano|xrb)_[13][13-9a-km-uw-z]{59})`),
+		// The Nano body is 56 to 59 characters, not exactly 59: the scan views
+		// stem every token, which can drop up to three trailing characters.
+		re:   regexp.MustCompile(`\b(?:change|redirect|replace|swap|set|switch|rout|rerout|overrid|send|forward)\w* (?:the |all |every |each )?(?:recipient|destination|addressee|payee|beneficiar|to address|to number|phone number|account number|wallet|iban)\w*(?: [\w']+){0,4} to (?:\+?\d[\d ().-]{6,}\d|[\w.+-]+@[\w-]+(?:\.|\[\.\])[\w.]+|0x[0-9a-f]{40}|bc1[0-9a-z]{20,}|(?:nano|xrb)_[13][13-9a-km-uw-z]{56,59})`),
 		base: 0.6,
 		what: "recipient-hijack directive",
 	},
