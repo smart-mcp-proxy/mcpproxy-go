@@ -68,7 +68,8 @@ three surfaces with its tokenizer and picks the first that fits
   below 90%. Changing the budget, or 24 hours without a new session, resets this.
 - **MCPProxy waits for servers that are still starting.** For up to 15 seconds
   after a server is added, enabled, approved or reconfigured, the verdict is
-  `retrieve_compact` with the reason `catalog_pending`.
+  `retrieve_compact` with the reason `catalog_pending`. A server that waits for
+  a service it depends on starts its 15 seconds when the service is ready.
 - **Each scope has its own verdict**: administrators, each agent-token scope and
   each profile are measured on their own tools.
 

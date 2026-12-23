@@ -9,9 +9,16 @@ import (
 // newly admitted server to publish its tools.
 const AdmissionWindow = 15 * time.Second
 
+// Admittable is a server that may connect: a fingerprint of its connection
+// configuration, and whether it still waits for a service before it tries.
+type Admittable struct {
+	Config  string
+	Waiting bool
+}
+
 type admission struct {
 	config string
-	at     time.Time
+	at     time.Time // first connection attempt; zero while it waits to try
 }
 
 // Admissions remembers when each server was admitted: added, enabled,
@@ -30,7 +37,7 @@ func NewAdmissions(now func() time.Time) *Admissions {
 
 // Observe takes the servers that may connect now, name to connection
 // fingerprint. New or changed ones open a window; missing ones are forgotten.
-func (a *Admissions) Observe(servers map[string]string) {
+func (a *Admissions) Observe(servers map[string]Admittable) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
@@ -39,10 +46,15 @@ func (a *Admissions) Observe(servers map[string]string) {
 			delete(a.servers, name)
 		}
 	}
-	for name, cfg := range servers {
-		if known, ok := a.servers[name]; !ok || known.config != cfg {
-			a.servers[name] = admission{config: cfg, at: now}
+	for name, s := range servers {
+		known, ok := a.servers[name]
+		if !ok || known.config != s.Config {
+			known = admission{config: s.Config}
 		}
+		if known.at.IsZero() && !s.Waiting {
+			known.at = now
+		}
+		a.servers[name] = known
 	}
 }
 
@@ -51,5 +63,5 @@ func (a *Admissions) Elapsed(name string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	known, ok := a.servers[name]
-	return ok && a.now().Sub(known.at) >= AdmissionWindow
+	return ok && !known.at.IsZero() && a.now().Sub(known.at) >= AdmissionWindow
 }

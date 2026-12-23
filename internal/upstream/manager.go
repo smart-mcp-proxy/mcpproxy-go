@@ -3909,6 +3909,15 @@ func (m *Manager) ServiceWait(serverName string) *types.ServiceWait {
 	return m.waitForServices(cfg.DependsOn)
 }
 
+// WaitForServices reports what a server with this depends_on is waiting for
+// before it may connect, or nil.
+func (m *Manager) WaitForServices(dependsOn []string) *types.ServiceWait {
+	if m == nil {
+		return nil
+	}
+	return m.waitForServices(dependsOn)
+}
+
 // waitForServices asks the service gate about a server's depends_on.
 func (m *Manager) waitForServices(dependsOn []string) *types.ServiceWait {
 	if g := m.serviceGate.Load(); g != nil && len(dependsOn) > 0 {

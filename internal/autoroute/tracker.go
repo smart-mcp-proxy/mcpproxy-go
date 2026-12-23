@@ -74,6 +74,13 @@ func (t *Tracker) Bind(in Input) Record {
 			t.rememberLocked(rec)
 		}
 	case st.verdict != nil && st.verdict.Revision == in.Revision:
+		// Identical listings do not mean identical counts: a new tool may only
+		// be findable through retrieve_tools.
+		for i, c := range in.Candidates {
+			v := &st.verdict.Candidates[i]
+			v.ListedTools, v.ListedServers = c.ListedTools, c.ListedServers
+			v.DiscoverableTools, v.DiscoverableServers = c.DiscoverableTools, c.DiscoverableServers
+		}
 		rec = *st.verdict
 	default:
 		rec = decideRecord(in, st, now)

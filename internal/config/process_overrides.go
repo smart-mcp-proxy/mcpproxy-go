@@ -520,6 +520,14 @@ func overrideRank(s OverrideSource) int {
 	return 0
 }
 
+// envOverrideValue returns the value the environment set for f in this process.
+func envOverrideValue[T any](f Field[T]) (value T, ok bool) {
+	processOverridesMu.RLock()
+	defer processOverridesMu.RUnlock()
+	o, ok := processOverrides[overrideKey{f.Name, OverrideSourceEnv}].(typedOverride[T])
+	return o.process, ok
+}
+
 // ResetProcessOverrides forgets every recorded override. For tests.
 func ResetProcessOverrides() {
 	processOverridesMu.Lock()

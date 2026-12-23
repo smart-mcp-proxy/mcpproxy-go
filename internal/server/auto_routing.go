@@ -83,10 +83,13 @@ func autoRoutedEndpoint(next http.Handler) http.Handler {
 // configuration or fleet event, so a change nobody connected during counts too.
 func (r *autoRouter) observeConfig() {
 	cfg := r.p.currentConfig()
-	servers := map[string]string{}
+	servers := map[string]autoroute.Admittable{}
 	for _, sc := range cfg.Servers {
 		if awaitable(sc) {
-			servers[sc.Name] = connectionFingerprint(sc)
+			servers[sc.Name] = autoroute.Admittable{
+				Config:  connectionFingerprint(sc),
+				Waiting: r.p.upstreamManager.WaitForServices(sc.DependsOn) != nil,
+			}
 		}
 	}
 	r.admissions.Observe(servers)
@@ -178,6 +181,11 @@ func (r *autoRouter) callerOf(ctx context.Context) autoCaller {
 		Anonymous, ProfileScoped     bool
 		Servers, Tiers, ProfileReach []string
 	}{Profile: res.Name, ProfileScoped: res.Scope != nil, ProfileReach: sorted(res.Scope.AllowedServerNames())}
+	if res.Policy != nil && res.Policy.AllServers {
+		// Its reach is a rule, not today's server list: a new server is a
+		// catalog change and must not drop the scope's history.
+		identity.ProfileReach = []string{config.ProfileAllServers}
+	}
 	if a := c.auth; a != nil {
 		identity.Type, identity.Kind, identity.User, identity.Anonymous = a.Type, a.TokenKind, a.UserID, a.Anonymous
 		identity.Servers, identity.Tiers = sorted(a.AllowedServers), sorted(a.Permissions)
@@ -239,7 +247,11 @@ func (r *autoRouter) measure(ctx context.Context, cfg *config.Config, caller aut
 		}
 		hashes = append(hashes, hash)
 		in.Candidates[i] = autoroute.Candidate{Rung: rung, Tokens: autoroute.Int(count)}
-		r.countTools(&in.Candidates[i], caller, servers, cat, result.Tools)
+		if err := r.countTools(&in.Candidates[i], cfg, caller, cat, result.Tools); err != nil {
+			r.p.logger.Warn("auto routing could not count tools", zap.String("rung", string(rung)), zap.Error(err))
+			in.Fallback = autoroute.MeasurementError
+			return
+		}
 	}
 	in.Encoding = tokens.SafeGetDefaultEncoding(tokenizer)
 	in.Revision = hashJSON([]any{hashes, in.Budget, in.Encoding, in.ScopeKey})
@@ -273,6 +285,9 @@ func (r *autoRouter) settled(cfg *config.Config, caller autoCaller, servers map[
 			if st.RetryStopped {
 				continue
 			}
+		}
+		if w := r.p.upstreamManager.WaitForServices(sc.DependsOn); w != nil && w.Problem {
+			continue // it will not connect until someone fixes the service
 		}
 		if !r.admissions.Elapsed(sc.Name) {
 			return false
@@ -372,7 +387,7 @@ func (r *autoRouter) count(tokenizer tokens.Tokenizer, raw []byte) (int, string,
 
 // countTools fills in how many upstream tools and servers the caller sees
 // listed, and can find, on the candidate surface.
-func (r *autoRouter) countTools(c *autoroute.Candidate, caller autoCaller, servers map[string]*stateview.ServerStatus, cat *directCatalog, listed []mcp.Tool) {
+func (r *autoRouter) countTools(c *autoroute.Candidate, cfg *config.Config, caller autoCaller, cat *directCatalog, listed []mcp.Tool) error {
 	tools, seen := 0, map[string]bool{}
 	if c.Rung != autoroute.RetrieveCompact {
 		// The direct surfaces have no search: what is listed is all there is.
@@ -384,17 +399,27 @@ func (r *autoRouter) countTools(c *autoroute.Candidate, caller autoCaller, serve
 		}
 		c.ListedTools, c.ListedServers = autoroute.Int(tools), autoroute.Int(len(seen))
 	} else {
-		for name, st := range servers {
-			for _, tool := range st.Tools {
-				if ok, _ := r.p.indexedToolVisible(caller.auth, caller.resolution.Scope, caller.resolution.Policy, name, tool.Name); ok {
+		// What a search can return: the index, which keeps the tools of an
+		// offline server and never holds one that waits for approval.
+		for _, sc := range cfg.Servers {
+			if sc == nil || !sc.Enabled || !r.p.serverInScope(caller.auth, caller.resolution.Scope, sc.Name) {
+				continue
+			}
+			indexed, err := r.p.index.GetToolsByServer(sc.Name)
+			if err != nil {
+				return err
+			}
+			for _, tool := range indexed {
+				if ok, _ := r.p.indexedToolVisible(caller.auth, caller.resolution.Scope, caller.resolution.Policy, sc.Name, config.RawToolName(tool)); ok {
 					tools++
-					seen[name] = true
+					seen[sc.Name] = true
 				}
 			}
 		}
 		c.ListedTools, c.ListedServers = autoroute.Int(0), autoroute.Int(0)
 	}
 	c.DiscoverableTools, c.DiscoverableServers = autoroute.Int(tools), autoroute.Int(len(seen))
+	return nil
 }
 
 func (r *autoRouter) snapshot() autoroute.Snapshot { return r.tracker.Snapshot() }

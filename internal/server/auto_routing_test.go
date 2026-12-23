@@ -19,9 +19,11 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/configsvc"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/server/tokens"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 )
 
 // Spec 104 slice 1: the auto-routing verdict is measured on what the caller
@@ -61,6 +63,7 @@ func newAutoFixture(t testing.TB, tools []*config.ToolMetadata, configure func(*
 	}
 	f.discover(tools, names...)
 	f.publish(tools)
+	require.NoError(t, p.index.BatchIndexTools(tools))
 	return f
 }
 
@@ -273,6 +276,7 @@ func TestAutoRouting_MeasuresTheCallersCatalog(t *testing.T) {
 	pinned := f.decide(t, token([]string{auth.PermRead, auth.PermWrite}, "small", "*"))
 	assert.Equal(t, autoroute.DirectFull, pinned.Rung)
 	assert.Equal(t, autoroute.Scope{Category: autoroute.ScopeProfile, Profile: "small"}, pinned.Scope)
+	assert.Equal(t, 2, *pinned.Candidates[0].ListedTools)
 
 	assert.Len(t, f.p.autoRouting.snapshot().Latest, 4, "each authorization keeps its own verdict")
 }
@@ -405,4 +409,74 @@ func TestAutoRouting_FollowsConfigEvents(t *testing.T) {
 	}
 	f.decide(t, adminRequest())
 	assert.Len(t, f.p.autoRouting.snapshot().Recent, 2)
+}
+
+// A profile over all servers is one scope, however many servers there are:
+// adding one is a catalog change, which the hysteresis band absorbs.
+func TestAutoRouting_AllServersProfileKeepsItsScope(t *testing.T) {
+	f := newAutoFixture(t, []*config.ToolMetadata{readTool("a", "one")}, nil)
+	// Not through the constructor: migrating a legacy config drops "*".
+	install := func(extra ...*config.ServerConfig) {
+		cfg := *f.rt.Config()
+		cfg.Servers = append(slices.Clone(cfg.Servers), extra...)
+		cfg.Profiles = []config.ProfileConfig{
+			{Name: "everything", Servers: []string{config.ProfileAllServers}},
+			{Name: "listed", Servers: []string{"a"}},
+		}
+		require.NoError(t, f.rt.ConfigService().Update(&cfg, configsvc.UpdateTypeModify, "test"))
+		f.p.mainServer.warmProfileIndex()
+	}
+	caller := func(pin string) autoCaller {
+		return f.p.autoRouting.callerOf(auth.WithAuthContext(context.Background(), &auth.AuthContext{
+			Type: auth.AuthTypeAgent, TokenKind: auth.KindAgent, AllowedServers: []string{"*"},
+			Permissions: []string{auth.PermRead}, ProfilePin: pin,
+		}))
+	}
+	install()
+	everything, listed := caller("everything"), caller("listed")
+	require.True(t, everything.resolution.Scope.Allows("a"))
+	require.NotEqual(t, everything.key, listed.key)
+
+	install(&config.ServerConfig{Name: "b", Command: "true", Protocol: "stdio", Enabled: true})
+	require.True(t, caller("everything").resolution.Scope.Allows("b"))
+	assert.Equal(t, everything.key, caller("everything").key)
+	assert.Equal(t, listed.key, caller("listed").key)
+}
+
+// The retrieve rung counts what a search returns: the approved tools of a
+// server that is offline, and no tool that waits for approval.
+func TestAutoRouting_DiscoverableIsWhatSearchFinds(t *testing.T) {
+	held := readTool("up", "held")
+	tools := []*config.ToolMetadata{readTool("up", "one"), readTool("off", "two")}
+	f := newAutoFixture(t, tools, nil)
+	f.discover(append(tools, held), "up")
+	f.rt.Supervisor().StateView().UpdateServer("off", func(s *stateview.ServerStatus) {
+		s.Connected, s.ToolsDiscovered, s.Tools, s.RetryStopped = false, false, nil, true
+	})
+	rec := f.decide(t, adminRequest())
+	require.NotNil(t, rec.Candidates[2].DiscoverableTools)
+	assert.Equal(t, 2, *rec.Candidates[2].DiscoverableTools)
+	assert.Equal(t, 2, *rec.Candidates[2].DiscoverableServers)
+}
+
+func TestAutoRouting_WaitsForAServiceTheServerNeeds(t *testing.T) {
+	f := newAutoFixture(t, []*config.ToolMetadata{readTool("ready", "one"), readTool("late", "two")}, nil)
+	f.rt.Supervisor().StateView().UpdateServer("late", func(s *stateview.ServerStatus) {
+		s.Connected, s.ToolsDiscovered, s.Tools = false, false, nil
+	})
+	wait := &types.ServiceWait{Service: "db"}
+	f.p.upstreamManager.SetServiceGate(func([]string) *types.ServiceWait { return wait })
+	f.rt.Config().Servers[1].DependsOn = []string{"db"}
+
+	require.Equal(t, autoroute.CatalogPending, f.decide(t, adminRequest()).Reason)
+	f.clock = f.clock.Add(time.Minute)
+	assert.Equal(t, autoroute.CatalogPending, f.decide(t, adminRequest()).Reason, "it has not tried to connect yet")
+
+	wait = &types.ServiceWait{Service: "db", Problem: true}
+	assert.Equal(t, autoroute.Fitted, f.decide(t, adminRequest()).Reason, "a broken service will not start by waiting")
+
+	wait = nil
+	assert.Equal(t, autoroute.CatalogPending, f.decide(t, adminRequest()).Reason, "its own window starts now")
+	f.clock = f.clock.Add(autoroute.AdmissionWindow)
+	assert.Equal(t, autoroute.Fitted, f.decide(t, adminRequest()).Reason)
 }

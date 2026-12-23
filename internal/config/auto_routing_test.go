@@ -71,11 +71,22 @@ func TestContextBudgetTokens_File(t *testing.T) {
 		require.ErrorContains(t, err, "context_budget_tokens")
 	})
 	t.Run("env wins and is not saved", func(t *testing.T) {
+		t.Cleanup(ResetProcessOverrides)
 		t.Setenv("MCPPROXY_CONTEXT_BUDGET_TOKENS", "7000")
 		cfg, err := load(t, 9000)
 		require.NoError(t, err)
 		assert.Equal(t, 7000, cfg.EffectiveContextBudgetTokens())
-		assert.Equal(t, 9000, PersistableConfig(cfg, "").EffectiveContextBudgetTokens())
+		assert.Equal(t, 9000, *PersistableConfig(cfg, "").ContextBudgetTokens)
+	})
+	t.Run("env stays effective after an edit, which is saved", func(t *testing.T) {
+		t.Setenv("MCPPROXY_CONTEXT_BUDGET_TOKENS", "7000")
+		t.Cleanup(ResetProcessOverrides)
+		cfg, err := load(t, 9000)
+		require.NoError(t, err)
+		edited := 11000
+		cfg.ContextBudgetTokens = &edited
+		assert.Equal(t, 7000, cfg.EffectiveContextBudgetTokens())
+		assert.Equal(t, 11000, *PersistableConfig(cfg, "").ContextBudgetTokens)
 	})
 	for _, bad := range []string{"lots", "0", "-5", "12k", "99999999999999999999"} {
 		t.Run("env "+bad+" is refused by name", func(t *testing.T) {

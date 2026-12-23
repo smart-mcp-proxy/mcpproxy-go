@@ -325,8 +325,9 @@ func DetectConfigChanges(oldCfg, newCfg *config.Config) *ConfigApplyResult {
 	}
 
 	// Spec 104: the auto-routing budget is read at each initialize; reporting a
-	// change also resets the hysteresis history. Compared resolved.
-	if oldCfg.EffectiveContextBudgetTokens() != newCfg.EffectiveContextBudgetTokens() {
+	// change also resets the hysteresis history. Compared resolved, but without
+	// the environment override: an edit it shadows must still be saved.
+	if oldCfg.ConfiguredContextBudgetTokens() != newCfg.ConfiguredContextBudgetTokens() {
 		result.ChangedFields = append(result.ChangedFields, "context_budget_tokens")
 	}
 

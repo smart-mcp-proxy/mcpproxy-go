@@ -160,3 +160,25 @@ func TestTrackerSnapshotBoundsAndOrder(t *testing.T) {
 		t.Fatalf("not newest first: %s %s %s", s.Recent[0].Revision, s.Latest[0].Revision, s.Latest[2].Revision)
 	}
 }
+
+// The listings can stay byte-identical while what retrieve_tools finds moves.
+func TestTrackerReusedVerdictCarriesCurrentCounts(t *testing.T) {
+	tr, _ := newTestTracker()
+	in := input("a", "r1", 1000, measured(950, 500, 300))
+	in.Candidates[2].DiscoverableTools = Int(1)
+	first := tr.Bind(in)
+	in.Candidates[2].DiscoverableTools = Int(2)
+	again := tr.Bind(in)
+	if got := *again.Candidates[2].DiscoverableTools; got != 2 {
+		t.Fatalf("discoverable tools = %d, want 2", got)
+	}
+	if got := *first.Candidates[2].DiscoverableTools; got != 1 {
+		t.Fatalf("an earlier record changed to %d", got)
+	}
+	if !again.DecidedAt.Equal(first.DecidedAt) || !again.Candidates[0].Eligible {
+		t.Fatalf("the verdict was not reused: %+v", again)
+	}
+	if n := len(tr.Snapshot().Recent); n != 1 {
+		t.Fatalf("recent has %d records, want 1", n)
+	}
+}

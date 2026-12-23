@@ -53,7 +53,7 @@ this plan uses.
 
 | Principle | Status |
 |---|---|
-| I. Performance at scale | PASS: counts are cached by content; 527 tools take about 145 ms fresh and 28 ms repeated |
+| I. Performance at scale | PASS: counts are cached by content; 527 tools take about 200 ms fresh and 35 ms repeated |
 | II. Actor-based concurrency | PASS with note: one small mutex guards the decision state, the shape the surface publishers already use; no lock is held while tools are rendered or filtered |
 | III. Configuration-driven | PASS: one new key, hot-reloadable |
 | IV. Security by default | PASS: candidates run through the production filter chain; records carry counts and one profile slug, never tool or server names; administrators only in slice 1 |
