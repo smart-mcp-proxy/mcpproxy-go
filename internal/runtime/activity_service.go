@@ -857,6 +857,7 @@ func (s *ActivityService) handleToolCallCompleted(evt Event) {
 		ErrorClass:         getStringPayload(evt.Payload, payloadKeyErrorClass),
 		FaultDomain:        getStringPayload(evt.Payload, payloadKeyFaultDomain),
 		UpstreamHTTPStatus: int(getInt64Payload(evt.Payload, payloadKeyUpstreamHTTPStatus)),
+		PolicyAdmission:    policyAdmissionFromPayload(evt.Payload),
 	}
 	// Spec 108 FR-029: the profile/client/token in effect when the call ran.
 	applyAttribution(record, attributionFromPayload(evt.Payload))

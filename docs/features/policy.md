@@ -158,6 +158,8 @@ In the Web UI, a refused row in Activity names its rule and offers **Fix this**:
 
 A refused call's row carries the rule (`policy_rule`: rule id, effect, step, reason, revision, argument path and matcher kind, never the value) and a block reason: `policy_deny`, `policy_require`, `policy_allow_conditions` or `policy_unevaluable`. Filter with `mcpproxy activity list --rule <id>` or `--policy-revision <n>`. A scoped caller sees the rule only on its own rows under its own profile; otherwise the row reads `blocked_by_policy`, and the rule filters never match it. See [Activity log](activity-log.md).
 
+The row of a call that ran says what let it through (`policy_admission`): the `allow` rule, the `ask` rule a person approved, or the profile's tier when no `allow` rule decided. The same filters and the same visibility apply. See [What let a call through](activity-log.md#what-let-a-call-through).
+
 The binding guard compares rules too: a profile reachable without a credential counts as wider than the bound one when the bound one has a conditional `deny` or `require` the anonymous side lacks, when the anonymous side has a conditional `allow` the bound one lacks, or when a rule reads `subject`.
 
 ### Rate limits (`limit` rules)

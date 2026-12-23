@@ -685,6 +685,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 			return callDecision.toolResult(), nil
 		}
 		defer callDecision.Release()
+		ctx = withCallPolicyResult(ctx, callDecision) // Spec 149 FR-021b: the call's row names what admitted it
 
 		// Check auth context for server access and permissions
 		authCtx := auth.AuthContextFromContext(ctx)
