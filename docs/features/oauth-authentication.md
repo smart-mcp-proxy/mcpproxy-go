@@ -421,7 +421,7 @@ The CLI prints the outcome, and the REST response carries it in `revocation`:
 | `revoked` | The provider answered 200 to every revocation request (RFC 7009 also answers 200 for a token it already considered invalid) |
 | `failed` | A request was refused, timed out or could not be sent; `detail` says which (for example `refresh_token: http_status_400`, `refresh_token: timeout`, `insecure_endpoint`, `endpoint_origin_mismatch`, `metadata_unavailable`). Every token is still tried after a failure |
 | `unsupported` | The provider's metadata lists no `revocation_endpoint` |
-| `skipped` | Nothing could be revoked: `no_token`, `no_live_token` (only an expired access token) or `token_unreadable` |
+| `skipped` | Nothing could be revoked: `no_token`, `no_live_token` (only an expired access token), `token_unreadable`, or `unresolved_secret` (the client id or secret still holds an unresolved `${env:...}` / `${keyring:...}` reference, so the reference text is not sent) |
 
 Logs and the response name the endpoint by host only; no token, client secret
 or provider response body is logged or returned.

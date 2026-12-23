@@ -436,3 +436,18 @@ func TestRevokeLoggedOutToken_UnlistedMethodFallsBackToBasicOn400InvalidClient(t
 	assert.Equal(t, contracts.TokenRevocationRevoked, res.Status)
 	assert.Len(t, as.requests(), 3)
 }
+
+// Issue #2396: an unresolved oauth.client_secret used to be posted as the
+// literal reference text. Revocation must not send that, and the local
+// logout still stands.
+func TestRevokeLoggedOutToken_UnresolvedClientSecretIsNotSent(t *testing.T) {
+	as := newRevokeAS(t)
+	sc := as.serverConfig("unresolved")
+	sc.OAuth.ClientID = "static-client"
+	sc.OAuth.ClientSecret = "${keyring:missing-logout-secret}"
+
+	res := RevokeLoggedOutToken(Env{}, sc, taken(liveRecord()), nil)
+	assert.Equal(t, contracts.TokenRevocationSkipped, res.Status)
+	assert.Equal(t, "unresolved_secret", res.Detail)
+	assert.Empty(t, as.requests(), "the literal secret reference must not be sent")
+}
