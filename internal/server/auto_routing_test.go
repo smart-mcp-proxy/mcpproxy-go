@@ -473,7 +473,10 @@ func TestAutoRouting_WaitsForAServiceTheServerNeeds(t *testing.T) {
 	assert.Equal(t, autoroute.CatalogPending, f.decide(t, adminRequest()).Reason, "it has not tried to connect yet")
 
 	wait = &types.ServiceWait{Service: "db", Problem: true}
-	assert.Equal(t, autoroute.Fitted, f.decide(t, adminRequest()).Reason, "a broken service will not start by waiting")
+	assert.Equal(t, autoroute.CatalogPending, f.decide(t, adminRequest()).Reason, "a slow image pull is a problem, and still ends")
+
+	wait = &types.ServiceWait{Service: "db", Problem: true, NeedsConfigChange: true}
+	assert.Equal(t, autoroute.Fitted, f.decide(t, adminRequest()).Reason, "a disabled service will not start by waiting")
 
 	wait = nil
 	assert.Equal(t, autoroute.CatalogPending, f.decide(t, adminRequest()).Reason, "its own window starts now")

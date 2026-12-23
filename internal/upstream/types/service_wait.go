@@ -11,6 +11,9 @@ type ServiceWait struct {
 	// Problem is set when the wait will not end on its own: the service is
 	// disabled or keeps failing.
 	Problem bool
+	// NeedsConfigChange is set when the service cannot start as configured: it
+	// is disabled or does not exist. Other problems can still end by themselves.
+	NeedsConfigChange bool
 }
 
 func (w *ServiceWait) Error() string {

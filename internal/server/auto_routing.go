@@ -286,8 +286,8 @@ func (r *autoRouter) settled(cfg *config.Config, caller autoCaller, servers map[
 				continue
 			}
 		}
-		if w := r.p.upstreamManager.WaitForServices(sc.DependsOn); w != nil && w.Problem {
-			continue // it will not connect until someone fixes the service
+		if w := r.p.upstreamManager.WaitForServices(sc.DependsOn); w != nil && w.NeedsConfigChange {
+			continue // it will not connect until someone edits the services
 		}
 		if !r.admissions.Elapsed(sc.Name) {
 			return false
