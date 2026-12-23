@@ -1409,8 +1409,7 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 
 		// Exchange the authorization code for a token
 		c.logger.Info("🔄 Exchanging authorization code for token",
-			zap.String("server", c.config.Name),
-			zap.String("code", code[:10]+"..."))
+			zap.String("server", c.config.Name))
 
 		var clientStored bool
 		clientStored, err = c.exchangeAuthorizationCode(ctx, oauthHandler, callbackServer, params.Query, issuerCheck, codeVerifier)
