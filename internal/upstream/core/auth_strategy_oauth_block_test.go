@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
@@ -114,4 +115,26 @@ func TestForcedAuthorizationRequired(t *testing.T) {
 		c.client = plain
 		assert.NoError(t, c.forcedAuthorizationRequired())
 	})
+}
+
+// GH #2402: a refresh rejection is not an OAuthAuthorizationRequiredError, so
+// mcp-go's GetOAuthHandler returns nil. The login still has to find the
+// handler on the live transport.
+func TestOAuthHandlerForLogin_FallsBackToTransport(t *testing.T) {
+	oauthClient, err := transport.CreateHTTPClient(&transport.HTTPTransportConfig{
+		URL:         "https://upstream.example/mcp",
+		UseOAuth:    true,
+		OAuthConfig: &client.OAuthConfig{ClientID: "id", RedirectURI: "http://127.0.0.1:1/cb"},
+	})
+	require.NoError(t, err)
+
+	c := &Client{client: oauthClient, logger: zap.NewNop()}
+	refreshErr := errors.New("failed to get authorization header: token refresh failed with status 403 (error=access_denied)")
+	assert.Nil(t, client.GetOAuthHandler(refreshErr))
+	assert.NotNil(t, c.oauthHandlerForLogin(refreshErr))
+
+	plain, err := transport.CreateHTTPClient(&transport.HTTPTransportConfig{URL: "https://upstream.example/mcp"})
+	require.NoError(t, err)
+	c.client = plain
+	assert.Nil(t, c.oauthHandlerForLogin(refreshErr))
 }
