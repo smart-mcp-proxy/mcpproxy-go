@@ -7,14 +7,14 @@ import (
 
 func TestAdmissions(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1000, 0)}
-	a := NewAdmissions(clock.now)
+	a := NewAdmissions(clock.now, func(a, b string) bool { return a == b })
 
-	a.Observe(map[string]Admittable{"s": {Config: "cfg1"}})
+	a.Observe(map[string]Admittable[string]{"s": {Config: "cfg1"}})
 	if a.Elapsed("s") {
 		t.Fatal("settled at admission")
 	}
 	clock.t = clock.t.Add(14 * time.Second)
-	a.Observe(map[string]Admittable{"s": {Config: "cfg1"}}) // a retry does not restart the window
+	a.Observe(map[string]Admittable[string]{"s": {Config: "cfg1"}}) // a retry does not restart the window
 	if a.Elapsed("s") {
 		t.Fatal("settled before 15s")
 	}
@@ -23,13 +23,13 @@ func TestAdmissions(t *testing.T) {
 		t.Fatal("not settled at 15s")
 	}
 
-	a.Observe(map[string]Admittable{"s": {Config: "cfg2"}})
+	a.Observe(map[string]Admittable[string]{"s": {Config: "cfg2"}})
 	if a.Elapsed("s") {
 		t.Fatal("a replaced connection config must open a new window")
 	}
 	clock.t = clock.t.Add(time.Minute)
-	a.Observe(map[string]Admittable{})
-	a.Observe(map[string]Admittable{"s": {Config: "cfg2"}})
+	a.Observe(map[string]Admittable[string]{})
+	a.Observe(map[string]Admittable[string]{"s": {Config: "cfg2"}})
 	if a.Elapsed("s") {
 		t.Fatal("a re-enabled server must open a new window")
 	}
@@ -42,9 +42,9 @@ func TestAdmissions(t *testing.T) {
 // waits for a service has made none.
 func TestAdmissionsStartWhenTheServerMayConnect(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1000, 0)}
-	a := NewAdmissions(clock.now)
-	waiting := map[string]Admittable{"s": {Config: "c", Waiting: true}}
-	ready := map[string]Admittable{"s": {Config: "c"}}
+	a := NewAdmissions(clock.now, func(a, b string) bool { return a == b })
+	waiting := map[string]Admittable[string]{"s": {Config: "c", Waiting: true}}
+	ready := map[string]Admittable[string]{"s": {Config: "c"}}
 
 	a.Observe(waiting)
 	clock.t = clock.t.Add(time.Minute)

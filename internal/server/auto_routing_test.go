@@ -322,7 +322,9 @@ func TestAutoRouting_StopsWaiting(t *testing.T) {
 		assert.Equal(t, autoroute.Fitted, f.decide(t, adminRequest()).Reason)
 
 		// A new connection configuration opens a new window.
-		f.rt.Config().Servers[1].Args = []string{"--other"}
+		edited := *f.rt.Config().Servers[1]
+		edited.Args = []string{"--other"}
+		f.rt.Config().Servers[1] = &edited
 		f.p.autoRouting.observeConfig()
 		assert.Equal(t, autoroute.CatalogPending, f.decide(t, adminRequest()).Reason)
 	})
@@ -466,7 +468,9 @@ func TestAutoRouting_WaitsForAServiceTheServerNeeds(t *testing.T) {
 	})
 	wait := &types.ServiceWait{Service: "db"}
 	f.p.upstreamManager.SetServiceGate(func([]string) *types.ServiceWait { return wait })
-	f.rt.Config().Servers[1].DependsOn = []string{"db"}
+	needy := *f.rt.Config().Servers[1]
+	needy.DependsOn = []string{"db"}
+	f.rt.Config().Servers[1] = &needy
 
 	require.Equal(t, autoroute.CatalogPending, f.decide(t, adminRequest()).Reason)
 	f.clock = f.clock.Add(time.Minute)

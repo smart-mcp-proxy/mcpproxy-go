@@ -33,7 +33,7 @@ const maxCountedPayloads = 256
 type autoRouter struct {
 	p          *MCPProxyServer
 	tracker    *autoroute.Tracker
-	admissions *autoroute.Admissions
+	admissions *autoroute.Admissions[*config.ServerConfig]
 	// maxResultSize is what the served instances were built with.
 	maxResultSize func() int
 
@@ -47,7 +47,7 @@ func newAutoRouter(p *MCPProxyServer, now func() time.Time) *autoRouter {
 	r := &autoRouter{
 		p:             p,
 		tracker:       autoroute.NewTracker(now),
-		admissions:    autoroute.NewAdmissions(now),
+		admissions:    autoroute.NewAdmissions(now, config.ConnectionEquivalent),
 		maxResultSize: func() int { return p.config.EffectiveMaxResultSizeChars() },
 		counts:        map[string]int{},
 	}
@@ -83,11 +83,11 @@ func autoRoutedEndpoint(next http.Handler) http.Handler {
 // configuration or fleet event, so a change nobody connected during counts too.
 func (r *autoRouter) observeConfig() {
 	cfg := r.p.currentConfig()
-	servers := map[string]autoroute.Admittable{}
+	servers := map[string]autoroute.Admittable[*config.ServerConfig]{}
 	for _, sc := range cfg.Servers {
 		if awaitable(sc) {
-			servers[sc.Name] = autoroute.Admittable{
-				Config:  connectionFingerprint(sc),
+			servers[sc.Name] = autoroute.Admittable[*config.ServerConfig]{
+				Config:  sc,
 				Waiting: r.p.upstreamManager.WaitForServices(sc.DependsOn) != nil,
 			}
 		}
@@ -98,15 +98,6 @@ func (r *autoRouter) observeConfig() {
 
 func awaitable(sc *config.ServerConfig) bool {
 	return sc != nil && sc.Enabled && !sc.Quarantined
-}
-
-// connectionFingerprint covers the fields config.ConnectionEquivalent compares.
-// Hashed: env and headers hold secrets.
-func connectionFingerprint(sc *config.ServerConfig) string {
-	return hashJSON([]any{
-		sc.URL, sc.Protocol, sc.Command, sc.WorkingDir, sc.Args, sc.Env, sc.Headers,
-		sc.LauncherWaitTimeout, sc.InitTimeout, sc.ClientFeatures, sc.DependsOn, sc.OAuth, sc.Isolation,
-	})
 }
 
 func hashJSON(v any) string {
