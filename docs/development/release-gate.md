@@ -161,6 +161,7 @@ page disagree):
   migration on the Profiles page and the dashboard: its text, the backup path,
   "View policy file", the revision link and Dismiss (the core's answer is given
   the notice, since a throwaway instance migrates nothing).
+- `call-policy-decision.spec.ts`: Spec 149 FR-045a / Spec 124 FR-062a: which policy rule let a call through or refused it, in the Activity drawer and in the session timeline, at 1440 px, 390 px and in the dark theme.
 - `policy-activity-5b.spec.ts`: Spec 149 slice 5b: a call refused by a policy
   rule names the rule, its revision and source in Activity and links into the
   profile editor at that rule; after the rule changes the row says the current

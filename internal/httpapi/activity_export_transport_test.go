@@ -46,8 +46,9 @@ func TestActivityExport_TransportRequestIDVisibility(t *testing.T) {
 		require.NoError(t, err)
 		header := rows[0]
 		// Spec 149 appended policy_revision, policy_change_outcome, rule_id,
-		// rule_effect and decision_step after it.
-		last := len(header) - 6
+		// rule_effect, decision_step, decision_reason, tool_tier and max_tier
+		// after it.
+		last := len(header) - 9
 		require.Equal(t, "transport_request_id", header[last], "transport_request_id comes before the Spec 149 policy columns")
 		require.Equal(t, "duration_us", header[last-1], "right after duration_us")
 		out := map[string]string{}

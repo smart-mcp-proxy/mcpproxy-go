@@ -59,6 +59,7 @@ func (p *MCPProxyServer) resolveForDispatch(ctx context.Context, idx *profileInd
 // sessionID may be empty; the ctx's own session is used then.
 func (p *MCPProxyServer) activityAttribution(ctx context.Context, sessionID string) runtime.ActivityAttribution {
 	attr, _ := activityAttributionFromContext(ctx)
+	attr.PolicyAdmission = callPolicyResultFrom(ctx).admission()
 
 	if ac := auth.AuthContextFromContext(ctx); ac != nil && ac.Type == auth.AuthTypeAgent {
 		if attr.TokenName == "" {

@@ -3628,6 +3628,7 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		return callDecision.toolResult(), nil
 	}
 	defer callDecision.Release()
+	ctx = withCallPolicyResult(ctx, callDecision) // Spec 149 FR-021b: the call's row names what admitted it
 	if scopedCaller {
 		// Check the caller-selected variant permission after the profile gate,
 		// so a profile denial has the same precedence for every credential

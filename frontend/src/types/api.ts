@@ -1271,6 +1271,28 @@ export interface ActivityPolicyRule {
   door?: string
 }
 
+/**
+ * Spec 149 FR-021b: what let a call through (tool_call rows of calls that were
+ * sent). `rule_id` is absent when no allow rule decided and the tool's tier
+ * did. Absent as a whole when no profile applied, on older rows, and for a
+ * reader that may not see the rule.
+ */
+export interface ActivityPolicyAdmission {
+  profile: string
+  rule_id?: string
+  effect?: string
+  step: string
+  /** allowed_by_rule, within_max_tier or approved. */
+  reason: string
+  revision: number
+  arg_path?: string
+  matcher_kind?: string
+  /** The tool's tier under the profile, and the profile's cap when it has one. */
+  tier?: string
+  max_tier?: string
+  door?: string
+}
+
 export interface ActivityRecord {
   id: string
   type: ActivityType
@@ -1297,6 +1319,8 @@ export interface ActivityRecord {
   policy_change?: ActivityPolicyChange
   /** Spec 149: present on a refusal a policy rule decided, when the reader may see the rule. */
   policy_rule?: ActivityPolicyRule
+  /** Spec 149 FR-021b: what let the call through, when the reader may see it. */
+  policy_admission?: ActivityPolicyAdmission
   /**
    * Correlation id of the parent `code_execution` call this record was
    * dispatched from — equal to the parent record's `request_id`. Present only on

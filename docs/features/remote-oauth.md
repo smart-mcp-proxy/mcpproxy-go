@@ -106,8 +106,8 @@ on `require_mcp_auth` so plain `/mcp` would still need a key.
 - `client_ip_header` — optional; the header that carries the visitor address, used for
   per-address limits and display only. Its presence also marks a request remote, and every
   name it ever held keeps doing so until `mcpproxy oauth remote reset`.
-  The Clients page shows the address in its **From** column with the header's name. There, and
-  only there, `CF-Connecting-IP` is also read when this field is not set. ChatGPT and claude.ai
+  The Clients page shows the address in its **From** column with the header's name. For
+  this display only, `CF-Connecting-IP` is also read when this field is not set. ChatGPT and claude.ai
   connect from their own servers, so the address you see is the provider's, not your device's.
 - `redirect_uris` — optional; replaces the default allow-list of client return addresses
   (`https://chatgpt.com/connector_platform_oauth_redirect`,

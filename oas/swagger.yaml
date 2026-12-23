@@ -2018,6 +2018,43 @@ components:
           description: Server name
           type: string
       type: object
+    contracts.ActivityPolicyAdmission:
+      description: |-
+        PolicyAdmission is set on a call the policy let through (Spec 149
+        FR-021b): the rule or the tier cap that admitted it. A scoped caller
+        sees it only on its own rows under its own profile. Absent when no
+        profile was in effect and on rows stored before it was recorded.
+      properties:
+        arg_path:
+          type: string
+        door:
+          type: string
+        effect:
+          type: string
+        matcher_kind:
+          type: string
+        max_tier:
+          type: string
+        profile:
+          type: string
+        reason:
+          description: Reason is allowed_by_rule, within_max_tier or approved.
+          type: string
+        revision:
+          type: integer
+        rule_id:
+          description: |-
+            RuleID and Effect name the rule (allow, or ask when a person
+            approved); empty when the profile's tier cap decided.
+          type: string
+        step:
+          type: string
+        tier:
+          description: |-
+            Tier is the tool's tier under the profile; MaxTier the profile's cap
+            (absent when it has none).
+          type: string
+      type: object
     contracts.ActivityPolicyChange:
       description: |-
         PolicyChange is set on a policy_change row (Spec 149 FR-024): which
@@ -2155,6 +2192,8 @@ components:
           description: Correlation id of the parent call (the code_execution whose
             sandbox issued this sub-call)
           type: string
+        policy_admission:
+          $ref: '#/components/schemas/contracts.ActivityPolicyAdmission'
         policy_change:
           $ref: '#/components/schemas/contracts.ActivityPolicyChange'
         policy_rule:

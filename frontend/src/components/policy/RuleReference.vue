@@ -31,7 +31,7 @@
     <p v-if="canFix && !refusal.args_complete" class="text-xs opacity-80" data-test="rule-ref-args-incomplete">The stored arguments are not the whole call (masked or cut), so no fix can be computed from them.</p>
 
     <div class="flex flex-wrap items-center gap-2">
-      <router-link class="btn btn-xs btn-outline" :to="ruleLinkFor(refusal)" data-test="rule-ref-link">Open the rule in profile {{ refusal.profile }}</router-link>
+      <router-link class="btn btn-xs btn-outline max-sm:min-h-11" :to="ruleLinkFor(refusal)" data-test="rule-ref-link">Open the rule in profile {{ refusal.profile }}</router-link>
       <button v-if="canFix" type="button" class="btn btn-xs btn-primary" data-test="rule-ref-fix" @click="fixOpen = true">Fix this&hellip;</button>
     </div>
     <FixFromRefusalDialog v-if="canFix" :open="fixOpen" :decision-id="decisionId" @close="fixOpen = false" @applied="onApplied" />
@@ -49,10 +49,10 @@ import { refusalReasonText, ruleLinkFor } from '@/utils/policyActivity'
 import type { ActivityPolicyRule } from '@/types/api'
 import type { PolicyRuleView } from '@/types/policy'
 
-// Spec 149 T123 / FR-045: the rule that refused a call, as it was in the
-// refusal's revision (GET /policy/rules/{profile}/{id}?revision=N), with a
+// Spec 149 T123 / FR-045: the rule that decided a call (refused it,
+// or let it through, FR-045a), as it was in the decision's revision (GET /policy/rules/{profile}/{id}?revision=N), with a
 // link to the profile editor at that rule. Rendered only for a row that
-// carries `policy_rule`: a scoped reader that may not see the rule gets no
+// carries `policy_rule` or a `policy_admission` with a rule: a scoped reader that may not see the rule gets no
 // reference from the server, so nothing here names it.
 const props = withDefaults(defineProps<{ refusal: ActivityPolicyRule; decisionId: string; canFix?: boolean }>(), { canFix: false })
 const emit = defineEmits<{ (e: 'applied'): void }>()
