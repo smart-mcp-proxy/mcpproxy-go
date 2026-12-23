@@ -3759,7 +3759,8 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// call slower than http.Server.WriteTimeout is not truncated (GH #965).
 	// Spec 107 T050: tag every MCP-mount request with {ClientIP, Mount: mcp}
 	// for the audit line (the mount is fixed here, never by a header).
-	tagMCP := httpapi.TagRequestMeta(reqcontext.MountMCP, s.trustedProxiesProvider())
+	tagMeta := httpapi.TagRequestMeta(reqcontext.MountMCP, s.trustedProxiesProvider())
+	tagMCP := func(next http.Handler) http.Handler { return tagMeta(s.tagClientAddress(next)) }
 	mcpHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(streamableServer))))))
 	routes.Handle("/mcp", mcpHandler)
 	routes.Handle("/mcp/", mcpHandler) // Handle trailing slash

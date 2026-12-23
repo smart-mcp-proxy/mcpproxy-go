@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 )
@@ -146,6 +147,11 @@ type OnboardingState struct {
 	ClientLastSeen       map[string]time.Time `json:"client_last_seen,omitempty"`
 	ClientDisconnectedAt map[string]time.Time `json:"client_disconnected_at,omitempty"`
 
+	// ClientLastFrom is the address of the ClientLastSeen sighting, under the
+	// same keys (Spec 145 FR-053). Personal data: it is shown only by the
+	// clients read doors, never by the onboarding document or telemetry.
+	ClientLastFrom map[string]ClientAddressSighting `json:"client_last_from,omitempty"`
+
 	// ClientCredentialObserved records, per client id, the LAST credential
 	// classification an on-demand read produced (Spec 108-f FR-025, F11): what
 	// the client's config held (client | admin_key | none | revoked | expired)
@@ -157,6 +163,12 @@ type OnboardingState struct {
 	// a connect write) and deleted on disconnect. Additive: an older binary
 	// ignores it, and a record without it reads as "unknown".
 	ClientCredentialObserved map[string]ClientCredentialObservation `json:"client_credential_observed,omitempty"`
+}
+
+// ClientAddressSighting is where a client connected from and when.
+type ClientAddressSighting struct {
+	clientaddr.Info
+	At time.Time `json:"at"`
 }
 
 // ClientCredentialObservation is one on-demand credential classification of a

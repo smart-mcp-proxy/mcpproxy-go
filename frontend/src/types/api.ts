@@ -22,7 +22,7 @@ import type {
   APIResponse,
   CredentialState, HealthStatus, Tier, ProfileSource, ProfileBlockReason,
   ProfileView, ProfileList, ProfileWriteResult, ProfileUsedBy, ProfileToolCounts, ProfileToolRules,
-  EffectiveTool, EffectiveToolsResult, AccessExplanation, ClientWarning, ClientView,
+  EffectiveTool, EffectiveToolsResult, AccessExplanation, ClientWarning, ClientView, ClientAddress,
   ExplainStep, ExplainStepStatus, ExplainVerdict, FixAction, RotationState,
 } from './contracts'
 
@@ -32,7 +32,7 @@ import type {
 // handful of responses that only the Web UI consumes.
 export type {
   ProfileView, ProfileList, ProfileWriteResult, ProfileUsedBy, ProfileToolCounts, ProfileToolRules,
-  EffectiveTool, EffectiveToolsResult, AccessExplanation, ClientWarning, ClientView,
+  EffectiveTool, EffectiveToolsResult, AccessExplanation, ClientWarning, ClientView, ClientAddress,
   ExplainStep, ExplainStepStatus, ExplainVerdict, FixAction, RotationState, CredentialState,
   ProfileSource, ProfileBlockReason,
 }
@@ -506,6 +506,8 @@ export interface MCPSession {
   token_name?: string
   profile?: string
   profile_source?: ProfileSource
+  // Spec 145 FR-050: where the connection came from. Absent on older sessions.
+  from?: ClientAddress
 }
 
 // Tool types
@@ -1533,7 +1535,7 @@ export interface ImportResponse {
 // API returns a flat array of ClientStatus objects in the data field
 export type ConnectStatusResponse = ClientStatus[]
 
-export interface ClientSessionPresence { id: string; work_session_id?: string; started_at: string; last_activity: string }
+export interface ClientSessionPresence { id: string; work_session_id?: string; started_at: string; last_activity: string; from?: ClientAddress }
 // Spec 108-f: a Clients row is Spec 109's presence fields plus the credential
 // and binding fields. The 108 fields are optional here so code written against
 // the 109 shape (and its fixtures) keeps compiling.

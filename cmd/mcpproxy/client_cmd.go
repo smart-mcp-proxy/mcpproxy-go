@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
 
@@ -81,14 +82,40 @@ type clientRow struct {
 	// used (Spec 132).
 	Credentials          []clientCredentialRow `json:"credentials"`
 	BrowserLoginDisabled *bool                 `json:"browser_login_disabled"`
-	Sessions             []struct {
+	// From is where the client last connected from (Spec 145 FR-056).
+	From     *clientaddr.Info `json:"from"`
+	Sessions []struct {
 		ID            string    `json:"id"`
 		WorkSessionID string    `json:"work_session_id"`
 		StartedAt     time.Time `json:"started_at"`
 		LastActivity  time.Time `json:"last_activity"`
 		Profile       string    `json:"profile"`
 		ProfileSource string    `json:"profile_source"`
+
+		From *clientaddr.Info `json:"from"`
 	} `json:"sessions"`
+}
+
+// fromCell is where a client connects from. A forwarded address is named with
+// the header that reported it, since it is that proxy's word.
+func fromCell(from *clientaddr.Info) string {
+	if from == nil {
+		return "-"
+	}
+	switch from.Kind {
+	case clientaddr.KindLocal:
+		return "local"
+	case clientaddr.KindProxy:
+		return "local proxy (address not trusted)"
+	case clientaddr.KindNetwork:
+		return dash(from.Address)
+	case clientaddr.KindForwarded:
+		if from.Address == "" {
+			return "remote (address not reported)"
+		}
+		return from.Address + " (reported by " + from.Header + ")"
+	}
+	return "-"
 }
 
 // bound reports whether the row carries an active client credential (a binding
@@ -169,10 +196,10 @@ func runClientList(cmd *cobra.Command, _ []string) error {
 		}
 		rows[i] = []string{
 			row.DisplayName, row.State, last, strconv.Itoa(row.ActiveSessions), strconv.Itoa(row.Calls24h), row.DisplayPath,
-			dash(row.CredentialState), row.profileCell(), dash(row.ProfileMode), dash(row.ProfileSource), strconv.Itoa(row.Blocked24h),
+			dash(row.CredentialState), row.profileCell(), dash(row.ProfileMode), dash(row.ProfileSource), strconv.Itoa(row.Blocked24h), fromCell(row.From),
 		}
 	}
-	if err := printTable([]string{"CLIENT", "STATE", "LAST SEEN", "SESSIONS", "CALLS 24H", "CONFIG PATH", "CREDENTIAL", "PROFILE", "MODE", "SOURCE", "BLOCKED 24H"}, rows); err != nil {
+	if err := printTable([]string{"CLIENT", "STATE", "LAST SEEN", "SESSIONS", "CALLS 24H", "CONFIG PATH", "CREDENTIAL", "PROFILE", "MODE", "SOURCE", "BLOCKED 24H", "FROM"}, rows); err != nil {
 		return err
 	}
 	printWarnings(list.Warnings)
@@ -192,6 +219,7 @@ func runClientShow(_ *cobra.Command, args []string) error {
 		return err
 	}
 	fmt.Printf("Client: %s\nState: %s\nConfig path: %s\nReload: %s\n", row.DisplayName, row.State, row.ConfigPath, row.ReloadHint)
+	fmt.Printf("From: %s\n", fromCell(row.From))
 	if row.CredentialState != "" {
 		credential := row.CredentialState
 		switch {
@@ -221,10 +249,10 @@ func runClientShow(_ *cobra.Command, args []string) error {
 		for _, session := range row.Sessions {
 			rows = append(rows, []string{
 				session.ID, session.WorkSessionID, session.StartedAt.Format(time.RFC3339), session.LastActivity.Format(time.RFC3339),
-				dash(session.Profile), dash(session.ProfileSource),
+				dash(session.Profile), dash(session.ProfileSource), fromCell(session.From),
 			})
 		}
-		return printTable([]string{"SESSION", "WORK SESSION", "STARTED AT", "LAST ACTIVITY", "PROFILE", "SOURCE"}, rows)
+		return printTable([]string{"SESSION", "WORK SESSION", "STARTED AT", "LAST ACTIVITY", "PROFILE", "SOURCE", "FROM"}, rows)
 	}
 	return nil
 }

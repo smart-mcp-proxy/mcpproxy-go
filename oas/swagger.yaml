@@ -9,6 +9,32 @@ components:
         surface:
           type: string
       type: object
+    clientaddr.Info:
+      description: |-
+        From is the latest address the session's requests came from (Spec 145
+        FR-050): kind local, proxy, network or forwarded. A forwarded address is
+        what the named header reported, not a verified fact. Absent when none
+        was recorded.
+      properties:
+        address:
+          description: |-
+            Address is the canonical IP address (no port, no zone); empty for
+            local and proxy, and for forwarded when no address was reported.
+          type: string
+        header:
+          description: |-
+            Header names the header Address was read from (forwarded only). The
+            address is that proxy's report, not a verified fact.
+          type: string
+        kind:
+          description: Kind is local, proxy, network or forwarded.
+          enum:
+          - local
+          - proxy
+          - network
+          - forwarded
+          type: string
+      type: object
     config.AgentTokenRateLimit:
       description: |-
         AgentTokenRateLimit caps how many upstream tool calls ONE agent token may
@@ -3161,6 +3187,8 @@ components:
             type: string
           type: array
           uniqueItems: false
+        from:
+          $ref: '#/components/schemas/clientaddr.Info'
         has_roots:
           description: MCP Client Capabilities
           type: boolean
@@ -6682,6 +6710,8 @@ components:
           type: string
         expires_at:
           type: string
+        from:
+          $ref: '#/components/schemas/clientaddr.Info'
         icon:
           type: string
         id:
@@ -6736,6 +6766,8 @@ components:
       type: object
     httpapi.clientSession:
       properties:
+        from:
+          $ref: '#/components/schemas/clientaddr.Info'
         id:
           type: string
         last_activity:
@@ -7968,6 +8000,29 @@ components:
             because it is not running yet.
           type: string
       type: object
+    storage.ClientAddressSighting:
+      properties:
+        address:
+          description: |-
+            Address is the canonical IP address (no port, no zone); empty for
+            local and proxy, and for forwarded when no address was reported.
+          type: string
+        at:
+          type: string
+        header:
+          description: |-
+            Header names the header Address was read from (forwarded only). The
+            address is that proxy's report, not a verified fact.
+          type: string
+        kind:
+          description: Kind is local, proxy, network or forwarded.
+          enum:
+          - local
+          - proxy
+          - network
+          - forwarded
+          type: string
+      type: object
     storage.ClientCredentialObservation:
       properties:
         at:
@@ -8010,6 +8065,14 @@ components:
         client_disconnected_at:
           additionalProperties:
             type: string
+          type: object
+        client_last_from:
+          additionalProperties:
+            $ref: '#/components/schemas/storage.ClientAddressSighting'
+          description: |-
+            ClientLastFrom is the address of the ClientLastSeen sighting, under the
+            same keys (Spec 145 FR-053). Personal data: it is shown only by the
+            clients read doors, never by the onboarding document or telemetry.
           type: object
         client_last_seen:
           additionalProperties:

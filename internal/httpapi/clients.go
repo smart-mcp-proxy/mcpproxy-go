@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientidentity"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/connect"
@@ -22,21 +23,24 @@ import (
 )
 
 type clientPresence struct {
-	ID                   string          `json:"id"`
-	DisplayName          string          `json:"display_name"`
-	Kind                 string          `json:"kind"`
-	Icon                 string          `json:"icon,omitempty"`
-	State                string          `json:"state"`
-	Installed            bool            `json:"installed"`
-	Connected            bool            `json:"connected"`
-	ConnectionUnverified bool            `json:"connection_unverified,omitempty"`
-	ConfigPath           string          `json:"config_path,omitempty"`
-	DisplayPath          string          `json:"display_path,omitempty"`
-	LastSeen             *time.Time      `json:"last_seen"`
-	ActiveSessions       int             `json:"active_sessions"`
-	Calls24h             int             `json:"calls_24h"`
-	ReloadHint           string          `json:"reload_hint,omitempty"`
-	Sessions             []clientSession `json:"sessions,omitempty"`
+	ID                   string     `json:"id"`
+	DisplayName          string     `json:"display_name"`
+	Kind                 string     `json:"kind"`
+	Icon                 string     `json:"icon,omitempty"`
+	State                string     `json:"state"`
+	Installed            bool       `json:"installed"`
+	Connected            bool       `json:"connected"`
+	ConnectionUnverified bool       `json:"connection_unverified,omitempty"`
+	ConfigPath           string     `json:"config_path,omitempty"`
+	DisplayPath          string     `json:"display_path,omitempty"`
+	LastSeen             *time.Time `json:"last_seen"`
+	ActiveSessions       int        `json:"active_sessions"`
+	Calls24h             int        `json:"calls_24h"`
+	ReloadHint           string     `json:"reload_hint,omitempty"`
+	// From is where the latest sighting of the client came from (Spec 145
+	// FR-050). Absent when no address was recorded.
+	From     *clientaddr.Info `json:"from,omitempty"`
+	Sessions []clientSession  `json:"sessions,omitempty"`
 
 	// Spec 108-f ClientView additions (data-model §7). The Spec 109 fields above
 	// are unchanged; everything below is additive.
@@ -81,6 +85,8 @@ type clientPresence struct {
 	// resolvedCredential is the classification of the on-demand config read of a
 	// detail request; never serialised.
 	resolvedCredential profile.CredentialState
+	// fromAt is when From was seen; never serialised.
+	fromAt time.Time
 }
 
 type clientSession struct {
@@ -92,6 +98,25 @@ type clientSession struct {
 	// (Spec 108-e FR-033); empty on legacy sessions.
 	Profile       string `json:"profile,omitempty"`
 	ProfileSource string `json:"profile_source,omitempty"`
+	// From is the latest address of this session's requests.
+	From *clientaddr.Info `json:"from,omitempty"`
+}
+
+// noteFrom keeps the address of the newest sighting of the row.
+func (row *clientPresence) noteFrom(from *clientaddr.Info, at time.Time) {
+	if from == nil || (row.From != nil && !at.After(row.fromAt)) {
+		return
+	}
+	row.From, row.fromAt = from, at
+}
+
+// noteStoredFrom is noteFrom for the address stored next to a client name's
+// last-seen time.
+func (row *clientPresence) noteStoredFrom(state *storage.OnboardingState, key string) {
+	if seen, ok := state.ClientLastFrom[key]; ok {
+		from := seen.Info
+		row.noteFrom(&from, seen.At)
+	}
 }
 
 // clientSessionCap bounds the sessions a detail read returns (newest first).
@@ -447,6 +472,7 @@ func (s *Server) decorateClientRows(rows []clientPresence, records []auth.AgentT
 				if active {
 					row.State = contracts.ClientPresenceConnectedSeen
 				}
+				row.noteFrom(sess.From, sess.LastActivity)
 				if sess.Status == "active" {
 					row.ActiveSessions++
 				}
@@ -455,7 +481,7 @@ func (s *Server) decorateClientRows(rows []clientPresence, records []auth.AgentT
 					row.LastSeen = &at
 				}
 				if withSessions && id == detailID && len(row.Sessions) < clientSessionCap {
-					row.Sessions = append(row.Sessions, clientSession{ID: sess.ID, WorkSessionID: sess.WorkSessionID, StartedAt: sess.StartTime, LastActivity: sess.LastActivity, Profile: sess.Profile, ProfileSource: sess.ProfileSource})
+					row.Sessions = append(row.Sessions, clientSession{ID: sess.ID, WorkSessionID: sess.WorkSessionID, StartedAt: sess.StartTime, LastActivity: sess.LastActivity, Profile: sess.Profile, ProfileSource: sess.ProfileSource, From: sess.From})
 				}
 			}
 		}
@@ -529,6 +555,9 @@ func (s *Server) clientPresence(withSessions bool, detailID string) ([]clientPre
 		}
 		lastSeen := latestClientSeen(state.ClientLastSeen, def.ClientInfoNames)
 		row := clientPresence{ID: def.ID, DisplayName: def.Name, Kind: "supported", Icon: def.Icon, Installed: status.Exists, ConfigPath: status.ConfigPath, DisplayPath: status.DisplayPath, ReloadHint: def.ReloadHint, LastSeen: lastSeen, resolvedCredential: resolved}
+		for _, alias := range def.ClientInfoNames {
+			row.noteStoredFrom(state, strings.ToLower(alias))
+		}
 		row.Calls24h = usage.ClientCallsSince(def.ClientInfoNames, time.Now().Add(-24*time.Hour))
 		connectedAt := state.ClientConnectedAt[def.ID]
 		disconnectedAt := state.ClientDisconnectedAt[def.ID]
@@ -561,11 +590,12 @@ func (s *Server) clientPresence(withSessions bool, detailID string) ([]clientPre
 			if !generationStartedAt.IsZero() && session.StartTime.Before(generationStartedAt) {
 				continue
 			}
+			row.noteFrom(session.From, session.LastActivity)
 			if session.Status == "active" {
 				row.ActiveSessions++
 			}
 			if withSessions && len(row.Sessions) < clientSessionCap {
-				row.Sessions = append(row.Sessions, clientSession{ID: session.ID, WorkSessionID: session.WorkSessionID, StartedAt: session.StartTime, LastActivity: session.LastActivity, Profile: session.Profile, ProfileSource: session.ProfileSource})
+				row.Sessions = append(row.Sessions, clientSession{ID: session.ID, WorkSessionID: session.WorkSessionID, StartedAt: session.StartTime, LastActivity: session.LastActivity, Profile: session.Profile, ProfileSource: session.ProfileSource, From: session.From})
 			}
 		}
 		result = append(result, row)
@@ -596,6 +626,7 @@ func (s *Server) clientPresence(withSessions bool, detailID string) ([]clientPre
 			result = append(result, clientPresence{ID: id, DisplayName: identity.DisplayName, Kind: "other", State: contracts.ClientPresenceOther})
 			found = len(result) - 1
 		}
+		result[found].noteFrom(session.From, session.LastActivity)
 		if session.Status == "active" {
 			result[found].ActiveSessions++
 		}
@@ -604,7 +635,7 @@ func (s *Server) clientPresence(withSessions bool, detailID string) ([]clientPre
 			result[found].LastSeen = &at
 		}
 		if withSessions && len(result[found].Sessions) < clientSessionCap {
-			result[found].Sessions = append(result[found].Sessions, clientSession{ID: session.ID, WorkSessionID: session.WorkSessionID, StartedAt: session.StartTime, LastActivity: session.LastActivity, Profile: session.Profile, ProfileSource: session.ProfileSource})
+			result[found].Sessions = append(result[found].Sessions, clientSession{ID: session.ID, WorkSessionID: session.WorkSessionID, StartedAt: session.StartTime, LastActivity: session.LastActivity, Profile: session.Profile, ProfileSource: session.ProfileSource, From: session.From})
 		}
 	}
 	// An unknown client can have initialized without making a tool call, so it
@@ -627,6 +658,7 @@ func (s *Server) clientPresence(withSessions bool, detailID string) ([]clientPre
 			result = append(result, clientPresence{ID: id, DisplayName: identity.DisplayName, Kind: "other", State: contracts.ClientPresenceOther})
 			found = len(result) - 1
 		}
+		result[found].noteStoredFrom(state, name)
 		if result[found].LastSeen == nil || seenAt.After(*result[found].LastSeen) {
 			at := seenAt
 			result[found].LastSeen = &at

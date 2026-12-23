@@ -106,6 +106,9 @@ on `require_mcp_auth` so plain `/mcp` would still need a key.
 - `client_ip_header` — optional; the header that carries the visitor address, used for
   per-address limits and display only. Its presence also marks a request remote, and every
   name it ever held keeps doing so until `mcpproxy oauth remote reset`.
+  The Clients page shows the address in its **From** column with the header's name. There, and
+  only there, `CF-Connecting-IP` is also read when this field is not set. ChatGPT and claude.ai
+  connect from their own servers, so the address you see is the provider's, not your device's.
 - `redirect_uris` — optional; replaces the default allow-list of client return addresses
   (`https://chatgpt.com/connector_platform_oauth_redirect`,
   `https://claude.ai/api/mcp/auth_callback`). Matching is exact.
@@ -165,8 +168,8 @@ trade-off.
    - Leave `originRequest.httpHostHeader` unset. Do not add transform rules that remove
      `CF-*` or `X-Forwarded-*` headers: they are what marks the traffic remote (Cloudflare
      always adds `CF-Ray`, so the traffic is remote either way, but do not rely on less).
-   - No header needs to be added. `CF-Connecting-IP` is passed by Cloudflare and used only if
-     you set `client_ip_header`.
+   - No header needs to be added. `CF-Connecting-IP` is passed by Cloudflare; without
+     `client_ip_header` it is only shown on the Clients page.
 3. **First** set `remote_oauth` as above and restart MCPProxy (or let the config watcher reload
    it), and confirm `mcpproxy doctor` shows **Remote mode: on**. Until remote mode is on — or
    was used and not reset — MCPProxy does not classify requests, so a running tunnel would reach
