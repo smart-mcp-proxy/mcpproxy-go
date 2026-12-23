@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/tailscale/hujson"
 )
 
 // DefaultPolicyFileName is the policy document's file name when policy_file
@@ -17,10 +19,14 @@ const DefaultPolicyFileName = "policy.yaml"
 // PolicyMirrorNote is the note the generated mirror carries.
 const PolicyMirrorNote = "profiles and anonymous_profile below are generated from policy_file; edit that file"
 
-// PolicyMirror is the generated-mirror marker of Spec 149 research R6.
+// PolicyMirror is the generated-mirror marker of Spec 149 research R6. It says
+// only that the mirror is generated: the config file may be shared by several
+// machines, so nothing counted per database is written (Spec 152 FR-003).
 type PolicyMirror struct {
-	Revision uint64 `json:"revision" mapstructure:"revision"`
-	Hash     string `json:"hash" mapstructure:"hash"`
+	// Revision and Hash were written up to v0.78. They are still read, are no
+	// reason to write the file, and go with the next save.
+	Revision uint64 `json:"revision,omitempty" mapstructure:"revision"`
+	Hash     string `json:"hash,omitempty" mapstructure:"hash"`
 	Note     string `json:"note,omitempty" mapstructure:"note"`
 }
 
@@ -82,7 +88,7 @@ func MirrorEdited(cfg *Config, profiles []ProfileConfig, anonymous string) bool 
 	if cfg == nil {
 		return false
 	}
-	return ProfilesChanged(canonicalSets(cfg.Profiles), cfg.AnonymousProfile, canonicalSets(profiles), anonymous)
+	return ProfilesChanged(CanonicalProfiles(cfg.Profiles), cfg.AnonymousProfile, CanonicalProfiles(profiles), anonymous)
 }
 
 // ProfilesChanged reports whether two sets of the policy-owned keys differ as
@@ -108,9 +114,29 @@ func sortedProfiles(in []ProfileConfig) []ProfileConfig {
 	return out
 }
 
-// canonicalSets returns a copy of in with every set-like list sorted and
+// NewPolicyMirror is the marker the core writes.
+func NewPolicyMirror() *PolicyMirror { return &PolicyMirror{Note: PolicyMirrorNote} }
+
+// MirrorKeysInFile reads the mirrored keys of config file bytes (comments and
+// trailing commas allowed, as when the config is loaded).
+func MirrorKeysInFile(data []byte) (profiles []ProfileConfig, anonymous string, err error) {
+	std, err := hujson.Standardize(bytes.Clone(data))
+	if err != nil {
+		return nil, "", err
+	}
+	var onDisk struct {
+		Profiles         []ProfileConfig `json:"profiles"`
+		AnonymousProfile string          `json:"anonymous_profile"`
+	}
+	if err := json.Unmarshal(std, &onDisk); err != nil {
+		return nil, "", err
+	}
+	return onDisk.Profiles, onDisk.AnonymousProfile, nil
+}
+
+// CanonicalProfiles returns a copy of in with every set-like list sorted and
 // without repeats. The input is not modified.
-func canonicalSets(in []ProfileConfig) []ProfileConfig {
+func CanonicalProfiles(in []ProfileConfig) []ProfileConfig {
 	out := append([]ProfileConfig(nil), in...)
 	for i := range out {
 		p := &out[i]

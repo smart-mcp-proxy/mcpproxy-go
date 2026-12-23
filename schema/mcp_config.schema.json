@@ -635,6 +635,7 @@
       "properties": {
         "revision": {
           "type": "integer",
+          "description": "Revision and Hash were written up to v0.78. They are still read, are no reason to write the file, and go with the next save.",
           "minimum": 0
         },
         "hash": {

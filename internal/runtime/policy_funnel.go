@@ -348,9 +348,11 @@ func (r *Runtime) commitPolicyDocLocked(in policyCommitInput) (*storage.PolicyRe
 	}
 
 	// Step 4: the closed mirror, written only when something an older binary
-	// reads changes.
+	// reads changes. A loaded file whose mirror the config already holds (both
+	// were pulled) has nothing to close: an older binary read that mirror
+	// before this load began, and moved bindings are held by their sentinels.
 	closedWritten := false
-	if old.Active {
+	if old.Active && (in.writeFile || policyDiskMirrorDiffers(r.funnelConfigPath(), probe)) {
 		if closed, changed := closedMirrorFor(old.Mirror, probe.Mirror); changed {
 			closedWritten = true
 			ps.closedMirror.Store(&closed)
@@ -414,11 +416,10 @@ func (r *Runtime) commitPolicyDocLocked(in policyCommitInput) (*storage.PolicyRe
 		"revision": rev.ID, "source": rev.Source, "label": rev.Label,
 	}))
 	// A revision that leaves the mirrored keys as the running config and the
-	// config file already have them (a binding of a non-anonymous credential, a rule an older
-	// release cannot express either way) commits no config: it would only
-	// move the marker's revision, which the boot reconcile brings up to date
-	// at the next start, and re-run the commit's reconcile on every
-	// credential write. A closed mirror written in step 4 is always replaced.
+	// config file already have them (a binding of a non-anonymous credential,
+	// a rule an older release cannot express either way) commits no config: it
+	// would only re-run the commit's reconcile on every credential write. A
+	// closed mirror written in step 4 is always replaced.
 	if closedWritten || !old.Active || policyMirrorKeysDiffer(r.Config(), snap) || policyDiskMirrorDiffers(r.funnelConfigPath(), snap) {
 		if err := r.persistPolicyMirror(); err != nil {
 			r.logger.Error("policy revision committed but the config mirror could not be written",
@@ -585,13 +586,10 @@ func policyDiskMirrorDiffers(path string, snap *PolicySnapshot) bool {
 	if err != nil {
 		return true
 	}
-	var onDisk struct {
-		Profiles         []config.ProfileConfig `json:"profiles"`
-		AnonymousProfile string                 `json:"anonymous_profile"`
-	}
-	if err := json.Unmarshal(data, &onDisk); err != nil {
+	profiles, anonymous, err := config.MirrorKeysInFile(data)
+	if err != nil {
 		return true
 	}
-	return config.MirrorEdited(&config.Config{Profiles: onDisk.Profiles, AnonymousProfile: onDisk.AnonymousProfile},
+	return config.MirrorEdited(&config.Config{Profiles: profiles, AnonymousProfile: anonymous},
 		snap.Mirror.Profiles, snap.Mirror.AnonymousProfile)
 }

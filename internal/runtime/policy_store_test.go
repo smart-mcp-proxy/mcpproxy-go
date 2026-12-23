@@ -28,16 +28,38 @@ type policyRig struct {
 	dir     string
 	cfgPath string
 	rt      *Runtime
+	stopped bool
+	home    string // set: dir is the default data directory of this home
+}
+
+// useHome makes the rig's machine the one the process runs on.
+func (g *policyRig) useHome() {
+	if g.home != "" {
+		g.t.Setenv("HOME", g.home)
+		g.t.Setenv("USERPROFILE", g.home)
+	}
 }
 
 func newPolicyRig(t *testing.T, mutate func(cfg *config.Config)) *policyRig {
 	t.Helper()
+	return newPolicyRigAt(t, false, mutate)
+}
+
+// newPolicyRigAt is newPolicyRig; with ownHome the data directory is the
+// default one of a home of its own, so the config file does not name it.
+func newPolicyRigAt(t *testing.T, ownHome bool, mutate func(cfg *config.Config)) *policyRig {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "policy-store-*")
 	require.NoError(t, err)
+	root, home := dir, ""
 	t.Cleanup(func() {
 		time.Sleep(100 * time.Millisecond)
-		_ = os.RemoveAll(dir)
+		_ = os.RemoveAll(root)
 	})
+	if ownHome {
+		home, dir = root, filepath.Join(root, config.DefaultDataDir)
+		require.NoError(t, os.Mkdir(dir, 0o700))
+	}
 	cfg := config.DefaultConfig()
 	cfg.DataDir = dir
 	cfg.Listen = "127.0.0.1:9000"
@@ -49,27 +71,37 @@ func newPolicyRig(t *testing.T, mutate func(cfg *config.Config)) *policyRig {
 	if mutate != nil {
 		mutate(cfg)
 	}
-	rig := &policyRig{t: t, dir: dir, cfgPath: filepath.Join(dir, "mcp_config.json")}
+	rig := &policyRig{t: t, dir: dir, home: home, cfgPath: filepath.Join(dir, "mcp_config.json")}
+	rig.useHome()
 	require.NoError(t, config.SaveConfig(cfg, rig.cfgPath))
 	rig.start()
-	t.Cleanup(func() { _ = rig.rt.Close() })
+	t.Cleanup(rig.stop)
 	return rig
 }
 
 // start (re)starts the runtime from the config file on disk.
 func (g *policyRig) start() {
 	g.t.Helper()
+	g.useHome()
 	cfg, err := config.LoadFromFile(g.cfgPath)
 	require.NoError(g.t, err)
 	rt, err := New(cfg, g.cfgPath, zap.NewNop())
 	require.NoError(g.t, err)
 	rt.SetBindingGuard(stubGuard{})
-	g.rt = rt
+	g.rt, g.stopped = rt, false
+}
+
+// stop closes the runtime once (Close is not repeatable).
+func (g *policyRig) stop() {
+	if !g.stopped {
+		g.stopped = true
+		require.NoError(g.t, g.rt.Close())
+	}
 }
 
 func (g *policyRig) restart() {
 	g.t.Helper()
-	require.NoError(g.t, g.rt.Close())
+	g.stop()
 	g.start()
 }
 
@@ -256,7 +288,7 @@ func TestPolicyMigration_MirrorMarkerInConfig(t *testing.T) {
 	cfg, err := config.LoadFromFile(g.cfgPath)
 	require.NoError(t, err)
 	require.NotNil(t, cfg.PolicyMirror, "the config file carries the mirror marker")
-	assert.Equal(t, g.rt.PolicySnapshot().Revision, cfg.PolicyMirror.Revision)
+	assert.Equal(t, config.NewPolicyMirror(), cfg.PolicyMirror, "nothing counted per database (Spec 152 FR-003)")
 	assert.Len(t, cfg.Profiles, 2, "the mirror keeps the Spec 108 keys for older binaries")
 }
 

@@ -1276,7 +1276,7 @@ func migrateFormerDefaultEnvVars(cfg *Config) {
 	cfg.Environment.AllowedSystemVars = secureenv.DefaultEnvConfig().AllowedSystemVars
 }
 
-// maxSymlinkHops bounds followOwnedSymlinks (the usual OS limit is 40).
+// maxSymlinkHops bounds walkOwnedSymlinks (the usual OS limit is 40).
 const maxSymlinkHops = 40
 
 // followOwnedSymlinks resolves path through a chain of symlinks, hop by hop,
@@ -1287,26 +1287,91 @@ const maxSymlinkHops = 40
 // ownedByProcessUser is always true: creating a symlink there takes
 // administrator rights, so the owner is not a signal.
 func followOwnedSymlinks(path string) string {
+	target, exists, owned, err := walkOwnedSymlinks(path)
+	if err != nil || !exists || !owned {
+		return path
+	}
+	return target
+}
+
+// OwnedSymlinkTarget is the file a write to path must land in: the end of a
+// chain of links that all belong to the process user, under the ownership rule
+// of followOwnedSymlinks. Unlike it, a dangling chain gives the missing target
+// to create, and a chain that cannot be followed (a loop, or a target whose
+// directory is missing) is an error, so the user's own link is never replaced
+// (Spec 152 FR-001). A path that is no link, or a chain with a link of another
+// user, gives path itself.
+func OwnedSymlinkTarget(path string) (string, error) {
+	target, exists, owned, err := walkOwnedSymlinks(path)
+	switch {
+	case !owned:
+		return path, nil
+	case err != nil:
+		return "", err
+	case !exists && target != path:
+		if _, err := os.Stat(filepath.Dir(target)); err != nil {
+			return "", fmt.Errorf("%s is a link to %s, whose directory cannot be used: %w", path, target, err)
+		}
+	}
+	return target, nil
+}
+
+// walkOwnedSymlinks follows path hop by hop. exists is false when the last hop
+// names a file that is not there; owned is false as soon as a link of another
+// user is met.
+func walkOwnedSymlinks(path string) (target string, exists, owned bool, err error) {
 	cur := path
 	for range maxSymlinkHops {
 		info, err := os.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			return cur, false, true, nil
+		}
 		if err != nil {
-			return path // dangling link
+			return cur, false, true, err
 		}
 		if info.Mode()&os.ModeSymlink == 0 {
-			return cur
+			return cur, true, true, nil
 		}
 		if !ownedByProcessUser(info) {
-			return path
+			return path, true, false, nil
 		}
 		link, err := os.Readlink(cur)
 		if err != nil {
-			return path
+			return cur, false, true, err
 		}
-		if !filepath.IsAbs(link) {
-			link = filepath.Join(filepath.Dir(cur), link)
-		}
-		cur = link
+		cur = symlinkHop(cur, link)
 	}
-	return path
+	return path, false, true, fmt.Errorf("%s: too many levels of symbolic links", path)
+}
+
+// SymlinkHops lists path and every file name its chain of links goes through,
+// whoever owns them: the names a change of the file's content can show up
+// under. A chain that cannot be followed further ends there.
+func SymlinkHops(path string) []string {
+	hops := []string{path}
+	for cur := path; len(hops) <= maxSymlinkHops; {
+		link, err := os.Readlink(cur)
+		if err != nil {
+			break
+		}
+		cur = symlinkHop(cur, link)
+		hops = append(hops, cur)
+	}
+	return hops
+}
+
+// symlinkHop is the path the link at cur names. A relative link is relative to
+// the real directory it is in: when that directory is itself reached through a
+// link, a ".." cannot be resolved on the text of the path.
+func symlinkHop(cur, link string) string {
+	if filepath.IsAbs(link) {
+		return link
+	}
+	dir := filepath.Dir(cur)
+	if strings.HasPrefix(link, "..") {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = real
+		}
+	}
+	return filepath.Join(dir, link)
 }
