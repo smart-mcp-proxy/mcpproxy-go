@@ -65,6 +65,8 @@ mcpproxy activity list [flags]
 | `--parent-id` | | | List child tool calls of a `code_execution` activity (value = the parent record `request_id`) |
 | `--error-class` | | | Filter failed tool calls by class: `network`, `timeout`, `http`, `jsonrpc`, `tool_error`, `session_terminated`, `auth`, `proxy_policy`, `proxy_internal`, `cancelled` |
 | `--fault-domain` | | | Filter failed tool calls by fault domain: `upstream`, `proxy`, `client` |
+| `--rule` | | | Filter by the policy rule id that refused or allowed the call (see [What let a call through](../features/activity-log.md#what-let-a-call-through)) |
+| `--policy-revision` | | | Filter by the policy revision that refused or allowed the call |
 | `--no-icons` | | | Disable emoji icons in output (use text instead) |
 | `--session` | | | Filter by MCP session ID |
 | `--profile` | | | Filter by the profile in effect when the call ran; `-` selects records with none |
@@ -325,6 +327,8 @@ Response:
   Issue #123 created successfully
   URL: https://github.com/owner/repo/issues/123
 ```
+
+A call that ran under a profile has an `Allowed by:` line: the rule, or the tool's tier when no `allow` rule decided, and the policy revision. See [What let a call through](../features/activity-log.md#what-let-a-call-through).
 
 **HTTP request:** a row whose visible `transport_request_id` (the `X-Request-Id`
 of the REST request that wrote it) is non-empty and differs from `Request ID:`
@@ -664,6 +668,8 @@ mcpproxy activity session <id> [flags]
 | `--include-bodies` | `false` | Include argument and response bodies |
 
 Without `--at` and without `--failures`, the view opens at the first failure that is still stored; a session with no stored failure opens at the first row of its timeline. With `--failures`, a session with no stored failure has nothing to walk: the table output is the session header, its notes (for example how many failures the session had in its lifetime) and the line `No stored failures in this session.`, and the `-o json` or `-o yaml` object has empty `rows` and `failures`.
+
+A call that a [policy](../features/policy.md) rule decided names the rule in its details: `rule no-deletes (deny)` for a refusal, `allowed by rule read-issues (allow)` for a call the rule let through.
 
 ### Examples
 
