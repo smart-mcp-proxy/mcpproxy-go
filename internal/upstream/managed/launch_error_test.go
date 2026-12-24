@@ -32,7 +32,7 @@ func TestManagedSleepHelper(t *testing.T) {
 // that waits for connectivity to come back.
 func TestConnect_LaunchFailureIsNotANetworkFailure(t *testing.T) {
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
-	mc := newNetworkRecoveryClient(t, closedLocalURL(t), func(c *config.ServerConfig) {
+	mc := newNetworkRecoveryClient(t, closedLocalURL, func(c *config.ServerConfig) {
 		c.Command = os.Args[0]
 		c.Args = []string{"-test.run=^TestManagedSleepHelper$"}
 		c.Env = map[string]string{managedSleepHelper: "1"}
