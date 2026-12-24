@@ -49,16 +49,23 @@ func TestAutoTelemetry_CountsSessionsAndDecisions(t *testing.T) {
 		assert.NotContains(t, string(data), name)
 	}
 
-	// The unscoped verdict expired: one decision without a measurement.
+	// The unscoped verdict expired: one decision, from the token counts of before.
+	// They are falsified, so counting again would show.
 	reg.Reset()
 	f.p.autoRouting.unbind(first.sid)
 	f.p.autoRouting.unbind(second.sid)
 	f.clock = f.clock.Add(25 * time.Hour)
 	assert.Equal(t, "none", reg.Snapshot().AutoRouting.UnscopedMeasurementBucket)
+	r := f.p.autoRouting
+	r.countMu.Lock()
+	for hash := range r.counts {
+		r.counts[hash] += 1_000_000
+	}
+	r.countMu.Unlock()
 	connectAuto(t, url, "")
 	got = reg.Snapshot().AutoRouting
 	assert.EqualValues(t, 1, got.VerdictDecisions)
-	assert.Equal(t, measured, got.UnscopedMeasurementBucket)
+	assert.Equal(t, "gt_200k", got.UnscopedMeasurementBucket)
 }
 
 func TestAutoTelemetry_AFallbackIsCounted(t *testing.T) {
@@ -76,6 +83,22 @@ func TestAutoTelemetry_AFallbackIsCounted(t *testing.T) {
 	assert.EqualValues(t, 1, got.BindingsByRung[string(autoroute.RetrieveCompact)])
 	assert.EqualValues(t, 2, got.VerdictDecisions)
 	assert.Equal(t, "unavailable", got.UnscopedMeasurementBucket)
+}
+
+// A session whose scope is not known is a decision, but not one more label.
+func TestAutoTelemetry_WithoutAScope(t *testing.T) {
+	f := newAutoFixture(t, []*config.ToolMetadata{readTool("a", "one")}, nil)
+	reg := telemetry.NewCounterRegistry()
+	f.p.telemetryRegOverride = reg
+	url := f.serve(t)
+	connectAuto(t, url, "")
+	f.p.autoRouting.admissions = nil // observing the configuration panics
+	connectAuto(t, url, "")
+
+	got := reg.Snapshot().AutoRouting
+	assert.EqualValues(t, 1, got.BindingsByReason[string(autoroute.MeasurementError)])
+	assert.EqualValues(t, 2, got.VerdictDecisions)
+	assert.Equal(t, "1", got.DistinctScopeLabels)
 }
 
 // FR-025: the heartbeat names the served mode, and only auto has the record.

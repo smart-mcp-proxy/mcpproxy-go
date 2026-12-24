@@ -133,6 +133,7 @@ func (r *autoRouter) propose(ctx context.Context) (b *autoBinding, publish func(
 			r.p.logger.Error("auto routing measurement panicked", zap.Any("panic", rec))
 			if in.ScopeKey == "" {
 				b, publish = r.floorBinding(autoroute.MeasurementError), func() {}
+				b.decided = true
 				return
 			}
 			in.Fallback = autoroute.MeasurementError
@@ -184,9 +185,11 @@ func (r *autoRouter) proposal(in autoroute.Input) (*autoBinding, func()) {
 
 // countSession tells telemetry that a session was bound to b.
 func (r *autoRouter) countSession(b *autoBinding) {
-	telemetry.RecordAutoBindingOn(r.p.telemetryRegistry(), telemetry.AutoBinding{
-		Rung: b.rung, Reason: b.reason, ScopeKey: hashJSON(b.scope), Decided: b.decided,
-	})
+	session := telemetry.AutoBinding{Rung: b.rung, Reason: b.reason, Decided: b.decided}
+	if b.scope != (autoroute.Scope{}) {
+		session.ScopeKey = hashJSON(b.scope)
+	}
+	telemetry.RecordAutoBindingOn(r.p.telemetryRegistry(), session)
 }
 
 func (r *autoRouter) telemetryState() telemetry.AutoRoutingState {

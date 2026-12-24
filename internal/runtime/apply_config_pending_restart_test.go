@@ -139,15 +139,15 @@ func TestServedRoutingMode_IsRecordedNotDerived(t *testing.T) {
 }
 
 // FR-025 of spec 104: the heartbeat names the mode /mcp serves, not the one a
-// restart would adopt. Nothing but a bound /mcp serves auto.
+// restart would adopt. Nothing but a bound /mcp serves another than the default.
 func TestGetRoutingMode_IsTheServedOne(t *testing.T) {
 	rt, _ := newPendingRestartRuntime(t)
-	assert.Equal(t, config.RoutingModeRetrieveTools, rt.GetRoutingMode())
-
-	rt.mu.Lock()
-	rt.cfg.RoutingMode = config.RoutingModeAuto
-	rt.mu.Unlock()
-	assert.Equal(t, config.RoutingModeRetrieveTools, rt.GetRoutingMode(), "stdio serves the default surface")
+	for _, configured := range []string{"", config.RoutingModeAuto, config.RoutingModeDirect} {
+		rt.mu.Lock()
+		rt.cfg.RoutingMode = configured
+		rt.mu.Unlock()
+		assert.Equal(t, config.RoutingModeRetrieveTools, rt.GetRoutingMode(), "stdio serves the default surface")
+	}
 
 	rt.SetServedRoutingMode(config.RoutingModeAuto)
 	assert.Equal(t, config.RoutingModeAuto, rt.GetRoutingMode())

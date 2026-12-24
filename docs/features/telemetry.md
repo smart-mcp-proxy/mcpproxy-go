@@ -25,7 +25,7 @@ MCPProxy sends a **daily heartbeat** containing only aggregate, non-identifying 
 | `connected_server_count` | `8` | Connection success rates |
 | `tool_count` | `156` | Tool ecosystem size |
 | `uptime_hours` | `47` | Usage patterns |
-| `routing_mode` | `retrieve_tools` | Feature adoption. The mode `/mcp` serves: `retrieve_tools` / `direct` / `code_execution` / `auto`. Before schema v18 it was the configured one, which can differ until a restart |
+| `routing_mode` | `retrieve_tools` | Feature adoption. The mode `/mcp` serves: `retrieve_tools` / `direct` / `code_execution` / `auto`. Before schema v18 it was the configured one, which can differ until a restart. Always `retrieve_tools` over stdio |
 | `auto_routing` | `{"bindings_by_rung":{"direct_full":4,"direct_deferred":0,"retrieve_compact":1}, …}` | What [auto routing](/features/routing-modes) decided in this counter window (schema v18): whole counts and size ranges, over all scopes together. Never a tool, server or profile name. Absent unless `/mcp` serves `auto`. See [Schema v18](#schema-v18--auto-routing-spec-104) |
 | `quarantine_enabled` | `true` | Security feature adoption |
 | `feature_flags.docker_available` | `true` | Fraction of installs with a reachable Docker daemon (schema v3) |
