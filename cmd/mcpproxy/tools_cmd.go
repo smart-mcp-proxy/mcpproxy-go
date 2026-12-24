@@ -293,6 +293,42 @@ func validateTierFilter(flagName, value string) error {
 		flagName, value, strings.Join(validTierFilterValues, ", "))
 }
 
+// validToolsStatusFilterValues are the --status values applyGlobalToolFilters
+// matches. The match is case-sensitive, so validation is too.
+var validToolsStatusFilterValues = []string{"enabled", "disabled", "config-denied"}
+
+// validateToolsStatusFilter rejects an unrecognized --status value. Without
+// this, a typo or a differently cased value matches no case in the filter
+// switch and the command prints every tool, as if no filter had been given.
+func validateToolsStatusFilter(value string) error {
+	if value == "" {
+		return nil
+	}
+	for _, v := range validToolsStatusFilterValues {
+		if value == v {
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid --status %q: must be one of: %s (or empty for no filter)",
+		value, strings.Join(validToolsStatusFilterValues, ", "))
+}
+
+// validateToolsApprovalFilter rejects an unrecognized --approval value.
+// The filter compares case-insensitively, so a known value in another case
+// is accepted; a typo is not, because it would otherwise return an empty list.
+func validateToolsApprovalFilter(value string) error {
+	if value == "" {
+		return nil
+	}
+	for _, v := range contracts.AllToolApprovalStates() {
+		if strings.EqualFold(value, v) {
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid --approval %q: must be one of: %s (or empty for no filter)",
+		value, strings.Join(contracts.AllToolApprovalStates(), ", "))
+}
+
 // GetToolsCommand returns the tools command for adding to the root command
 func GetToolsCommand() *cobra.Command {
 	return toolsCmd
@@ -356,6 +392,12 @@ func runToolsList(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	if err := validateTierFilter("risk", toolsRiskFilter); err != nil {
+		return err
+	}
+	if err := validateToolsStatusFilter(toolsStatusFilter); err != nil {
+		return err
+	}
+	if err := validateToolsApprovalFilter(toolsApprovalFilter); err != nil {
 		return err
 	}
 	if _, err := toolsViewAsQuery(); err != nil {
