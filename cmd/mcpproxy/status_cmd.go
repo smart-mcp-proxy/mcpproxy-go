@@ -143,7 +143,7 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 	}
 
 	// Look for the daemon with the key there is, before one is made up.
-	daemon := discoverDaemon(cfg, true)
+	daemon := discoverDaemon(cfg, probeDaemonState)
 
 	// Ensure API key exists
 	if invalid == nil {
@@ -193,13 +193,13 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 		cfg.APIKey = newKey
 		// Implicit --show-key with --reset-key
 		statusShowKey = true
-		daemon = discoverDaemon(cfg, true)
+		daemon = discoverDaemon(cfg, probeDaemonState)
 	}
 
 	// Collect status info. An error comes with what there is to show.
 	info, statusErr := collectStatus(cfg, daemon, configPath)
 	if invalid != nil {
-		info.ConfigError = invalid.Error()
+		info.ConfigError = redactConfigError(invalid, cfg)
 	}
 	if statusResetKey {
 		// The running daemon keeps its old key until it restarts.

@@ -85,6 +85,15 @@ func ContextBudgetFromEnvironment() (tokens int, ok bool) {
 	return 0, false
 }
 
+// ContextBudgetInFile is the budget the configuration file held when it was
+// last loaded, also while the environment overrides it.
+func (c *Config) ContextBudgetInFile() int {
+	if v, ok := envOverriddenFileValue(FieldContextBudgetTokens); ok {
+		return (&Config{ContextBudgetTokens: v}).ConfiguredContextBudgetTokens()
+	}
+	return c.ConfiguredContextBudgetTokens()
+}
+
 // ConfiguredContextBudgetTokens is the budget this configuration holds.
 func (c *Config) ConfiguredContextBudgetTokens() int {
 	if c == nil || c.ContextBudgetTokens == nil {

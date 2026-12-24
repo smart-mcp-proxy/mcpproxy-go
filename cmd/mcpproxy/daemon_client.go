@@ -84,7 +84,9 @@ func tcpFallbackEndpoint(listen string) (endpoint string, ok bool) {
 // probeDaemon verifies a daemon is answering at endpoint by hitting
 // GET /api/v1/status with the given API key.
 func probeDaemon(endpoint, apiKey string) bool {
-	return probeDaemonState(endpoint, apiKey) == daemonReachable
+	ctx, cancel := context.WithTimeout(context.Background(), daemonProbeTimeout)
+	defer cancel()
+	return cliclient.NewClientWithAPIKey(endpoint, apiKey, nil).Ping(ctx) == nil
 }
 
 // daemonState is what a probe found.
@@ -107,10 +109,10 @@ func probeDaemonState(endpoint, apiKey string) daemonState {
 	switch {
 	case err != nil:
 		return daemonAbsent
-	case status == http.StatusOK:
-		return daemonReachable
 	case !isDaemon:
 		return daemonAbsent
+	case status == http.StatusOK:
+		return daemonReachable
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return daemonUnauthorized
 	default:
@@ -130,7 +132,15 @@ func probeDaemonState(endpoint, apiKey string) daemonState {
 // ok=false means no daemon is reachable and the caller should use its
 // standalone/config-only path (or error out for daemon-only commands).
 func daemonEndpoint(cfg *config.Config) (endpoint, apiKey string, ok bool) {
-	d := discoverDaemon(cfg, false)
+	d := discoverDaemon(cfg, func(endpoint, apiKey string) daemonState {
+		if apiKey == "" && endpoint != os.Getenv("MCPPROXY_TRAY_ENDPOINT") {
+			return daemonAbsent // REST over TCP always requires a key
+		}
+		if probeDaemon(endpoint, apiKey) {
+			return daemonReachable
+		}
+		return daemonAbsent
+	})
 	if d.state != daemonReachable {
 		return "", "", false
 	}
@@ -146,12 +156,11 @@ type daemonDiscovery struct {
 }
 
 // discoverDaemon is daemonEndpoint for the commands that tell a daemon that
-// refused them from no daemon at all (Spec 104 FR-022). withoutKey also asks
-// over TCP when there is no key, which can only find that out.
-func discoverDaemon(cfg *config.Config, withoutKey bool) daemonDiscovery {
+// refused them from no daemon at all (Spec 104 FR-022), given probeDaemonState.
+func discoverDaemon(cfg *config.Config, probe func(endpoint, apiKey string) daemonState) daemonDiscovery {
 	if env := os.Getenv("MCPPROXY_TRAY_ENDPOINT"); strings.HasPrefix(env, "http://") || strings.HasPrefix(env, "https://") {
 		key, source := resolveAPIKeySource(cfg)
-		return daemonDiscovery{probeDaemonState(env, key), env, key, source}
+		return daemonDiscovery{probe(env, key), env, key, source}
 	}
 
 	var dataDir string
@@ -169,14 +178,14 @@ func discoverDaemon(cfg *config.Config, withoutKey bool) daemonDiscovery {
 	}
 
 	key, source := resolveAPIKeySource(cfg)
-	if cfg == nil || (key == "" && !withoutKey) {
+	if cfg == nil {
 		return daemonDiscovery{}
 	}
 	tcpEndpoint, valid := tcpFallbackEndpoint(cfg.Listen)
 	if !valid {
 		return daemonDiscovery{}
 	}
-	return daemonDiscovery{probeDaemonState(tcpEndpoint, key), tcpEndpoint, key, source}
+	return daemonDiscovery{probe(tcpEndpoint, key), tcpEndpoint, key, source}
 }
 
 // newDaemonClient returns a client connected to the running daemon, or

@@ -293,6 +293,12 @@ func validateAdminAPIKeyFilePath(cfg *Config, configPath, filePath string) error
 	return nil
 }
 
+// CheckAdminAPIKeyFile applies the loader's rule for MCPPROXY_API_KEY_FILE, for
+// a caller that uses the key without a completed load.
+func CheckAdminAPIKeyFile(cfg *Config, configPath string) error {
+	return validateAdminAPIKeyFilePath(cfg, configPath, os.Getenv(EnvAPIKeyFile))
+}
+
 // resolvePathForPolicy canonicalizes a path for policy comparisons. On Windows
 // EvalSymlinks aligns long and 8.3 spellings so containment checks match.
 func resolvePathForPolicy(path string) string {

@@ -176,10 +176,10 @@ func (r *autoRouter) callerOf(ctx context.Context) autoCaller {
 
 	identity := struct {
 		Type, Kind, User, Profile    string
-		Rules                        string
+		Rules, PolicyCapability      string
 		Anonymous, ProfileScoped     bool
 		Servers, Tiers, ProfileReach []string
-	}{Profile: res.Name, ProfileScoped: res.Scope != nil, ProfileReach: sorted(res.Scope.AllowedServerNames())}
+	}{Profile: res.Name, PolicyCapability: res.PolicyCapability, ProfileScoped: res.Scope != nil, ProfileReach: sorted(res.Scope.AllowedServerNames())}
 	if res.Policy != nil && res.Policy.AllServers {
 		// Its reach is a rule, not today's server list: a new server is a
 		// catalog change and must not drop the scope's history.

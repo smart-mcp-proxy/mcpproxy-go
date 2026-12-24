@@ -528,6 +528,14 @@ func envOverrideValue[T any](f Field[T]) (value T, ok bool) {
 	return o.process, ok
 }
 
+// envOverriddenFileValue is the file's value of a field the environment overrides.
+func envOverriddenFileValue[T any](f Field[T]) (value T, ok bool) {
+	processOverridesMu.RLock()
+	defer processOverridesMu.RUnlock()
+	o, ok := processOverrides[overrideKey{f.Name, OverrideSourceEnv}].(typedOverride[T])
+	return o.loaded, ok
+}
+
 // ResetProcessOverrides forgets every recorded override. For tests.
 func ResetProcessOverrides() {
 	processOverridesMu.Lock()

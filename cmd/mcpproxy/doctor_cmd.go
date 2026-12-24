@@ -122,23 +122,60 @@ func runDoctor(cmd *cobra.Command, _ []string) error {
 	}
 
 	// Check if daemon is running (socket first, then TCP fallback)
-	daemon := discoverDaemon(globalConfig, true)
-	switch daemon.state {
-	case daemonAbsent:
-		configured := ""
-		if globalConfig.RoutingMode == config.RoutingModeAuto {
-			configured = fmt.Sprintf(" (configured routing_mode %q: %s)", globalConfig.RoutingMode, msgNoLive)
-		}
-		return fmt.Errorf("doctor requires running daemon. Start with: mcpproxy serve%s", configured)
-	case daemonUnauthorized:
-		return unauthorizedError(daemon)
-	case daemonFailing:
-		return errUnreadable(fmt.Errorf("the daemon at %s answered with an error", daemon.endpoint))
+	daemon := discoverDaemon(globalConfig, probeDaemonState)
+	if daemon.state != daemonReachable {
+		return reportNoDiagnostics(daemon, globalConfig, invalid)
 	}
 	client := cliclient.NewClientWithAPIKey(daemon.endpoint, daemon.apiKey, logger.Sugar())
 
 	logger.Info("Fetching diagnostics from daemon")
 	return runDoctorClientMode(ctx, client, logger, invalid)
+}
+
+// reportNoDiagnostics is doctor without a daemon that answers it: the error,
+// and in the machine-readable formats the same as an object.
+func reportNoDiagnostics(daemon daemonDiscovery, cfg *config.Config, invalid error) error {
+	mode := cfg.RoutingMode
+	if mode == "" {
+		mode = config.RoutingModeRetrieveTools
+	}
+	out := map[string]interface{}{}
+	if invalid != nil {
+		out["config_error"] = redactConfigError(invalid, cfg)
+	}
+	var err error
+	switch daemon.state {
+	case daemonUnauthorized:
+		err = unauthorizedError(daemon)
+		out["state"], out["credential_source"] = "Unauthorized", daemon.keySource
+	case daemonFailing:
+		err = errUnreadable(fmt.Errorf("the daemon at %s answered with an error", daemon.endpoint))
+		out["state"], out["auto_routing"] = "Running", &autoRoutingReport{Message: msgUnreadable}
+	default:
+		configured := ""
+		out["state"], out["routing_mode"] = "Not running", mode
+		if mode == config.RoutingModeAuto {
+			configured = fmt.Sprintf(" (configured routing_mode %q: %s)", mode, msgNoLive)
+			out["auto_routing"] = &autoRoutingReport{Message: msgNoLive}
+		}
+		err = fmt.Errorf("doctor requires running daemon. Start with: mcpproxy serve%s", configured)
+	}
+	if doctorOutput != "json" && doctorOutput != "yaml" {
+		if text, ok := out["config_error"]; ok {
+			fmt.Fprintf(os.Stderr, "Configuration file: %s\n", text)
+		}
+		return err
+	}
+	formatter, formatErr := clioutput.NewFormatter(doctorOutput)
+	if formatErr != nil {
+		return formatErr
+	}
+	text, formatErr := formatter.Format(out)
+	if formatErr != nil {
+		return formatErr
+	}
+	fmt.Println(text)
+	return err
 }
 
 // quarantineServerStats holds quarantine stats for a single server.
@@ -218,7 +255,8 @@ func runDoctorClientMode(ctx context.Context, client *cliclient.Client, logger *
 		if status, statusErr := client.GetStatus(ctx); statusErr != nil {
 			live.AutoRouting, routingErr = &autoRoutingReport{Message: msgUnreadable}, errUnreadable(statusErr)
 		} else {
-			live.AutoRouting, routingErr = fetchAutoRouting(ctx, client, getStringField(status, "routing_mode"))
+			live.RoutingMode = getStringField(status, "routing_mode")
+			live.AutoRouting, routingErr = fetchAutoRouting(ctx, client, live.RoutingMode)
 		}
 	}
 
@@ -232,6 +270,7 @@ func runDoctorClientMode(ctx context.Context, client *cliclient.Client, logger *
 type doctorLiveState struct {
 	// ConfigError: the file on disk is invalid; the daemon runs on an earlier one.
 	ConfigError string
+	RoutingMode string             // the served one; "" when unknown
 	AutoRouting *autoRoutingReport // nil unless routing_mode "auto" is served
 }
 
@@ -245,6 +284,12 @@ func (l doctorLiveState) print() {
 		fmt.Printf("  %s\n", l.ConfigError)
 		fmt.Println("  The daemon keeps running on the last valid configuration; the next start will fail.")
 		fmt.Println()
+	}
+	if l.RoutingMode != "" {
+		fmt.Printf("Routing mode (served): %s\n", l.RoutingMode)
+		if l.AutoRouting == nil {
+			fmt.Println()
+		}
 	}
 	if l.AutoRouting != nil {
 		for _, line := range l.AutoRouting.lines() {
@@ -443,6 +488,9 @@ func outputDoctorReport(diag map[string]interface{}, info map[string]interface{}
 		}
 		if live.ConfigError != "" {
 			combined["config_error"] = live.ConfigError
+		}
+		if live.RoutingMode != "" {
+			combined["routing_mode"] = live.RoutingMode
 		}
 		if live.AutoRouting != nil {
 			combined["auto_routing"] = live.AutoRouting

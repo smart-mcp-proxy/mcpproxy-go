@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -2386,6 +2385,7 @@ func (r *Runtime) ReloadConfiguration() error {
 		if path == "" {
 			return fmt.Errorf("failed to reload config: no configuration file path set")
 		}
+		budgetBefore := oldCfg.ContextBudgetInFile()
 		loaded, loadErr := config.LoadFromFile(path)
 		if loadErr != nil {
 			return fmt.Errorf("failed to reload config: failed to load config from %s: %w", path, loadErr)
@@ -2395,6 +2395,10 @@ func (r *Runtime) ReloadConfiguration() error {
 		// once per successful reload, with the logger the reload path has.
 		config.LogLoadDiagnostics(loaded, r.logger)
 		fileCfg = loaded
+		if budget, ok := config.ContextBudgetFromEnvironment(); ok && loaded.ContextBudgetInFile() != budgetBefore {
+			r.logger.Warn("context_budget_tokens in the config file has no effect; the environment sets it",
+				zap.Int("effective_value", budget))
+		}
 
 		// A hand-edited restart-gated field cannot be adopted any more than an
 		// API-applied one can: /mcp stays bound to the mode it registered at
@@ -2441,12 +2445,7 @@ func (r *Runtime) ReloadConfiguration() error {
 	// GH #965 review: an external file edit is applied silently even when it
 	// touches a restart-required field; at least make it loud in the log.
 	if oldCfg != nil && fileCfg != nil {
-		result := DetectConfigChanges(oldCfg, fileCfg)
-		if budget, ok := config.ContextBudgetFromEnvironment(); ok && slices.Contains(result.ChangedFields, "context_budget_tokens") {
-			r.logger.Warn("context_budget_tokens in the config file has no effect; the environment sets it",
-				zap.Int("effective_value", budget))
-		}
-		if result.RequiresRestart {
+		if result := DetectConfigChanges(oldCfg, fileCfg); result.RequiresRestart {
 			r.logger.Warn("Config file change includes restart-required fields; the running server keeps the old values until restart",
 				zap.Strings("changed_fields", result.ChangedFields),
 				zap.String("reason", result.RestartReason))

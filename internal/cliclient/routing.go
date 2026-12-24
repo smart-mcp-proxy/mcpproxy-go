@@ -43,15 +43,22 @@ func (c *Client) GetRouting(ctx context.Context) (*RoutingInfo, error) {
 }
 
 // Probe asks for GET /api/v1/status and returns the HTTP status. isDaemon
-// tells an answer of MCPProxy, which labels every answer with a request id,
-// from one of another program on the same port.
+// tells an answer of MCPProxy, by its request id or its response envelope, from
+// one of another program on the same port.
 func (c *Client) Probe(ctx context.Context) (status int, isDaemon bool, err error) {
 	resp, err := c.get(ctx, "/api/v1/status")
 	if err != nil {
 		return 0, false, err
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode, resp.Header.Get(reqcontext.RequestIDHeader) != "", nil
+	if resp.Header.Get(reqcontext.RequestIDHeader) != "" {
+		return resp.StatusCode, true, nil
+	}
+	var body struct {
+		Success *bool `json:"success"`
+	}
+	err = json.NewDecoder(resp.Body).Decode(&body)
+	return resp.StatusCode, err == nil && body.Success != nil, nil
 }
 
 func (c *Client) get(ctx context.Context, path string) (*http.Response, error) {

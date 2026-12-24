@@ -127,7 +127,7 @@ Auto routing: latest decision
   Budget:           12000 tokens, band 10%
   direct_full:      28400 tokens, not eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
   direct_deferred:  9100 tokens, eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
-  retrieve_compact: 3200 tokens, eligible; lists 9 tools (0 servers), reaches 96 (6 servers)
+  retrieve_compact: 3200 tokens, eligible; lists 0 tools (0 servers), reaches 96 (6 servers)
   Previous:         no history
   Decided:          2026-12-24T09:30:00Z
   Measured with:    cl100k_base
@@ -145,9 +145,9 @@ Auto routing: last decision expired; historical:
   Budget:           12000 tokens, band 10%
   direct_full:      28400 tokens, not eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
   direct_deferred:  9100 tokens, eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
-  retrieve_compact: 3200 tokens, eligible; lists 9 tools (0 servers), reaches 96 (6 servers)
+  retrieve_compact: 3200 tokens, eligible; lists 0 tools (0 servers), reaches 96 (6 servers)
   Previous:         no history
-  Decided:          2026-12-24T09:30:00Z
+  Decided:          2026-12-24T09:30:00Z (historical)
   Measured with:    cl100k_base
   Revision:         4f1c2a90
 ```
@@ -161,7 +161,7 @@ Auto routing: no unscoped session has connected; latest scoped decision:
   Budget:           12000 tokens, band 10%
   direct_full:      28400 tokens, not eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
   direct_deferred:  9100 tokens, eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
-  retrieve_compact: 3200 tokens, eligible; lists 9 tools (0 servers), reaches 96 (6 servers)
+  retrieve_compact: 3200 tokens, eligible; lists 0 tools (0 servers), reaches 96 (6 servers)
   Previous:         no history
   Decided:          2026-12-24T09:30:00Z
   Measured with:    cl100k_base
@@ -191,7 +191,7 @@ Auto routing: latest decision
   Budget:           3000 tokens, band 10%
   direct_full:      28400 tokens, not eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
   direct_deferred:  9100 tokens, not eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
-  retrieve_compact: 3200 tokens, not eligible; lists 9 tools (0 servers), reaches 96 (6 servers)
+  retrieve_compact: 3200 tokens, not eligible; lists 0 tools (0 servers), reaches 96 (6 servers)
   Previous:         no history
   Decided:          2026-12-24T09:30:00Z
   Measured with:    cl100k_base

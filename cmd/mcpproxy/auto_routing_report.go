@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/tailscale/hujson"
 	"gopkg.in/yaml.v3"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
@@ -160,7 +162,11 @@ func decisionLines(d *autoroute.Decision) []string {
 			previous += "; kept by the band"
 		}
 	}
-	out = append(out, row("Previous", previous), row("Decided", d.DecidedAt.UTC().Format(time.RFC3339)))
+	decided := d.DecidedAt.UTC().Format(time.RFC3339)
+	if d.Historical {
+		decided += " (historical)"
+	}
+	out = append(out, row("Previous", previous), row("Decided", decided))
 	if d.Revision != "" {
 		out = append(out, row("Measured with", d.Encoding), row("Revision", d.Revision))
 	}
@@ -185,6 +191,16 @@ func candidateText(c autoroute.Candidate) string {
 		n(c.ListedTools), n(c.ListedServers), n(c.DiscoverableTools), n(c.DiscoverableServers))
 }
 
+// redactConfigError is a validation error as it may be shown: it can quote a
+// value of the file.
+func redactConfigError(err error, cfg *config.Config) string {
+	text := redactDoctorString(err.Error())
+	if cfg.APIKey != "" {
+		text = strings.ReplaceAll(text, cfg.APIKey, doctorRedactionMask)
+	}
+	return text
+}
+
 // unauthorizedError is exit 5: a daemon runs and refused the credential.
 func unauthorizedError(d daemonDiscovery) error {
 	return config.NewStartupError(ExitCodePermissionError,
@@ -205,7 +221,7 @@ func loadConfigOrDaemonAddress(explicitPath string) (cfg *config.Config, invalid
 		return nil, nil, err
 	}
 	// Probed also behind a socket: a stale socket file is no daemon.
-	d := discoverDaemon(address, true)
+	d := discoverDaemon(address, probeDaemonState)
 	if d.state == daemonAbsent || probeDaemonState(d.endpoint, d.apiKey) == daemonAbsent {
 		return nil, nil, err
 	}
@@ -217,11 +233,18 @@ func loadConfigOrDaemonAddress(explicitPath string) (cfg *config.Config, invalid
 func daemonAddressOf(explicitPath string) *config.Config {
 	path := resolveCLIConfigPath(explicitPath)
 	if path == "" {
+		// The search order of config.Load.
 		path = config.GetConfigPath("")
+		if _, err := os.Stat(config.ConfigFileName); err == nil {
+			path = config.ConfigFileName
+		}
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil
+	}
+	if std, err := hujson.Standardize(raw); err == nil { // comments, as the loader
+		raw = std
 	}
 	var file map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &file); err != nil || file == nil {
@@ -238,6 +261,12 @@ func daemonAddressOf(explicitPath string) *config.Config {
 	config.ApplyEnvOverrides(cfg)
 	if dataDir != "" {
 		cfg.DataDir = dataDir
+	}
+	if cfg.DataDir == "" {
+		cfg.DataDir = filepath.Dir(config.GetConfigPath(""))
+	}
+	if config.CheckAdminAPIKeyFile(cfg, path) != nil {
+		return nil // the loader refuses that key file; do not send what it holds
 	}
 	return cfg
 }

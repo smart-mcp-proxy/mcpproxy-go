@@ -164,10 +164,20 @@ func NewClientWithAPIKey(endpoint, apiKey string, logger *zap.SugaredLogger) *Cl
 			// Spec 042: wrap transport so every request carries the
 			// X-MCPProxy-Client: cli/<version> header, plus X-API-Key
 			// when the client was constructed with one.
-			Transport: &surfaceHeaderTransport{base: transport, apiKey: apiKey},
+			Transport:     &surfaceHeaderTransport{base: transport, apiKey: apiKey},
+			CheckRedirect: refuseOtherHosts,
 		},
 		logger: logger,
 	}
+}
+
+// refuseOtherHosts stops at a redirect to another host: the transport would
+// send it the API key.
+func refuseOtherHosts(req *http.Request, via []*http.Request) error {
+	if req.URL.Hostname() != via[0].URL.Hostname() || len(via) >= 10 {
+		return http.ErrUseLastResponse
+	}
+	return nil
 }
 
 // NewClientWithBearer creates a CLI HTTP client that authenticates with a JWT

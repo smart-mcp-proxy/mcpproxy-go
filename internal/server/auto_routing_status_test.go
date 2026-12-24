@@ -212,3 +212,16 @@ func restData(t *testing.T, url, key string) map[string]any {
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 	return body.Data
 }
+
+// The capability decides whether the policy tool is listed, so losing it
+// withholds the record measured with it.
+func TestAutoStatus_ThePolicyCapabilityIsPartOfTheScope(t *testing.T) {
+	f := newPolicyToolFixture(t, nil)
+	r := newAutoRouter(f.proxy, time.Now)
+	token := policyAgentCtx("work-readonly", "a1")
+	before := r.callerOf(token)
+	require.Equal(t, "work-readonly", before.label.Profile)
+	assert.Equal(t, before.key, r.callerOf(token).key)
+	f.grant("work-readonly")
+	assert.NotEqual(t, before.key, r.callerOf(token).key)
+}

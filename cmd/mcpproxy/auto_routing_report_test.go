@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cliclient"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 )
@@ -119,7 +121,7 @@ func sampleRecord(edit func(*autoroute.Record)) autoroute.Record {
 		Candidates: [3]autoroute.Candidate{
 			{Rung: autoroute.DirectFull, Tokens: n(28400), ListedTools: n(96), ListedServers: n(6), DiscoverableTools: n(96), DiscoverableServers: n(6)},
 			{Rung: autoroute.DirectDeferred, Tokens: n(9100), Eligible: true, ListedTools: n(96), ListedServers: n(6), DiscoverableTools: n(96), DiscoverableServers: n(6)},
-			{Rung: autoroute.RetrieveCompact, Tokens: n(3200), Eligible: true, ListedTools: n(9), ListedServers: n(0), DiscoverableTools: n(96), DiscoverableServers: n(6)},
+			{Rung: autoroute.RetrieveCompact, Tokens: n(3200), Eligible: true, ListedTools: n(0), ListedServers: n(0), DiscoverableTools: n(96), DiscoverableServers: n(6)},
 		},
 		Encoding: "cl100k_base", Revision: "4f1c2a90", DecidedAt: time.Date(2026, 12, 24, 9, 30, 0, 0, time.UTC),
 		Scope: autoroute.Scope{Category: autoroute.ScopeUnscoped},
@@ -245,7 +247,59 @@ func TestAutoRouting_AFixedModeIsReportedAsBefore(t *testing.T) {
 	assert.Equal(t, 0, code)
 	out, _, code = runDoctorCLI(t, "pretty")
 	assert.NotContains(t, out, "Auto routing")
+	assert.Contains(t, out, "Routing mode (served): direct", "the file says auto")
 	assert.Equal(t, 0, code)
+	out, _, _ = runDoctorCLI(t, "json")
+	assert.Equal(t, "direct", parseObject(t, out)["routing_mode"])
+}
+
+func parseObject(t *testing.T, out string) map[string]any {
+	t.Helper()
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &parsed), out)
+	return parsed
+}
+
+// FR-022: a failed discovery is an answer in the machine-readable formats too.
+func TestAutoRouting_DoctorAnswersInJSONWithoutADaemon(t *testing.T) {
+	writeRoutingConfig(t, "127.0.0.1:1", routingTestKey, "")
+	out, _, code := runDoctorCLI(t, "json")
+	got := parseObject(t, out)
+	assert.Equal(t, "Not running", got["state"])
+	assert.Equal(t, "auto", got["routing_mode"])
+	assert.Equal(t, msgNoLive, got["auto_routing"].(map[string]any)["message"])
+	assert.Equal(t, ExitCodeGeneralError, code)
+
+	routingDaemon{mode: "auto"}.start(t, "wrong-key", `,"context_budget_tokens":-5`)
+	out, _, code = runDoctorCLI(t, "json")
+	got = parseObject(t, out)
+	assert.Equal(t, "Unauthorized", got["state"])
+	assert.Equal(t, "api_key in the configuration file", got["credential_source"])
+	assert.Contains(t, got["config_error"], "context_budget_tokens")
+	assert.Equal(t, ExitCodePermissionError, code)
+
+	routingDaemon{status: http.StatusInternalServerError}.start(t, routingTestKey, "")
+	out, _, code = runDoctorCLI(t, "json")
+	assert.Equal(t, msgUnreadable, parseObject(t, out)["auto_routing"].(map[string]any)["message"])
+	assert.Equal(t, ExitCodeGeneralError, code)
+}
+
+// The key goes to the daemon, not to a host the answer redirects to.
+func TestCLIClient_KeepsTheKeyFromAnotherHost(t *testing.T) {
+	leaked := make(chan string, 8)
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		leaked <- r.Header.Get("X-API-Key")
+	}))
+	t.Cleanup(other.Close)
+	target := strings.Replace(other.URL, "127.0.0.1", "localhost", 1)
+	srv := httptest.NewServer(http.RedirectHandler(target, http.StatusFound))
+	t.Cleanup(srv.Close)
+	writeRoutingConfig(t, strings.TrimPrefix(srv.URL, "http://"), routingTestKey, "")
+	_, code := runStatusCLI(t, "table")
+	assert.Equal(t, 0, code)
+	_, err := cliclient.NewClientWithAPIKey(srv.URL, routingTestKey, nil).GetRouting(context.Background())
+	assert.Error(t, err)
+	assert.Empty(t, leaked)
 }
 
 func TestAutoRouting_AnUnreadableDecisionIsNoMissingDaemon(t *testing.T) {
@@ -342,8 +396,10 @@ func TestAutoRouting_NoDaemon(t *testing.T) {
 		check(t)
 	})
 	t.Run("another program", func(t *testing.T) {
-		routingDaemon{status: http.StatusUnauthorized, foreign: true}.start(t, routingTestKey, "")
-		check(t)
+		for _, status := range []int{http.StatusUnauthorized, http.StatusOK} {
+			routingDaemon{status: status, foreign: true}.start(t, routingTestKey, "")
+			check(t)
+		}
 	})
 }
 
@@ -373,6 +429,29 @@ func TestAutoRouting_InvalidLocalConfig(t *testing.T) {
 		after, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Equal(t, string(before), string(after), "the file must not be replaced")
+	})
+	t.Run("a file in the working directory, with comments", func(t *testing.T) {
+		path := daemon.start(t, routingTestKey, invalid)
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, append([]byte("// local\n"), raw...), 0o600))
+		t.Setenv("HOME", t.TempDir())
+		t.Chdir(filepath.Dir(path))
+		configFile, doctorConfigPath = "", ""
+		out, code := runStatusCLI(t, "table")
+		assert.Contains(t, out, msgDecided)
+		assert.Equal(t, 0, code)
+	})
+	t.Run("the finding shows no key", func(t *testing.T) {
+		got := redactConfigError(fmt.Errorf("bad http://h/ui/?apikey=abc123secret and %s", routingTestKey), &config.Config{APIKey: routingTestKey})
+		assert.NotContains(t, got, "abc123secret")
+		assert.NotContains(t, got, routingTestKey)
+	})
+	t.Run("a refused key file is not sent", func(t *testing.T) {
+		path := daemon.start(t, routingTestKey, invalid)
+		t.Setenv(config.EnvAPIKeyFile, path)
+		_, code := runStatusCLI(t, "table")
+		assert.Equal(t, ExitCodeConfigError, code)
 	})
 	t.Run("wrong key", func(t *testing.T) {
 		daemon.start(t, "wrong-key", invalid)
