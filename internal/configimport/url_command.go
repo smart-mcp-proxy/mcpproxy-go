@@ -3,6 +3,7 @@ package configimport
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwords"
@@ -55,6 +56,10 @@ func (p *CommandParser) Parse(content []byte) ([]*ParsedServer, error) {
 	if len(parts) == 0 {
 		return nil, &ImportError{Type: "invalid_command", Message: "command line is empty"}
 	}
+	env, parts := splitEnvAssignments(parts)
+	if len(parts) == 0 {
+		return nil, &ImportError{Type: "invalid_command", Message: "command line has environment variables but no command"}
+	}
 
 	fields := map[string]interface{}{
 		"command":  parts[0],
@@ -63,12 +68,31 @@ func (p *CommandParser) Parse(content []byte) ([]*ParsedServer, error) {
 	if len(parts) > 1 {
 		fields["args"] = parts[1:]
 	}
+	if len(env) > 0 {
+		fields["env"] = env
+	}
 
 	return []*ParsedServer{{
 		Name:         SuggestNameFromCommand(parts),
 		SourceFormat: FormatCommand,
 		Fields:       fields,
 	}}, nil
+}
+
+// envAssignmentRegex matches a shell assignment word such as API_KEY=value.
+var envAssignmentRegex = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// splitEnvAssignments separates the NAME=value words in front of a command
+// from the command itself. A shell passes them to the command as environment
+// variables; taken as the command, they would also show up in the server name.
+func splitEnvAssignments(parts []string) (env map[string]string, command []string) {
+	env = make(map[string]string)
+	for len(parts) > 0 && envAssignmentRegex.MatchString(parts[0]) {
+		name, value, _ := strings.Cut(parts[0], "=")
+		env[name] = value
+		parts = parts[1:]
+	}
+	return env, parts
 }
 
 // SuggestNameFromURL derives a display name from a parsed URL's host, e.g.
