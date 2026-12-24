@@ -23,7 +23,7 @@ struct ConfigField: Identifiable {
     // Value an absent/blank key actually resolves to on the Go side. Only
     // needed for `omitempty` fields whose zero value is meaningful (the
     // serialization modes: "" means "full"). See normalizeDefaults below.
-    var defaultValue: String? = nil
+    var defaultValue: Any? = nil
     var min: Double? = nil
     var max: Double? = nil
     // Increment for a `.number` stepper. Mirrors `step` in fields.ts — without
@@ -180,12 +180,13 @@ enum SettingsCatalog {
         ConfigField(
             key: "routing_mode",
             label: "How agents find tools",
-            help: "Retrieve = agents search for tools first (best when you have many servers); Direct = every tool is listed to the agent; Code execution = agents call tools from JavaScript.",
+            help: "Retrieve = agents search for tools first (best when you have many servers); Direct = every tool is listed to the agent; Code execution = agents call tools from JavaScript; Auto = each session gets the most complete tool list that fits the token budget below.",
             control: .select,
             options: [
                 ConfigOption(value: "retrieve_tools", label: "Retrieve — search tools first (recommended)"),
                 ConfigOption(value: "direct", label: "Direct — list all tools"),
                 ConfigOption(value: "code_execution", label: "Code execution"),
+                ConfigOption(value: "auto", label: "Auto — fit a token budget"),
             ],
             // /mcp binds its routing mode once at startup and cannot rebind, so
             // this genuinely needs a restart. The tray reads requires_restart
@@ -224,6 +225,15 @@ enum SettingsCatalog {
             ],
             defaultValue: "full",
             docs: "/features/schema-deferred-direct-mode"
+        ),
+        ConfigField(
+            key: "context_budget_tokens",
+            label: "Token budget for Auto",
+            help: "Applies to Auto mode. The most tokens the tool list may cost a session when it connects. A larger budget lists more tools up front; a smaller one makes agents search. Applies to new sessions.",
+            control: .number,
+            defaultValue: 12000, // config.DefaultContextBudgetTokens
+            min: 1,
+            docs: "/features/routing-modes#auto"
         ),
         ConfigField(
             key: "tools_limit",

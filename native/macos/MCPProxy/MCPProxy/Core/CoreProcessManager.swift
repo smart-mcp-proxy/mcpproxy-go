@@ -2274,6 +2274,7 @@ actor CoreProcessManager {
                     appState.scopeFiltersAvailable = available
                 }
             }
+            await refreshAutoRouting(servedMode: status.routingMode)
             // Spec 149: one notification on the first start after the policy
             // migration. The revision is remembered, so a dismissed-later or
             // still-open notice never notifies twice.
@@ -2286,6 +2287,22 @@ actor CoreProcessManager {
             }
         } catch {
             // Non-fatal; token metrics are optional
+        }
+    }
+
+    /// Spec 104: the decision behind `routing_mode: "auto"`, for the tray menu.
+    /// Read only while the core serves auto; a failed read keeps the last one.
+    private func refreshAutoRouting(servedMode: String?) async {
+        guard let apiClient else { return }
+        let generation = await MainActor.run { appState.connectionGeneration }
+        var shown: AutoRoutingPresentation?
+        if servedMode == "auto" {
+            guard let routing = try? await apiClient.routing() else { return }
+            shown = AutoRoutingPresentation(routing.autoRouting)
+        }
+        await MainActor.run { [shown] in
+            guard appState.isCurrentConnection(generation) else { return }
+            if appState.autoRouting != shown { appState.autoRouting = shown }
         }
     }
 

@@ -452,6 +452,11 @@ struct ClientsView: View {
                     }
                 }
 
+                if routing.routingMode == "auto" {
+                    Divider()
+                    AutoRoutingDecisionView(decision: AutoRoutingPresentation(routing.autoRouting))
+                }
+
                 Divider()
                 Text("MCP endpoints").font(.headline)
                 Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
@@ -580,6 +585,41 @@ struct ClientsView: View {
         let formatter = ISO8601DateFormatter()
         guard let date = formatter.date(from: value) else { return value }
         return date.formatted(date: .abbreviated, time: .shortened)
+    }
+}
+
+/// Spec 104 FR-023: what "auto" chose, and against which budget.
+private struct AutoRoutingDecisionView: View {
+    let decision: AutoRoutingPresentation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Auto routing").font(.headline)
+            Text(decision.heading).font(.caption).foregroundStyle(.secondary)
+            if !decision.served.isEmpty { Text(decision.served).fontWeight(.medium) }
+            if !decision.figures.isEmpty { Text(decision.figures).monospacedDigit() }
+            if !decision.reason.isEmpty {
+                Text(decision.reason).font(.caption)
+                    .foregroundStyle(decision.isWarning ? Color.orange : Color.secondary)
+            }
+            if !decision.candidates.isEmpty {
+                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 4) {
+                    ForEach(decision.candidates, id: \.label) { row in
+                        GridRow {
+                            Text(row.label)
+                            Text(row.figure).monospacedDigit().gridColumnAlignment(.trailing)
+                        }
+                        .font(.caption.weight(row.chosen ? .semibold : .regular))
+                    }
+                }
+                .padding(.top, 4)
+            }
+            ForEach(decision.notes, id: \.self) { note in
+                Text(note).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("auto-routing-decision")
     }
 }
 

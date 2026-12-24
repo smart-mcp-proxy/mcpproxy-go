@@ -153,6 +153,8 @@ export const useSystemStore = defineStore('system', () => {
   const routingMode = computed(() => routing.value?.routing_mode ?? status.value?.routing_mode ?? 'retrieve_tools')
   const pendingRoutingMode = computed(() => routing.value?.pending_routing_mode ?? '')
   const routingRestartRequired = computed(() => Boolean(routing.value?.restart_required))
+  // Spec 104: what "auto" chose. Only a core serving it sends the block.
+  const autoRouting = computed(() => routing.value?.auto_routing ?? null)
   // The two serialization axes (Spec 085 / Spec 102). The backend resolves them,
   // so an unset value still arrives as "full" — the ?? here only covers a daemon
   // that predates the fields.
@@ -853,6 +855,7 @@ export const useSystemStore = defineStore('system', () => {
     updateCommand,
     updateBehindSummary,
     routingMode,
+    autoRouting,
     pendingRoutingMode,
     routingRestartRequired,
     toolResponseMode,

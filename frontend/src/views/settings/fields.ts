@@ -69,7 +69,7 @@ export interface SettingField {
   // true (quarantine_enabled, telemetry.enabled, ...). See normalizeFieldDefaults
   // below for why. The shared fixture internal/config/testdata/
   // settings_nullable_defaults.json pins the boolean ones to the Go resolvers.
-  defaultValue?: string | boolean
+  defaultValue?: string | boolean | number
   // Default that depends on the rest of the config or on the edition (the
   // audit_log.* keys: an absent block resolves per edition, an explicit block
   // resolves differently). Receives an UNTOUCHED snapshot of the config, so
@@ -296,12 +296,13 @@ export const GENERAL_FIELDS: SettingField[] = [
     key: 'routing_mode',
     docs: '/features/routing-modes',
     label: 'How agents find tools',
-    help: 'Retrieve = agents search for tools first (best when you have many servers); Direct = every tool is listed to the agent; Code execution = agents call tools from JavaScript.',
+    help: 'Retrieve = agents search for tools first (best when you have many servers); Direct = every tool is listed to the agent; Code execution = agents call tools from JavaScript; Auto = each session gets the most complete tool list that fits the token budget below.',
     control: 'select',
     options: [
       { value: 'retrieve_tools', label: 'Retrieve — search tools first (recommended)' },
       { value: 'direct', label: 'Direct — list all tools' },
       { value: 'code_execution', label: 'Code execution' },
+      { value: 'auto', label: 'Auto — fit a token budget' },
     ],
     // /mcp binds its routing mode once at startup and http.ServeMux cannot
     // re-register, so this genuinely needs a restart. Without the flag the
@@ -338,6 +339,15 @@ export const GENERAL_FIELDS: SettingField[] = [
       { value: 'full', label: 'Full — complete schemas (default)' },
       { value: 'deferred', label: 'Deferred — signatures, schema on demand' },
     ],
+  },
+  {
+    key: 'context_budget_tokens',
+    docs: '/features/routing-modes#auto',
+    label: 'Token budget for Auto',
+    help: 'Applies to Auto mode. The most tokens the tool list may cost a session when it connects. A larger budget lists more tools up front; a smaller one makes agents search. Applies to new sessions.',
+    control: 'number',
+    min: 1,
+    defaultValue: 12000, // *int, nil = config.DefaultContextBudgetTokens
   },
   { key: 'tools_limit', label: 'Search results limit', help: 'How many tools a single tool-search returns to the agent.', control: 'number', min: 1, max: 1000 },
   { key: 'tool_response_limit', label: 'Max tool response size (characters)', help: 'Responses larger than this are truncated and cached so the agent can page through them. 0 = never truncate.', control: 'number', min: 0 },

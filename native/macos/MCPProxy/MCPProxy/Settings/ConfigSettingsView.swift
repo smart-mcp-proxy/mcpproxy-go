@@ -235,7 +235,7 @@ final class ConfigStore: ObservableObject {
     /// on success; throws on failure (incl. validation errors).
     func navigate(_ route: AppRoute) { appState.navigate(route) }
 
-    func save(_ keys: [String]) async throws -> (requiresRestart: Bool, reason: String?) {
+    func save(_ keys: [String]) async throws -> (requiresRestart: Bool, reason: String?, overrideNote: String?) {
         guard let api = appState.apiClient else {
             throw APIClientError.httpError(statusCode: 0, message: "Not connected to the core.")
         }
@@ -258,7 +258,15 @@ final class ConfigStore: ObservableObject {
         }
         revision += 1
         let requiresRestart = (result["requires_restart"] as? Bool) ?? false
-        return (requiresRestart, result["restart_reason"] as? String)
+        return (requiresRestart, result["restart_reason"] as? String, Self.overrideNote(result))
+    }
+
+    /// Saved to the file, but a variable in the core's environment still wins.
+    static func overrideNote(_ result: [String: Any]) -> String? {
+        guard let kept = result["overridden_by_environment"] as? [String: Any], !kept.isEmpty else { return nil }
+        return kept.keys.sorted()
+            .map { "\($0) is set by the environment and stays \(kept[$0]!)" }
+            .joined(separator: "; ")
     }
 
     // MARK: typed bindings
@@ -487,6 +495,7 @@ struct ConfigSectionView: View {
             savedNote = r.requiresRestart
                 ? "Saved — restart required\(r.reason.map { ": \($0)" } ?? "")"
                 : "Saved"
+            if let note = r.overrideNote { savedNote = "\(savedNote ?? "Saved"). \(note)" }
         } catch APIClientError.service(_, let body) where body.isGuardRefusal {
             guardRefusal = body
         } catch {

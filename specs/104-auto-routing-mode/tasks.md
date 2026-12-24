@@ -53,9 +53,9 @@
 
 ## Phase 6: US6, user interfaces (slice 4)
 
-- [ ] T050 [P] [US6] Web UI switcher and settings option in `frontend/src/utils/routingMode.ts`, `ModeSwitcher.vue`, `views/settings/fields.ts`
-- [ ] T051 [P] [US6] macOS tray glance and settings in `native/macos/MCPProxy/MCPProxy/Settings/SettingsCatalog.swift`
-- [ ] T052 [US6] List `auto` in `available_modes` once both can render it, in `internal/httpapi/server.go`, `clients.go`
+- [x] T050 [P] [US6] Web UI switcher and settings option in `frontend/src/utils/routingMode.ts`, `ModeSwitcher.vue`, `views/settings/fields.ts`
+- [x] T051 [P] [US6] macOS tray glance and settings in `native/macos/MCPProxy/MCPProxy/Settings/SettingsCatalog.swift`
+- [x] T052 [US6] List `auto` in `available_modes` once both can render it, in `internal/httpapi/server.go`, `clients.go`
 
 ## Phase 7: US6, telemetry (slice 5)
 

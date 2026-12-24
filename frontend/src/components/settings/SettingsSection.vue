@@ -206,6 +206,13 @@ function proceedConfirm() {
   void doSave()
 }
 
+// Saved to the file, but a variable in the core's environment still wins.
+function overrideNote(overridden?: Record<string, number>): string {
+  return Object.entries(overridden ?? {})
+    .map(([key, value]) => `${key} is set by the environment and stays ${value}`)
+    .join('; ')
+}
+
 async function doSave() {
   saving.value = true
   error.value = ''
@@ -226,7 +233,7 @@ async function doSave() {
         systemStore.addToast({
           type: resp.data.requires_restart ? 'warning' : 'success',
           title: resp.data.requires_restart ? 'Saved — restart required' : 'Settings saved',
-          message: (resp.data.changed_fields || keys).join(', '),
+          message: overrideNote(resp.data.overridden_by_environment) || (resp.data.changed_fields || keys).join(', '),
         })
         emit('saved', keys)
       }

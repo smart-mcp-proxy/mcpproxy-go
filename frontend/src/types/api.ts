@@ -628,6 +628,34 @@ export interface RoutingInfo {
    * work at all. Absent on daemons that predate the field.
    */
   code_execution_enabled?: boolean
+  /** Spec 104: present only while routing_mode is "auto". */
+  auto_routing?: AutoRoutingStatus
+}
+
+/** One tool list that `auto` measured. */
+export interface AutoRoutingCandidate {
+  rung: string
+  /** null when it was not measured. */
+  tokens: number | null
+}
+
+export interface AutoRoutingDecision {
+  rung: string
+  reason: string
+  candidates?: AutoRoutingCandidate[]
+  budget_tokens: number
+  scope?: { category: string; profile?: string }
+  historical?: boolean
+}
+
+/** `auto_routing` of GET /api/v1/routing. */
+export interface AutoRoutingStatus {
+  state: string
+  /** The budget in force now; a decision carries the one it was made with. */
+  budget_tokens: number
+  decision?: AutoRoutingDecision
+  other_scopes?: number
+  overridden_by_environment?: boolean
 }
 
 // Dashboard stats
@@ -1002,6 +1030,8 @@ export interface ConfigApplyResult {
   restart_reason?: string
   validation_errors?: ValidationError[]
   changed_fields?: string[]
+  /** Saved fields the environment overrides, with the value still in effect. */
+  overridden_by_environment?: Record<string, number>
 }
 
 export interface GetConfigResponse {

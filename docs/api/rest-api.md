@@ -858,7 +858,7 @@ Get the current routing mode and available MCP endpoints.
       "code_execution": "/mcp/code",
       "retrieve_tools": "/mcp/call"
     },
-    "available_modes": ["retrieve_tools", "direct", "code_execution"],
+    "available_modes": ["retrieve_tools", "direct", "code_execution", "auto"],
     "tool_response_mode": "full",
     "direct_tool_response_mode": "full",
     "pending_routing_mode": "",

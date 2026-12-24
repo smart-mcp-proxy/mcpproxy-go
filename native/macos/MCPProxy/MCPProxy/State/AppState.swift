@@ -196,6 +196,9 @@ final class AppState: ObservableObject {
     /// guidance as an alert — never a dead click — until that screen ships.
     @Published var pendingReloadHint: AttentionItem?
 
+    /// Spec 104: what "auto" routing chose; nil unless the core serves it.
+    @Published var autoRouting: AutoRoutingPresentation?
+
     // MARK: - Profiles and clients (Spec 108-k)
     /// Configured profiles (GET /profiles). Refreshed on connect and on SSE
     /// `profiles.changed`; the Profiles view, the tray Clients submenu and every
@@ -1139,6 +1142,7 @@ final class AppState: ObservableObject {
     /// blocks in CoreProcessManager.awaitExternalCore and MCPProxyApp.stopCore.
     func clearGlanceState() {
         if !attention.isEmpty { attention = [] }
+        if autoRouting != nil { autoRouting = nil }
         if !glanceActivity.isEmpty { glanceActivity = [] }
         if !glanceSessions.isEmpty { glanceSessions = [] }
         if usageTimeline != nil { usageTimeline = nil }
