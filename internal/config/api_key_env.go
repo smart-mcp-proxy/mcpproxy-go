@@ -133,6 +133,9 @@ func resolveAPIKeyRef(c *Config) error {
 // reference or the environment sets the key. It records no override: it is for
 // a file that did not load.
 func ReadAPIKeyRef(c *Config, configPath string) (string, error) {
+	if errs := validateSecretFileDirs(c); len(errs) > 0 {
+		return "", errs[0] // the loader refuses this allow-list as a whole
+	}
 	c.loadConfigPath = configPath
 	return readAPIKeyRef(c)
 }

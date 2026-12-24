@@ -254,6 +254,15 @@ func TestAutoStatus_ARemovedServerWithholdsItsMeasurement(t *testing.T) {
 
 	install(servers[:1])
 	assert.Equal(t, autoroute.StateNoCurrentAuthorized, f.statusFor(token).State, "removed from the configuration")
+
+	// So does a fallback: that something was pending was about that server too.
+	pending := &config.ServerConfig{Name: "late", Command: "true", Protocol: "stdio", Enabled: true}
+	install(append(slices.Clone(servers[:1]), pending))
+	rec := f.decide(t, withDirectRequestKindBox(auth.WithAuthContext(context.Background(), token)))
+	require.Equal(t, autoroute.CatalogPending, rec.Reason)
+	require.Equal(t, string(autoroute.CatalogPending), f.statusFor(token).State)
+	install(servers[:1])
+	assert.Equal(t, autoroute.StateNoCurrentAuthorized, f.statusFor(token).State)
 }
 
 // The Spec 108 projection drops a rule with an argument condition; the scope

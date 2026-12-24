@@ -275,7 +275,12 @@ func daemonAddressOf(explicitPath string) *config.Config {
 		}
 		file, cfg.Listen = nil, "" // the default port could be another daemon's
 	}
-	_ = json.Unmarshal(file["secret_file_dirs"], &cfg.SecretFileDirs)
+	// A key reference is read only under the rules the loader would apply: with
+	// a readable allow-list, and a known data_dir, whose secrets it adds.
+	rulesKnown := true
+	if dirs, ok := file["secret_file_dirs"]; ok {
+		rulesKnown = json.Unmarshal(dirs, &cfg.SecretFileDirs) == nil
+	}
 	for key, field := range map[string]*string{"listen": &cfg.Listen, "data_dir": &cfg.DataDir, "api_key": &cfg.APIKey} {
 		var value string
 		if json.Unmarshal(file[key], &value) != nil || value == "" {
@@ -291,6 +296,9 @@ func daemonAddressOf(explicitPath string) *config.Config {
 		}
 		// A reference is resolved by the loader only; the default stands in,
 		// but it cannot tell which key files the loader refuses.
+		if key == "data_dir" {
+			rulesKnown = false
+		}
 		if key == "data_dir" && os.Getenv(config.EnvAPIKeyFile) != "" {
 			return nil
 		}
@@ -303,9 +311,11 @@ func daemonAddressOf(explicitPath string) *config.Config {
 		return nil // the loader refuses that key file; do not send what it holds
 	}
 	if strings.Contains(cfg.APIKey, "${") {
-		if cfg.APIKey, err = config.ReadAPIKeyRef(cfg, path); err != nil {
-			cfg.APIKey = ""
+		key := ""
+		if rulesKnown {
+			key, _ = config.ReadAPIKeyRef(cfg, path) // "" when it cannot be read
 		}
+		cfg.APIKey = key
 	}
 	if dataDir != "" { // after the check, as in loadCLIConfig
 		cfg.DataDir = dataDir

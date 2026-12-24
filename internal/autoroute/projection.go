@@ -92,7 +92,7 @@ func current(rec Record) Projection {
 }
 
 // Caller is the projection for one scope: its own record or nothing. A record
-// that measured a server the caller no longer reaches is withheld.
+// that covers a server the caller no longer reaches is withheld.
 func (t *Tracker) Caller(scopeKey string, reaches func(server string) bool) Projection {
 	t.mu.Lock()
 	defer t.mu.Unlock()

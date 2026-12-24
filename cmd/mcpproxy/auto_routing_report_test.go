@@ -492,9 +492,19 @@ func TestAutoRouting_InvalidLocalConfig(t *testing.T) {
 		ref(fmt.Sprintf(`,"secret_file_dirs":[%q]`, dir))
 		_, code = runStatusCLI(t, "table")
 		assert.Equal(t, 0, code)
-		ref("")
-		_, code = runStatusCLI(t, "table")
-		assert.Equal(t, ExitCodePermissionError, code, "a file the loader would not read is not sent")
+		for name, extra := range map[string]string{
+			"not allowed":           "",
+			"undecodable allowlist": fmt.Sprintf(`,"secret_file_dirs":[%q,5]`, dir),
+			"rejected allowlist":    fmt.Sprintf(`,"secret_file_dirs":[%q,"relative"]`, dir),
+		} {
+			ref(extra)
+			assert.Emptyf(t, daemonAddressOf(path).APIKey, "%s: a file the loader would not read is not sent", name)
+			_, code = runStatusCLI(t, "table")
+			assert.Equal(t, ExitCodePermissionError, code, name)
+		}
+		body := fmt.Sprintf(`{"data_dir":"${env:SOMEWHERE}","api_key":%q,"secret_file_dirs":[%q]}`, "${file:"+keyFile+"}", dir)
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		assert.Empty(t, daemonAddressOf(path).APIKey, "unknown data_dir")
 	})
 	t.Run("a malformed file, the daemon named elsewhere", func(t *testing.T) {
 		path := daemon.start(t, routingTestKey, "")

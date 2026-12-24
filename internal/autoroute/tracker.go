@@ -23,7 +23,8 @@ type Input struct {
 	Encoding   string
 	Candidates [3]Candidate
 	Fallback   Reason
-	// Servers are the servers the measurement covers.
+	// Servers are the servers the measurement covers, or that a fallback was
+	// decided for.
 	Servers []string
 }
 
@@ -34,7 +35,7 @@ type scopeState struct {
 	open     int    // sessions still bound
 	endedAt  time.Time
 	seq      uint64
-	servers  []string // what the latest record measured
+	servers  []string // what the latest record covers
 }
 
 type boundRecord struct {
@@ -112,7 +113,6 @@ func (t *Tracker) Publish(in Input, rec Record) {
 		if st.seq == 0 || st.latest.Reason != in.Fallback {
 			t.rememberLocked(rec)
 		}
-		st.servers = nil
 	} else {
 		if st.verdict == nil || st.verdict.Revision != rec.Revision {
 			t.rememberLocked(rec)
@@ -122,8 +122,8 @@ func (t *Tracker) Publish(in Input, rec Record) {
 			st.verdict = &rec
 			st.eligible = eligibilityOf(rec)
 		}
-		st.servers = slices.Clone(in.Servers)
 	}
+	st.servers = slices.Clone(in.Servers)
 	t.seq++
 	st.latest, st.seq = rec, t.seq
 	t.last[rec.Scope] = boundRecord{rec: rec, seq: t.seq}

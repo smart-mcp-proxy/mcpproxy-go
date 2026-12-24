@@ -240,6 +240,13 @@ func (r *autoRouter) measure(ctx context.Context, cfg *config.Config, caller aut
 	if s := r.p.mainServer; s != nil && s.runtime != nil {
 		servers = s.runtime.Supervisor().StateView().Snapshot().Servers
 	}
+	covered := map[string]bool{}
+	for _, sc := range cfg.Servers {
+		if sc != nil && r.p.serverInScope(caller.auth, caller.resolution.Scope, sc.Name) {
+			covered[sc.Name] = true
+		}
+	}
+	in.Servers = sorted(slices.Collect(maps.Keys(covered))) // also of a fallback
 	cat := r.p.loadDirectCatalog()
 	if cat == nil || !r.settled(cfg, caller, servers, cat) {
 		in.Fallback = autoroute.CatalogPending
@@ -251,12 +258,6 @@ func (r *autoRouter) measure(ctx context.Context, cfg *config.Config, caller aut
 		return
 	}
 
-	covered := map[string]bool{}
-	for _, sc := range cfg.Servers {
-		if sc != nil && r.p.serverInScope(caller.auth, caller.resolution.Scope, sc.Name) {
-			covered[sc.Name] = true
-		}
-	}
 	hashes := make([]string, 0, len(autoroute.Rungs))
 	for i, rung := range autoroute.Rungs {
 		result, err := r.list(ctx, rung)
@@ -284,7 +285,7 @@ func (r *autoRouter) measure(ctx context.Context, cfg *config.Config, caller aut
 			return
 		}
 	}
-	in.Servers = sorted(slices.Collect(maps.Keys(covered)))
+	in.Servers = sorted(slices.Collect(maps.Keys(covered))) // with those only the catalog still holds
 	in.Encoding = tokens.SafeGetDefaultEncoding(tokenizer)
 	// The budget stays outside the hash: it is read from the override registry,
 	// which also holds the API key, and CodeQL cannot tell the two apart.
