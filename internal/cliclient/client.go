@@ -164,10 +164,36 @@ func NewClientWithAPIKey(endpoint, apiKey string, logger *zap.SugaredLogger) *Cl
 			// Spec 042: wrap transport so every request carries the
 			// X-MCPProxy-Client: cli/<version> header, plus X-API-Key
 			// when the client was constructed with one.
-			Transport: &surfaceHeaderTransport{base: transport, apiKey: apiKey},
+			Transport:     &surfaceHeaderTransport{base: transport, apiKey: apiKey},
+			CheckRedirect: refuseOtherHosts,
 		},
 		logger: logger,
 	}
+}
+
+func portOf(u *url.URL) string {
+	switch {
+	case u.Port() != "":
+		return u.Port()
+	case u.Scheme == "https":
+		return "443"
+	default:
+		return "80"
+	}
+}
+
+// refuseOtherHosts stops at a redirect that leaves the server asked: the
+// transport would send the API key along. Another port is another server; only
+// the upgrade from http to https on the default ports is the same one. Each hop
+// is compared with the one before it, so a chain cannot go back to http.
+func refuseOtherHosts(req *http.Request, via []*http.Request) error {
+	from, to := via[len(via)-1].URL, req.URL
+	same := from.Scheme == to.Scheme && portOf(from) == portOf(to)
+	upgrade := from.Scheme == "http" && to.Scheme == "https" && portOf(from) == "80" && portOf(to) == "443"
+	if from.Hostname() != to.Hostname() || (!same && !upgrade) || len(via) >= 10 {
+		return http.ErrUseLastResponse
+	}
+	return nil
 }
 
 // NewClientWithBearer creates a CLI HTTP client that authenticates with a JWT

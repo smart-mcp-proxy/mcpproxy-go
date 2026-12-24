@@ -94,7 +94,8 @@ func (f *autoFixture) publish(tools []*config.ToolMetadata) {
 
 func (f *autoFixture) decide(t testing.TB, ctx context.Context) autoroute.Record {
 	t.Helper()
-	f.p.autoRouting.decide(ctx)
+	_, publish := f.p.autoRouting.propose(ctx)
+	publish()
 	latest := f.p.autoRouting.snapshot().Latest
 	require.NotEmpty(t, latest)
 	return latest[0]
@@ -357,7 +358,7 @@ func TestAutoRouting_InitializeOnTheDefaultEndpointDecides(t *testing.T) {
 	require.Len(t, snap.Latest, 1)
 	assert.Equal(t, autoroute.DirectFull, snap.Latest[0].Rung)
 
-	got := f.p.mainServer.AutoRouting()
+	got := f.p.mainServer.AutoRouting(context.Background())
 	require.NotNil(t, got)
 	assert.True(t, got.Applied)
 	assert.Equal(t, "decided", got.State)
@@ -366,7 +367,7 @@ func TestAutoRouting_InitializeOnTheDefaultEndpointDecides(t *testing.T) {
 func TestAutoRouting_IsAbsentInFixedModes(t *testing.T) {
 	p, _ := createTestProxyWithRuntime(t, nil)
 	assert.Nil(t, p.autoRouting)
-	assert.Nil(t, p.mainServer.AutoRouting())
+	assert.Nil(t, p.mainServer.AutoRouting(context.Background()))
 }
 
 func TestAutoRouting_CountCacheIsBounded(t *testing.T) {

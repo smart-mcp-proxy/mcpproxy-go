@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/server/tokens"
 )
@@ -117,42 +119,64 @@ func hashBytes(raw []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// decide returns the binding of the session initializing on ctx. It never
-// fails: an initialize must not depend on it. The caller releases the binding.
-func (r *autoRouter) decide(ctx context.Context) (b *autoBinding) {
+// maxMeasurements bounds how often a policy edit restarts one measurement.
+const maxMeasurements = 3
+
+// propose returns the binding for the session initializing on ctx, and publish,
+// which records it once the transport accepted the session and counts that
+// session on its scope. It never fails: an initialize must not depend on it.
+func (r *autoRouter) propose(ctx context.Context) (b *autoBinding, publish func()) {
 	var in autoroute.Input
 	defer func() {
 		if rec := recover(); rec != nil {
 			r.p.logger.Error("auto routing measurement panicked", zap.Any("panic", rec))
 			if in.ScopeKey == "" {
-				b = r.floorBinding()
+				b, publish = r.floorBinding(), func() {}
 				return
 			}
 			in.Fallback = autoroute.MeasurementError
-			b = newAutoBinding(r.tracker.Bind(in), in.ScopeKey)
+			b, publish = r.proposal(in)
 		}
 	}()
 
 	if auth.AuthContextFromContext(ctx).IsRemote() {
-		return r.floorBinding() // the tunnel serves its own fixed surface
+		return r.floorBinding(), func() {} // the tunnel serves its own fixed surface
 	}
 	// Resolve the profile the way tools/list does, and record nothing on the
 	// session. The box makes the direct filters answer as for a listing.
 	ctx = withDirectRequestKindBox(listOnlyProfileResolution(ctx))
 	setDirectRequestKind(ctx, directRequestKindList)
 
-	r.observeConfig()
-	cfg := r.p.currentConfig()
-	caller := r.callerOf(ctx)
-	in = autoroute.Input{ScopeKey: caller.key, Scope: caller.label, Budget: cfg.EffectiveContextBudgetTokens()}
-	r.measure(ctx, cfg, caller, &in)
+	// One profile index for the key, the listing filters and the counts: a
+	// reload in between must not store its measurement under the earlier key.
+	ctx = withProfileRequestIndex(ctx, r.p.profileIndexCurrent(ctx))
 
-	rec := r.tracker.Bind(in)
+	r.observeConfig()
+	for attempt := 1; ; attempt++ {
+		// The filters also read the policy document, which no context carries.
+		policy := r.p.policySnapshot()
+		cfg := r.p.currentConfig()
+		caller := r.callerOf(ctx)
+		in = autoroute.Input{ScopeKey: caller.key, Scope: caller.label, Budget: cfg.EffectiveContextBudgetTokens()}
+		r.measure(ctx, cfg, caller, &in)
+		if samePolicy(policy, r.p.policySnapshot()) {
+			break
+		}
+		if attempt == maxMeasurements {
+			in.Fallback = autoroute.MeasurementError
+			break
+		}
+	}
+	return r.proposal(in)
+}
+
+func (r *autoRouter) proposal(in autoroute.Input) (*autoBinding, func()) {
+	rec := r.tracker.Propose(in)
 	r.p.logger.Debug("auto routing verdict",
 		zap.String("rung", string(rec.Rung)),
 		zap.String("reason", string(rec.Reason)),
 		zap.Int("budget_tokens", rec.BudgetTokens))
-	return newAutoBinding(rec, in.ScopeKey)
+	return newAutoBinding(rec, in.ScopeKey), func() { r.tracker.Publish(in, rec) }
 }
 
 // autoCaller is the authorization a verdict is measured for.
@@ -175,17 +199,21 @@ func (r *autoRouter) callerOf(ctx context.Context) autoCaller {
 
 	identity := struct {
 		Type, Kind, User, Profile    string
+		Rules, Policy                string
 		Anonymous, ProfileScoped     bool
 		Servers, Tiers, ProfileReach []string
-	}{Profile: res.Name, ProfileScoped: res.Scope != nil, ProfileReach: sorted(res.Scope.AllowedServerNames())}
+	}{Profile: res.Name, Policy: r.p.policyProfileHash(res.Name), ProfileScoped: res.Scope != nil, ProfileReach: sorted(res.Scope.AllowedServerNames())}
 	if res.Policy != nil && res.Policy.AllServers {
 		// Its reach is a rule, not today's server list: a new server is a
 		// catalog change and must not drop the scope's history.
 		identity.ProfileReach = []string{config.ProfileAllServers}
 	}
+	if res.Policy != nil {
+		identity.Rules = hex.EncodeToString(res.Policy.Fingerprint[:])
+	}
 	if a := c.auth; a != nil {
 		identity.Type, identity.Kind, identity.User, identity.Anonymous = a.Type, a.TokenKind, a.UserID, a.Anonymous
-		identity.Servers, identity.Tiers = sorted(a.AllowedServers), sorted(a.Permissions)
+		identity.Servers, identity.Tiers = sorted(a.GrantedServers()), sorted(a.Permissions)
 	}
 	c.key = hashJSON(identity)
 
@@ -212,6 +240,13 @@ func (r *autoRouter) measure(ctx context.Context, cfg *config.Config, caller aut
 	if s := r.p.mainServer; s != nil && s.runtime != nil {
 		servers = s.runtime.Supervisor().StateView().Snapshot().Servers
 	}
+	covered := map[string]bool{}
+	for _, sc := range cfg.Servers {
+		if sc != nil && r.p.serverInScope(caller.auth, caller.resolution.Scope, sc.Name) {
+			covered[sc.Name] = true
+		}
+	}
+	in.Servers = sorted(slices.Collect(maps.Keys(covered))) // also of a fallback
 	cat := r.p.loadDirectCatalog()
 	if cat == nil || !r.settled(cfg, caller, servers, cat) {
 		in.Fallback = autoroute.CatalogPending
@@ -244,12 +279,13 @@ func (r *autoRouter) measure(ctx context.Context, cfg *config.Config, caller aut
 		}
 		hashes = append(hashes, hash)
 		in.Candidates[i] = autoroute.Candidate{Rung: rung, Tokens: autoroute.Int(count)}
-		if err := r.countTools(&in.Candidates[i], cfg, caller, cat, result.Tools); err != nil {
+		if err := r.countTools(&in.Candidates[i], cfg, caller, cat, result.Tools, covered); err != nil {
 			r.p.logger.Warn("auto routing could not count tools", zap.String("rung", string(rung)), zap.Error(err))
 			in.Fallback = autoroute.MeasurementError
 			return
 		}
 	}
+	in.Servers = sorted(slices.Collect(maps.Keys(covered))) // with those only the catalog still holds
 	in.Encoding = tokens.SafeGetDefaultEncoding(tokenizer)
 	// The budget stays outside the hash: it is read from the override registry,
 	// which also holds the API key, and CodeQL cannot tell the two apart.
@@ -389,8 +425,9 @@ func (r *autoRouter) count(tokenizer tokens.Tokenizer, raw []byte) (int, string,
 }
 
 // countTools fills in how many upstream tools and servers the caller sees
-// listed, and can find, on the candidate surface.
-func (r *autoRouter) countTools(c *autoroute.Candidate, cfg *config.Config, caller autoCaller, cat *directCatalog, listed []mcp.Tool) error {
+// listed, and can find, on the candidate surface, and adds those servers to
+// covered: the published catalog can lag behind cfg.
+func (r *autoRouter) countTools(c *autoroute.Candidate, cfg *config.Config, caller autoCaller, cat *directCatalog, listed []mcp.Tool, covered map[string]bool) error {
 	tools, seen := 0, map[string]bool{}
 	if c.Rung != autoroute.RetrieveCompact {
 		// The direct surfaces have no search: what is listed is all there is.
@@ -421,25 +458,51 @@ func (r *autoRouter) countTools(c *autoroute.Candidate, cfg *config.Config, call
 		}
 		c.ListedTools, c.ListedServers = autoroute.Int(0), autoroute.Int(0)
 	}
+	maps.Copy(covered, seen)
 	c.DiscoverableTools, c.DiscoverableServers = autoroute.Int(tools), autoroute.Int(len(seen))
 	return nil
 }
 
 func (r *autoRouter) snapshot() autoroute.Snapshot { return r.tracker.Snapshot() }
 
-// AutoRouting returns the auto-routing verdicts, nil when auto is not served.
-func (s *Server) AutoRouting() *autoroute.Status {
+// AutoRouting returns what the caller on ctx may see of the verdicts, nil when
+// auto is not served.
+func (s *Server) AutoRouting(ctx context.Context) *autoroute.Status {
 	if s.mcpProxy == nil || s.mcpProxy.autoRouting == nil {
 		return nil
 	}
-	status := &autoroute.Status{
-		Applied:      true,
-		BudgetTokens: s.mcpProxy.currentConfig().EffectiveContextBudgetTokens(),
-		State:        autoroute.StateDecided,
-		Snapshot:     s.mcpProxy.autoRouting.snapshot(),
+	r := s.mcpProxy.autoRouting
+	status := &autoroute.Status{Applied: true, BudgetTokens: s.mcpProxy.currentConfig().EffectiveContextBudgetTokens()}
+	if auth.IsScopedCaller(ctx) {
+		// The key is made from the authorization as it is now, so a record of
+		// a broader one is not found.
+		caller := r.callerOf(listOnlyProfileResolution(ctx))
+		configured := map[string]bool{}
+		for _, sc := range s.mcpProxy.currentConfig().Servers {
+			if sc != nil {
+				configured[sc.Name] = true
+			}
+		}
+		status.Projection = r.tracker.Caller(caller.key, func(server string) bool {
+			return configured[server] && s.mcpProxy.serverInScope(caller.auth, caller.resolution.Scope, server)
+		})
+		return status
 	}
-	if len(status.Latest) == 0 && len(status.Recent) == 0 {
-		status.State = autoroute.StateNoSession
-	}
+	admin := r.tracker.Admin()
+	_, admin.OverriddenByEnvironment = config.ContextBudgetFromEnvironment()
+	status.Projection, status.AdminView = admin.Projection, &admin.AdminView
 	return status
+}
+
+// SessionRouting returns the surface a live session on /mcp is bound to, nil
+// for every other session.
+func (s *Server) SessionRouting(sessionID string) *contracts.SessionRouting {
+	if s.mcpProxy == nil || s.mcpProxy.autoRouting == nil {
+		return nil
+	}
+	b := s.mcpProxy.autoRouting.bound(sessionID)
+	if b == nil {
+		return nil
+	}
+	return &contracts.SessionRouting{Rung: string(b.rung), Reason: string(b.reason), Revision: b.revision}
 }

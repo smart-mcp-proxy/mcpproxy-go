@@ -2179,7 +2179,7 @@ Many configuration options can be overridden via environment variables:
 | `MCPPROXY_DATA` | `data_dir` | Override data directory only (legacy name; `MCPPROXY_DATA_DIR` wins) |
 | `MCPPROXY_TOOL_RESPONSE_MODE` | `tool_response_mode` | `retrieve_tools` serialization: `full` (default) or `compact` |
 | `MCPPROXY_DIRECT_TOOL_RESPONSE_MODE` | `direct_tool_response_mode` | Direct enumeration surface serialization: `full` (default) or `deferred` |
-| `MCPPROXY_CONTEXT_BUDGET_TOKENS` | `context_budget_tokens` | Token budget of `routing_mode: "auto"`; a value that is not a positive whole number stops the start. While it is set, a budget saved in the file or through the API has no effect |
+| `MCPPROXY_CONTEXT_BUDGET_TOKENS` | `context_budget_tokens` | Token budget of `routing_mode: "auto"`; a value that is not a positive whole number stops the start. While it is set, a budget saved in the file or through the API has no effect; the API answer says so in `overridden_by_environment` |
 | `MCPPROXY_MAX_CONCURRENT_REQUESTS` | `max_concurrent_requests` | Global aggregate cap on concurrent upstream tool calls (`0` disables it). See [Concurrency Limits](#concurrency-limits--request-queueing) |
 | `MCPPROXY_QUEUE_SIZE` | `queue_size` | Global aggregate wait-queue length (`0` = shed at the cap) |
 | `MCPPROXY_QUEUE_TIMEOUT` | `queue_timeout` | Global aggregate queue wait budget, e.g. `30s` |

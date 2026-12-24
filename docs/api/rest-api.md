@@ -133,6 +133,8 @@ Get server status and statistics. The `data` object carries `running`, `edition`
 
 `GET /api/v1/config` keeps returning the stored `telemetry.enabled`, which can differ from `enabled` here when an environment variable overrides it. A dev (non-release) build never transmits whatever `enabled` says.
 
+**`auto_routing`** is present only while `routing_mode` is `auto`: `{state, rung, reason}` of the latest decision, `historical` when it expired, and the whole `decision` when only scoped sessions connected. An agent token gets its own scope only. See `GET /api/v1/routing`.
+
 While an environment variable forces telemetry off, `POST /api/v1/config/apply` and `PATCH /api/v1/config` answer `422` and write nothing if the document would change `telemetry.enabled` (the value is judged after decoding, so a miscased key is caught too). A document that leaves `telemetry.enabled` as stored is accepted.
 
 ### Servers
@@ -872,7 +874,7 @@ Get the current routing mode and available MCP endpoints.
 | `restart_required` | True exactly when `pending_routing_mode` is set. |
 | `tool_response_mode` | Spec 085 serialization of `retrieve_tools` results, resolved (`full` when unset). Hot-reloadable. |
 | `direct_tool_response_mode` | Spec 102 serialization of direct-surface listings, resolved (`full` when unset). Hot-reloadable. |
-| `auto_routing` | Only while `routing_mode` is `auto`, and only for administrators: `{applied, budget_tokens, state, latest[], recent[]}`. `applied` is `true`: `/mcp` serves each session the recorded surface. `state` is `no_session_evaluated` or `decided`. The records are explained in [Auto](../features/routing-modes.md#auto). |
+| `auto_routing` | Only while `routing_mode` is `auto`: `{applied, budget_tokens, state, decision}`, for administrators also `latest[]`, `recent[]`, `other_scopes` and `overridden_by_environment`. An agent token gets the decision for its own current authorization, or the state `no_current_authorized_verdict`. `state` is `decided`, `no_session_evaluated`, `no_unscoped_verdict` (`decision` is the latest scoped one), `no_retained_verdict` (`decision` expired and has `historical: true`), or the reason of a fallback. The records are explained in [Auto](../features/routing-modes.md#auto). |
 
 A restart-gated change is persisted immediately and reported as pending; later
 changes to other settings apply hot and leave it pending. Re-applying the mode
@@ -2198,7 +2200,10 @@ Get current configuration.
 
 #### POST /api/v1/config/apply
 
-Apply configuration changes.
+Apply configuration changes. When `MCPPROXY_CONTEXT_BUDGET_TOKENS` overrides a changed
+`context_budget_tokens`, the change is saved and `overridden_by_environment`
+holds the value that stays in effect: `{"context_budget_tokens": 20000}`. `PATCH /api/v1/config`
+answers the same way.
 
 #### POST /api/v1/config/validate
 
@@ -2378,7 +2383,7 @@ List recent MCP sessions.
 | `client` | string | Sessions whose credential is bound to this client id; `-` selects sessions with none |
 | `token` | string | Sessions that initialized with this token name; `-` selects sessions with none. `agent` is an alias of `token`; naming two different tokens returns `400` |
 
-Each row carries `client_id`, `token_name`, `profile` and `profile_source` (`pin`, `binding`, `url`, `session`, `anonymous` or `none`); they are empty on sessions recorded before Profiles v3. `from` is where the connection came from, as on [`GET /api/v1/clients`](#get-apiv1clients). `client_name` is not a sessions filter and returns `400` (`client_name is not supported on this endpoint; filter by client`). The scope filters are applied before the `limit` truncation, so `total` is the filtered count.
+Each row carries `client_id`, `token_name`, `profile` and `profile_source` (`pin`, `binding`, `url`, `session`, `anonymous` or `none`); they are empty on sessions recorded before Profiles v3. `from` is where the connection came from, as on [`GET /api/v1/clients`](#get-apiv1clients). A live session on `/mcp` under `routing_mode: "auto"` has `auto_routing` with its `rung`, `reason` and `revision` (no `revision` when nothing was measured, as in `catalog_pending`). `client_name` is not a sessions filter and returns `400` (`client_name is not supported on this endpoint; filter by client`). The scope filters are applied before the `limit` truncation, so `total` is the filtered count.
 
 The `status` filter is applied during the storage walk, **before** the `limit`
 truncation, so a long-running session that is still active is returned even when

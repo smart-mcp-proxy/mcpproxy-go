@@ -62,8 +62,11 @@ type AuthContext struct {
 	// proposal ownership and is never returned.
 	CredentialID   string
 	AllowedServers []string // Servers this token can access (nil = all for admin)
-	Permissions    []string // Permission tiers (nil = all for admin)
-	ProfilePin     string   // Profile this agent token is pinned to (Profiles v2 T3; empty if unpinned)
+	// grant is AllowedServers as the token holds it, once BoundToPinReach
+	// narrowed that field. See GrantedServers.
+	grant       *[]string
+	Permissions []string // Permission tiers (nil = all for admin)
+	ProfilePin  string   // Profile this agent token is pinned to (Profiles v2 T3; empty if unpinned)
 
 	// TokenKind, ClientID and ProfileMode are the Spec 108-c client-
 	// credential identity, copied from AgentToken at authentication
@@ -242,7 +245,22 @@ func (ac *AuthContext) BoundToPinReach(reach []string) *AuthContext {
 	}
 	bound := *ac
 	bound.AllowedServers = visible
+	if bound.grant == nil {
+		granted := ac.AllowedServers
+		bound.grant = &granted
+	}
 	return &bound
+}
+
+// GrantedServers is the token's own server grant, before a profile pin
+// narrowed AllowedServers. It identifies the credential (Spec 104 keys a
+// verdict on it, over REST and /mcp alike) and never answers what the caller
+// may see: AllowedServers does.
+func (ac *AuthContext) GrantedServers() []string {
+	if ac.grant != nil {
+		return *ac.grant
+	}
+	return ac.AllowedServers
 }
 
 // HasPermission checks whether this context includes the given permission.

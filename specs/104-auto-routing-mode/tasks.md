@@ -45,11 +45,11 @@
 
 ## Phase 5: US6, API and CLI (slice 3)
 
-- [ ] T040 [US6] Agent-token projection with `no_current_authorized_verdict` (FR-021) in `internal/httpapi/server.go`
-- [ ] T041 [US6] Historical last-bound record and the remaining no-decision states in `internal/autoroute/tracker.go`
-- [ ] T042 [US6] `overridden_by_environment` on config writes (FR-002) in `internal/httpapi/server.go`
-- [ ] T043 [US6] `/api/v1/status` and session listing in `internal/httpapi/server.go`
-- [ ] T044 [US6] `doctor` and `status` state table, authorization failure told apart from no daemon (FR-022) in `cmd/mcpproxy/doctor_cmd.go`, `status_cmd.go`
+- [x] T040 [US6] Agent-token projection with `no_current_authorized_verdict` (FR-021) in `internal/httpapi/server.go`
+- [x] T041 [US6] Historical last-bound record and the remaining no-decision states in `internal/autoroute/tracker.go`
+- [x] T042 [US6] `overridden_by_environment` on config writes (FR-002) in `internal/httpapi/server.go`
+- [x] T043 [US6] `/api/v1/status` and session listing in `internal/httpapi/server.go`
+- [x] T044 [US6] `doctor` and `status` state table, authorization failure told apart from no daemon (FR-022) in `cmd/mcpproxy/doctor_cmd.go`, `status_cmd.go`
 
 ## Phase 6: US6, user interfaces (slice 4)
 

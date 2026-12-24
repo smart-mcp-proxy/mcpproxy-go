@@ -28,6 +28,8 @@ type autoBinding struct {
 	rung     autoroute.Rung
 	budget   int
 	scopeKey string // "" when no verdict was recorded
+	reason   autoroute.Reason
+	revision string
 
 	// terminated is set when the client ends the session: what is still
 	// running finishes, but nobody is told.
@@ -38,7 +40,15 @@ type autoBinding struct {
 }
 
 func newAutoBinding(rec autoroute.Record, scopeKey string) *autoBinding {
-	return &autoBinding{rung: rec.Rung, budget: rec.BudgetTokens, scopeKey: scopeKey, seen: map[string]*seenLists{}}
+	return &autoBinding{
+		rung: rec.Rung, budget: rec.BudgetTokens, scopeKey: scopeKey, reason: rec.Reason, revision: rec.Revision,
+		seen: map[string]*seenLists{},
+	}
+}
+
+// forSession is a new session's own binding to the verdict of b.
+func (b *autoBinding) forSession() *autoBinding {
+	return newAutoBinding(autoroute.Record{Rung: b.rung, BudgetTokens: b.budget, Reason: b.reason, Revision: b.revision}, b.scopeKey)
 }
 
 func (r *autoRouter) floorBinding() *autoBinding {
@@ -209,11 +219,11 @@ type autoEndpoint struct {
 func (e *autoEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id := r.Header.Get(mcpserver.HeaderKeySessionID)
 	b := e.router.bound(id)
+	var publish func() // set while the verdict of a new session is not recorded
 	switch {
 	case b != nil:
 	case r.Method == http.MethodPost && isInitializeRequest(r):
-		b = e.router.decide(r.Context())
-		defer e.router.tracker.Release(b.scopeKey) // what is bound below holds it too
+		b, publish = e.router.propose(r.Context())
 	case id != "" || r.Method == http.MethodGet || r.Method == http.MethodDelete:
 		http.Error(w, "Session not found", http.StatusNotFound)
 		return
@@ -236,11 +246,15 @@ func (e *autoEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		sw := &statusWriter{ResponseWriter: &boundWriter{ResponseWriter: w, b: b}}
 		sw.onHeader = func(h http.Header) {
-			// An initialize is answered with a new id. One sent on a live
+			// Only an accepted initialize is answered with a new id. One sent on a live
 			// session keeps that session's rung.
 			if created := h.Get(mcpserver.HeaderKeySessionID); created != "" && created != id {
-				e.router.tracker.Hold(b.scopeKey)
-				e.router.bind(created, newAutoBinding(autoroute.Record{Rung: b.rung, BudgetTokens: b.budget}, b.scopeKey))
+				if publish != nil {
+					publish()
+				} else {
+					e.router.tracker.Hold(b.scopeKey)
+				}
+				e.router.bind(created, b.forSession())
 			}
 		}
 		lane.ServeHTTP(sw, r)

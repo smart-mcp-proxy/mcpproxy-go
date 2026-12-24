@@ -70,8 +70,26 @@ func ResolveRoutingMode(mode string) string {
 // EffectiveContextBudgetTokens resolves the Spec 104 token budget in force:
 // MCPPROXY_CONTEXT_BUDGET_TOKENS while it is set, whatever an edit saved.
 func (c *Config) EffectiveContextBudgetTokens() int {
+	if v, ok := ContextBudgetFromEnvironment(); ok {
+		return v
+	}
+	return c.ConfiguredContextBudgetTokens()
+}
+
+// ContextBudgetFromEnvironment is the budget MCPPROXY_CONTEXT_BUDGET_TOKENS
+// sets, ok=false when it sets none.
+func ContextBudgetFromEnvironment() (tokens int, ok bool) {
 	if v, ok := envOverrideValue(FieldContextBudgetTokens); ok && v != nil {
-		return *v
+		return *v, true
+	}
+	return 0, false
+}
+
+// ContextBudgetInFile is the budget the configuration file held when it was
+// last loaded, also while the environment overrides it.
+func (c *Config) ContextBudgetInFile() int {
+	if v, ok := envOverriddenFileValue(FieldContextBudgetTokens); ok {
+		return (&Config{ContextBudgetTokens: v}).ConfiguredContextBudgetTokens()
 	}
 	return c.ConfiguredContextBudgetTokens()
 }

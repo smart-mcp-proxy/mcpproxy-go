@@ -722,7 +722,7 @@ func TestAutoServing_ThroughTheRealServer(t *testing.T) {
 		}, 20*time.Second, 200*time.Millisecond, "%s", path)
 	}
 	assert.Contains(t, connectAuto(t, env.baseURL()+"/mcp/call", "").tools(), "retrieve_tools", "FR-013")
-	assert.True(t, env.proxyServer.AutoRouting().Applied)
+	assert.True(t, env.proxyServer.AutoRouting(context.Background()).Applied)
 }
 
 // SC-004: a session on an unchanged catalog reuses the token counts. The cached
@@ -993,4 +993,20 @@ func TestAutoServing_UnlabelledBodyIsNeverHTML(t *testing.T) {
 			assert.Empty(t, rec.Header().Get("Content-Type"), "an answer without a body gets no type")
 		})
 	}
+}
+
+// The transport refuses this initialize, so there was no session to decide for.
+func TestAutoServing_ARefusedInitializeLeavesNoVerdict(t *testing.T) {
+	f := newAutoFixture(t, []*config.ToolMetadata{readTool("a", "one")}, nil)
+	url := f.serve(t)
+	resp, err := http.Post(url, "text/plain", strings.NewReader(idleInitialize))
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.NotEqual(t, http.StatusOK, resp.StatusCode)
+	got := f.statusFor(auth.AdminContext())
+	assert.Equal(t, autoroute.StateNoSession, got.State)
+	assert.Empty(t, got.Recent)
+
+	connectAuto(t, url, "")
+	assert.Equal(t, autoroute.StateDecided, f.statusFor(auth.AdminContext()).State)
 }

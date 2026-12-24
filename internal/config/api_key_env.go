@@ -109,26 +109,9 @@ func ResolveEnvAPIKey() (EnvAPIKeyResult, error) {
 // overrides the config file's key, so with one present the reference is left
 // as written, unread, for EnsureAPIKey's override to replace.
 func resolveAPIKeyRef(c *Config) error {
-	if !secret.IsSecretRef(c.APIKey) {
-		return nil
-	}
-	envKey, err := ResolveEnvAPIKey()
-	if err != nil {
+	resolved, err := readAPIKeyRef(c)
+	if err != nil || resolved == "" {
 		return err
-	}
-	if envKey.Set && envKey.Key != "" {
-		return nil
-	}
-	resolver := BuildSecretResolver(c, c.loadConfigPath, secret.ScopeProxy)
-	resolved, err := resolver.ExpandSecretRefs(context.Background(), c.APIKey)
-	if err != nil {
-		// The error is deliberately a fixed sentence: ExpandSecretRefs' own
-		// text quotes the reference, and the api_key field is the one value
-		// no error or log line may carry. The operator knows which field it is.
-		return errors.New("api_key: could not resolve the secret reference; check that the referenced file, environment variable or keyring entry exists and is readable")
-	}
-	if resolved == "" {
-		return fmt.Errorf("api_key: the reference resolved to an empty value")
 	}
 	// api_key is fixed for the life of the process (a reload pins the running
 	// value), and this load may be one that never becomes the live config, such
@@ -143,6 +126,43 @@ func resolveAPIKeyRef(c *Config) error {
 	}
 	OverrideForProcess(c, FieldAPIKey, OverrideSourceEnv, resolved)
 	return nil
+}
+
+// ReadAPIKeyRef is the key behind an api_key that is a secret reference, read
+// under the file rules of c as loaded from configPath. "" when api_key is no
+// reference or the environment sets the key. It records no override: it is for
+// a file that did not load.
+func ReadAPIKeyRef(c *Config, configPath string) (string, error) {
+	if errs := validateSecretFileDirs(c); len(errs) > 0 {
+		return "", errs[0] // the loader refuses this allow-list as a whole
+	}
+	c.loadConfigPath = configPath
+	return readAPIKeyRef(c)
+}
+
+func readAPIKeyRef(c *Config) (string, error) {
+	if !secret.IsSecretRef(c.APIKey) {
+		return "", nil
+	}
+	envKey, err := ResolveEnvAPIKey()
+	if err != nil {
+		return "", err
+	}
+	if envKey.Set && envKey.Key != "" {
+		return "", nil
+	}
+	resolver := BuildSecretResolver(c, c.loadConfigPath, secret.ScopeProxy)
+	resolved, err := resolver.ExpandSecretRefs(context.Background(), c.APIKey)
+	if err != nil {
+		// The error is deliberately a fixed sentence: ExpandSecretRefs' own
+		// text quotes the reference, and the api_key field is the one value
+		// no error or log line may carry. The operator knows which field it is.
+		return "", errors.New("api_key: could not resolve the secret reference; check that the referenced file, environment variable or keyring entry exists and is readable")
+	}
+	if resolved == "" {
+		return "", fmt.Errorf("api_key: the reference resolved to an empty value")
+	}
+	return resolved, nil
 }
 
 // runningAPIKeyFromReference returns the api_key this process runs with when it
