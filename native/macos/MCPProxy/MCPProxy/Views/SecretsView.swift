@@ -5,7 +5,8 @@
 // referenced in server configurations. Matches the Web UI Secrets page.
 //
 // Uses the /api/v1/secrets/config endpoint which returns the actual response
-// shape with secret_ref objects and is_set booleans.
+// shape with secret_ref objects and an optional is_set value for keyring
+// entries: true, false, or null when the keyring state cannot be read safely.
 
 import SwiftUI
 
@@ -23,7 +24,11 @@ struct ConfigSecret: Codable, Identifiable, Equatable {
     var id: String { secretRef.name }
 
     let secretRef: SecretRefInfo
-    let isSet: Bool
+    let isSet: Bool?
+
+    var isKnownSet: Bool { isSet == true }
+    var isDefinitelyMissing: Bool { isSet == false }
+    var isUnknown: Bool { isSet == nil }
 
     enum CodingKeys: String, CodingKey {
         case secretRef = "secret_ref"
@@ -37,12 +42,16 @@ struct ConfigSecretsResponse: Codable {
     let environmentVars: [ConfigSecret]?
     let totalSecrets: Int?
     let totalEnvVars: Int?
+    let keyringAvailable: Bool?
+    let keyringReason: String?
 
     enum CodingKeys: String, CodingKey {
         case secrets
         case environmentVars = "environment_vars"
         case totalSecrets = "total_secrets"
         case totalEnvVars = "total_env_vars"
+        case keyringAvailable = "keyring_available"
+        case keyringReason = "keyring_reason"
     }
 }
 
@@ -53,6 +62,8 @@ struct SecretsView: View {
     @Environment(\.fontScale) var fontScale
     @State private var secrets: [ConfigSecret] = []
     @State private var envVars: [ConfigSecret] = []
+    @State private var keyringAvailable: Bool?
+    @State private var keyringReason: String?
     @State private var isLoading = false
     @State private var searchText = ""
     @State private var filterType = "all"
@@ -80,7 +91,7 @@ struct SecretsView: View {
         case "env":
             result = envVars
         case "missing":
-            result = allEntries.filter { !$0.isSet }
+            result = allEntries.filter { $0.isDefinitelyMissing }
         default:
             result = allEntries
         }
@@ -92,7 +103,7 @@ struct SecretsView: View {
 
     private var keyringCount: Int { secrets.count }
     private var envCount: Int { envVars.count }
-    private var missingCount: Int { allEntries.filter { !$0.isSet }.count }
+    private var missingCount: Int { allEntries.filter { $0.isDefinitelyMissing }.count }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -113,6 +124,8 @@ struct SecretsView: View {
                     showAddSheet = true
                 }
                 .buttonStyle(.bordered)
+                .disabled(keyringAvailable == false)
+                .help(keyringAvailable == false ? (keyringReason ?? "The OS keyring is unavailable.") : "")
                 .accessibilityIdentifier("secrets-add-button")
             }
             .padding()
@@ -169,6 +182,14 @@ struct SecretsView: View {
 
             Divider()
 
+            if keyringAvailable == false {
+                Label(keyringReason ?? "The OS keyring is unavailable.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.scaled(.caption, scale: fontScale))
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+            }
+
             if isLoading {
                 ProgressView("Loading secrets...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -185,9 +206,14 @@ struct SecretsView: View {
             } else {
                 List {
                     ForEach(filteredEntries) { entry in
-                        SecretRow(entry: entry, appState: appState, onDelete: {
-                            Task { await loadSecrets() }
-                        })
+                        SecretRow(
+                            entry: entry,
+                            keyringReason: keyringReason,
+                            appState: appState,
+                            onDelete: {
+                                Task { await loadSecrets() }
+                            }
+                        )
                         .accessibilityIdentifier("secret-row-\(entry.id)")
                     }
                 }
@@ -283,9 +309,13 @@ struct SecretsView: View {
                let payload = wrapper.data {
                 secrets = payload.secrets ?? []
                 envVars = payload.environmentVars ?? []
+                keyringAvailable = payload.keyringAvailable
+                keyringReason = payload.keyringReason
             } else if let direct = try? decoder.decode(ConfigSecretsResponse.self, from: data) {
                 secrets = direct.secrets ?? []
                 envVars = direct.environmentVars ?? []
+                keyringAvailable = direct.keyringAvailable
+                keyringReason = direct.keyringReason
             }
         } catch {}
     }
@@ -410,6 +440,7 @@ struct SecretsView: View {
 
 struct SecretRow: View {
     let entry: ConfigSecret
+    let keyringReason: String?
     @ObservedObject var appState: AppState
     let onDelete: () -> Void
     @Environment(\.fontScale) var fontScale
@@ -434,7 +465,7 @@ struct SecretRow: View {
 
             // Status indicator
             Circle()
-                .fill(entry.isSet ? Color.green : Color.red)
+                .fill(entry.isKnownSet ? Color.green : (entry.isDefinitelyMissing ? Color.red : Color.orange))
                 .frame(width: 8, height: 8)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -444,37 +475,61 @@ struct SecretRow: View {
                     .font(.scaled(.caption, scale: fontScale))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
+                if entry.isUnknown, let keyringReason, !keyringReason.isEmpty {
+                    Text(keyringReason)
+                        .font(.scaled(.caption2, scale: fontScale))
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                }
             }
 
             Spacer()
 
-            if !entry.isSet {
+            if entry.isDefinitelyMissing {
                 Label("Missing", systemImage: "exclamationmark.triangle.fill")
                     .font(.scaled(.caption, scale: fontScale))
                     .foregroundStyle(.red)
+            } else if entry.isUnknown {
+                Label("Unknown", systemImage: "questionmark.circle.fill")
+                    .font(.scaled(.caption, scale: fontScale))
+                    .foregroundStyle(.orange)
+                    .help(keyringReason ?? "The keyring state could not be determined.")
             }
 
             if entry.secretRef.type == "keyring" {
-                // Set/Update value button
-                Button {
-                    secretValue = ""
-                    showSetValueSheet = true
-                } label: {
-                    Image(systemName: entry.isSet ? "pencil" : "plus.circle.fill")
-                        .foregroundColor(entry.isSet ? .secondary : .blue)
-                }
-                .buttonStyle(.borderless)
-                .help(entry.isSet ? "Update secret value" : "Set secret value")
+                if entry.isKnownSet {
+                    // Update value button
+                    Button {
+                        secretValue = ""
+                        showSetValueSheet = true
+                    } label: {
+                        Image(systemName: "pencil")
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Update secret value")
 
-                // Delete button with confirmation
-                Button(role: .destructive) {
-                    showDeleteConfirmation = true
-                } label: {
-                    Image(systemName: "trash")
-                        .foregroundStyle(.red)
+                    // Delete button with confirmation
+                    Button(role: .destructive) {
+                        showDeleteConfirmation = true
+                    } label: {
+                        Image(systemName: "trash")
+                            .foregroundStyle(.red)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Delete secret")
+                } else if entry.isDefinitelyMissing {
+                    // Set value button
+                    Button {
+                        secretValue = ""
+                        showSetValueSheet = true
+                    } label: {
+                        Image(systemName: "plus.circle.fill")
+                            .foregroundColor(.blue)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Set secret value")
                 }
-                .buttonStyle(.borderless)
-                .help("Delete secret")
             }
         }
         .padding(.vertical, 4)
@@ -491,7 +546,7 @@ struct SecretRow: View {
         }
         .sheet(isPresented: $showSetValueSheet) {
             VStack(spacing: 16) {
-                Text(entry.isSet ? "Update Secret" : "Set Secret Value")
+                Text(entry.isKnownSet ? "Update Secret" : "Set Secret Value")
                     .font(.headline)
 
                 Text(entry.secretRef.name)

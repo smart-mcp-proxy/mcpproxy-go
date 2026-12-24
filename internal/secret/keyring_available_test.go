@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 )
 
@@ -139,6 +140,28 @@ func TestKeyringProvider_IsAvailableWithReason_ProbeFails(t *testing.T) {
 	if reason == "" {
 		t.Error("expected a non-empty reason when the probe fails")
 	}
+}
+
+// TestKeyringProvider_WritePreflightKeepsLegacyProbe pins that the CLI write
+// preflight (IsAvailableWithReason) still runs the prompt-capable go-keyring
+// probe even though the REST status path uses the non-interactive probe.
+func TestKeyringProvider_WritePreflightKeepsLegacyProbe(t *testing.T) {
+	clearHeadlessEnv(t)
+	withProbeOutcome(t, true, "", keyringProbeAvailable)
+	withKeyringMocks(t,
+		func(_, _ string) (string, error) { return "", errSomeBackend },
+		nil, nil,
+	)
+	p := NewKeyringProvider()
+	p.SetWritesEnabled(true)
+
+	ok, reason := p.IsAvailableWithReason()
+	require.False(t, ok, "legacy write preflight must keep the go-keyring probe result")
+	require.NotEmpty(t, reason)
+
+	okCtx, reasonCtx := p.IsAvailableWithReasonContext(t.Context())
+	require.True(t, okCtx, "status probe outcome must remain available")
+	require.Empty(t, reasonCtx)
 }
 
 // TestResolver_KeyringAvailability pins that the resolver forwards to the

@@ -2,9 +2,12 @@ package secret
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
+
+	"github.com/zalando/go-keyring"
 )
 
 // NewResolver returns a safe proxy-scoped resolver with file reads disabled.
@@ -162,12 +165,23 @@ func (r *Resolver) ListAll(ctx context.Context) ([]Ref, error) {
 }
 
 // KeyringAvailability reports whether the registered "keyring" provider is
-// usable and, when it isn't, a short user-facing reason (FR-065,
-// GET /secrets/config keyring_available / keyring_reason). Falls back to a
-// generic reason for a provider that doesn't implement the reasoned probe
-// (e.g. a test double registered in place of the real KeyringProvider).
+// usable and, when it isn't, a short user-facing reason (FR-065). This is the
+// interactive/write preflight used by the CLI: it keeps the legacy probe so
+// an explicit `secrets set` can activate the service or raise an unlock prompt
+// as the user expects. The REST status endpoint uses
+// KeyringAvailabilityContext instead, which never prompts.
 func (r *Resolver) KeyringAvailability() (bool, string) {
-	return r.KeyringAvailabilityContext(context.Background())
+	provider, exists := r.providers["keyring"]
+	if !exists {
+		return false, "no keyring provider registered"
+	}
+	if withReason, ok := provider.(interface{ IsAvailableWithReason() (bool, string) }); ok {
+		return withReason.IsAvailableWithReason()
+	}
+	if provider.IsAvailable() {
+		return true, ""
+	}
+	return false, "keyring unavailable"
 }
 
 // KeyringAvailabilityContext is the deadline-aware variant for the REST
@@ -183,13 +197,7 @@ func (r *Resolver) KeyringAvailabilityContext(ctx context.Context) (bool, string
 	}); ok {
 		return reasoned.IsAvailableWithReasonContext(ctx)
 	}
-	if withReason, ok := provider.(interface{ IsAvailableWithReason() (bool, string) }); ok {
-		return withReason.IsAvailableWithReason()
-	}
-	if provider.IsAvailable() {
-		return true, ""
-	}
-	return false, "keyring unavailable"
+	return r.KeyringAvailability()
 }
 
 // nonInteractiveKeyringReader is implemented by the real KeyringProvider and
@@ -200,19 +208,42 @@ type nonInteractiveKeyringReader interface {
 	readUpstreamSecret(context.Context, Ref) (string, error, bool)
 }
 
-// keyringRefIsSet determines whether a keyring reference currently resolves,
-// without triggering an interactive unlock prompt on the status path.
-func keyringRefIsSet(ctx context.Context, provider Provider, ref Ref) bool {
+// keyringRefState reports a keyring reference's state without triggering an
+// interactive unlock prompt. A nil result means "cannot tell" (locked,
+// unavailable or ambiguous); a non-nil false means the entry is definitely
+// absent and true means it resolves.
+func keyringRefState(ctx context.Context, provider Provider, ref Ref) *bool {
 	if reader, ok := provider.(nonInteractiveKeyringReader); ok {
 		if _, err, handled := reader.readUpstreamSecret(ctx, ref); handled {
-			return err == nil
+			switch {
+			case err == nil:
+				return boolPtr(true)
+			case errors.Is(err, ErrKeyringReadMissing):
+				return boolPtr(false)
+			default:
+				// Locked, unavailable or ambiguous: do not claim the entry is
+				// missing or offer to overwrite it.
+				return nil
+			}
 		}
 	}
 	if !provider.IsAvailable() {
-		return false
+		return nil
 	}
 	_, err := provider.Resolve(ctx, ref)
-	return err == nil
+	switch {
+	case err == nil:
+		return boolPtr(true)
+	case errors.Is(err, keyring.ErrNotFound), errors.Is(err, ErrKeyringReadMissing):
+		return boolPtr(false)
+	default:
+		// A locked/racing/backend error is not proof that the entry is absent.
+		return nil
+	}
+}
+
+func boolPtr(v bool) *bool {
+	return &v
 }
 
 // KeyringWriteOptInRequired reports whether the registered "keyring" provider
@@ -434,6 +465,12 @@ func (r *Resolver) ExtractConfigSecrets(ctx context.Context, v interface{}) (*Co
 	allRefs := []Ref{}
 	r.extractSecretRefs(reflect.ValueOf(v), "", &allRefs)
 
+	// Probe keyring availability once for the whole snapshot. When the status
+	// probe says the keyring is not usable, every reference is reported as
+	// unknown rather than missing: the same gate backs Store/Delete, so the
+	// UI must not offer writes that would be rejected.
+	keyringAvailable, keyringReason := r.KeyringAvailabilityContext(ctx)
+
 	// Separate secrets by type
 	var keyringStatus []KeyringSecretStatus
 	var envRefs []Ref
@@ -444,10 +481,13 @@ func (r *Resolver) ExtractConfigSecrets(ctx context.Context, v interface{}) (*Co
 		case "keyring":
 			// Check if keyring secret can be resolved. The status path must
 			// never trigger an unlock prompt, so prefer the non-interactive
-			// reader; see keyringRefIsSet.
-			isSet := false
-			if provider, exists := r.providers["keyring"]; exists {
-				isSet = keyringRefIsSet(ctx, provider, ref)
+			// reader; see keyringRefState. A nil state means locked/unknown
+			// rather than definitely missing.
+			var isSet *bool
+			if keyringAvailable {
+				if provider, exists := r.providers["keyring"]; exists {
+					isSet = keyringRefState(ctx, provider, ref)
+				}
 			}
 
 			keyringStatus = append(keyringStatus, KeyringSecretStatus{
@@ -473,10 +513,12 @@ func (r *Resolver) ExtractConfigSecrets(ctx context.Context, v interface{}) (*Co
 	}
 
 	return &ConfigSecretsResponse{
-		Secrets:         keyringStatus,
-		EnvironmentVars: envStatus,
-		TotalSecrets:    len(keyringStatus),
-		TotalEnvVars:    len(envRefs),
+		Secrets:          keyringStatus,
+		EnvironmentVars:  envStatus,
+		TotalSecrets:     len(keyringStatus),
+		TotalEnvVars:     len(envRefs),
+		KeyringAvailable: keyringAvailable,
+		KeyringReason:    keyringReason,
 	}, nil
 }
 

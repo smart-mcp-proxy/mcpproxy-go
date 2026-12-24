@@ -450,8 +450,22 @@ func (p *KeyringProvider) IsAvailable() bool {
 // resolver "available", and the very next Store() call would then fail with
 // ErrKeyringUnavailable. So this checks the macOS write gate first and only
 // falls through to the read-only probe once writes are actually permitted.
+const macWriteOptInReason = "OS keychain writes require opting in on macOS outside the tray app (set MCPPROXY_KEYRING_WRITE=1, or use the tray, which opts in automatically)"
+
+// IsAvailableWithReason is the legacy interactive/write preflight used by
+// the CLI. It deliberately keeps the go-keyring Get probe, which can activate
+// the Secret Service or raise an unlock prompt for an explicit `secrets set`.
 func (p *KeyringProvider) IsAvailableWithReason() (bool, string) {
-	return p.IsAvailableWithReasonContext(context.Background())
+	if isHeadlessEnvironment() {
+		return false, headlessUnavailableReason()
+	}
+	if runtime.GOOS == "darwin" && !p.writesEnabled() {
+		return false, macWriteOptInReason
+	}
+	if p.IsAvailable() {
+		return true, ""
+	}
+	return false, "the OS keychain did not respond to a probe request (it may be locked, missing, or waiting on a prompt)"
 }
 
 // keyringProbeOutcome classifies a platform non-interactive status probe.
@@ -469,33 +483,20 @@ const (
 // IsAvailableWithReasonContext is the deadline-aware variant used by the
 // REST status path. On Linux it prefers the non-interactive Secret Service
 // probe (no service activation, no unlock prompt); see
-// keyring_probe_linux.go. The macOS write gate still runs first outside the
-// headless branch.
+// keyring_probe_linux.go. The headless answer deliberately matches
+// IsAvailable/Store so the Web UI never offers storage that POST /secrets
+// would reject.
 func (p *KeyringProvider) IsAvailableWithReasonContext(ctx context.Context) (bool, string) {
-	probe := func() (bool, string, keyringProbeOutcome) {
-		return keyringStatusProbe(ctx, p)
-	}
-	// A headless systemd user service may still reach its session bus without
-	// DISPLAY; on Linux try the prompt-free probe before giving up. CI keeps
-	// the deterministic headless reason (the Linux probe itself declines CI).
 	if isHeadlessEnvironment() {
-		if runtime.GOOS == "linux" {
-			if available, reason, outcome := probe(); outcome != keyringProbeFallback {
-				if available {
-					// Clear a stale availability cache so writes recover after
-					// the keyring is unlocked even when the cache said "no".
-					p.markAvailable()
-				}
-				return available, reason
-			}
-		}
 		return false, headlessUnavailableReason()
 	}
 	if runtime.GOOS == "darwin" && !p.writesEnabled() {
-		return false, "OS keychain writes require opting in on macOS outside the tray app (set MCPPROXY_KEYRING_WRITE=1, or use the tray, which opts in automatically)"
+		return false, macWriteOptInReason
 	}
-	if available, reason, outcome := probe(); outcome != keyringProbeFallback {
+	if available, reason, outcome := keyringStatusProbe(ctx, p); outcome != keyringProbeFallback {
 		if available {
+			// Clear a stale availability cache so writes recover after the
+			// keyring is unlocked even when the cache said "no".
 			p.markAvailable()
 		}
 		return available, reason

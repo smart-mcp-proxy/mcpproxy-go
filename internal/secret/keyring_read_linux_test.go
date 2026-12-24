@@ -98,21 +98,26 @@ func TestLinuxKeyringPrivateSession(t *testing.T) {
 	require.NotEmpty(t, localBusSocket(lines.Text()))
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", lines.Text())
 	t.Setenv("CI", "")
+	// The fixture bus is a desktop-equivalent session; disable the headless
+	// fast path so the status availability probe reaches it.
+	t.Setenv("DISPLAY", ":0")
+	t.Setenv("WAYLAND_DISPLAY", "")
 	r := NewTestWildcardResolver().ForKeyringRecovery()
 	ref := Ref{Type: SecretTypeKeyring, Name: "keyring-fixture"}
 	statusCfg := struct {
 		Token string
 	}{Token: "${keyring:keyring-fixture}"}
 	for _, step := range []struct {
-		phase string
-		want  error
+		phase   string
+		want    error
+		wantSet *bool
 	}{
-		{"unavailable", ErrKeyringReadUnavailable},
-		{"missing", ErrKeyringReadMissing},
-		{"blank", ErrKeyringReadMissing},
-		{"present", nil},
-		{"locked", ErrKeyringReadLocked},
-		{"present", nil},
+		{"unavailable", ErrKeyringReadUnavailable, nil},
+		{"missing", ErrKeyringReadMissing, boolPtr(false)},
+		{"blank", ErrKeyringReadMissing, boolPtr(false)},
+		{"present", nil, boolPtr(true)},
+		{"locked", ErrKeyringReadLocked, nil},
+		{"present", nil, boolPtr(true)},
 	} {
 		require.True(t, lines.Scan(), "fixture stopped before %s", step.phase)
 		require.Equal(t, step.phase, lines.Text())
@@ -142,12 +147,17 @@ func TestLinuxKeyringPrivateSession(t *testing.T) {
 			}
 			require.Less(t, time.Since(start), 5*time.Second, "locked reads waited for a prompt")
 		}
-		// The REST status snapshot must use the same non-interactive read:
-		// IsSet tracks the phase and the locked phase must not prompt either.
+		// The REST status snapshot must use the same non-interactive read.
+		// Locked/unavailable phases are unknown (nil), not definitely missing.
 		status, err := r.ExtractConfigSecrets(ctx, &statusCfg)
 		require.NoError(t, err)
 		require.Len(t, status.Secrets, 1)
-		require.Equal(t, step.want == nil, status.Secrets[0].IsSet, step.phase)
+		if step.wantSet == nil {
+			require.Nil(t, status.Secrets[0].IsSet, step.phase)
+		} else {
+			require.NotNil(t, status.Secrets[0].IsSet, step.phase)
+			require.Equal(t, *step.wantSet, *status.Secrets[0].IsSet, step.phase)
+		}
 		_, err = io.WriteString(ack, "next\n")
 		require.NoError(t, err)
 	}

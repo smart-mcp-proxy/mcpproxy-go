@@ -68,10 +68,13 @@ type EnvVarStatus struct {
 	IsSet bool `json:"is_set"`
 }
 
-// KeyringSecretStatus represents the status of a keyring secret reference
+// KeyringSecretStatus reports whether a keyring reference is set. IsSet is a
+// pointer so "unknown" (the collection is locked or cannot be read without an
+// interactive prompt) is distinguishable from a definite missing entry: the
+// web UI must not offer Add Value for an entry that may already exist.
 type KeyringSecretStatus struct {
-	Ref   Ref  `json:"secret_ref"`
-	IsSet bool `json:"is_set"`
+	Ref   Ref   `json:"secret_ref"`
+	IsSet *bool `json:"is_set"`
 }
 
 // ConfigSecretsResponse contains secrets and environment variables referenced in config
@@ -82,9 +85,10 @@ type ConfigSecretsResponse struct {
 	TotalEnvVars    int                   `json:"total_env_vars"`
 
 	// KeyringAvailable and KeyringReason (FR-065) report whether the OS
-	// keyring provider is usable, from the provider's own IsAvailable()
-	// probe. When false, the Value/Secret toggle on Paste/Manual/Catalog
-	// surfaces is disabled and shows KeyringReason.
+	// keyring provider is usable, from the status endpoint's non-interactive
+	// probe. When false, keyring references are reported as unknown and the
+	// Value/Secret toggle on Paste/Manual/Catalog surfaces is disabled with
+	// the reason instead of failing silently on Add.
 	KeyringAvailable bool   `json:"keyring_available"`
 	KeyringReason    string `json:"keyring_reason,omitempty"`
 }

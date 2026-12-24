@@ -4,7 +4,6 @@ package secret
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -19,14 +18,18 @@ import (
 // reads. It records any Unlock attempt so tests can prove the probe never
 // asks for unlocking.
 type fakeSecretService struct {
-	locked      bool
-	unlockCalls int
+	locked           bool
+	unlockCalls      int
+	collectionsError *dbus.Error
 }
 
 func (f *fakeSecretService) Get(interfaceName, propertyName string) (dbus.Variant, *dbus.Error) {
 	switch interfaceName {
 	case "org.freedesktop.Secret.Service":
 		if propertyName == "Collections" {
+			if f.collectionsError != nil {
+				return dbus.Variant{}, f.collectionsError
+			}
 			return dbus.MakeVariant([]dbus.ObjectPath{
 				"/org/freedesktop/secrets/collection/login",
 			}), nil
@@ -113,38 +116,49 @@ func TestLinuxKeyringStatusProbe_NoServiceOnBus(t *testing.T) {
 	require.Equal(t, keyringProbeUnavailable, outcome)
 }
 
-func TestLinuxKeyringStatusProbe_WorksWithoutDisplay(t *testing.T) {
+func TestLinuxKeyringStatusProbe_BackendErrorIsNotNoService(t *testing.T) {
 	address := startPrivateDBus(t)
-	// No DISPLAY/WAYLAND_DISPLAY, but the user session bus is reachable, as
-	// for a systemd user service. The headless fast path must not hide a
-	// usable collection from the status snapshot.
-	t.Setenv("CI", "")
-	t.Setenv("DBUS_SESSION_BUS_ADDRESS", address)
-	os.Unsetenv("DISPLAY")
-	os.Unsetenv("WAYLAND_DISPLAY")
+	withDesktopSession(t, address)
 
 	conn, err := openUserSecretBus(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 
-	fake := &fakeSecretService{locked: true}
+	fake := &fakeSecretService{
+		collectionsError: dbus.MakeFailedError(fmt.Errorf("access denied")),
+	}
 	root := dbus.ObjectPath("/org/freedesktop/secrets")
-	collection := dbus.ObjectPath("/org/freedesktop/secrets/collection/login")
 	require.NoError(t, conn.Export(fake, root, "org.freedesktop.DBus.Properties"))
-	require.NoError(t, conn.Export(fake, collection, "org.freedesktop.DBus.Properties"))
+	require.NoError(t, conn.Export(fake, root, "org.freedesktop.Secret.Service"))
 	reply, err := conn.RequestName("org.freedesktop.secrets", 0)
 	require.NoError(t, err)
 	require.Equal(t, dbus.RequestNameReplyPrimaryOwner, reply)
 
+	ok, reason, outcome := keyringStatusProbe(t.Context(), NewKeyringProvider())
+	require.False(t, ok)
+	require.Equal(t, keyringStatusUnreachableReason, reason)
+	require.Equal(t, keyringProbeUnavailable, outcome)
+}
+
+func TestLinuxKeyringStatusProbe_HeadlessMatchesWriteGate(t *testing.T) {
+	// No DISPLAY/WAYLAND_DISPLAY: the status answer must agree with Store's
+	// headless rejection (IsAvailable), so the Web UI never offers storage
+	// that POST /secrets would fail. No session bus is needed because the
+	// headless fast path returns before probing.
+	t.Setenv("CI", "")
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+
 	provider := NewKeyringProvider()
+
 	ok, reason := provider.IsAvailableWithReasonContext(t.Context())
 	require.False(t, ok)
-	require.Contains(t, reason, "lock")
+	require.Equal(t, headlessUnavailableReason(), reason)
 
-	fake.locked = false
-	ok, reason = provider.IsAvailableWithReasonContext(t.Context())
-	require.True(t, ok, "reason=%q", reason)
-	require.Zero(t, fake.unlockCalls)
+	// The CLI write preflight shares the same headless answer.
+	ok, reason = provider.IsAvailableWithReason()
+	require.False(t, ok)
+	require.Equal(t, headlessUnavailableReason(), reason)
 }
 
 func TestLinuxKeyringStatusProbe_MissingBusIsDefinitive(t *testing.T) {

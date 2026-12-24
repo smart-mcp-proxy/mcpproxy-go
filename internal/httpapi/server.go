@@ -5491,11 +5491,9 @@ func (s *Server) handleGetConfigSecrets(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// FR-065: report whether the OS keyring is usable so the Paste/Manual/
-	// Catalog secret toggle can disable itself with the reason instead of
-	// failing silently on Add.
-	configSecrets.KeyringAvailable, configSecrets.KeyringReason = resolver.KeyringAvailabilityContext(ctx)
-
+	// ExtractConfigSecrets also reports keyring availability from the same
+	// non-interactive probe used to classify each reference, keeping the
+	// per-secret state and the write gate consistent.
 	s.writeSuccess(w, configSecrets)
 }
 

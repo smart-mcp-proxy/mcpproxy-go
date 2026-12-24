@@ -4,6 +4,7 @@ package secret
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 
@@ -59,9 +60,14 @@ func probeLinuxKeyringStatus(parent context.Context, _ *KeyringProvider) (availa
 
 	value, err := property(root, service, "Collections")
 	if err != nil {
-		// No Secret Service owns the name; FlagNoAutoStart means we did not
-		// activate one.
-		return false, keyringStatusNoServiceReason, keyringProbeUnavailable
+		// ServiceUnknown means no Secret Service owns the name; FlagNoAutoStart
+		// means we did not activate one. Timeouts, permission denials and
+		// malformed replies are unreachable backend failures, not absence.
+		var dbusErr *dbus.Error
+		if errors.As(err, &dbusErr) && dbusErr.Name == "org.freedesktop.DBus.Error.ServiceUnknown" {
+			return false, keyringStatusNoServiceReason, keyringProbeUnavailable
+		}
+		return false, keyringStatusUnreachableReason, keyringProbeUnavailable
 	}
 	paths, ok := value.Value().([]dbus.ObjectPath)
 	if !ok {

@@ -676,7 +676,8 @@ export interface EnvVarStatus {
 
 export interface KeyringSecretStatus {
   secret_ref: SecretRef
-  is_set: boolean
+  // true = set, false = definitely missing, null = cannot tell (locked keyring).
+  is_set: boolean | null
 }
 
 export interface ConfigSecretsResponse {
