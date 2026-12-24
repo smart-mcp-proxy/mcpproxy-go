@@ -206,6 +206,15 @@ func (s *autoStream) look(stream context.Context) (ok bool) {
 		if err != nil || resourceReachKey(auth.AuthContextFromContext(live)) != s.reach {
 			return false
 		}
+		if seen.rev[kind] == 0 {
+			// It only listens so far: what it starts from counts as answered,
+			// for the stream it opens after this one.
+			s.b.mu.Lock()
+			if first := s.b.seenBy(s.principal); first.rev[kind] == 0 {
+				first.hash[kind], first.rev[kind] = hash, 1
+			}
+			s.b.mu.Unlock()
+		}
 		if s.told[kind].changed(hash, seen.hash[kind], seen.rev[kind]) && s.out.notify(listChangedMethod[kind]) != nil {
 			return false // the next stream compares with the last list answer
 		}

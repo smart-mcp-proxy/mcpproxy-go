@@ -889,3 +889,37 @@ func TestAutoServing_LateNoticesAreBounded(t *testing.T) {
 	assert.True(t, told.changed("next", "stale", 22))
 	assert.False(t, told.changed("next", "stale", 22))
 }
+
+// A client may only listen. What changed while its stream was down is still
+// news to it.
+func TestAutoServing_AListenerHearsWhatItMissed(t *testing.T) {
+	one := readTool("a", "one")
+	f := newAutoFixture(t, []*config.ToolMetadata{one}, nil)
+	url := f.serve(t)
+	c := connectAuto(t, url, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	resp := c.open(ctx, http.MethodGet, "")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	b := f.p.autoRouting.bound(c.sid)
+	require.Eventually(t, func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for _, s := range b.seen {
+			return s.hash[listTools] != ""
+		}
+		return false
+	}, 10*time.Second, 10*time.Millisecond)
+	cancel()
+	_ = resp.Body.Close()
+	require.Eventually(t, func() bool {
+		f.p.autoRouting.mu.Lock()
+		defer f.p.autoRouting.mu.Unlock()
+		return len(f.p.autoRouting.streams) == 0
+	}, 10*time.Second, 10*time.Millisecond)
+
+	f.publish([]*config.ToolMetadata{one, readTool("a", "two")})
+	stream := c.listen()
+	expectNotice(t, stream, toolsChanged)
+	expectSilence(t, stream)
+}
