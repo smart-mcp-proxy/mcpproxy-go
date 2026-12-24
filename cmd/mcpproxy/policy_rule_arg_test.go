@@ -172,3 +172,39 @@ func TestPolicyRuleArg_KeepsNumberLiteral(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `{"equals":1e309}`, string(raw))
 }
+
+// Text that only starts like a JSON value is still a plain string: nothing
+// after the value may be dropped.
+func TestPolicyRuleArg_TrailingTextKeepsTheWholeString(t *testing.T) {
+	rule, err := (&ruleFlags{
+		id: "trail", effect: "deny", tools: []string{"github:push"},
+		args: []string{"a=equals:123]", "b=equals:true}", "c=one_of:1],2"},
+	}).rule()
+	require.NoError(t, err)
+	assert.Equal(t, "123]", rule.Args["a"].Equals.Value)
+	assert.Equal(t, "true}", rule.Args["b"].Equals.Value)
+	require.Len(t, rule.Args["c"].OneOf, 2)
+	assert.Equal(t, "1]", rule.Args["c"].OneOf[0].Value)
+}
+
+// A quote in the middle of a list item is an ordinary character; only a
+// quote that starts an item opens a quoted item.
+func TestPolicyRuleArg_QuoteInsideAnItemDoesNotJoinItems(t *testing.T) {
+	rule, err := (&ruleFlags{
+		id: "inch", effect: "deny", tools: []string{"github:push"},
+		args: []string{`size=one_of:12",16"`},
+	}).rule()
+	require.NoError(t, err)
+	require.Len(t, rule.Args["size"].OneOf, 2)
+	assert.Equal(t, `12"`, rule.Args["size"].OneOf[0].Value)
+	assert.Equal(t, `16"`, rule.Args["size"].OneOf[1].Value)
+}
+
+func TestPolicyRuleArg_RejectsBadQuotedItemAfterASpace(t *testing.T) {
+	_, err := (&ruleFlags{
+		id: "bad", effect: "deny", tools: []string{"github:push"},
+		args: []string{`tag=one_of:green, "release\q"`},
+	}).rule()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "quoted")
+}

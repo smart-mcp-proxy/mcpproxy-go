@@ -477,34 +477,38 @@ func parseCLIArgValue(kind, value string) (any, error) {
 // Numbers stay json.Number so the literal is not rounded through float64.
 // A value that starts with a quote must be valid JSON.
 func parseCLIArgScalar(value string) (any, error) {
-	dec := json.NewDecoder(strings.NewReader(value))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		if strings.HasPrefix(value, `"`) {
+	// Leading spaces do not hide a quote: `a, "b"` has a quoted second item.
+	quoted := strings.HasPrefix(strings.TrimSpace(value), `"`)
+	plain := func() (any, error) {
+		if quoted {
 			return nil, fmt.Errorf("invalid quoted value")
 		}
 		return value, nil
 	}
-	if dec.More() {
-		if strings.HasPrefix(value, `"`) {
-			return nil, fmt.Errorf("invalid quoted value")
-		}
-		return value, nil
+	dec := json.NewDecoder(strings.NewReader(value))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return plain()
+	}
+	// The value must be the whole operand. dec.More reports false in front
+	// of `]` and `}`, so `123]` would pass as the number 123; a second
+	// Decode sees every trailing byte.
+	var rest any
+	if err := dec.Decode(&rest); !errors.Is(err, io.EOF) {
+		return plain()
 	}
 	switch v.(type) {
 	case nil, bool, json.Number, string:
 		return v, nil
 	default:
-		if strings.HasPrefix(value, `"`) {
-			return nil, fmt.Errorf("invalid quoted value")
-		}
-		return value, nil
+		return plain()
 	}
 }
 
 // splitCLIArgList splits a comma-separated matcher list, leaving commas
-// inside quoted items alone. An unclosed quote is an error.
+// inside quoted items alone. An item is quoted when it starts with a quote.
+// An unclosed quote is an error.
 func splitCLIArgList(value string) ([]string, error) {
 	var parts []string
 	var b strings.Builder
@@ -529,7 +533,11 @@ func splitCLIArgList(value string) ([]string, error) {
 		}
 		switch c {
 		case '"':
-			inQuote = true
+			// Only a quote that starts an item opens a quoted item; `12"`
+			// is a plain value with a quote in it.
+			if strings.TrimSpace(b.String()) == "" {
+				inQuote = true
+			}
 			b.WriteByte(c)
 		case ',':
 			parts = append(parts, b.String())
