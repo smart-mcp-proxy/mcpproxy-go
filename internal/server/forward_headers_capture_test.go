@@ -108,10 +108,8 @@ func TestClientFacingCapture_SwitchOffAndNilProvider(t *testing.T) {
 // /mcp handler. A mount added without the shared options fails here.
 func TestAllStreamableMountsUseSharedCaptureOptions(t *testing.T) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "server.go", nil, 0)
-	require.NoError(t, err)
 	var mounts, idleGuards int
-	ast.Inspect(f, func(n ast.Node) bool {
+	inspect := func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
@@ -137,8 +135,15 @@ func TestAllStreamableMountsUseSharedCaptureOptions(t *testing.T) {
 		}
 		assert.True(t, found, "NewStreamableHTTPServer at %s must use clientFacingStreamableOptions", fset.Position(call.Pos()))
 		return true
-	})
-	assert.Equal(t, 7, mounts, "/mcp, /mcp/all, /mcp/code, /mcp/call, /mcp/p/<slug>, /mcp/s/<server> and the remote /mcp/oauth/<client-id> transport (Spec 145)")
+	}
+	// server.go builds the mounts; auto_routing_serve.go guards /mcp and builds
+	// its per-surface transports under routing_mode auto (Spec 104).
+	for _, name := range []string{"server.go", "auto_routing_serve.go"} {
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		require.NoError(t, err)
+		ast.Inspect(f, inspect)
+	}
+	assert.Equal(t, 8, mounts, "/mcp, its auto surfaces (one call site), /mcp/all, /mcp/code, /mcp/call, /mcp/p/<slug>, /mcp/s/<server> and the remote /mcp/oauth/<client-id> transport (Spec 145)")
 	assert.Equal(t, mounts, idleGuards, "each transport's sessions go idle through idleSessions.guard (Spec 104)")
 
 	// singleServerStreamableOptions (the /mcp/s/<server> mount) must itself be
