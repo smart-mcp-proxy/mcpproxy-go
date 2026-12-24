@@ -28,6 +28,8 @@ type autoBinding struct {
 	rung     autoroute.Rung
 	budget   int
 	scopeKey string // "" when no verdict was recorded
+	reason   autoroute.Reason
+	revision string
 
 	// terminated is set when the client ends the session: what is still
 	// running finishes, but nobody is told.
@@ -38,7 +40,15 @@ type autoBinding struct {
 }
 
 func newAutoBinding(rec autoroute.Record, scopeKey string) *autoBinding {
-	return &autoBinding{rung: rec.Rung, budget: rec.BudgetTokens, scopeKey: scopeKey, seen: map[string]*seenLists{}}
+	return &autoBinding{
+		rung: rec.Rung, budget: rec.BudgetTokens, scopeKey: scopeKey, reason: rec.Reason, revision: rec.Revision,
+		seen: map[string]*seenLists{},
+	}
+}
+
+// forSession is a new session's own binding to the verdict of b.
+func (b *autoBinding) forSession() *autoBinding {
+	return newAutoBinding(autoroute.Record{Rung: b.rung, BudgetTokens: b.budget, Reason: b.reason, Revision: b.revision}, b.scopeKey)
 }
 
 func (r *autoRouter) floorBinding() *autoBinding {
@@ -240,7 +250,7 @@ func (e *autoEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// session keeps that session's rung.
 			if created := h.Get(mcpserver.HeaderKeySessionID); created != "" && created != id {
 				e.router.tracker.Hold(b.scopeKey)
-				e.router.bind(created, newAutoBinding(autoroute.Record{Rung: b.rung, BudgetTokens: b.budget}, b.scopeKey))
+				e.router.bind(created, b.forSession())
 			}
 		}
 		lane.ServeHTTP(sw, r)

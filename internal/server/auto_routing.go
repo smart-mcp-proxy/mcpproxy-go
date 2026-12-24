@@ -17,6 +17,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/server/tokens"
 )
@@ -175,6 +176,7 @@ func (r *autoRouter) callerOf(ctx context.Context) autoCaller {
 
 	identity := struct {
 		Type, Kind, User, Profile    string
+		Rules                        string
 		Anonymous, ProfileScoped     bool
 		Servers, Tiers, ProfileReach []string
 	}{Profile: res.Name, ProfileScoped: res.Scope != nil, ProfileReach: sorted(res.Scope.AllowedServerNames())}
@@ -183,9 +185,12 @@ func (r *autoRouter) callerOf(ctx context.Context) autoCaller {
 		// catalog change and must not drop the scope's history.
 		identity.ProfileReach = []string{config.ProfileAllServers}
 	}
+	if res.Policy != nil {
+		identity.Rules = hex.EncodeToString(res.Policy.Fingerprint[:])
+	}
 	if a := c.auth; a != nil {
 		identity.Type, identity.Kind, identity.User, identity.Anonymous = a.Type, a.TokenKind, a.UserID, a.Anonymous
-		identity.Servers, identity.Tiers = sorted(a.AllowedServers), sorted(a.Permissions)
+		identity.Servers, identity.Tiers = sorted(a.GrantedServers()), sorted(a.Permissions)
 	}
 	c.key = hashJSON(identity)
 
@@ -427,19 +432,35 @@ func (r *autoRouter) countTools(c *autoroute.Candidate, cfg *config.Config, call
 
 func (r *autoRouter) snapshot() autoroute.Snapshot { return r.tracker.Snapshot() }
 
-// AutoRouting returns the auto-routing verdicts, nil when auto is not served.
-func (s *Server) AutoRouting() *autoroute.Status {
+// AutoRouting returns what the caller on ctx may see of the verdicts, nil when
+// auto is not served.
+func (s *Server) AutoRouting(ctx context.Context) *autoroute.Status {
 	if s.mcpProxy == nil || s.mcpProxy.autoRouting == nil {
 		return nil
 	}
-	status := &autoroute.Status{
-		Applied:      true,
-		BudgetTokens: s.mcpProxy.currentConfig().EffectiveContextBudgetTokens(),
-		State:        autoroute.StateDecided,
-		Snapshot:     s.mcpProxy.autoRouting.snapshot(),
+	r := s.mcpProxy.autoRouting
+	status := &autoroute.Status{Applied: true, BudgetTokens: s.mcpProxy.currentConfig().EffectiveContextBudgetTokens()}
+	if auth.IsScopedCaller(ctx) {
+		// The key is made from the authorization as it is now, so a record of
+		// a broader one is not found.
+		status.Projection = r.tracker.Caller(r.callerOf(listOnlyProfileResolution(ctx)).key)
+		return status
 	}
-	if len(status.Latest) == 0 && len(status.Recent) == 0 {
-		status.State = autoroute.StateNoSession
-	}
+	admin := r.tracker.Admin()
+	_, admin.OverriddenByEnvironment = config.ContextBudgetFromEnvironment()
+	status.Projection, status.AdminView = admin.Projection, &admin.AdminView
 	return status
+}
+
+// SessionRouting returns the surface a live session on /mcp is bound to, nil
+// for every other session.
+func (s *Server) SessionRouting(sessionID string) *contracts.SessionRouting {
+	if s.mcpProxy == nil || s.mcpProxy.autoRouting == nil {
+		return nil
+	}
+	b := s.mcpProxy.autoRouting.bound(sessionID)
+	if b == nil {
+		return nil
+	}
+	return &contracts.SessionRouting{Rung: string(b.rung), Reason: string(b.reason), Revision: b.revision}
 }

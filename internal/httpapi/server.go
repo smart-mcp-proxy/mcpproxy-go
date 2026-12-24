@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1605,6 +1606,7 @@ func (s *Server) writeSuccess(w http.ResponseWriter, data interface{}) {
 // handleGetStatus godoc
 // @Summary Get server status
 // @Description Get comprehensive server status including running state, listen address, upstream statistics, and timestamp. For a scoped caller (an agent token; for a profile-pinned token, its allowed_servers intersected with the pin) upstream_stats lists only the servers it may enumerate and every counter is recomputed over them.
+// @Description auto_routing (only while routing_mode is auto): state, rung and reason of the latest decision, for an agent token of its own scope only
 // @Description telemetry (admin only): effective telemetry state {enabled, source: env|config|default, disabled_by}
 // @Tags status
 // @Produce json
@@ -1659,6 +1661,9 @@ func (s *Server) handleGetStatus(w http.ResponseWriter, r *http.Request) {
 		// never drifts from the backend's resolveInstructions("") value. Always
 		// the built-in default, never the user's current custom value.
 		"default_instructions": s.controller.DefaultInstructions(),
+	}
+	if status := s.autoRouting(r.Context()); status != nil {
+		response["auto_routing"] = status.Summary()
 	}
 	// Spec 149: the policy block. The file path and error text are local
 	// administration detail: scoped callers get the state and revision only.
@@ -1742,8 +1747,9 @@ const autoRoutingDescription = "Serves each session the largest tool surface tha
 // @Description routing_mode is what /mcp is actually serving; pending_routing_mode carries a
 // @Description restart-pending value persisted on disk (empty when there is none).
 // @Description tool_response_mode and direct_tool_response_mode report the two serialization axes, resolved.
-// @Description auto_routing (administrators, only while routing_mode is auto) carries the measured verdicts;
-// @Description applied is true when /mcp serves each session the surface its verdict names.
+// @Description auto_routing (only while routing_mode is auto) carries the measured verdicts: administrators get the
+// @Description unscoped decision, the latest one of every scope and the recent ones; an agent token gets the
+// @Description decision for its own current authorization, or the state no_current_authorized_verdict.
 // @Tags status
 // @Produce json
 // @Security ApiKeyAuth
@@ -1820,15 +1826,31 @@ func (s *Server) handleGetRouting(w http.ResponseWriter, r *http.Request) {
 		"pending_routing_mode":      pendingRoutingMode,
 		"restart_required":          restartRequired,
 	}
-	// Spec 104: the verdicts cover every caller's scope, so they are for
-	// administrators only.
-	if src, ok := s.controller.(interface{ AutoRouting() *autoroute.Status }); ok && !auth.IsScopedCaller(r.Context()) {
-		if status := src.AutoRouting(); status != nil {
-			response["auto_routing"] = status
-		}
+	if status := s.autoRouting(r.Context()); status != nil {
+		response["auto_routing"] = status
 	}
 
 	s.writeSuccess(w, response)
+}
+
+// autoRouting returns what the caller on ctx may see of the Spec 104 verdicts,
+// nil when auto is not served.
+func (s *Server) autoRouting(ctx context.Context) *autoroute.Status {
+	if src, ok := s.controller.(interface {
+		AutoRouting(context.Context) *autoroute.Status
+	}); ok {
+		return src.AutoRouting(ctx)
+	}
+	return nil
+}
+
+// addSessionRouting fills in the Spec 104 binding of a live session.
+func (s *Server) addSessionRouting(session *contracts.MCPSession) {
+	if src, ok := s.controller.(interface {
+		SessionRouting(sessionID string) *contracts.SessionRouting
+	}); ok {
+		session.AutoRouting = src.SessionRouting(session.ID)
+	}
 }
 
 // servedRoutingMode returns the routing mode /mcp ACTUALLY bound at startup,
@@ -6482,7 +6504,12 @@ func (s *Server) handleApplyConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Convert result to contracts type directly here to avoid import cycles
+	response := configApplyResponse(result)
+	s.writeSuccess(w, response)
+}
+
+// configApplyResponse is the answer of every config write.
+func configApplyResponse(result *internalRuntime.ConfigApplyResult) *contracts.ConfigApplyResult {
 	response := &contracts.ConfigApplyResult{
 		Success:            result.Success,
 		AppliedImmediately: result.AppliedImmediately,
@@ -6491,8 +6518,10 @@ func (s *Server) handleApplyConfig(w http.ResponseWriter, r *http.Request) {
 		ChangedFields:      result.ChangedFields,
 		ValidationErrors:   contracts.ConvertValidationErrors(result.ValidationErrors),
 	}
-
-	s.writeSuccess(w, response)
+	if budget, ok := config.ContextBudgetFromEnvironment(); ok && slices.Contains(result.ChangedFields, "context_budget_tokens") {
+		response.OverriddenByEnvironment = map[string]int{"context_budget_tokens": budget}
+	}
+	return response
 }
 
 // handlePatchDockerIsolation godoc
@@ -6543,14 +6572,7 @@ func (s *Server) handlePatchDockerIsolation(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	response := &contracts.ConfigApplyResult{
-		Success:            result.Success,
-		AppliedImmediately: result.AppliedImmediately,
-		RequiresRestart:    result.RequiresRestart,
-		RestartReason:      result.RestartReason,
-		ChangedFields:      result.ChangedFields,
-		ValidationErrors:   contracts.ConvertValidationErrors(result.ValidationErrors),
-	}
+	response := configApplyResponse(result)
 	s.writeSuccess(w, response)
 }
 
@@ -6621,14 +6643,7 @@ func (s *Server) handlePatchConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response := &contracts.ConfigApplyResult{
-		Success:            result.Success,
-		AppliedImmediately: result.AppliedImmediately,
-		RequiresRestart:    result.RequiresRestart,
-		RestartReason:      result.RestartReason,
-		ChangedFields:      result.ChangedFields,
-		ValidationErrors:   contracts.ConvertValidationErrors(result.ValidationErrors),
-	}
+	response := configApplyResponse(result)
 	s.writeSuccess(w, response)
 }
 
@@ -7513,6 +7528,7 @@ func (s *Server) handleGetSessions(w http.ResponseWriter, r *http.Request) {
 	sessionList := make([]contracts.MCPSession, 0, len(sessions))
 	for _, session := range sessions {
 		if session != nil {
+			s.addSessionRouting(session)
 			sessionList = append(sessionList, *session)
 		}
 	}
@@ -7565,6 +7581,8 @@ func (s *Server) handleGetSessionDetail(w http.ResponseWriter, r *http.Request) 
 		s.writeError(w, r, http.StatusNotFound, "Session not found")
 		return
 	}
+
+	s.addSessionRouting(session)
 
 	response := contracts.GetSessionDetailResponse{
 		Session: *session,

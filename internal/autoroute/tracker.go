@@ -34,6 +34,11 @@ type scopeState struct {
 	seq      uint64
 }
 
+type boundRecord struct {
+	rec Record
+	seq uint64
+}
+
 // Tracker keeps the verdict and hysteresis history of each scope.
 type Tracker struct {
 	now func() time.Time
@@ -43,11 +48,14 @@ type Tracker struct {
 	scopes map[string]*scopeState
 	recent []Record // newest first
 	seq    uint64
+	// last keeps what each scope label was last bound to, for display after
+	// the scope itself expired. It never takes part in a decision.
+	last map[Scope]boundRecord
 }
 
 // NewTracker returns an empty tracker reading time from now.
 func NewTracker(now func() time.Time) *Tracker {
-	return &Tracker{now: now, scopes: map[string]*scopeState{}}
+	return &Tracker{now: now, scopes: map[string]*scopeState{}, last: map[Scope]boundRecord{}}
 }
 
 // Bind returns the verdict for one new session: the scope's current one while
@@ -91,6 +99,7 @@ func (t *Tracker) Bind(in Input) Record {
 	}
 	t.seq++
 	st.latest, st.seq = rec, t.seq
+	t.last[rec.Scope] = boundRecord{rec: rec, seq: t.seq}
 	st.open++
 	return rec
 }
@@ -190,6 +199,10 @@ type Snapshot struct {
 func (t *Tracker) Snapshot() Snapshot {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.snapshotLocked()
+}
+
+func (t *Tracker) snapshotLocked() Snapshot {
 	t.pruneLocked(t.now())
 
 	states := make([]*scopeState, 0, len(t.scopes))
@@ -204,17 +217,3 @@ func (t *Tracker) Snapshot() Snapshot {
 	}
 	return s
 }
-
-// Status is the `auto_routing` object of GET /api/v1/routing.
-type Status struct {
-	// Applied reports whether sessions are served the chosen rung.
-	Applied      bool   `json:"applied"`
-	BudgetTokens int    `json:"budget_tokens"`
-	State        string `json:"state"`
-	Snapshot
-}
-
-const (
-	StateNoSession = "no_session_evaluated"
-	StateDecided   = "decided"
-)

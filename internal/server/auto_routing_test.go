@@ -357,7 +357,7 @@ func TestAutoRouting_InitializeOnTheDefaultEndpointDecides(t *testing.T) {
 	require.Len(t, snap.Latest, 1)
 	assert.Equal(t, autoroute.DirectFull, snap.Latest[0].Rung)
 
-	got := f.p.mainServer.AutoRouting()
+	got := f.p.mainServer.AutoRouting(context.Background())
 	require.NotNil(t, got)
 	assert.True(t, got.Applied)
 	assert.Equal(t, "decided", got.State)
@@ -366,7 +366,7 @@ func TestAutoRouting_InitializeOnTheDefaultEndpointDecides(t *testing.T) {
 func TestAutoRouting_IsAbsentInFixedModes(t *testing.T) {
 	p, _ := createTestProxyWithRuntime(t, nil)
 	assert.Nil(t, p.autoRouting)
-	assert.Nil(t, p.mainServer.AutoRouting())
+	assert.Nil(t, p.mainServer.AutoRouting(context.Background()))
 }
 
 func TestAutoRouting_CountCacheIsBounded(t *testing.T) {

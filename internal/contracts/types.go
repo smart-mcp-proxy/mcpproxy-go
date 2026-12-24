@@ -422,6 +422,19 @@ type MCPSession struct {
 	// what the named header reported, not a verified fact. Absent when none
 	// was recorded.
 	From *clientaddr.Info `json:"from,omitempty"`
+
+	// AutoRouting is the tool surface this live session was bound to under
+	// routing_mode "auto" (Spec 104). Absent for every other session and once
+	// the session ended.
+	AutoRouting *SessionRouting `json:"auto_routing,omitempty"`
+}
+
+// SessionRouting is one session's Spec 104 binding. Reason and Revision are
+// empty when nothing was measured for it (a remote session).
+type SessionRouting struct {
+	Rung     string `json:"rung"`
+	Reason   string `json:"reason,omitempty"`
+	Revision string `json:"revision,omitempty"`
 }
 
 // Tool represents an MCP tool with its metadata
@@ -1417,6 +1430,10 @@ type ConfigApplyResult struct {
 	RestartReason      string            `json:"restart_reason,omitempty"`
 	ValidationErrors   []ValidationError `json:"validation_errors,omitempty"`
 	ChangedFields      []string          `json:"changed_fields,omitempty"`
+	// OverriddenByEnvironment holds, for each changed field that an
+	// environment variable overrides, the value that stays in effect. The edit
+	// itself is saved.
+	OverriddenByEnvironment map[string]int `json:"overridden_by_environment,omitempty"`
 }
 
 // GetConfigResponse is the response for GET /api/v1/config

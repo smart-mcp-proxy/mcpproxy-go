@@ -722,7 +722,7 @@ func TestAutoServing_ThroughTheRealServer(t *testing.T) {
 		}, 20*time.Second, 200*time.Millisecond, "%s", path)
 	}
 	assert.Contains(t, connectAuto(t, env.baseURL()+"/mcp/call", "").tools(), "retrieve_tools", "FR-013")
-	assert.True(t, env.proxyServer.AutoRouting().Applied)
+	assert.True(t, env.proxyServer.AutoRouting(context.Background()).Applied)
 }
 
 // SC-004, with room for a loaded CI runner; the numbers are logged.
