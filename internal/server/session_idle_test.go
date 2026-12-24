@@ -256,6 +256,8 @@ func TestSessionIdle_DeleteClosesTheStream(t *testing.T) {
 	sid := f.initialize()
 	stream := f.open(http.MethodGet, sid, "")
 	defer stream.Body.Close()
+	other := mcpserver.NewStreamableHTTPServer(mcpserver.NewMCPServer("other", "1"))
+	f.idle.use(sid, other, func() {}, func(*idleSession) {}) // the same id on another endpoint
 	status, _ := f.send(http.MethodDelete, sid, "")
 	require.Equal(t, http.StatusOK, status)
 	_, err := bufio.NewReader(stream.Body).ReadByte()

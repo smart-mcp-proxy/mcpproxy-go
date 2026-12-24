@@ -47,7 +47,7 @@ type idleSession struct {
 	lastDone time.Time // when the last of them completed
 	accepted bool      // a transport validated it; a listening stream does not
 	ends     map[*mcpserver.StreamableHTTPServer]func()
-	streams  map[*idleStream]struct{}
+	streams  map[*idleStream]*mcpserver.StreamableHTTPServer
 }
 
 func newIdleSessions(now func() time.Time) *idleSessions {
@@ -131,7 +131,7 @@ func (t *idleSessions) use(id string, transport *mcpserver.StreamableHTTPServer,
 		s = &idleSession{
 			lastDone: t.now(),
 			ends:     map[*mcpserver.StreamableHTTPServer]func(){},
-			streams:  map[*idleStream]struct{}{},
+			streams:  map[*idleStream]*mcpserver.StreamableHTTPServer{},
 		}
 		t.live[id] = s
 	}
@@ -160,9 +160,13 @@ func (t *idleSessions) terminated(id string, transport *mcpserver.StreamableHTTP
 	var streams []*idleStream
 	t.mu.Lock()
 	if s := t.live[id]; s != nil {
+		for stream, on := range s.streams {
+			if on == transport {
+				streams = append(streams, stream)
+			}
+		}
 		if delete(s.ends, transport); len(s.ends) == 0 {
 			delete(t.live, id)
-			streams = slices.Collect(maps.Keys(s.streams))
 		}
 	}
 	t.mu.Unlock()
@@ -202,7 +206,7 @@ func (t *idleSessions) guard(transport *mcpserver.StreamableHTTPServer, next htt
 			}
 			r, stream, finish := interruptible(w, r)
 			defer finish()
-			s := t.use(id, transport, endOf(id), func(s *idleSession) { s.streams[stream] = struct{}{} })
+			s := t.use(id, transport, endOf(id), func(s *idleSession) { s.streams[stream] = transport })
 			if s == nil {
 				notFound()
 				return
