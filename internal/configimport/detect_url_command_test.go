@@ -214,3 +214,30 @@ func TestCommandParser_LeadingEnvAssignments(t *testing.T) {
 		t.Error("a line with only assignments should be rejected")
 	}
 }
+
+// TestCommandParser_QuotedFirstWordIsCommand pins that a word with a quoted
+// name is the command, as in a shell, and not an assignment.
+func TestCommandParser_QuotedFirstWordIsCommand(t *testing.T) {
+	p := &CommandParser{}
+	for _, tc := range []struct {
+		line, command string
+		env           map[string]string
+	}{
+		{line: `"FOO=bar" --stdio`, command: "FOO=bar"},
+		{line: `'FOO=bar' --stdio`, command: "FOO=bar"},
+		{line: `MODE=ro "FOO=bar" --stdio`, command: "FOO=bar", env: map[string]string{"MODE": "ro"}},
+		{line: `FOO="bar" demo --stdio`, command: "demo", env: map[string]string{"FOO": "bar"}},
+	} {
+		parsed, err := p.Parse([]byte(tc.line))
+		if err != nil {
+			t.Fatalf("Parse(%s) error = %v", tc.line, err)
+		}
+		server, _, _ := MapToServerConfig(parsed[0], time.Now())
+		if server.Command != tc.command || !slices.Equal(server.Args, []string{"--stdio"}) {
+			t.Errorf("Parse(%s) = %q %q, want %q [--stdio]", tc.line, server.Command, server.Args, tc.command)
+		}
+		if !maps.Equal(server.Env, tc.env) {
+			t.Errorf("Parse(%s) env = %q, want %q", tc.line, server.Env, tc.env)
+		}
+	}
+}

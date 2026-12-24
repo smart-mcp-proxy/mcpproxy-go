@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"go.uber.org/zap"
@@ -88,6 +89,48 @@ func TestImportPreview_CommandFormat(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected 'local process' tag, got %v", imported.Tags)
+	}
+}
+
+// TestImportPreview_CommandWithLeadingAssignments pins detection plus preview
+// for a line such as GITHUB_TOKEN=... npx ...: the assignments are env fields,
+// and their values appear nowhere in the response.
+func TestImportPreview_CommandWithLeadingAssignments(t *testing.T) {
+	server := NewServer(&mockImportController{apiKey: "test-key"}, zap.NewNop().Sugar(), nil)
+
+	body, _ := json.Marshal(ImportRequest{
+		Content:            "GITHUB_TOKEN=sk-live-abc123 MODE=ro npx -y @modelcontextprotocol/server-github",
+		AllowPasteFallback: true,
+	})
+	req := httptest.NewRequest("POST", "/api/v1/servers/import/json?preview=true", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-API-Key", "test-key")
+	rr := httptest.NewRecorder()
+	server.router.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if bytesContains(rr.Body.Bytes(), "sk-live-abc123") {
+		t.Fatal("preview response exposed the value of a leading assignment")
+	}
+	var wrapped wrappedImportResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &wrapped); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if wrapped.Data.Format != "command" || len(wrapped.Data.Imported) != 1 {
+		t.Fatalf("expected one server in format 'command', got %+v", wrapped.Data)
+	}
+	got := wrapped.Data.Imported[0]
+	if got.Name != "server-github" || got.Summary != "npx -y @modelcontextprotocol/server-github" {
+		t.Errorf("name = %q, summary = %q", got.Name, got.Summary)
+	}
+	want := []EnvFieldPreview{
+		{Name: "GITHUB_TOKEN", ValuePresent: true, SecretLike: true},
+		{Name: "MODE", ValuePresent: true},
+	}
+	if !slices.Equal(got.Env, want) {
+		t.Errorf("env = %+v, want %+v", got.Env, want)
 	}
 }
 

@@ -49,14 +49,14 @@ func (p *CommandParser) Format() ConfigFormat { return FormatCommand }
 // Parse implements Parser.
 func (p *CommandParser) Parse(content []byte) ([]*ParsedServer, error) {
 	raw := strings.TrimSpace(string(content))
-	parts, err := shellwords.Split(raw)
+	parts, written, err := shellwords.SplitRaw(raw)
 	if err != nil {
 		return nil, &ImportError{Type: "invalid_command", Message: fmt.Sprintf("could not parse command line: %v", err)}
 	}
 	if len(parts) == 0 {
 		return nil, &ImportError{Type: "invalid_command", Message: "command line is empty"}
 	}
-	env, parts := splitEnvAssignments(parts)
+	env, parts := splitEnvAssignments(parts, written)
 	if len(parts) == 0 {
 		return nil, &ImportError{Type: "invalid_command", Message: "command line has environment variables but no command"}
 	}
@@ -85,14 +85,17 @@ var envAssignmentRegex = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 // splitEnvAssignments separates the NAME=value words in front of a command
 // from the command itself. A shell passes them to the command as environment
 // variables; taken as the command, they would also show up in the server name.
-func splitEnvAssignments(parts []string) (env map[string]string, command []string) {
+// written holds the same words with their quotes: a shell runs "NAME=value" as
+// a command, because the name of an assignment cannot be quoted.
+func splitEnvAssignments(parts, written []string) (env map[string]string, command []string) {
 	env = make(map[string]string)
-	for len(parts) > 0 && envAssignmentRegex.MatchString(parts[0]) {
-		name, value, _ := strings.Cut(parts[0], "=")
+	n := 0
+	for n < len(parts) && envAssignmentRegex.MatchString(written[n]) {
+		name, value, _ := strings.Cut(parts[n], "=")
 		env[name] = value
-		parts = parts[1:]
+		n++
 	}
-	return env, parts
+	return env, parts[n:]
 }
 
 // SuggestNameFromURL derives a display name from a parsed URL's host, e.g.
