@@ -298,11 +298,22 @@ type streamWriter struct {
 	open   chan struct{} // closed once the stream's headers are sent
 	opened bool
 	closed bool
+	wrote  bool // headers sent
 }
 
 func (w *streamWriter) WriteHeader(status int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.writeHeader(status)
+}
+
+func (w *streamWriter) writeHeader(status int) {
+	w.wrote = true
+	// As in boundWriter: never let a browser guess the type of the body.
+	w.ResponseWriter.Header().Set("X-Content-Type-Options", "nosniff")
+	if status != http.StatusAccepted && w.ResponseWriter.Header().Get("Content-Type") == "" {
+		w.ResponseWriter.Header().Set("Content-Type", "text/event-stream")
+	}
 	w.ResponseWriter.WriteHeader(status)
 	if status == http.StatusOK && !w.opened {
 		w.opened = true
@@ -313,6 +324,9 @@ func (w *streamWriter) WriteHeader(status int) {
 func (w *streamWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if !w.wrote {
+		w.writeHeader(http.StatusOK)
+	}
 	return w.ResponseWriter.Write(p)
 }
 

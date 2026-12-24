@@ -284,6 +284,12 @@ func (w *boundWriter) WriteHeader(status int) {
 		return
 	}
 	w.started = true
+	// The body can echo a client or an upstream server: never let a browser
+	// guess its type.
+	w.ResponseWriter.Header().Set("X-Content-Type-Options", "nosniff")
+	if status != http.StatusAccepted && w.ResponseWriter.Header().Get("Content-Type") == "" {
+		w.ResponseWriter.Header().Set("Content-Type", "application/json")
+	}
 	w.ResponseWriter.WriteHeader(status)
 }
 

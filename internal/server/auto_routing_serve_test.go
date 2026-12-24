@@ -923,3 +923,45 @@ func TestAutoServing_AListenerHearsWhatItMissed(t *testing.T) {
 	expectNotice(t, stream, toolsChanged)
 	expectSilence(t, stream)
 }
+
+// A body the transport leaves unlabelled must not be sniffed as HTML: it can
+// echo what the client or an upstream server sent.
+func TestAutoServing_UnlabelledBodyIsNeverHTML(t *testing.T) {
+	const body = "<html><script>alert(1)</script></html>"
+	wrappers := map[string]func(http.ResponseWriter) http.ResponseWriter{
+		"answer": func(w http.ResponseWriter) http.ResponseWriter {
+			return &boundWriter{ResponseWriter: w, b: &autoBinding{}}
+		},
+		"stream": func(w http.ResponseWriter) http.ResponseWriter {
+			return &streamWriter{ResponseWriter: w, open: make(chan struct{})}
+		},
+	}
+	want := map[string]string{"answer": "application/json", "stream": "text/event-stream"}
+	for name, wrap := range wrappers {
+		for _, explicit := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s explicit=%v", name, explicit), func(t *testing.T) {
+				hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					ww := wrap(w)
+					if explicit {
+						ww.WriteHeader(http.StatusOK)
+					}
+					_, _ = ww.Write([]byte(body))
+				}))
+				defer hs.Close()
+				resp, err := http.Get(hs.URL)
+				require.NoError(t, err)
+				defer resp.Body.Close()
+				assert.Equal(t, want[name], resp.Header.Get("Content-Type"))
+				assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
+			})
+		}
+		t.Run(name+" keeps the transport's label", func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			http.Error(wrap(rec), "no", http.StatusNotFound)
+			assert.Equal(t, "text/plain; charset=utf-8", rec.Header().Get("Content-Type"))
+			rec = httptest.NewRecorder()
+			wrap(rec).WriteHeader(http.StatusAccepted)
+			assert.Empty(t, rec.Header().Get("Content-Type"), "an answer without a body gets no type")
+		})
+	}
+}
