@@ -22,27 +22,11 @@ func readUpstreamKeyring(parent context.Context, provider *KeyringProvider, ref 
 	}
 	ctx, cancel := context.WithTimeout(parent, keyringOpTimeout)
 	defer cancel()
-	address := localBusSocket(os.Getenv("DBUS_SESSION_BUS_ADDRESS"))
-	if address == "" {
-		return "", ErrKeyringReadUnavailable, true
-	}
-	raw, err := (&net.Dialer{}).DialContext(ctx, "unix", address)
+	bus, err := openUserSecretBus(ctx)
 	if err != nil {
-		return "", ErrKeyringReadUnavailable, true
-	}
-	defer raw.Close()
-	deadline, _ := ctx.Deadline()
-	if err := raw.SetDeadline(deadline); err != nil {
-		return "", ErrKeyringReadUnavailable, true
-	}
-	bus, err := dbus.NewConn(raw, dbus.WithContext(ctx))
-	if err != nil {
-		return "", ErrKeyringReadUnavailable, true
+		return "", err, true
 	}
 	defer bus.Close()
-	if bus.Auth([]dbus.Auth{dbus.AuthExternal(strconv.Itoa(os.Getuid()))}) != nil || bus.Hello() != nil {
-		return "", ErrKeyringReadUnavailable, true
-	}
 	const name = "org.freedesktop.secrets"
 	const service = "org.freedesktop.Secret.Service"
 	const collection = "org.freedesktop.Secret.Collection"
@@ -129,6 +113,39 @@ func readUpstreamKeyring(parent context.Context, provider *KeyringProvider, ref 
 		return "", ErrKeyringReadMissing, true
 	}
 	return valueText, nil, true
+}
+
+// openUserSecretBus dials and authenticates to the local user session bus
+// without activating any D-Bus service. The connection is bound to the
+// deadline of ctx. Callers must Close the returned connection.
+func openUserSecretBus(ctx context.Context) (*dbus.Conn, error) {
+	address := localBusSocket(os.Getenv("DBUS_SESSION_BUS_ADDRESS"))
+	if address == "" {
+		return nil, ErrKeyringReadUnavailable
+	}
+	raw, err := (&net.Dialer{}).DialContext(ctx, "unix", address)
+	if err != nil {
+		return nil, ErrKeyringReadUnavailable
+	}
+	deadline, _ := ctx.Deadline()
+	if err := raw.SetDeadline(deadline); err != nil {
+		_ = raw.Close()
+		return nil, ErrKeyringReadUnavailable
+	}
+	bus, err := dbus.NewConn(raw, dbus.WithContext(ctx))
+	if err != nil {
+		_ = raw.Close()
+		return nil, ErrKeyringReadUnavailable
+	}
+	if err := bus.Auth([]dbus.Auth{dbus.AuthExternal(strconv.Itoa(os.Getuid()))}); err != nil {
+		_ = bus.Close()
+		return nil, ErrKeyringReadUnavailable
+	}
+	if err := bus.Hello(); err != nil {
+		_ = bus.Close()
+		return nil, ErrKeyringReadUnavailable
+	}
+	return bus, nil
 }
 
 func localBusSocket(address string) string {

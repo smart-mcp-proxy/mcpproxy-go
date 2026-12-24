@@ -11,10 +11,22 @@ import (
 
 var errSomeBackend = errors.New("some backend error")
 
+// withLegacyProbe pins the pre-existing go-keyring probe path so tests that
+// mock keyringGetFn do not depend on a real session bus.
+func withLegacyProbe(t *testing.T) {
+	t.Helper()
+	orig := keyringStatusProbe
+	keyringStatusProbe = func(context.Context, *KeyringProvider) (bool, string, keyringProbeOutcome) {
+		return false, "", keyringProbeFallback
+	}
+	t.Cleanup(func() { keyringStatusProbe = orig })
+}
+
 // TestKeyringProvider_IsAvailableWithReason_Available pins that a healthy
 // probe reports available with no reason (FR-065, GET /secrets/config).
 func TestKeyringProvider_IsAvailableWithReason_Available(t *testing.T) {
 	clearHeadlessEnv(t)
+	withLegacyProbe(t)
 	withKeyringMocks(t,
 		func(service, user string) (string, error) { return "", keyring.ErrNotFound },
 		nil, nil,
@@ -114,6 +126,7 @@ func TestKeyringProvider_IsAvailableWithReason_CI(t *testing.T) {
 // failure reason.
 func TestKeyringProvider_IsAvailableWithReason_ProbeFails(t *testing.T) {
 	clearHeadlessEnv(t)
+	withLegacyProbe(t)
 	withKeyringMocks(t,
 		func(service, user string) (string, error) { return "", errSomeBackend },
 		nil, nil,
@@ -139,5 +152,49 @@ func TestResolver_KeyringAvailability(t *testing.T) {
 	}
 	if reason == "" {
 		t.Error("expected a non-empty reason")
+	}
+}
+
+// withProbeOutcome replaces the platform status probe for unit tests.
+func withProbeOutcome(t *testing.T, available bool, reason string, outcome keyringProbeOutcome) {
+	t.Helper()
+	orig := keyringStatusProbe
+	keyringStatusProbe = func(context.Context, *KeyringProvider) (bool, string, keyringProbeOutcome) {
+		return available, reason, outcome
+	}
+	t.Cleanup(func() { keyringStatusProbe = orig })
+}
+
+// TestKeyringProvider_ReasonedProbeRefreshesAvailabilityCache pins cache
+// coherence: a successful non-interactive probe must clear a stale
+// unavailable cache so writes recover after unlock, while a definitive
+// locked/unavailable answer must not poison the cache itself (the write
+// guard keeps its existing probe behaviour).
+func TestKeyringProvider_ReasonedProbeRefreshesAvailabilityCache(t *testing.T) {
+	clearHeadlessEnv(t)
+	p := NewKeyringProvider()
+	p.SetWritesEnabled(true)
+
+	p.markUnavailable()
+	withProbeOutcome(t, true, "", keyringProbeAvailable)
+	ok, _ := p.IsAvailableWithReasonContext(t.Context())
+	if !ok {
+		t.Fatal("expected available from the probe")
+	}
+	if p.isKnownUnavailable() {
+		t.Fatal("successful probe must clear a stale unavailable cache")
+	}
+
+	p.markAvailable()
+	withProbeOutcome(t, false, "locked", keyringProbeLocked)
+	ok, reason := p.IsAvailableWithReasonContext(t.Context())
+	if ok {
+		t.Fatal("expected unavailable for a locked collection")
+	}
+	if reason == "" {
+		t.Fatal("expected a reason for a locked collection")
+	}
+	if p.isKnownUnavailable() {
+		t.Fatal("locked probe must not mark the write cache unavailable")
 	}
 }

@@ -100,6 +100,9 @@ func TestLinuxKeyringPrivateSession(t *testing.T) {
 	t.Setenv("CI", "")
 	r := NewTestWildcardResolver().ForKeyringRecovery()
 	ref := Ref{Type: SecretTypeKeyring, Name: "keyring-fixture"}
+	statusCfg := struct {
+		Token string
+	}{Token: "${keyring:keyring-fixture}"}
 	for _, step := range []struct {
 		phase string
 		want  error
@@ -139,6 +142,12 @@ func TestLinuxKeyringPrivateSession(t *testing.T) {
 			}
 			require.Less(t, time.Since(start), 5*time.Second, "locked reads waited for a prompt")
 		}
+		// The REST status snapshot must use the same non-interactive read:
+		// IsSet tracks the phase and the locked phase must not prompt either.
+		status, err := r.ExtractConfigSecrets(ctx, &statusCfg)
+		require.NoError(t, err)
+		require.Len(t, status.Secrets, 1)
+		require.Equal(t, step.want == nil, status.Secrets[0].IsSet, step.phase)
 		_, err = io.WriteString(ack, "next\n")
 		require.NoError(t, err)
 	}

@@ -451,16 +451,66 @@ func (p *KeyringProvider) IsAvailable() bool {
 // ErrKeyringUnavailable. So this checks the macOS write gate first and only
 // falls through to the read-only probe once writes are actually permitted.
 func (p *KeyringProvider) IsAvailableWithReason() (bool, string) {
+	return p.IsAvailableWithReasonContext(context.Background())
+}
+
+// keyringProbeOutcome classifies a platform non-interactive status probe.
+type keyringProbeOutcome int
+
+const (
+	// keyringProbeFallback means the probe has no definitive answer and the
+	// caller should use the legacy go-keyring probe (non-Linux platforms).
+	keyringProbeFallback keyringProbeOutcome = iota
+	keyringProbeAvailable
+	keyringProbeLocked
+	keyringProbeUnavailable
+)
+
+// IsAvailableWithReasonContext is the deadline-aware variant used by the
+// REST status path. On Linux it prefers the non-interactive Secret Service
+// probe (no service activation, no unlock prompt); see
+// keyring_probe_linux.go. The macOS write gate still runs first outside the
+// headless branch.
+func (p *KeyringProvider) IsAvailableWithReasonContext(ctx context.Context) (bool, string) {
+	probe := func() (bool, string, keyringProbeOutcome) {
+		return keyringStatusProbe(ctx, p)
+	}
+	// A headless systemd user service may still reach its session bus without
+	// DISPLAY; on Linux try the prompt-free probe before giving up. CI keeps
+	// the deterministic headless reason (the Linux probe itself declines CI).
 	if isHeadlessEnvironment() {
+		if runtime.GOOS == "linux" {
+			if available, reason, outcome := probe(); outcome != keyringProbeFallback {
+				if available {
+					// Clear a stale availability cache so writes recover after
+					// the keyring is unlocked even when the cache said "no".
+					p.markAvailable()
+				}
+				return available, reason
+			}
+		}
 		return false, headlessUnavailableReason()
 	}
 	if runtime.GOOS == "darwin" && !p.writesEnabled() {
 		return false, "OS keychain writes require opting in on macOS outside the tray app (set MCPPROXY_KEYRING_WRITE=1, or use the tray, which opts in automatically)"
 	}
+	if available, reason, outcome := probe(); outcome != keyringProbeFallback {
+		if available {
+			p.markAvailable()
+		}
+		return available, reason
+	}
 	if p.IsAvailable() {
 		return true, ""
 	}
 	return false, "the OS keychain did not respond to a probe request (it may be locked, missing, or waiting on a prompt)"
+}
+
+// readUpstreamSecret serves the status/background paths through the
+// non-interactive reader. On non-Linux platforms readUpstreamKeyring reports
+// handled=false and the caller falls back to the ordinary provider read.
+func (p *KeyringProvider) readUpstreamSecret(ctx context.Context, ref Ref) (string, error, bool) {
+	return readUpstreamKeyring(ctx, p, ref)
 }
 
 // headlessUnavailableReason names the specific headless condition

@@ -167,9 +167,21 @@ func (r *Resolver) ListAll(ctx context.Context) ([]Ref, error) {
 // generic reason for a provider that doesn't implement the reasoned probe
 // (e.g. a test double registered in place of the real KeyringProvider).
 func (r *Resolver) KeyringAvailability() (bool, string) {
+	return r.KeyringAvailabilityContext(context.Background())
+}
+
+// KeyringAvailabilityContext is the deadline-aware variant for the REST
+// status path. The real keyring provider uses a non-interactive probe on
+// Linux so merely opening /secrets/config cannot raise an unlock prompt.
+func (r *Resolver) KeyringAvailabilityContext(ctx context.Context) (bool, string) {
 	provider, exists := r.providers["keyring"]
 	if !exists {
 		return false, "no keyring provider registered"
+	}
+	if reasoned, ok := provider.(interface {
+		IsAvailableWithReasonContext(context.Context) (bool, string)
+	}); ok {
+		return reasoned.IsAvailableWithReasonContext(ctx)
 	}
 	if withReason, ok := provider.(interface{ IsAvailableWithReason() (bool, string) }); ok {
 		return withReason.IsAvailableWithReason()
@@ -178,6 +190,29 @@ func (r *Resolver) KeyringAvailability() (bool, string) {
 		return true, ""
 	}
 	return false, "keyring unavailable"
+}
+
+// nonInteractiveKeyringReader is implemented by the real KeyringProvider and
+// routes status/background reads through the prompt-free Secret Service
+// path. handled=false means the platform has no such reader and callers must
+// use the ordinary provider read.
+type nonInteractiveKeyringReader interface {
+	readUpstreamSecret(context.Context, Ref) (string, error, bool)
+}
+
+// keyringRefIsSet determines whether a keyring reference currently resolves,
+// without triggering an interactive unlock prompt on the status path.
+func keyringRefIsSet(ctx context.Context, provider Provider, ref Ref) bool {
+	if reader, ok := provider.(nonInteractiveKeyringReader); ok {
+		if _, err, handled := reader.readUpstreamSecret(ctx, ref); handled {
+			return err == nil
+		}
+	}
+	if !provider.IsAvailable() {
+		return false
+	}
+	_, err := provider.Resolve(ctx, ref)
+	return err == nil
 }
 
 // KeyringWriteOptInRequired reports whether the registered "keyring" provider
@@ -407,12 +442,12 @@ func (r *Resolver) ExtractConfigSecrets(ctx context.Context, v interface{}) (*Co
 	for _, ref := range allRefs {
 		switch ref.Type {
 		case "keyring":
-			// Check if keyring secret can be resolved
-			provider, exists := r.providers["keyring"]
+			// Check if keyring secret can be resolved. The status path must
+			// never trigger an unlock prompt, so prefer the non-interactive
+			// reader; see keyringRefIsSet.
 			isSet := false
-			if exists && provider.IsAvailable() {
-				_, err := provider.Resolve(ctx, ref)
-				isSet = err == nil
+			if provider, exists := r.providers["keyring"]; exists {
+				isSet = keyringRefIsSet(ctx, provider, ref)
 			}
 
 			keyringStatus = append(keyringStatus, KeyringSecretStatus{
