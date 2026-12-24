@@ -29,14 +29,25 @@ import (
 // Returns an error if a quote is left unterminated. An empty or
 // whitespace-only input returns (nil, nil).
 func Split(s string) ([]string, error) {
-	var words []string
+	words, _, err := SplitRaw(s)
+	return words, err
+}
+
+// SplitRaw is Split that also returns each word as it was written, with its
+// quotes and backslashes. A caller needs it where quoting changes the meaning
+// of a word: FOO=bar in front of a command is an assignment, "FOO=bar" is not.
+func SplitRaw(s string) (words, raw []string, err error) {
 	var cur strings.Builder
 	haveWord := false
+	start := 0 // index in runes where the current word begins
 
 	var quote rune // 0, '\'' or '"'
 	runes := []rune(s)
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
+		if !haveWord {
+			start = i
+		}
 		switch {
 		case quote == '"' && r == '\\' && i+1 < len(runes) && strings.ContainsRune("\"\\$`", runes[i+1]):
 			i++
@@ -57,6 +68,7 @@ func Split(s string) ([]string, error) {
 		case unicode.IsSpace(r):
 			if haveWord {
 				words = append(words, cur.String())
+				raw = append(raw, string(runes[start:i]))
 				cur.Reset()
 				haveWord = false
 			}
@@ -66,10 +78,11 @@ func Split(s string) ([]string, error) {
 		}
 	}
 	if quote != 0 {
-		return nil, fmt.Errorf("unterminated %c quote", quote)
+		return nil, nil, fmt.Errorf("unterminated %c quote", quote)
 	}
 	if haveWord {
 		words = append(words, cur.String())
+		raw = append(raw, string(runes[start:]))
 	}
-	return words, nil
+	return words, raw, nil
 }
