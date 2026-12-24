@@ -1606,7 +1606,7 @@ func (s *Server) writeSuccess(w http.ResponseWriter, data interface{}) {
 // handleGetStatus godoc
 // @Summary Get server status
 // @Description Get comprehensive server status including running state, listen address, upstream statistics, and timestamp. For a scoped caller (an agent token; for a profile-pinned token, its allowed_servers intersected with the pin) upstream_stats lists only the servers it may enumerate and every counter is recomputed over them.
-// @Description auto_routing (only while routing_mode is auto): state, rung and reason of the latest decision, for an agent token of its own scope only
+// @Description auto_routing (only while routing_mode is auto): state, rung and reason of the latest decision, for an agent token of its own scope only; an administrator also gets the full scoped decision while no unscoped session connected
 // @Description telemetry (admin only): effective telemetry state {enabled, source: env|config|default, disabled_by}
 // @Tags status
 // @Produce json
@@ -1748,7 +1748,7 @@ const autoRoutingDescription = "Serves each session the largest tool surface tha
 // @Description restart-pending value persisted on disk (empty when there is none).
 // @Description tool_response_mode and direct_tool_response_mode report the two serialization axes, resolved.
 // @Description auto_routing (only while routing_mode is auto) carries the measured verdicts: administrators get the
-// @Description unscoped decision, the latest one of every scope and the recent ones; an agent token gets the
+// @Description unscoped decision (the latest scoped one while no unscoped session connected), the latest one of every scope and the recent ones; an agent token gets the
 // @Description decision for its own current authorization, or the state no_current_authorized_verdict.
 // @Tags status
 // @Produce json

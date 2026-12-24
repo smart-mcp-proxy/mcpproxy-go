@@ -149,7 +149,7 @@ func reportNoDiagnostics(daemon daemonDiscovery, cfg *config.Config, invalid err
 		err = unauthorizedError(daemon)
 		out["state"], out["credential_source"] = "Unauthorized", daemon.keySource
 	case daemonFailing:
-		err = errUnreadable(fmt.Errorf("the daemon at %s answered with an error", daemon.endpoint))
+		err = errUnreadable(fmt.Errorf("the daemon at %s answered with an error", shownEndpoint(daemon.endpoint)))
 		out["state"], out["auto_routing"] = "Running", &autoRoutingReport{Message: msgUnreadable}
 	default:
 		configured := ""

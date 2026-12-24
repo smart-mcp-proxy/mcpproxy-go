@@ -30,3 +30,14 @@ func TestRefuseOtherHosts(t *testing.T) {
 		assert.Equal(t, tc.follow, refuseOtherHosts(to, []*http.Request{from}) == nil, "%s to %s", tc.from, tc.to)
 	}
 }
+
+func TestRefuseOtherHosts_AChainDoesNotGoBackToHTTP(t *testing.T) {
+	var chain []*http.Request
+	for _, u := range []string{"http://p.example/a", "https://p.example/a", "http://p.example/b"} {
+		req, err := http.NewRequest(http.MethodGet, u, http.NoBody)
+		require.NoError(t, err)
+		chain = append(chain, req)
+	}
+	assert.NoError(t, refuseOtherHosts(chain[1], chain[:1]))
+	assert.Error(t, refuseOtherHosts(chain[2], chain[:2]))
+}

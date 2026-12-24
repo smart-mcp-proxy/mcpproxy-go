@@ -366,8 +366,9 @@ func TestAutoRouting_UnauthorizedNamesTheCredential(t *testing.T) {
 	})
 	t.Run("reset and web url still work", func(t *testing.T) {
 		path := routingDaemon{mode: "auto"}.start(t, "wrong-key", "")
-		_, code := runStatusCLI(t, "table", "--web-url")
-		assert.Equal(t, 0, code)
+		out, code := runStatusCLI(t, "table", "--web-url")
+		assert.Contains(t, out, "/ui/")
+		assert.Equal(t, ExitCodePermissionError, code)
 		_, code = runStatusCLI(t, "table", "--reset-key")
 		assert.Equal(t, 0, code)
 		raw, err := os.ReadFile(path)
@@ -471,6 +472,57 @@ func TestAutoRouting_InvalidLocalConfig(t *testing.T) {
 		t.Setenv(config.EnvAPIKeyFile, "")
 		assert.NotNil(t, daemonAddressOf(path))
 	})
+	t.Run("a key reference", func(t *testing.T) {
+		t.Setenv("AR_TEST_KEY", routingTestKey)
+		daemon.start(t, "${env:AR_TEST_KEY}", invalid)
+		out, code := runStatusCLI(t, "table")
+		assert.Contains(t, out, msgDecided)
+		assert.Equal(t, 0, code)
+
+		path := daemon.start(t, "", invalid)
+		dir := t.TempDir()
+		keyFile := filepath.Join(dir, "key")
+		require.NoError(t, os.WriteFile(keyFile, []byte(routingTestKey), 0o600))
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		ref := func(extra string) {
+			body := strings.Replace(string(raw), `"api_key":""`, fmt.Sprintf(`"api_key":%q%s`, "${file:"+keyFile+"}", extra), 1)
+			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		}
+		ref(fmt.Sprintf(`,"secret_file_dirs":[%q]`, dir))
+		_, code = runStatusCLI(t, "table")
+		assert.Equal(t, 0, code)
+		ref("")
+		_, code = runStatusCLI(t, "table")
+		assert.Equal(t, ExitCodePermissionError, code, "a file the loader would not read is not sent")
+	})
+	t.Run("a malformed file, the daemon named elsewhere", func(t *testing.T) {
+		path := daemon.start(t, routingTestKey, "")
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		listen := regexp.MustCompile(`"listen":"([^"]+)"`).FindSubmatch(raw)[1]
+		require.NoError(t, os.WriteFile(path, []byte(`{"listen": `), 0o600))
+		_, code := runStatusCLI(t, "table")
+		assert.NotEqual(t, 0, code, "nothing names a daemon")
+
+		t.Setenv(config.EnvAPIKey, routingTestKey)
+		live := func(args ...string) {
+			t.Helper()
+			out, code := runStatusCLI(t, "table", args...)
+			assert.Contains(t, out, msgDecided)
+			assert.Contains(t, out, "Config error")
+			assert.Equal(t, 0, code)
+			out, _, code = runDoctorCLI(t, "json")
+			assert.NotNil(t, parseObject(t, out)["config_error"])
+			assert.Equal(t, 0, code)
+		}
+		t.Setenv("MCPPROXY_TRAY_ENDPOINT", "http://"+string(listen))
+		live()
+		t.Setenv("MCPPROXY_TRAY_ENDPOINT", "")
+		dataDir = filepath.Dir(path)
+		t.Setenv("MCPPROXY_LISTEN", string(listen))
+		live()
+	})
 	t.Run("wrong key", func(t *testing.T) {
 		daemon.start(t, "wrong-key", invalid)
 		_, code := runStatusCLI(t, "table")
@@ -500,4 +552,43 @@ func TestAutoRoutingReport_YAMLKeysMatchJSON(t *testing.T) {
 	asYAML, err := yaml.Marshal(rep)
 	require.NoError(t, err)
 	assert.Contains(t, string(asYAML), "hysteresis_percent: 10")
+}
+
+func TestAutoRouting_TheEndpointIsShownWithoutCredentials(t *testing.T) {
+	path := routingDaemon{mode: "auto"}.start(t, "wrong-key", "")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	listen := string(regexp.MustCompile(`"listen":"([^"]+)"`).FindSubmatch(raw)[1])
+	t.Setenv("MCPPROXY_TRAY_ENDPOINT", "http://someone:hunter2@"+listen)
+	_, msg, code := runDoctorCLI(t, "pretty")
+	assert.Contains(t, msg, "http://"+listen)
+	assert.NotContains(t, msg, "hunter2")
+	assert.NotContains(t, msg, "someone")
+	assert.Equal(t, ExitCodePermissionError, code)
+	assert.Equal(t, "/run/mcpproxy.sock", shownEndpoint("/run/mcpproxy.sock"))
+}
+
+// The file validated is the file written, not the one in its data_dir.
+func TestStatusResetKey_WritesTheFileItLoaded(t *testing.T) {
+	path := writeRoutingConfig(t, "127.0.0.1:1", "old-key", "")
+	other := t.TempDir()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	body := strings.Replace(string(raw), fmt.Sprintf(`"data_dir":%q`, filepath.Dir(path)), fmt.Sprintf(`"data_dir":%q`, other), 1)
+	require.NotEqual(t, string(raw), body)
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	invalid := filepath.Join(other, "mcp_config.json")
+	require.NoError(t, os.WriteFile(invalid, []byte("{ not json"), 0o600))
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(filepath.Dir(path))
+	configFile, doctorConfigPath = "", ""
+
+	_, code := runStatusCLI(t, "table", "--reset-key")
+	require.Equal(t, 0, code)
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(after), "old-key")
+	kept, err := os.ReadFile(invalid)
+	require.NoError(t, err)
+	assert.Equal(t, "{ not json", string(kept))
 }

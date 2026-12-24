@@ -13677,7 +13677,7 @@ paths:
         restart-pending value persisted on disk (empty when there is none).
         tool_response_mode and direct_tool_response_mode report the two serialization axes, resolved.
         auto_routing (only while routing_mode is auto) carries the measured verdicts: administrators get the
-        unscoped decision, the latest one of every scope and the recent ones; an agent token gets the
+        unscoped decision (the latest scoped one while no unscoped session connected), the latest one of every scope and the recent ones; an agent token gets the
         decision for its own current authorization, or the state no_current_authorized_verdict.
       responses:
         "200":
@@ -16848,7 +16848,7 @@ paths:
     get:
       description: |-
         Get comprehensive server status including running state, listen address, upstream statistics, and timestamp. For a scoped caller (an agent token; for a profile-pinned token, its allowed_servers intersected with the pin) upstream_stats lists only the servers it may enumerate and every counter is recomputed over them.
-        auto_routing (only while routing_mode is auto): state, rung and reason of the latest decision, for an agent token of its own scope only
+        auto_routing (only while routing_mode is auto): state, rung and reason of the latest decision, for an agent token of its own scope only; an administrator also gets the full scoped decision while no unscoped session connected
         telemetry (admin only): effective telemetry state {enabled, source: env|config|default, disabled_by}
       responses:
         "200":

@@ -23,6 +23,8 @@ type Input struct {
 	Encoding   string
 	Candidates [3]Candidate
 	Fallback   Reason
+	// Servers are the servers the measurement covers.
+	Servers []string
 }
 
 type scopeState struct {
@@ -32,6 +34,7 @@ type scopeState struct {
 	open     int    // sessions still bound
 	endedAt  time.Time
 	seq      uint64
+	servers  []string // what the latest record measured
 }
 
 type boundRecord struct {
@@ -58,53 +61,76 @@ func NewTracker(now func() time.Time) *Tracker {
 	return &Tracker{now: now, scopes: map[string]*scopeState{}, last: map[Scope]boundRecord{}}
 }
 
-// Bind returns the verdict for one new session: the scope's current one while
-// its revision is unchanged, a fresh one otherwise. Release undoes it.
-func (t *Tracker) Bind(in Input) Record {
+// Propose returns the verdict for a session that is initializing: the scope's
+// current one while its revision is unchanged, a fresh one otherwise. Nothing is
+// recorded, because the transport may still refuse the session.
+func (t *Tracker) Propose(in Input) Record {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-
-	t.observeBudgetLocked(in.Budget)
 	now := t.now()
 	t.pruneLocked(now)
+
+	var verdict *Record
+	var eligible Eligibility
+	if st := t.scopes[in.ScopeKey]; st != nil && in.Budget == t.budget {
+		verdict, eligible = st.verdict, st.eligible
+	}
+	switch {
+	case in.Fallback != "":
+		return fallbackRecord(in, now)
+	case verdict != nil && verdict.Revision == in.Revision:
+		// Identical listings do not mean identical counts: a new tool may only
+		// be findable through retrieve_tools.
+		rec := *verdict
+		for i, c := range in.Candidates {
+			v := &rec.Candidates[i]
+			v.ListedTools, v.ListedServers = c.ListedTools, c.ListedServers
+			v.DiscoverableTools, v.DiscoverableServers = c.DiscoverableTools, c.DiscoverableServers
+		}
+		return rec
+	case verdict != nil:
+		return decideRecord(in, &History{Rung: verdict.Rung, Eligible: eligible}, now)
+	default:
+		return decideRecord(in, nil, now)
+	}
+}
+
+// Publish records that a session was bound to rec, which Propose returned for
+// in. Release undoes the binding.
+func (t *Tracker) Publish(in Input, rec Record) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.pruneLocked(t.now())
 
 	st := t.scopes[in.ScopeKey]
 	if st == nil {
 		st = &scopeState{}
 		t.scopes[in.ScopeKey] = st
 	}
-
-	var rec Record
-	switch {
-	case in.Fallback != "":
-		rec = fallbackRecord(in, now)
+	if in.Fallback != "" {
 		// One pending window is one entry, however many sessions hit it.
 		if st.seq == 0 || st.latest.Reason != in.Fallback {
 			t.rememberLocked(rec)
 		}
-	case st.verdict != nil && st.verdict.Revision == in.Revision:
-		// Identical listings do not mean identical counts: a new tool may only
-		// be findable through retrieve_tools.
-		for i, c := range in.Candidates {
-			v := &st.verdict.Candidates[i]
-			v.ListedTools, v.ListedServers = c.ListedTools, c.ListedServers
-			v.DiscoverableTools, v.DiscoverableServers = c.DiscoverableTools, c.DiscoverableServers
+		st.servers = nil
+	} else {
+		if st.verdict == nil || st.verdict.Revision != rec.Revision {
+			t.rememberLocked(rec)
 		}
-		rec = *st.verdict
-	default:
-		rec = decideRecord(in, st, now)
-		verdict := rec
-		st.verdict = &verdict
-		t.rememberLocked(rec)
+		// Measured for a budget that was replaced meanwhile: no history.
+		if in.Budget == t.budget {
+			st.verdict = &rec
+			st.eligible = eligibilityOf(rec)
+		}
+		st.servers = slices.Clone(in.Servers)
 	}
 	t.seq++
 	st.latest, st.seq = rec, t.seq
 	t.last[rec.Scope] = boundRecord{rec: rec, seq: t.seq}
 	st.open++
-	return rec
 }
 
-// Hold counts one more session on a scope that Bind returned a verdict for.
+// Hold counts one more session on a scope that has one.
 func (t *Tracker) Hold(scopeKey string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -123,11 +149,7 @@ func (t *Tracker) Release(scopeKey string) {
 	}
 }
 
-func decideRecord(in Input, st *scopeState, now time.Time) Record {
-	var h *History
-	if st.verdict != nil {
-		h = &History{Rung: st.verdict.Rung, Eligible: st.eligible}
-	}
+func decideRecord(in Input, h *History, now time.Time) Record {
 	v := Decide(in.Candidates, in.Budget, h)
 	rec := newRecord(in, now)
 	rec.Rung, rec.Reason, rec.Held = v.Rung, v.Reason, v.Held
@@ -138,8 +160,21 @@ func decideRecord(in Input, st *scopeState, now time.Time) Record {
 	if h != nil {
 		rec.PreviousRung, rec.PriorEligibility = h.Rung, &h.Eligible
 	}
-	st.eligible = v.Eligible
 	return rec
+}
+
+func eligibilityOf(rec Record) (e Eligibility) {
+	for _, c := range rec.Candidates {
+		switch c.Rung {
+		case DirectFull:
+			e.DirectFull = c.Eligible
+		case DirectDeferred:
+			e.DirectDeferred = c.Eligible
+		case RetrieveCompact:
+			e.RetrieveCompact = c.Eligible
+		}
+	}
+	return e
 }
 
 func fallbackRecord(in Input, now time.Time) Record {
@@ -163,15 +198,11 @@ func (t *Tracker) rememberLocked(rec Record) {
 }
 
 // ObserveBudget resets every scope's history when the effective budget moved.
-// Bind does it too; calling it on config reloads also catches a budget that
-// was changed and restored with no session in between.
+// Called on config reloads, so a budget that was changed and restored with no
+// session in between counts too.
 func (t *Tracker) ObserveBudget(budget int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.observeBudgetLocked(budget)
-}
-
-func (t *Tracker) observeBudgetLocked(budget int) {
 	if t.budget != budget {
 		for _, st := range t.scopes {
 			st.verdict = nil

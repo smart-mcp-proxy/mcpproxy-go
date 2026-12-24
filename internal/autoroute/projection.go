@@ -1,5 +1,7 @@
 package autoroute
 
+import "slices"
+
 // The projections of FR-021: what each kind of caller is shown of the verdicts.
 
 // States of a projection. When the shown session was served a fallback, the
@@ -89,12 +91,13 @@ func current(rec Record) Projection {
 	return p
 }
 
-// Caller is the projection for one scope: its own record or nothing.
-func (t *Tracker) Caller(scopeKey string) Projection {
+// Caller is the projection for one scope: its own record or nothing. A record
+// that measured a server the caller no longer reaches is withheld.
+func (t *Tracker) Caller(scopeKey string, reaches func(server string) bool) Projection {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.pruneLocked(t.now())
-	if st := t.scopes[scopeKey]; st != nil {
+	if st := t.scopes[scopeKey]; st != nil && !slices.ContainsFunc(st.servers, func(s string) bool { return !reaches(s) }) {
 		return current(st.latest)
 	}
 	return Projection{State: StateNoCurrentAuthorized}

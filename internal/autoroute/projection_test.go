@@ -83,7 +83,7 @@ func TestStateFollowsBindingOrder(t *testing.T) {
 	pending.Fallback = CatalogPending
 	tr.Bind(pending)
 	wantState(t, tr.Admin(), string(CatalogPending), unscoped, false, 0)
-	if s := tr.Caller("a"); s.State != string(CatalogPending) {
+	if s := tr.Caller("a", reachesAll); s.State != string(CatalogPending) {
 		t.Fatalf("%+v", s)
 	}
 	tr.Bind(scoped("a", unscoped, "r1"))
@@ -94,22 +94,22 @@ func TestStateFollowsBindingOrder(t *testing.T) {
 // who else connected.
 func TestCallerSeesOnlyItsOwnScope(t *testing.T) {
 	tr, clock := newTestTracker()
-	empty := tr.Caller("t")
+	empty := tr.Caller("t", reachesAll)
 	if empty.State != StateNoCurrentAuthorized || empty.Decision != nil {
 		t.Fatalf("%+v", empty)
 	}
 	tr.Bind(scoped("a", unscoped, "r1"))
 	tr.Bind(scoped("p", work, "r2"))
-	if got := tr.Caller("t"); got != empty {
+	if got := tr.Caller("t", reachesAll); got != empty {
 		t.Fatalf("other sessions changed the answer: %+v", got)
 	}
 	tr.Bind(scoped("t", byToken, "r3"))
 	tr.Release("t")
-	if got := tr.Caller("t"); got.State != StateDecided || got.Decision == nil || got.Decision.Scope != byToken {
+	if got := tr.Caller("t", reachesAll); got.State != StateDecided || got.Decision == nil || got.Decision.Scope != byToken {
 		t.Fatalf("%+v", got)
 	}
 	clock.t = clock.t.Add(25 * time.Hour)
-	if got := tr.Caller("t"); got != empty {
+	if got := tr.Caller("t", reachesAll); got != empty {
 		t.Fatalf("an expired record was shown: %+v", got)
 	}
 }
@@ -131,7 +131,7 @@ func TestStatusShapes(t *testing.T) {
 			t.Errorf("the administrator view lacks %s: %s", key, full)
 		}
 	}
-	own := encode(Status{Applied: true, Projection: tr.Caller("t")})
+	own := encode(Status{Applied: true, Projection: tr.Caller("t", reachesAll)})
 	for _, key := range []string{"latest", "recent", "other_scopes"} {
 		if strings.Contains(own, key) {
 			t.Errorf("a scoped caller was sent %s: %s", key, own)
@@ -143,7 +143,7 @@ func TestStatusShapes(t *testing.T) {
 	if sum.State != StateNoUnscoped || sum.Rung != DirectFull || sum.Reason != Fitted || sum.Decision == nil {
 		t.Fatalf("%+v", sum)
 	}
-	if sum := (&Status{Projection: tr.Caller("t")}).Summary(); sum.State != StateDecided || sum.Rung != DirectFull || sum.Decision != nil {
+	if sum := (&Status{Projection: tr.Caller("t", reachesAll)}).Summary(); sum.State != StateDecided || sum.Rung != DirectFull || sum.Decision != nil {
 		t.Fatalf("%+v", sum)
 	}
 }

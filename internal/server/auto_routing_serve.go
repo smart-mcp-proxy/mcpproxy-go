@@ -219,11 +219,11 @@ type autoEndpoint struct {
 func (e *autoEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id := r.Header.Get(mcpserver.HeaderKeySessionID)
 	b := e.router.bound(id)
+	var publish func() // set while the verdict of a new session is not recorded
 	switch {
 	case b != nil:
 	case r.Method == http.MethodPost && isInitializeRequest(r):
-		b = e.router.decide(r.Context())
-		defer e.router.tracker.Release(b.scopeKey) // what is bound below holds it too
+		b, publish = e.router.propose(r.Context())
 	case id != "" || r.Method == http.MethodGet || r.Method == http.MethodDelete:
 		http.Error(w, "Session not found", http.StatusNotFound)
 		return
@@ -246,10 +246,14 @@ func (e *autoEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		sw := &statusWriter{ResponseWriter: &boundWriter{ResponseWriter: w, b: b}}
 		sw.onHeader = func(h http.Header) {
-			// An initialize is answered with a new id. One sent on a live
+			// Only an accepted initialize is answered with a new id. One sent on a live
 			// session keeps that session's rung.
 			if created := h.Get(mcpserver.HeaderKeySessionID); created != "" && created != id {
-				e.router.tracker.Hold(b.scopeKey)
+				if publish != nil {
+					publish()
+				} else {
+					e.router.tracker.Hold(b.scopeKey)
+				}
 				e.router.bind(created, b.forSession())
 			}
 		}

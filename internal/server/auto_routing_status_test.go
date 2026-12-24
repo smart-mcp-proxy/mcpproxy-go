@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/configsvc"
 )
 
@@ -230,4 +232,76 @@ func TestAutoStatus_ThePolicyCapabilityIsPartOfTheScope(t *testing.T) {
 	require.Equal(t, before, key())
 	f.grant("work-readonly")
 	assert.NotEqual(t, before, key())
+}
+
+// A pin to an all-servers profile keeps its key when the fleet changes, but a
+// removed server takes the record that measured it along.
+func TestAutoStatus_ARemovedServerWithholdsItsMeasurement(t *testing.T) {
+	f := newAutoFixture(t, []*config.ToolMetadata{readTool("a", "one"), readTool("b", "two")}, nil)
+	install := func(servers []*config.ServerConfig) {
+		cfg := *f.rt.Config()
+		cfg.Servers = servers
+		cfg.Profiles = []config.ProfileConfig{{Name: "everything", Servers: []string{config.ProfileAllServers}}}
+		require.NoError(t, f.rt.ConfigService().Update(&cfg, configsvc.UpdateTypeModify, "test"))
+		f.p.mainServer.warmProfileIndex()
+	}
+	servers := f.rt.Config().Servers
+	install(servers)
+	token := agentContext("everything", []string{auth.PermRead}, "*")
+	f.decide(t, withDirectRequestKindBox(auth.WithAuthContext(context.Background(), token)))
+	require.Equal(t, autoroute.StateDecided, f.statusFor(token.BoundToPinReach([]string{"a", "b"})).State)
+	assert.Equal(t, autoroute.StateNoCurrentAuthorized, f.statusFor(token.BoundToPinReach([]string{"a"})).State, "narrowed over REST")
+
+	install(servers[:1])
+	assert.Equal(t, autoroute.StateNoCurrentAuthorized, f.statusFor(token).State, "removed from the configuration")
+}
+
+// The Spec 108 projection drops a rule with an argument condition; the scope
+// must not.
+func TestAutoStatus_AConditionalRuleIsPartOfTheScope(t *testing.T) {
+	f := newPolicyToolFixture(t, nil)
+	r := newAutoRouter(f.proxy, time.Now)
+	token := policyAgentCtx("work-readonly", "a1")
+	deny := func(prefix string, requires ...string) {
+		f.edit("work-readonly", func(p *policydoc.Profile) {
+			rules := slices.DeleteFunc(slices.Clone(p.RuleList()), func(r policydoc.Rule) bool { return r.ID == "deny-path" })
+			rules = append(rules, policydoc.Rule{
+				ID: "deny-path", Effect: "deny", Tools: []string{"*:*"},
+				Args: map[string]policydoc.Matcher{"/path": {Prefix: &prefix}},
+			})
+			p.Rules = &rules
+		}, requires...)
+	}
+	deny("/etc", "args")
+	before := r.callerOf(token).key
+	require.Equal(t, before, r.callerOf(token).key)
+	deny("/")
+	assert.NotEqual(t, before, r.callerOf(token).key)
+}
+
+// A reload between the key and the listings must not store the wider
+// measurement under the narrower key.
+func TestAutoStatus_AMeasurementUsesOneProfileSnapshot(t *testing.T) {
+	f := newAutoFixture(t, []*config.ToolMetadata{readTool("a", "one"), readTool("b", "two")}, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{{Name: "p", Servers: []string{"a"}}}
+	})
+	f.p.mainServer.warmProfileIndex()
+	f.approve(t, readTool("a", "one"), readTool("b", "two"))
+	widen := func() {
+		cfg := *f.rt.Config()
+		cfg.Profiles = []config.ProfileConfig{{Name: "p", Servers: []string{"a", "b"}}}
+		require.NoError(t, f.rt.ConfigService().Update(&cfg, configsvc.UpdateTypeModify, "test"))
+		f.p.mainServer.warmProfileIndex()
+	}
+	limit := f.p.autoRouting.maxResultSize
+	f.p.autoRouting.maxResultSize = func() int { // called when a surface is listed
+		widen()
+		return limit()
+	}
+	token := agentContext("p", []string{auth.PermRead}, "*")
+	rec := f.decide(t, withDirectRequestKindBox(auth.WithAuthContext(context.Background(), token)))
+	for _, c := range rec.Candidates[:2] {
+		require.NotNil(t, c.ListedTools)
+		assert.Equalf(t, 1, *c.ListedTools, "%s", c.Rung)
+	}
 }

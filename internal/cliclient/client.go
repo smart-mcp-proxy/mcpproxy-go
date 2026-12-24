@@ -184,9 +184,10 @@ func portOf(u *url.URL) string {
 
 // refuseOtherHosts stops at a redirect that leaves the server asked: the
 // transport would send the API key along. Another port is another server; only
-// the upgrade from http to https on the default ports is the same one.
+// the upgrade from http to https on the default ports is the same one. Each hop
+// is compared with the one before it, so a chain cannot go back to http.
 func refuseOtherHosts(req *http.Request, via []*http.Request) error {
-	from, to := via[0].URL, req.URL
+	from, to := via[len(via)-1].URL, req.URL
 	same := from.Scheme == to.Scheme && portOf(from) == portOf(to)
 	upgrade := from.Scheme == "http" && to.Scheme == "https" && portOf(from) == "80" && portOf(to) == "443"
 	if from.Hostname() != to.Hostname() || (!same && !upgrade) || len(via) >= 10 {

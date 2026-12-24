@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -204,7 +205,20 @@ func redactConfigError(err error, cfg *config.Config) string {
 // unauthorizedError is exit 5: a daemon runs and refused the credential.
 func unauthorizedError(d daemonDiscovery) error {
 	return config.NewStartupError(ExitCodePermissionError,
-		fmt.Sprintf("unauthorized: the daemon at %s refused the credential (tried: %s)", d.endpoint, d.keySource))
+		fmt.Sprintf("unauthorized: the daemon at %s refused the credential (tried: %s)", shownEndpoint(d.endpoint), d.keySource))
+}
+
+// shownEndpoint is endpoint without what MCPPROXY_TRAY_ENDPOINT may carry
+// besides the address: a user, a password, a query.
+func shownEndpoint(endpoint string) string {
+	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
+		return endpoint // a socket path
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return "MCPPROXY_TRAY_ENDPOINT"
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // loadConfigOrDaemonAddress loads the configuration for a command that asks
@@ -229,7 +243,8 @@ func loadConfigOrDaemonAddress(explicitPath string) (cfg *config.Config, invalid
 }
 
 // daemonAddressOf reads only what finding the daemon takes. nil when the file
-// cannot be read or is no JSON object: which daemon it is about is then a guess.
+// cannot be read, or is no JSON object and nothing else names the daemon: which
+// one it is about is then a guess.
 func daemonAddressOf(explicitPath string) *config.Config {
 	path := resolveCLIConfigPath(explicitPath)
 	if path == "" {
@@ -250,10 +265,17 @@ func daemonAddressOf(explicitPath string) *config.Config {
 		raw = std
 	}
 	var file map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &file); err != nil || file == nil {
-		return nil
-	}
 	cfg := config.DefaultConfig()
+	if err := json.Unmarshal(raw, &file); err != nil || file == nil {
+		if dataDir == "" && !strings.HasPrefix(os.Getenv("MCPPROXY_TRAY_ENDPOINT"), "http") {
+			return nil
+		}
+		if os.Getenv(config.EnvAPIKeyFile) != "" {
+			return nil // which key files the loader refuses is in the file
+		}
+		file, cfg.Listen = nil, "" // the default port could be another daemon's
+	}
+	_ = json.Unmarshal(file["secret_file_dirs"], &cfg.SecretFileDirs)
 	for key, field := range map[string]*string{"listen": &cfg.Listen, "data_dir": &cfg.DataDir, "api_key": &cfg.APIKey} {
 		var value string
 		if json.Unmarshal(file[key], &value) != nil || value == "" {
@@ -261,6 +283,10 @@ func daemonAddressOf(explicitPath string) *config.Config {
 		}
 		if !strings.Contains(value, "${") {
 			*field = value
+			continue
+		}
+		if key == "api_key" {
+			*field = value // read below
 			continue
 		}
 		// A reference is resolved by the loader only; the default stands in,
@@ -275,6 +301,11 @@ func daemonAddressOf(explicitPath string) *config.Config {
 	}
 	if config.CheckAdminAPIKeyFile(cfg, path) != nil {
 		return nil // the loader refuses that key file; do not send what it holds
+	}
+	if strings.Contains(cfg.APIKey, "${") {
+		if cfg.APIKey, err = config.ReadAPIKeyRef(cfg, path); err != nil {
+			cfg.APIKey = ""
+		}
 	}
 	if dataDir != "" { // after the check, as in loadCLIConfig
 		cfg.DataDir = dataDir

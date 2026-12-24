@@ -94,7 +94,8 @@ func (f *autoFixture) publish(tools []*config.ToolMetadata) {
 
 func (f *autoFixture) decide(t testing.TB, ctx context.Context) autoroute.Record {
 	t.Helper()
-	f.p.autoRouting.decide(ctx)
+	_, publish := f.p.autoRouting.propose(ctx)
+	publish()
 	latest := f.p.autoRouting.snapshot().Latest
 	require.NotEmpty(t, latest)
 	return latest[0]

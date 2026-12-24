@@ -77,7 +77,7 @@ MCPProxy Status
   Config:      /Users/you/.mcpproxy/mcp_config.json
 ```
 
-**When the daemon refuses the credential,** the state is `Unauthorized`, a `Credential:` line names where the key came from, and the exit code is 5.
+**When the daemon refuses the credential,** the state is `Unauthorized`, a `Credential:` line names where the key came from, and the exit code is 5. `--web-url` still prints the URL, with the same exit code.
 
 **With `routing_mode: "auto"`,** the output ends with the [routing decision](../features/routing-modes.md#in-the-command-line) (`auto_routing` in JSON).
 

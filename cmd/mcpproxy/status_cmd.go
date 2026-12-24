@@ -157,10 +157,11 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 	}
 
 	// The file actually loaded: with --config (or --system) it is not
-	// necessarily <data-dir>/mcp_config.json.
+	// necessarily <data-dir>/mcp_config.json, nor is one found in the working
+	// directory or named by MCPP_CONFIG. --reset-key writes to it.
 	configPath := resolveCLIConfigPath(configFile)
 	if configPath == "" {
-		configPath = config.GetConfigPath(cfg.DataDir)
+		configPath = cfg.ConfigFilePathForPolicy()
 	}
 
 	// Handle --reset-key first (before any display)
@@ -209,6 +210,9 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 	// Handle --web-url: print only the URL and exit
 	if statusWebURL {
 		fmt.Println(info.WebUIURL)
+		if daemon.state == daemonUnauthorized {
+			return statusErr
+		}
 		return nil
 	}
 	if !statusShowKey {
@@ -253,7 +257,7 @@ func collectStatus(cfg *config.Config, daemon daemonDiscovery, configPath string
 		info.State, info.CredentialSource, info.AutoRouting = "Unauthorized", daemon.keySource, nil
 		return info, unauthorizedError(daemon)
 	case daemonFailing:
-		return unreadableStatus(cfg, socketPath, configPath, fmt.Errorf("the daemon at %s answered with an error", daemon.endpoint))
+		return unreadableStatus(cfg, socketPath, configPath, fmt.Errorf("the daemon at %s answered with an error", shownEndpoint(daemon.endpoint)))
 	}
 	return collectStatusFromConfig(cfg, socketPath, configPath), nil
 }
