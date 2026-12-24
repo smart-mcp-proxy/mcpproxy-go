@@ -2261,6 +2261,8 @@ actor CoreProcessManager {
     /// Fetch token metrics and feature flags from the status endpoint and update appState.
     private func refreshTokenMetrics() async {
         guard let apiClient else { return }
+        // Before the read: a mode read from the previous core must not reach the next.
+        let generation = await MainActor.run { appState.connectionGeneration }
         do {
             let status = try await apiClient.status()
             if let metrics = status.upstreamStats?.tokenMetrics {
@@ -2274,7 +2276,7 @@ actor CoreProcessManager {
                     appState.scopeFiltersAvailable = available
                 }
             }
-            await refreshAutoRouting(servedMode: status.routingMode)
+            await refreshAutoRouting(servedMode: status.routingMode, generation: generation)
             // Spec 149: one notification on the first start after the policy
             // migration. The revision is remembered, so a dismissed-later or
             // still-open notice never notifies twice.
@@ -2292,9 +2294,8 @@ actor CoreProcessManager {
 
     /// Spec 104: the decision behind `routing_mode: "auto"`, for the tray menu.
     /// Read only while the core serves auto; a failed read keeps the last one.
-    private func refreshAutoRouting(servedMode: String?) async {
+    private func refreshAutoRouting(servedMode: String?, generation: Int) async {
         guard let apiClient else { return }
-        let generation = await MainActor.run { appState.connectionGeneration }
         var shown: AutoRoutingPresentation?
         if servedMode == "auto" {
             guard let routing = try? await apiClient.routing() else { return }

@@ -46,6 +46,10 @@ final class AutoRoutingPresentationTests: XCTestCase {
         """)
         XCTAssertEqual(scoped.heading, "Only clients with a token or profile have connected. Latest, for profile work:")
         XCTAssertTrue(scoped.isWarning)
+        let expired = try present("""
+        {"state":"no_unscoped_verdict","budget_tokens":1,"decision":{"rung":"retrieve_compact","reason":"fitted","budget_tokens":1,"historical":true,"scope":{"category":"profile","profile":"work"}}}
+        """)
+        XCTAssertEqual(expired.heading, "Only clients with a token or profile have connected. Latest, now expired, for profile work:")
         XCTAssertEqual(scoped.notes, [
             "The budget is now 9,000 tokens, for new sessions.",
             "MCPPROXY_CONTEXT_BUDGET_TOKENS sets the budget; the saved setting has no effect.",

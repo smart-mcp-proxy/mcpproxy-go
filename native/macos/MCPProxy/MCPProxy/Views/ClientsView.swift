@@ -59,6 +59,9 @@ struct ClientsView: View {
                 clientsPane
             } else if tab == 1 {
                 endpointAndModePane
+                    // The hub's own load may be old by the time this tab opens.
+                    .task { await loadRouting() }
+                    .onChange(of: appState.autoRouting) { _ in Task { await loadRouting() } }
             } else {
                 TokensView(appState: appState, requestCreate: $tokenCreateRequested, filter: $tokensFilter)
             }

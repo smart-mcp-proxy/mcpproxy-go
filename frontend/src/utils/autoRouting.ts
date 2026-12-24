@@ -14,7 +14,7 @@ export const RUNG_LABELS: Record<string, string> = {
 
 const REASONS: Record<string, string> = {
   fitted: 'The most complete list that fits the budget.',
-  held_by_hysteresis: 'Kept from the previous session: still within 10% of the budget.',
+  held_by_hysteresis: 'Kept from the previous session: a list size is within 10% of the budget.',
   budget_below_all: 'Nothing fits the budget, so search first is served.',
   catalog_pending: 'Not measured: servers were still starting.',
   tokenizer_unavailable: 'Not measured: token counting is off or failed.',
@@ -58,7 +58,7 @@ function heading(status: AutoRoutingStatus): string {
       return 'No decision yet: no client has connected to /mcp since the start.'
     case 'no_unscoped_verdict': {
       const scope = d?.scope?.profile ? `profile ${d.scope.profile}` : 'a scoped client'
-      return `Only clients with a token or profile have connected. Latest, for ${scope}:`
+      return `Only clients with a token or profile have connected. Latest,${d?.historical ? ' now expired,' : ''} for ${scope}:`
     }
     case 'no_retained_verdict':
       return 'The last decision has expired. It was:'

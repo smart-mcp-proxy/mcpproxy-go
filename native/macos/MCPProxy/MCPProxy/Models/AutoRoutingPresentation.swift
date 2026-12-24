@@ -24,9 +24,11 @@ struct AutoRoutingStatus: Codable, Equatable {
         let candidates: [Candidate]?
         let budgetTokens: Int
         let scope: Scope?
+        /// Made for an authorization that has ended.
+        let historical: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case rung, reason, candidates, scope
+            case rung, reason, candidates, scope, historical
             case budgetTokens = "budget_tokens"
         }
     }
@@ -126,7 +128,7 @@ struct AutoRoutingPresentation: Equatable {
 
     private static let reasons = [
         "fitted": "The most complete list that fits the budget.",
-        "held_by_hysteresis": "Kept from the previous session: still within 10% of the budget.",
+        "held_by_hysteresis": "Kept from the previous session: a list size is within 10% of the budget.",
         "budget_below_all": "Nothing fits the budget, so search first is served.",
         "catalog_pending": "Not measured: servers were still starting.",
         "tokenizer_unavailable": "Not measured: token counting is off or failed.",
@@ -141,7 +143,8 @@ struct AutoRoutingPresentation: Equatable {
             return "No decision yet: no client has connected to /mcp since the start."
         case "no_unscoped_verdict":
             let profile = status.decision?.scope?.profile ?? ""
-            return "Only clients with a token or profile have connected. Latest, for "
+            return "Only clients with a token or profile have connected. Latest,"
+                + (status.decision?.historical == true ? " now expired," : "") + " for "
                 + (profile.isEmpty ? "a scoped client:" : "profile \(profile):")
         case "no_retained_verdict":
             return "The last decision has expired. It was:"

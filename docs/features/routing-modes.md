@@ -121,7 +121,8 @@ Verdicts are kept in memory and end with the process.
 While `auto` is served, the **Mode** control under **Clients → Endpoint & mode** in
 the Web UI, the page of the same name in the macOS app and the **Routing** line of
 the tray menu show the latest decision of a session without a token or profile scope: the list it
-got, its tokens against the budget, the reason, and the size of all three lists.
+got, its tokens against the budget, the reason, and the size of all three lists
+(none if nothing could be measured).
 They use these names:
 
 | Name | Surface |

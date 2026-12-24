@@ -87,6 +87,22 @@ describe('ModeSwitcher', () => {
     expect(getRouting.mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 
+  // An open panel would otherwise keep naming the old mode as serving, and the
+  // change as pending, after the restart that applied it.
+  it('refetches when the connection to the core comes back', async () => {
+    const wrapper = await mountOpen({ pending_routing_mode: 'direct', restart_required: true })
+    const store = useSystemStore()
+    store.connected = true
+    await flushPromises()
+    store.connected = false
+    await flushPromises()
+    backend.state = routingPayload({ routing_mode: 'direct' })
+    store.connected = true
+    await flushPromises()
+    expect(wrapper.find('[data-test="mode-switcher-active"]').text()).toBe('Direct')
+    expect(wrapper.find('[data-test="mode-switcher-pending-notice"]').exists()).toBe(false)
+  })
+
   it('labels each routing mode with its trade-off, its endpoint and its restart cost', async () => {
     const wrapper = await mountOpen()
 

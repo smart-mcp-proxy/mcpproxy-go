@@ -71,6 +71,19 @@ describe('auto routing decision', () => {
       'The budget is now 9,000 tokens, for new sessions.',
       'MCPPROXY_CONTEXT_BUDGET_TOKENS sets the budget; the saved setting has no effect.',
     ])
+    expect(
+      autoRoutingView({
+        state: 'no_unscoped_verdict',
+        budget_tokens: 1,
+        decision: {
+          rung: 'retrieve_compact',
+          reason: 'fitted',
+          budget_tokens: 1,
+          scope: { category: 'profile', profile: 'work' },
+          historical: true,
+        },
+      }).heading
+    ).toBe('Only clients with a token or profile have connected. Latest, now expired, for profile work:')
     expect(autoRoutingView({ state: 'no_retained_verdict', budget_tokens: 1 }).heading).toBe(
       'The last decision has expired. It was:'
     )

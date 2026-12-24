@@ -382,6 +382,14 @@ watch(open, (isOpen) => {
 })
 onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
+// A core that comes back may serve another mode and has forgotten its decisions.
+watch(
+  () => systemStore.connected,
+  (isConnected) => {
+    if (isConnected && authStore.principalKind !== 'tenant') void systemStore.fetchRouting()
+  }
+)
+
 function toggle() {
   open.value = !open.value
   // Refresh on open: another surface (Settings, the tray, the config file) may
