@@ -466,6 +466,28 @@ func (p *KeyringProvider) WriteGate() (bool, string) {
 	return true, ""
 }
 
+// WriteGateContext is the REST status-path write gate. On Linux it uses the
+// same non-interactive D-Bus probe as the read snapshot: a missing service
+// that cannot be activated refuses writes, while an idle/activatable service
+// or a locked running service remains available to an explicit Store call.
+// It never activates the service or prompts for unlock itself.
+func (p *KeyringProvider) WriteGateContext(ctx context.Context) (bool, string) {
+	if ok, reason := p.WriteGate(); !ok {
+		return false, reason
+	}
+	if runtime.GOOS != "linux" {
+		return true, ""
+	}
+
+	_, reason, outcome := keyringStatusProbe(ctx, p)
+	switch outcome {
+	case keyringProbeAvailable, keyringProbeLocked, keyringProbeActivatable, keyringProbeFallback:
+		return true, ""
+	default:
+		return false, reason
+	}
+}
+
 // IsAvailableWithReason is the legacy interactive/write preflight used by
 // the CLI. It deliberately keeps the go-keyring Get probe, which can activate
 // the Secret Service or raise an unlock prompt for an explicit `secrets set`.
@@ -489,6 +511,12 @@ const (
 	keyringProbeAvailable
 	keyringProbeLocked
 	keyringProbeUnavailable
+	// keyringProbeAbsent means no process owns the name and D-Bus has no
+	// activatable service file for it.
+	keyringProbeAbsent
+	// keyringProbeActivatable means the service is not running yet but D-Bus
+	// can start it for an explicit write.
+	keyringProbeActivatable
 )
 
 // IsAvailableWithReasonContext is the deadline-aware READ probe used by the

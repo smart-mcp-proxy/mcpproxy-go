@@ -5492,10 +5492,11 @@ func (s *Server) handleGetConfigSecrets(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// The read snapshot above is prompt-free. The Add/Store controls use the
-	// deterministic write gate so an idle-but-activatable desktop keyring is
-	// still offered as an explicit write, while headless/macOS-opt-in refusals
-	// disable it.
-	configSecrets.KeyringAvailable, configSecrets.KeyringReason = resolver.KeyringWriteGate()
+	// context-aware write gate: it shares the non-interactive Linux bus
+	// presence probe, while headless/macOS-opt-in refusals remain deterministic
+	// and an idle-but-activatable desktop keyring stays offered for explicit
+	// writes.
+	configSecrets.KeyringAvailable, configSecrets.KeyringReason = resolver.KeyringWriteGateContext(ctx)
 	s.writeSuccess(w, configSecrets)
 }
 

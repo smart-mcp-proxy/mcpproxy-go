@@ -221,6 +221,22 @@ func (r *Resolver) KeyringWriteGate() (bool, string) {
 	return true, ""
 }
 
+// KeyringWriteGateContext is the REST variant. Real providers can inspect the
+// non-interactive platform availability (for example, whether a Linux Secret
+// Service is absent versus merely idle) without activating it or prompting.
+func (r *Resolver) KeyringWriteGateContext(ctx context.Context) (bool, string) {
+	provider, exists := r.providers["keyring"]
+	if !exists {
+		return false, "no keyring provider registered"
+	}
+	if gate, ok := provider.(interface {
+		WriteGateContext(context.Context) (bool, string)
+	}); ok {
+		return gate.WriteGateContext(ctx)
+	}
+	return r.KeyringWriteGate()
+}
+
 // nonInteractiveKeyringReader is implemented by the real KeyringProvider and
 // routes status/background reads through the prompt-free Secret Service
 // path. handled=false means the platform has no such reader and callers must

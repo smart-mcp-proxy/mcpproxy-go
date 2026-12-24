@@ -26,6 +26,7 @@ type statusKeyringProvider struct {
 	writeGate      bool
 	writeReason    string
 	writeGateCalls int
+	writeCtxCalls  int
 }
 
 func (p *statusKeyringProvider) CanResolve(string) bool { return true }
@@ -64,6 +65,11 @@ func (p *statusKeyringProvider) IsAvailableWithReasonContext(_ context.Context) 
 
 func (p *statusKeyringProvider) WriteGate() (bool, string) {
 	p.writeGateCalls++
+	return p.writeGate, p.writeReason
+}
+
+func (p *statusKeyringProvider) WriteGateContext(context.Context) (bool, string) {
+	p.writeCtxCalls++
 	return p.writeGate, p.writeReason
 }
 
@@ -165,6 +171,18 @@ func TestKeyringAvailabilityContext_WithoutProvider(t *testing.T) {
 	ok, reason := NewResolver().KeyringAvailabilityContext(t.Context())
 	require.False(t, ok)
 	require.NotEmpty(t, reason)
+}
+
+func TestKeyringWriteGateContext_ForwardsToProvider(t *testing.T) {
+	provider := &statusKeyringProvider{writeGate: false, writeReason: "no service"}
+	r := NewResolver()
+	r.RegisterProvider("keyring", provider)
+
+	ok, reason := r.KeyringWriteGateContext(t.Context())
+	require.False(t, ok)
+	require.Equal(t, "no service", reason)
+	require.Equal(t, 1, provider.writeCtxCalls)
+	require.Zero(t, provider.writeGateCalls)
 }
 
 func TestKeyringWriteGate_WithoutProvider(t *testing.T) {

@@ -80,6 +80,10 @@ func (p *configurableKeyringProvider) WriteGate() (bool, string) {
 	return p.writeAvailable, p.writeReason
 }
 
+func (p *configurableKeyringProvider) WriteGateContext(context.Context) (bool, string) {
+	return p.writeAvailable, p.writeReason
+}
+
 // TestGetConfigSecrets_KeyringAvailability pins FR-065: GET /secrets/config
 // reports keyring_available and, when false, a non-empty keyring_reason — a
 // CI runner has no usable OS keyring, so this also runs deterministically
@@ -141,4 +145,37 @@ func TestGetConfigSecrets_ReportsReadAndWriteGatesSeparately(t *testing.T) {
 	require.Empty(t, body.Data.KeyringReason)
 	require.False(t, body.Data.KeyringReadAvailable)
 	require.Equal(t, "read probe unavailable", body.Data.KeyringReadReason)
+}
+
+// TestGetConfigSecrets_ContextWriteGateCanRefuseDespiteRead proves the handler
+// uses the context-aware Linux absence gate without overwriting read status.
+func TestGetConfigSecrets_ContextWriteGateCanRefuseDespiteRead(t *testing.T) {
+	provider := &configurableKeyringProvider{
+		readAvailable:  true,
+		readReason:     "",
+		writeAvailable: false,
+		writeReason:    "no OS keyring service is available on this session",
+	}
+	resolver := secret.NewTestWildcardResolver()
+	resolver.RegisterProvider("keyring", provider)
+	server := newSecretResolverTestServerWithResolver(t, resolver)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/secrets/config", nil)
+	req.Header.Set("X-API-Key", mockControllerAPIKey)
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var body struct {
+		Data struct {
+			KeyringAvailable     bool   `json:"keyring_available"`
+			KeyringReason        string `json:"keyring_reason"`
+			KeyringReadAvailable bool   `json:"keyring_read_available"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.True(t, body.Data.KeyringReadAvailable)
+	require.False(t, body.Data.KeyringAvailable)
+	require.Equal(t, "no OS keyring service is available on this session", body.Data.KeyringReason)
 }

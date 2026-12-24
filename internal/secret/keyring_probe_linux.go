@@ -16,6 +16,7 @@ import (
 const (
 	keyringStatusLockedReason      = "the OS keyring is locked; unlock it in your desktop session and try again"
 	keyringStatusNoServiceReason   = "no OS keyring service is available on this session"
+	keyringStatusIdleServiceReason = "the OS keyring service is not running yet; an explicit save can start it"
 	keyringStatusUnreachableReason = "the OS keyring did not respond to a non-interactive status probe"
 )
 
@@ -63,15 +64,19 @@ func probeLinuxKeyringStatus(parent context.Context, _ *KeyringProvider) (availa
 		// ServiceUnknown means no Secret Service owns the name; FlagNoAutoStart
 		// means we did not activate one. Timeouts, permission denials and
 		// malformed replies are unreachable backend failures, not absence.
-		var dbusErr *dbus.Error
-		if errors.As(err, &dbusErr) && dbusErr.Name == "org.freedesktop.DBus.Error.ServiceUnknown" {
-			return false, keyringStatusNoServiceReason, keyringProbeUnavailable
+		var dbusErr dbus.Error
+		if errors.As(err, &dbusErr) && (dbusErr.Name == "org.freedesktop.DBus.Error.ServiceUnknown" ||
+			dbusErr.Name == "org.freedesktop.DBus.Error.NameHasNoOwner") {
+			if secretServiceActivatable(ctx, bus) {
+				return false, keyringStatusIdleServiceReason, keyringProbeActivatable
+			}
+			return false, keyringStatusNoServiceReason, keyringProbeAbsent
 		}
 		return false, keyringStatusUnreachableReason, keyringProbeUnavailable
 	}
 	paths, ok := value.Value().([]dbus.ObjectPath)
 	if !ok {
-		return false, keyringStatusNoServiceReason, keyringProbeUnavailable
+		return false, keyringStatusUnreachableReason, keyringProbeUnavailable
 	}
 
 	selected := dbus.ObjectPath("/org/freedesktop/secrets/collection/login")
@@ -86,7 +91,7 @@ func probeLinuxKeyringStatus(parent context.Context, _ *KeyringProvider) (availa
 		var alias dbus.ObjectPath
 		if err := root.CallWithContext(ctx, service+".ReadAlias",
 			dbus.FlagNoAutoStart, "default").Store(&alias); err != nil || alias == "/" {
-			return false, keyringStatusNoServiceReason, keyringProbeUnavailable
+			return false, keyringStatusUnreachableReason, keyringProbeUnavailable
 		}
 		selected = alias
 	}
@@ -104,4 +109,23 @@ func probeLinuxKeyringStatus(parent context.Context, _ *KeyringProvider) (availa
 		return false, keyringStatusLockedReason, keyringProbeLocked
 	}
 	return true, "", keyringProbeAvailable
+}
+
+// secretServiceActivatable checks D-Bus activation metadata without starting
+// the service. ListActivatableNames is a bus-daemon query and does not invoke
+// the service's Exec command.
+func secretServiceActivatable(ctx context.Context, bus *dbus.Conn) bool {
+	var names []string
+	err := bus.Object("org.freedesktop.DBus", "/org/freedesktop/DBus").
+		CallWithContext(ctx, "org.freedesktop.DBus.ListActivatableNames", dbus.FlagNoAutoStart).
+		Store(&names)
+	if err != nil {
+		return false
+	}
+	for _, name := range names {
+		if name == "org.freedesktop.secrets" {
+			return true
+		}
+	}
+	return false
 }

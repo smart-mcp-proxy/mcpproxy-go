@@ -4,6 +4,7 @@ package secret
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -109,11 +110,31 @@ func TestLinuxKeyringStatusProbe_CollectionStateWithoutUnlock(t *testing.T) {
 func TestLinuxKeyringStatusProbe_NoServiceOnBus(t *testing.T) {
 	address := startPrivateDBus(t)
 	withDesktopSession(t, address)
+	t.Setenv("XDG_DATA_DIRS", t.TempDir())
 
 	ok, reason, outcome := keyringStatusProbe(t.Context(), NewKeyringProvider())
 	require.False(t, ok)
 	require.NotEmpty(t, reason)
-	require.Equal(t, keyringProbeUnavailable, outcome)
+	require.Equal(t, keyringProbeAbsent, outcome)
+}
+
+func TestLinuxKeyringStatusProbe_ActivatableServiceWithoutOwner(t *testing.T) {
+	dataDir := t.TempDir()
+	serviceDir := filepath.Join(dataDir, "dbus-1", "services")
+	require.NoError(t, os.MkdirAll(serviceDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(serviceDir, "org.freedesktop.secrets.service"), []byte(`[D-BUS Service]
+Name=org.freedesktop.secrets
+Exec=/bin/false
+`), 0o644))
+	t.Setenv("XDG_DATA_DIRS", dataDir)
+
+	address := startPrivateDBus(t)
+	withDesktopSession(t, address)
+
+	ok, reason, outcome := keyringStatusProbe(t.Context(), NewKeyringProvider())
+	require.False(t, ok)
+	require.Equal(t, keyringProbeActivatable, outcome)
+	require.Contains(t, reason, "not running")
 }
 
 func TestLinuxKeyringStatusProbe_BackendErrorIsNotNoService(t *testing.T) {
@@ -180,6 +201,37 @@ func TestLinuxKeyringStatusProbe_MissingBusIsDefinitive(t *testing.T) {
 	ok, reason := provider.IsAvailableWithReasonContext(t.Context())
 	require.False(t, ok)
 	require.NotEmpty(t, reason)
+}
+
+func TestLinuxKeyringWriteGateContext_OutcomeMapping(t *testing.T) {
+	tests := []struct {
+		name    string
+		outcome keyringProbeOutcome
+		reason  string
+		wantOK  bool
+	}{
+		{name: "definitely absent", outcome: keyringProbeAbsent, reason: keyringStatusNoServiceReason, wantOK: false},
+		{name: "transient unavailable", outcome: keyringProbeUnavailable, reason: keyringStatusUnreachableReason, wantOK: false},
+		{name: "idle but activatable", outcome: keyringProbeActivatable, reason: keyringStatusIdleServiceReason, wantOK: true},
+		{name: "locked running service", outcome: keyringProbeLocked, reason: keyringStatusLockedReason, wantOK: true},
+		{name: "available service", outcome: keyringProbeAvailable, reason: "", wantOK: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearHeadlessEnv(t)
+			withProbeOutcome(t, false, tt.reason, tt.outcome)
+			provider := NewKeyringProvider()
+
+			ok, reason := provider.WriteGateContext(t.Context())
+			require.Equal(t, tt.wantOK, ok)
+			if !tt.wantOK {
+				require.Equal(t, tt.reason, reason)
+			} else {
+				require.Empty(t, reason)
+			}
+		})
+	}
 }
 
 func TestLinuxKeyringStatusProbe_DirectMissingBusOutcome(t *testing.T) {
