@@ -1020,6 +1020,7 @@ func (s *Server) endRemoteSession(sessionID string) {
 		return
 	}
 	endTransportSession(s.remoteStreamable, sessionID)
+	s.idleSessions.terminated(sessionID, s.remoteStreamable)
 }
 
 // discardResponseWriter is the response writer of an internal request whose

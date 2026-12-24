@@ -18,6 +18,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
@@ -223,6 +224,93 @@ func TestSessionIdle_AdoptsAnIdFromBeforeARestart(t *testing.T) {
 
 	assert.GreaterOrEqual(t, f.ping("not-a-session"), 400)
 	assert.Zero(t, f.live(), "an id the transport refuses is not kept")
+}
+
+// The transport takes any id on GET. Only one it could have issued, and only
+// while its stream is open, is kept.
+func TestSessionIdle_AStreamAloneKeepsNoId(t *testing.T) {
+	f := newIdleFixture(t)
+	for _, sid := range []string{"mcp-session-" + uuid.NewString(), strings.Repeat("x", 4096)} {
+		ctx, cancel := context.WithCancel(context.Background())
+		resp, err := http.DefaultClient.Do(f.request(http.MethodGet, sid, "").WithContext(ctx))
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		if len(sid) > maxTrackedSessionID {
+			assert.Zero(t, f.live())
+		}
+		cancel()
+		_ = resp.Body.Close()
+		assert.Eventually(t, func() bool { return f.live() == 0 }, 5*time.Second, 5*time.Millisecond)
+	}
+}
+
+func TestSessionIdle_InitializeWithAStrayIdIsTracked(t *testing.T) {
+	f := newIdleFixture(t)
+	status, _ := f.send(http.MethodPost, strings.Repeat("x", 4096), idleInitialize)
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, 1, f.live())
+}
+
+func TestSessionIdle_DeleteClosesTheStream(t *testing.T) {
+	f := newIdleFixture(t)
+	sid := f.initialize()
+	stream := f.open(http.MethodGet, sid, "")
+	defer stream.Body.Close()
+	status, _ := f.send(http.MethodDelete, sid, "")
+	require.Equal(t, http.StatusOK, status)
+	_, err := bufio.NewReader(stream.Body).ReadByte()
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "Timeout")
+}
+
+// The stream handlers sit behind the MCP request logger, which must not hide
+// the connection's deadlines: they are what frees a write to a client that
+// stopped reading.
+func TestSessionIdle_ExpiryFreesABlockedWrite(t *testing.T) {
+	idle := newIdleSessions(time.Now)
+	blocked, returned := make(chan struct{}), make(chan struct{})
+	writer := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		defer close(returned)
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		close(blocked)
+		chunk := make([]byte, 1<<20)
+		for {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	})
+	transport := mcpserver.NewStreamableHTTPServer(mcpserver.NewMCPServer("idle", "1"))
+	s := &Server{logger: zap.NewNop()}
+	hs := httptest.NewServer(s.mcpLoggingHandler(idle.guard(transport, writer, nil)))
+	t.Cleanup(func() { closeHTTPFixture(hs) })
+	req, err := http.NewRequest(http.MethodGet, hs.URL, http.NoBody)
+	require.NoError(t, err)
+	sid := "mcp-session-" + uuid.NewString()
+	req.Header.Set(mcpserver.HeaderKeySessionID, sid)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	<-blocked
+	idle.mu.Lock()
+	idle.live[sid].lastDone = time.Now().Add(-liveSessionIdleTTL)
+	idle.mu.Unlock()
+	idle.sweep()
+	select {
+	case <-returned:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the blocked stream outlived its session")
+	}
+}
+
+func TestSessionIdle_DeleteAfterTheWindowIsUnknown(t *testing.T) {
+	f := newIdleFixture(t)
+	sid := f.initialize()
+	f.pass(liveSessionIdleTTL)
+	status, _ := f.send(http.MethodDelete, sid, "")
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.EqualValues(t, 1, f.ended.Load())
 }
 
 func TestSessionIdle_RetentionIsBounded(t *testing.T) {

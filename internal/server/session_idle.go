@@ -25,6 +25,10 @@ const (
 	// accepts any well-formed id, so one forgotten is served again, as an id
 	// from before a restart is.
 	maxExpiredSessionIDs = 1 << 16
+
+	// maxTrackedSessionID is longer than any id a transport issues. A GET or a
+	// DELETE is accepted with any id at all; a longer one is not tracked.
+	maxTrackedSessionID = 128
 )
 
 // idleSessions tracks the live sessions of every HTTP transport by id: one id
@@ -41,7 +45,7 @@ type idleSessions struct {
 type idleSession struct {
 	running  int       // requests in flight, listening streams excluded
 	lastDone time.Time // when the last of them completed
-	accepted bool      // a transport served it; false only during its first request
+	accepted bool      // a transport validated it; a listening stream does not
 	ends     map[*mcpserver.StreamableHTTPServer]func()
 	streams  map[*idleStream]struct{}
 }
@@ -117,17 +121,12 @@ func (t *idleSessions) rememberExpiredLocked(id string) {
 // nil means it expired.
 func (t *idleSessions) use(id string, transport *mcpserver.StreamableHTTPServer, end func(), join func(*idleSession)) *idleSession {
 	t.mu.Lock()
-	if _, gone := t.expired[id]; gone {
-		t.mu.Unlock()
-		return nil
-	}
-	s := t.live[id]
-	if s != nil && t.idleLocked(s) {
-		end := t.expireLocked(id, s)
+	if gone, end := t.goneLocked(id); gone {
 		t.mu.Unlock()
 		end()
 		return nil
 	}
+	s := t.live[id]
 	if s == nil {
 		s = &idleSession{
 			lastDone: t.now(),
@@ -142,7 +141,7 @@ func (t *idleSessions) use(id string, transport *mcpserver.StreamableHTTPServer,
 	return s
 }
 
-// leave undoes a join. A session no transport ever served is dropped.
+// leave undoes a join. A session no transport ever validated is dropped.
 func (t *idleSessions) leave(id string, s *idleSession, served bool, undo func()) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -155,12 +154,20 @@ func (t *idleSessions) leave(id string, s *idleSession, served bool, undo func()
 
 // terminated forgets a session its client ended on transport.
 func (t *idleSessions) terminated(id string, transport *mcpserver.StreamableHTTPServer) {
+	if t == nil {
+		return
+	}
+	var streams []*idleStream
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if s := t.live[id]; s != nil {
 		if delete(s.ends, transport); len(s.ends) == 0 {
 			delete(t.live, id)
+			streams = slices.Collect(maps.Keys(s.streams))
 		}
+	}
+	t.mu.Unlock()
+	for _, stream := range streams {
+		stream.interrupt()
 	}
 }
 
@@ -181,6 +188,9 @@ func (t *idleSessions) guard(transport *mcpserver.StreamableHTTPServer, next htt
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get(mcpserver.HeaderKeySessionID)
+		if len(id) > maxTrackedSessionID {
+			id = ""
+		}
 		notFound := func() { http.Error(w, "Session not found", http.StatusNotFound) }
 		switch r.Method {
 		case http.MethodPost:
@@ -197,9 +207,8 @@ func (t *idleSessions) guard(transport *mcpserver.StreamableHTTPServer, next htt
 				notFound()
 				return
 			}
-			sw := &statusWriter{ResponseWriter: w}
-			defer func() { t.leave(id, s, sw.served(), func() { delete(s.streams, stream) }) }()
-			next.ServeHTTP(sw, r)
+			defer t.leave(id, s, false, func() { delete(s.streams, stream) })
+			next.ServeHTTP(w, r)
 		case http.MethodDelete:
 			if id != "" && t.isExpired(id) {
 				notFound()
@@ -249,9 +258,20 @@ func (t *idleSessions) servePost(w http.ResponseWriter, r *http.Request, id stri
 
 func (t *idleSessions) isExpired(id string) bool {
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	_, gone := t.expired[id]
+	gone, end := t.goneLocked(id)
+	t.mu.Unlock()
+	end()
 	return gone
+}
+
+// goneLocked reports whether id expired, expiring it if its time is up. The
+// caller runs the returned func without the lock.
+func (t *idleSessions) goneLocked(id string) (bool, func()) {
+	if s := t.live[id]; s != nil && t.idleLocked(s) {
+		return true, t.expireLocked(id, s)
+	}
+	_, gone := t.expired[id]
+	return gone, func() {}
 }
 
 // endTransportSession ends a session the way a client DELETE would, so the
