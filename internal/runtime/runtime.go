@@ -26,6 +26,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cache"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientidentity"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -2237,6 +2238,7 @@ func (r *Runtime) GetRecentSessions(f storage.SessionFilter) ([]*contracts.MCPSe
 			TokenName:     rec.TokenName,
 			Profile:       rec.Profile,
 			ProfileSource: rec.ProfileSource,
+			From:          rec.From,
 		})
 	}
 
@@ -2283,6 +2285,7 @@ func (r *Runtime) GetSessionByID(sessionID string) (*contracts.MCPSession, error
 		TokenName:     rec.TokenName,
 		Profile:       rec.Profile,
 		ProfileSource: rec.ProfileSource,
+		From:          rec.From,
 	}, nil
 }
 
@@ -5228,7 +5231,10 @@ func (r *Runtime) UpdateOnboardingState(fn func(*storage.OnboardingState) error)
 // telemetry activation funnel. Presence must remain accurate when telemetry is
 // disabled, and UpdateOnboardingState keeps this write from racing connect or
 // onboarding mutations.
-func (r *Runtime) RecordClientSeen(clientName string) {
+//
+// from is where the client connected from (Spec 145 FR-053), or nil when no
+// HTTP request is behind the sighting; it is stored with the same throttle.
+func (r *Runtime) RecordClientSeen(clientName string, from *clientaddr.Info) {
 	name := sanitizeClientName(clientName)
 	if name == "" || r.storageManager == nil {
 		return
@@ -5247,6 +5253,14 @@ func (r *Runtime) RecordClientSeen(clientName string) {
 			return nil
 		}
 		state.ClientLastSeen[name] = now
+		if from != nil {
+			if state.ClientLastFrom == nil {
+				state.ClientLastFrom = map[string]storage.ClientAddressSighting{}
+			}
+			state.ClientLastFrom[name] = storage.ClientAddressSighting{Info: *from, At: now}
+		} else {
+			delete(state.ClientLastFrom, name)
+		}
 		changed = true
 		protected := knownClientAliases()
 		for len(state.ClientLastSeen) > 32 {
@@ -5264,6 +5278,12 @@ func (r *Runtime) RecordClientSeen(clientName string) {
 				break
 			}
 			delete(state.ClientLastSeen, oldest)
+		}
+		// An address never outlives the sighting it belongs to.
+		for key := range state.ClientLastFrom {
+			if _, ok := state.ClientLastSeen[key]; !ok {
+				delete(state.ClientLastFrom, key)
+			}
 		}
 		return nil
 	})

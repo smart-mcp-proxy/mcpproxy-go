@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
@@ -415,6 +416,12 @@ type MCPSession struct {
 	TokenName     string `json:"token_name,omitempty"`
 	Profile       string `json:"profile,omitempty"`
 	ProfileSource string `json:"profile_source,omitempty"`
+
+	// From is the latest address the session's requests came from (Spec 145
+	// FR-050): kind local, proxy, network or forwarded. A forwarded address is
+	// what the named header reported, not a verified fact. Absent when none
+	// was recorded.
+	From *clientaddr.Info `json:"from,omitempty"`
 }
 
 // Tool represents an MCP tool with its metadata

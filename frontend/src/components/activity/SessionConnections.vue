@@ -67,6 +67,9 @@
                   <div v-if="session.client_version" class="text-xs text-base-content/60">
                     v{{ session.client_version }}
                   </div>
+                  <div v-if="session.from" class="mt-1 text-xs text-base-content/70" data-test="sessions-from">
+                    From <ClientFrom :from="session.from" />
+                  </div>
                 </td>
                 <td class="hidden lg:table-cell" data-test="sessions-profile">
                   <router-link
@@ -177,6 +180,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { MCPSession } from '@/types/api'
+import ClientFrom from '@/components/clients/ClientFrom.vue'
 import { formatDateTime } from '@/utils/datetime'
 import { isScopeParamAvailable, useScopeQuery } from '@/composables/useScopeQuery'
 import { useScopeLabels, type ScopeName } from '@/composables/useScopeLabels'

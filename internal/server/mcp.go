@@ -22,6 +22,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cache"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/callerr"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/diagnostics"
@@ -750,7 +751,7 @@ func NewMCPProxyServer(
 		if name, version := requestClientInfo(ctx); name != "" && modernClients.firstSightingWithin(name, version, time.Minute) {
 			if mainServer != nil && mainServer.runtime != nil {
 				mainServer.runtime.RecordMCPClientForActivation(name)
-				mainServer.runtime.RecordClientSeen(name)
+				mainServer.runtime.RecordClientSeen(name, clientaddr.FromContext(ctx))
 			}
 			logger.Info("MCP client identified from request metadata",
 				zap.String("client_name", name),
@@ -764,6 +765,7 @@ func NewMCPProxyServer(
 			return
 		}
 		sessionStore.UpdateActivity(session.SessionID())
+		sessionStore.UpdateSessionAddress(session.SessionID(), clientaddr.FromContext(ctx))
 
 		// Spec 082: ask the client which project it is working in — once, lazily,
 		// on the first real request after the handshake.
@@ -845,6 +847,7 @@ func NewMCPProxyServer(
 		if result != nil && result.ProtocolVersion != "" {
 			negotiated = result.ProtocolVersion
 		}
+		sessionStore.UpdateSessionAddress(sessionID, clientaddr.FromContext(ctx))
 		sessionStore.SetSessionElicitation(sessionID, formElicitation(&capabilities), negotiated)
 
 		// Spec 108 FR-028 (plan D23): record which credential authenticated
@@ -876,7 +879,7 @@ func NewMCPProxyServer(
 		// MCP layer stays unaware of BBolt details. nil-safe all the way down.
 		if mainServer != nil && mainServer.runtime != nil {
 			mainServer.runtime.RecordMCPClientForActivation(clientName)
-			mainServer.runtime.RecordClientSeen(clientName)
+			mainServer.runtime.RecordClientSeen(clientName, clientaddr.FromContext(ctx))
 		}
 
 		logger.Info("MCP client initialized with capabilities",

@@ -47,7 +47,7 @@ test('Clients at 1280: one row and one button per client, Manage by keyboard, fo
   await page.setViewportSize({ width: 1280, height: 900 })
   await open(page, '/clients')
   const table = page.locator('[data-test="clients-table"]')
-  await expect(table.locator('thead th')).toHaveText(['Client', 'State', 'Reach', 'Last seen', 'Actions'])
+  await expect(table.locator('thead th')).toHaveText(['Client', 'State', 'Reach', 'From', 'Last seen', 'Actions'])
   const rows = table.locator('tbody tr')
   for (const row of await rows.all()) await expect(row.locator('button')).toHaveCount(1)
   expect(await table.evaluate(el => el.scrollWidth - el.clientWidth), 'the table has no horizontal scroll').toBeLessThanOrEqual(0)
