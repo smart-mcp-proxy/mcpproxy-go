@@ -1575,6 +1575,10 @@ func (r *Runtime) connectWorker(cfg *config.ServerConfig, gen, inc int64, cfgPat
 			return
 		}
 		r.logger.Error("Failed to add/update upstream server", zap.Error(err), zap.String("server", cfg.Name))
+		if r.upstreamManager.ClientBuildFailed(cfg.Name) {
+			// No client is coming, so the server stops owning index entries.
+			r.cleanupOrphanedIndexEntries()
+		}
 		return
 	}
 	if r.storageManager != nil {

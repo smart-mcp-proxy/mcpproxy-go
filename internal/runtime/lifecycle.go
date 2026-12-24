@@ -2993,7 +2993,7 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 
 	var removedCount int
 	for _, indexedServer := range orphans {
-		r.logger.Info("Removing orphaned index entries for server that is removed or disabled",
+		r.logger.Info("Removing orphaned index entries for server with no client",
 			zap.String("server", indexedServer))
 		if err := r.indexManager.DeleteServerTools(indexedServer); err != nil {
 			r.logger.Warn("Failed to delete orphaned index entries",
@@ -3016,13 +3016,17 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 }
 
 // indexOwnerServerNames returns the servers whose index entries the orphan
-// cleanup keeps: every server with a registered client, plus every enabled
-// server of the current config. The registry alone is not enough: a commit that
-// changes connection settings unregisters the client at once, and a later worker
-// installs the new one, so the name is briefly missing while the server is still
-// configured. A disabled server has no client for good and is left out: its
-// entries were purged by the commit (commitIndexPurge), and the cleanup is the
-// backstop when that purge failed.
+// cleanup keeps: every server with a registered client, plus every server of the
+// current config that is waiting for one. A commit that changes connection
+// settings unregisters the client at once and a later worker installs the new
+// one, so the name is briefly missing from the registry.
+//
+// Not waiting for a client, so not kept on the config's word alone:
+//   - a disabled server, which never has one;
+//   - a quarantined server, whose descriptions must not stay searchable (for
+//     both, the cleanup is the backstop when commitIndexPurge failed);
+//   - a server whose client could not be built, which would otherwise advertise
+//     its cached tools for good.
 func (r *Runtime) indexOwnerServerNames() []string {
 	names := r.upstreamManager.GetAllServerNames()
 	seen := make(map[string]bool, len(names))
@@ -3031,7 +3035,8 @@ func (r *Runtime) indexOwnerServerNames() []string {
 	}
 	if cfg := r.Config(); cfg != nil {
 		for _, sc := range cfg.Servers {
-			if sc != nil && sc.Enabled && !seen[sc.Name] {
+			if sc != nil && sc.Enabled && !sc.Quarantined && !seen[sc.Name] &&
+				!r.upstreamManager.ClientBuildFailed(sc.Name) {
 				seen[sc.Name] = true
 				names = append(names, sc.Name)
 			}

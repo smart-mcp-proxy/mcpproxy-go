@@ -63,6 +63,9 @@ type desiredGen struct {
 	gen     int64
 	present bool
 	binding commitview.CredentialBinding
+	// buildFailed is true when the last attempt to build an instance at gen
+	// failed, so the name is unregistered with no replacement on the way.
+	buildFailed bool
 }
 
 // GenerationChange is one server's state after a config commit, as commit
@@ -138,7 +141,11 @@ func (m *Manager) AdvanceGenerations(changes []GenerationChange) AdvanceResult {
 		}
 		prev, had := m.desired[ch.Name]
 		moved := !had || !prev.present || prev.gen != ch.Gen
-		m.setDesiredLocked(ch.Name, desiredGen{gen: ch.Gen, present: true, binding: ch.Binding})
+		// A commit that schedules a new instance ends a recorded build
+		// failure; any other commit leaves the name as unserved as it was.
+		pending := ch.Replaced || (moved && ch.Reconnect)
+		m.setDesiredLocked(ch.Name, desiredGen{gen: ch.Gen, present: true, binding: ch.Binding,
+			buildFailed: had && prev.present && prev.buildFailed && !pending})
 		client, registered := m.clients[ch.Name]
 		if !registered || client == nil {
 			continue
@@ -197,6 +204,24 @@ func (m *Manager) setDesiredLocked(name string, d desiredGen) {
 		m.desired = make(map[string]desiredGen)
 	}
 	m.desired[name] = d
+}
+
+// noteBuildLocked records whether building name's instance failed. Caller holds
+// captureMu W + mu W.
+func (m *Manager) noteBuildLocked(name string, failed bool) {
+	if d, ok := m.desired[name]; ok && d.present && d.buildFailed != failed {
+		d.buildFailed = failed
+		m.desired[name] = d
+	}
+}
+
+// ClientBuildFailed reports whether name has no registered instance because
+// building it failed (for example a secret reference the policy refuses). It is
+// false while a commit's replacement is still pending.
+func (m *Manager) ClientBuildFailed(name string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.clients[name] == nil && m.desired[name].buildFailed
 }
 
 // checkDesiredLocked is the generation check of every bound action: name must
@@ -372,9 +397,10 @@ func (m *Manager) installLocked(name string, client *managed.Client) {
 
 // newWiredClientLocked builds an instance for cfg stamped with gen and wires
 // the manager's callbacks and admission control into it before it becomes
-// reachable. Caller holds mu.
+// reachable. Caller holds captureMu W + mu W.
 func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen int64, resolver *secret.Resolver) (*managed.Client, error) {
 	client, err := managed.NewClientAt(id, cfg, gen, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, resolver)
+	m.noteBuildLocked(id, err != nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create client for server %s: %w", cfg.Name, err)
 	}
