@@ -49,24 +49,37 @@ func FindSecretRefs(input string) []*Ref {
 	return refs
 }
 
-// ExpandSecretRefs replaces all secret references in a string with resolved values
+// ExpandSecretRefs replaces all secret references in a string with resolved values.
+// Replacements are taken from the original text, so a resolved value that happens
+// to contain another reference is left as that value and is not expanded again.
 func (r *Resolver) ExpandSecretRefs(ctx context.Context, input string) (string, error) {
 	if !IsSecretRef(input) {
 		return input, nil
 	}
 
-	result := input
-	refs := FindSecretRefs(input)
-
-	for _, ref := range refs {
-		value, err := r.Resolve(ctx, *ref)
+	matches := secretRefRegex.FindAllStringSubmatchIndex(input, -1)
+	var b strings.Builder
+	b.Grow(len(input))
+	last := 0
+	for _, match := range matches {
+		if len(match) < 6 {
+			continue
+		}
+		ref := Ref{
+			Type:     strings.TrimSpace(input[match[2]:match[3]]),
+			Name:     strings.TrimSpace(input[match[4]:match[5]]),
+			Original: input[match[0]:match[1]],
+		}
+		value, err := r.Resolve(ctx, ref)
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve secret %s: %w", ref.Original, err)
 		}
-		result = strings.ReplaceAll(result, ref.Original, value)
+		b.WriteString(input[last:match[0]])
+		b.WriteString(value)
+		last = match[1]
 	}
-
-	return result, nil
+	b.WriteString(input[last:])
+	return b.String(), nil
 }
 
 // MaskSecretValue masks a secret value for safe display
