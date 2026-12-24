@@ -27,7 +27,7 @@ describe('auto routing decision', () => {
     const w = mount(AutoRoutingDecision, { props: { status: decided } })
     expect(w.find('[data-test="auto-routing-served"]').text()).toBe('All tools, signatures')
     expect(w.find('[data-test="auto-routing-figures"]').text()).toBe('8,214 of 12,000 tokens')
-    expect(w.find('[data-test="auto-routing-reason"]').text()).toBe('The most complete list that fits the budget.')
+    expect(w.find('[data-test="auto-routing-reason"]').text()).toBe('Fits the budget. More complete lists are preferred.')
     expect(w.find('[data-test="auto-routing-candidate-direct_full"]').text()).toContain('15,210 tokens')
     expect(w.find('[data-test="auto-routing-note"]').text()).toBe('2 other scopes have their own decisions.')
   })

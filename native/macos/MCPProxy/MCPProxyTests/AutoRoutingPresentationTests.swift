@@ -18,7 +18,7 @@ final class AutoRoutingPresentationTests: XCTestCase {
          "candidates":[{"rung":"direct_full","tokens":15210},{"rung":"direct_deferred","tokens":8214},{"rung":"retrieve_compact","tokens":2950}]}}
         """)
         XCTAssertEqual(p.menuTitle, "Routing: Auto — All tools, signatures (8,214 of 12,000 tokens)")
-        XCTAssertEqual(p.reason, "The most complete list that fits the budget.")
+        XCTAssertEqual(p.reason, "Fits the budget. More complete lists are preferred.")
         XCTAssertEqual(p.candidates.map(\.figure), ["15,210 tokens", "8,214 tokens", "2,950 tokens"])
         XCTAssertEqual(p.candidates.map(\.chosen), [false, true, false])
         XCTAssertEqual(p.notes, ["2 other scopes have their own decisions."])

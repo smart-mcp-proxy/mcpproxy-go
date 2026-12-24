@@ -60,8 +60,12 @@ struct ClientsView: View {
             } else if tab == 1 {
                 endpointAndModePane
                     // The hub's own load may be old by the time this tab opens.
-                    .task { await loadRouting() }
-                    .onChange(of: appState.autoRouting) { _ in Task { await loadRouting() } }
+                    .task { await loadRouting(silently: true) }
+                    .onChange(of: appState.autoRouting) { _ in Task { await loadRouting(silently: true) } }
+                    // A core that comes back may serve another mode.
+                    .onChange(of: appState.coreState) { state in
+                        if state == .connected { Task { await loadRouting(silently: true) } }
+                    }
             } else {
                 TokensView(appState: appState, requestCreate: $tokenCreateRequested, filter: $tokensFilter)
             }
@@ -540,14 +544,15 @@ struct ClientsView: View {
         }
     }
 
-    private func loadRouting() async {
+    /// `silently`: a reload nobody asked for keeps what is shown when it fails.
+    private func loadRouting(silently: Bool = false) async {
         guard let apiClient = appState.apiClient else { return }
         isLoading = true
         defer { isLoading = false }
         do {
             routing = try await apiClient.routing()
         } catch {
-            errorMessage = "Unable to load endpoint and mode: \(error.localizedDescription)"
+            if !silently { errorMessage = "Unable to load endpoint and mode: \(error.localizedDescription)" }
         }
     }
 

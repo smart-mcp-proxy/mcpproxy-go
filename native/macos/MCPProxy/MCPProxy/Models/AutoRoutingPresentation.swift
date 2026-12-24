@@ -127,7 +127,7 @@ struct AutoRoutingPresentation: Equatable {
     }
 
     private static let reasons = [
-        "fitted": "The most complete list that fits the budget.",
+        "fitted": "Fits the budget. More complete lists are preferred.",
         "held_by_hysteresis": "Kept from the previous session: a list size is within 10% of the budget.",
         "budget_below_all": "Nothing fits the budget, so search first is served.",
         "catalog_pending": "Not measured: servers were still starting.",
