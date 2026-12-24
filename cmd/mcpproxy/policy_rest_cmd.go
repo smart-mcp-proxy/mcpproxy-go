@@ -414,6 +414,7 @@ func (f *ruleFlags) rule() (*policy.Rule, error) {
 			if err := json.Unmarshal(raw, &m); err != nil {
 				return nil, flagValidationError{fmt.Errorf("--arg %q: %v", a, err)}
 			}
+			keepCLINumberLiterals(&m, kind, v)
 			r.Args[path] = m
 		}
 	}
@@ -428,12 +429,19 @@ func (f *ruleFlags) rule() (*policy.Rule, error) {
 func parseCLIArgValue(kind, value string) (any, error) {
 	switch kind {
 	case "equals", "not_equals":
-		return parseCLIArgScalar(value), nil
+		return parseCLIArgScalar(value)
 	case "one_of", "not_one_of", "subset_of":
-		parts := strings.Split(value, ",")
+		parts, err := splitCLIArgList(value)
+		if err != nil {
+			return nil, err
+		}
 		out := make([]any, len(parts))
 		for i, part := range parts {
-			out[i] = parseCLIArgScalar(part)
+			item, err := parseCLIArgScalar(part)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = item
 		}
 		return out, nil
 	case "path_prefix":
@@ -466,16 +474,107 @@ func parseCLIArgValue(kind, value string) (any, error) {
 
 // parseCLIArgScalar reads one matcher operand. A JSON boolean, number, null
 // or quoted string keeps that type; any other text is a plain string.
-func parseCLIArgScalar(value string) any {
+// Numbers stay json.Number so the literal is not rounded through float64.
+// A value that starts with a quote must be valid JSON.
+func parseCLIArgScalar(value string) (any, error) {
+	dec := json.NewDecoder(strings.NewReader(value))
+	dec.UseNumber()
 	var v any
-	if err := json.Unmarshal([]byte(value), &v); err != nil {
-		return value
+	if err := dec.Decode(&v); err != nil {
+		if strings.HasPrefix(value, `"`) {
+			return nil, fmt.Errorf("invalid quoted value")
+		}
+		return value, nil
+	}
+	if dec.More() {
+		if strings.HasPrefix(value, `"`) {
+			return nil, fmt.Errorf("invalid quoted value")
+		}
+		return value, nil
 	}
 	switch v.(type) {
-	case nil, bool, float64, string:
-		return v
+	case nil, bool, json.Number, string:
+		return v, nil
 	default:
-		return value
+		if strings.HasPrefix(value, `"`) {
+			return nil, fmt.Errorf("invalid quoted value")
+		}
+		return value, nil
+	}
+}
+
+// splitCLIArgList splits a comma-separated matcher list, leaving commas
+// inside quoted items alone. An unclosed quote is an error.
+func splitCLIArgList(value string) ([]string, error) {
+	var parts []string
+	var b strings.Builder
+	inQuote := false
+	escape := false
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if inQuote {
+			b.WriteByte(c)
+			if escape {
+				escape = false
+				continue
+			}
+			if c == '\\' {
+				escape = true
+				continue
+			}
+			if c == '"' {
+				inQuote = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inQuote = true
+			b.WriteByte(c)
+		case ',':
+			parts = append(parts, b.String())
+			b.Reset()
+		default:
+			b.WriteByte(c)
+		}
+	}
+	if inQuote {
+		return nil, fmt.Errorf("unterminated quote in list")
+	}
+	parts = append(parts, b.String())
+	return parts, nil
+}
+
+// keepCLINumberLiterals puts json.Number values back on the matcher after
+// Matcher.UnmarshalJSON has rounded them through float64.
+func keepCLINumberLiterals(m *policy.Matcher, kind string, v any) {
+	switch kind {
+	case "equals":
+		if n, ok := v.(json.Number); ok && m.Equals != nil {
+			m.Equals.Value = n
+		}
+	case "not_equals":
+		if n, ok := v.(json.Number); ok && m.NotEquals != nil {
+			m.NotEquals.Value = n
+		}
+	case "one_of":
+		keepCLINumberList(m.OneOf, v)
+	case "not_one_of":
+		keepCLINumberList(m.NotOneOf, v)
+	case "subset_of":
+		keepCLINumberList(m.SubsetOf, v)
+	}
+}
+
+func keepCLINumberList(list []policy.Scalar, v any) {
+	items, ok := v.([]any)
+	if !ok || len(items) != len(list) {
+		return
+	}
+	for i, item := range items {
+		if n, ok := item.(json.Number); ok {
+			list[i].Value = n
+		}
 	}
 }
 

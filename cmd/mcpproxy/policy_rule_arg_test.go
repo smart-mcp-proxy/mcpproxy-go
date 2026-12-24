@@ -37,7 +37,7 @@ func TestPolicyRuleArg_KeepsJSONScalarTypes(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, true, rule.Args["force"].Equals.Value)
-	assert.Equal(t, float64(5), rule.Args["n"].Equals.Value)
+	assert.Equal(t, json.Number("5"), rule.Args["n"].Equals.Value)
 	require.NotNil(t, rule.Args["missing"].Equals)
 	assert.Nil(t, rule.Args["missing"].Equals.Value)
 	assert.Equal(t, "acme", rule.Args["name"].Equals.Value)
@@ -49,9 +49,9 @@ func TestPolicyRuleArg_KeepsJSONScalarTypes(t *testing.T) {
 	assert.Equal(t, 10, *rule.Args["body"].MaxLength)
 
 	require.Len(t, rule.Args["ids"].OneOf, 3)
-	assert.Equal(t, float64(1), rule.Args["ids"].OneOf[0].Value)
-	assert.Equal(t, float64(2), rule.Args["ids"].OneOf[1].Value)
-	assert.Equal(t, float64(3), rule.Args["ids"].OneOf[2].Value)
+	assert.Equal(t, json.Number("1"), rule.Args["ids"].OneOf[0].Value)
+	assert.Equal(t, json.Number("2"), rule.Args["ids"].OneOf[1].Value)
+	assert.Equal(t, json.Number("3"), rule.Args["ids"].OneOf[2].Value)
 
 	require.NotNil(t, rule.Args["path"].Prefix)
 	assert.Equal(t, "1", *rule.Args["path"].Prefix)
@@ -91,7 +91,7 @@ func TestPolicyRuleArg_BooleanEqualsMatchesCall(t *testing.T) {
 	require.NotNil(t, got.Rule)
 	assert.False(t, got.Admitted)
 	assert.Equal(t, policy.ReasonDeniedByRule, got.Reason,
-		"a boolean force argument must match equals:true; unevaluable means the CLI stored a string")
+		"a boolean force argument must match equals:true; a stored string makes the deny rule unevaluable and refuses with rule_unevaluable")
 	assert.Equal(t, "no-force", got.Rule.ID)
 }
 
@@ -131,4 +131,44 @@ func TestPolicyRuleAdd_SendsTypedArgOperands(t *testing.T) {
 	require.Len(t, body.Ops, 1)
 	assert.Equal(t, true, body.Ops[0].Rule.Args["force"]["equals"],
 		"the patch must send a boolean operand, got %#v", body.Ops[0].Rule.Args["force"]["equals"])
+}
+
+func TestPolicyRuleArg_RejectsBadQuotedEscape(t *testing.T) {
+	_, err := (&ruleFlags{
+		id: "bad", effect: "deny", tools: []string{"github:push"},
+		args: []string{`name=equals:"release\q"`},
+	}).rule()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "quoted")
+}
+
+func TestPolicyRuleArg_QuotedCommaStaysOneListItem(t *testing.T) {
+	rule, err := (&ruleFlags{
+		id: "tags", effect: "deny", tools: []string{"github:push"},
+		args: []string{`tag=one_of:"red,blue",green`},
+	}).rule()
+	require.NoError(t, err)
+	require.Len(t, rule.Args["tag"].OneOf, 2)
+	assert.Equal(t, "red,blue", rule.Args["tag"].OneOf[0].Value)
+	assert.Equal(t, "green", rule.Args["tag"].OneOf[1].Value)
+}
+
+func TestPolicyRuleArg_KeepsNumberLiteral(t *testing.T) {
+	rule, err := (&ruleFlags{
+		id: "nums", effect: "deny", tools: []string{"github:push"},
+		args: []string{
+			"n=equals:0.10000000000000001",
+			"big=equals:1e309",
+		},
+	}).rule()
+	require.NoError(t, err)
+	assert.Equal(t, json.Number("0.10000000000000001"), rule.Args["n"].Equals.Value)
+	assert.Equal(t, json.Number("1e309"), rule.Args["big"].Equals.Value)
+
+	raw, err := json.Marshal(rule.Args["n"])
+	require.NoError(t, err)
+	assert.Equal(t, `{"equals":0.10000000000000001}`, string(raw))
+	raw, err = json.Marshal(rule.Args["big"])
+	require.NoError(t, err)
+	assert.Equal(t, `{"equals":1e309}`, string(raw))
 }
