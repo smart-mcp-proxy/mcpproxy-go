@@ -2792,6 +2792,12 @@ func (mc *Client) UnresolvedOAuthCredentials() (oauth.UnresolvedClientCredential
 	if mc == nil || mc.coreClient == nil {
 		return out, false
 	}
+	// The core only evaluates wire fields for HTTP-family transports. For a
+	// stdio-detected server the verdict is not authoritative, so report
+	// ok=false and let revocation fall back to matching the values.
+	if !mc.coreClient.WireSecretsEvaluated() {
+		return out, false
+	}
 	var unresolved *core.UnresolvedSecretError
 	if errors.As(mc.coreClient.UnresolvedSecrets(), &unresolved) && unresolved != nil {
 		for _, ref := range unresolved.Refs {

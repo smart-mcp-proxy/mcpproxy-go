@@ -88,7 +88,9 @@ func RevokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken stor
 	}
 	options := &revokeOptions{}
 	for _, opt := range opts {
-		opt(options)
+		if opt != nil {
+			opt(options)
+		}
 	}
 	name := ""
 	if serverConfig != nil {
@@ -126,6 +128,21 @@ func WithUnresolvedClientCredentials(unresolved UnresolvedClientCredentials) Rev
 	return func(o *revokeOptions) {
 		o.unresolved = &unresolved
 	}
+}
+
+// UnresolvedClientCredentialsFromExpansion maps the secret resolver's field
+// paths for the two static OAuth credentials to the revocation verdict.
+func UnresolvedClientCredentialsFromExpansion(errs []secret.SecretExpansionError) UnresolvedClientCredentials {
+	var out UnresolvedClientCredentials
+	for _, e := range errs {
+		switch e.FieldPath {
+		case "OAuth.ClientID":
+			out.ClientID = true
+		case "OAuth.ClientSecret":
+			out.ClientSecret = true
+		}
+	}
+	return out
 }
 
 func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken storage.LoggedOutOAuthToken, logger *zap.Logger, options *revokeOptions) contracts.TokenRevocation {
@@ -230,20 +247,21 @@ func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken stor
 }
 
 // clientCredentialUnresolved decides whether the selected client credentials
-// are still an unexpanded secret reference and must not be posted. When the
-// caller carried the config expansion verdict, it is authoritative for the
-// static pair: a resolved secret may contain a ${type:name} substring, so the
-// values are not re-matched. Without a verdict (direct callers and tests), a
-// value is refused only when it is itself exactly one reference. The stored
-// DCR pair is a registered credential and is never a config reference.
+// are still an unexpanded secret reference and must not be posted.
+//
+// The config expansion verdict is authoritative for the static pair only when
+// the caller actually carried one: a resolved secret may contain a
+// ${type:name} substring, so a clean verdict lets such a value through. When
+// resolution was not verified (no verdict), the conservative substring check
+// from #2415 is kept so a partly unresolved value such as prefix-${env:X} is
+// still refused. The persisted DCR/stored pair is never covered by the config
+// verdict (an earlier login can have persisted a static pair), so it is
+// always checked with the substring rule.
 func clientCredentialUnresolved(clientID, clientSecret string, staticClient bool, options *revokeOptions) bool {
-	if options != nil && options.unresolved != nil {
-		if !staticClient {
-			return false
-		}
+	if staticClient && options != nil && options.unresolved != nil {
 		return options.unresolved.ClientID || options.unresolved.ClientSecret
 	}
-	return secret.IsCompleteSecretRef(clientID) || secret.IsCompleteSecretRef(clientSecret)
+	return secret.IsSecretRef(clientID) || secret.IsSecretRef(clientSecret)
 }
 
 // revocationAuthMethod picks how a confidential client authenticates at the

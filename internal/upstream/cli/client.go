@@ -127,15 +127,7 @@ func ClearOAuthTokenStandalone(globalConfig *config.Config, serverName string, l
 	resolved, expansionErrs, resolvedOK := resolveServerConfig(globalConfig, serverConfig)
 	var revokeOpts []oauth.RevokeOption
 	if resolvedOK {
-		unresolved := oauth.UnresolvedClientCredentials{}
-		for _, expansionErr := range expansionErrs {
-			switch expansionErr.FieldPath {
-			case "OAuth.ClientID":
-				unresolved.ClientID = true
-			case "OAuth.ClientSecret":
-				unresolved.ClientSecret = true
-			}
-		}
+		unresolved := oauth.UnresolvedClientCredentialsFromExpansion(expansionErrs)
 		revokeOpts = append(revokeOpts, oauth.WithUnresolvedClientCredentials(unresolved))
 	}
 	revocation := oauth.RevokeLoggedOutToken(oauth.Env{}, resolved, taken, logger.Desugar(), revokeOpts...)
