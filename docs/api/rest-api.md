@@ -1724,6 +1724,22 @@ Every client row (`kind` is `supported`, `other` or `custom`) and response-level
 | `profile_missing` | The bound profile no longer exists: the client is denied everything |
 | `expires_at`, `rotation_pending`, `blocked_24h` | Credential expiry, an unfinished rotation, blocked calls in the last 24 hours |
 
+| `from` | Where the client last connected from: `{kind, address?, header?}`. Absent when nothing was recorded |
+
+`from.kind`:
+
+| `kind` | Meaning |
+|--------|---------|
+| `local` | A program on this computer (loopback, Unix socket or named pipe) |
+| `network` | A direct connection from another machine; `address` is its TCP peer address |
+| `forwarded` | Came through a [tunnel](../features/remote-oauth.md) or a proxy in `trusted_proxies`. `address` is what `header` reported (for example `CF-Connecting-IP`); it is absent when no usable address was reported |
+| `proxy` | A local connection with forwarding headers from a peer that is not in `trusted_proxies`. The headers can be forged by any local program, so their value is neither stored nor returned |
+
+A `forwarded` address is the proxy's report, not a verified fact; MCPProxy uses it for
+display only. Hosted apps (ChatGPT, claude.ai) connect from their provider's servers, so the
+address is the provider's. Addresses stay in the local database, are left out of the MCP
+`profiles` tool and of telemetry, and are dropped after `activity_retention_days`.
+
 The list never reads a client config (macOS shows no App-Data prompt for it).
 `credential_state` comes from the token store, else from the last on-demand
 classification (`GET /clients/{client}`, `GET /connect/{client}`, the admin-key
@@ -1747,8 +1763,8 @@ value is not an error. `token` is not a clients filter (`400 unsupported_scope_f
 
 #### GET /api/v1/clients/{client}
 
-The row plus `sessions[]` (the latest 20, each with its `profile` and
-`profile_source`). This is the one read that may open the client's config: it
+The row plus `sessions[]` (the latest 20, each with its `profile`,
+`profile_source` and `from`). This is the one read that may open the client's config: it
 runs the full rotation reconciler first, classifies the credential the config
 holds and records the observation. No scope filter is honoured here.
 
@@ -2362,7 +2378,7 @@ List recent MCP sessions.
 | `client` | string | Sessions whose credential is bound to this client id; `-` selects sessions with none |
 | `token` | string | Sessions that initialized with this token name; `-` selects sessions with none. `agent` is an alias of `token`; naming two different tokens returns `400` |
 
-Each row carries `client_id`, `token_name`, `profile` and `profile_source` (`pin`, `binding`, `url`, `session`, `anonymous` or `none`); they are empty on sessions recorded before Profiles v3. `client_name` is not a sessions filter and returns `400` (`client_name is not supported on this endpoint; filter by client`). The scope filters are applied before the `limit` truncation, so `total` is the filtered count.
+Each row carries `client_id`, `token_name`, `profile` and `profile_source` (`pin`, `binding`, `url`, `session`, `anonymous` or `none`); they are empty on sessions recorded before Profiles v3. `from` is where the connection came from, as on [`GET /api/v1/clients`](#get-apiv1clients). `client_name` is not a sessions filter and returns `400` (`client_name is not supported on this endpoint; filter by client`). The scope filters are applied before the `limit` truncation, so `total` is the filtered count.
 
 The `status` filter is applied during the storage walk, **before** the `limit`
 truncation, so a long-running session that is still active is returned even when

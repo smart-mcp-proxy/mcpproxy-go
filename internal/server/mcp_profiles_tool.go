@@ -479,12 +479,12 @@ func (p *MCPProxyServer) profilesAssign(ctx context.Context, rt *runtime.Runtime
 			if pv != nil {
 				return profilesProposalData(pv), nil
 			}
-			return views.ClientBindingData(ctx, client)
+			return profilesClientBinding(ctx, views, client)
 		}
 		if _, err := clients.SetBinding(ctx, profilesActor(ctx), client, target, mode); err != nil {
 			return nil, err
 		}
-		return views.ClientBindingData(ctx, client)
+		return profilesClientBinding(ctx, views, client)
 	}
 
 	if !hasFrom {
@@ -546,7 +546,9 @@ func configHasProfileNamed(cfg *config.Config, name string) bool {
 
 // profilesListClients is `list_clients`: the REST list without the routing
 // object (a Web/macOS endpoint picker) and without the config paths, which
-// identify files on the host and have no use for an agent (H3).
+// identify files on the host and have no use for an agent (H3). Client
+// addresses are left out too: they are personal data and this answer goes to
+// a model provider (Spec 145 FR-055).
 func (p *MCPProxyServer) profilesListClients(ctx context.Context, views profilesAdminViews, args map[string]any) (any, error) {
 	profileFilter, _, err := argString(args, "profile")
 	if err != nil {
@@ -569,8 +571,22 @@ func (p *MCPProxyServer) profilesListClients(ctx context.Context, views profiles
 			if m, ok := row.(map[string]any); ok {
 				delete(m, "config_path")
 				delete(m, "display_path")
+				delete(m, "from")
 			}
 		}
+	}
+	return data, nil
+}
+
+// profilesClientBinding is the client row after an assign, without the client
+// address (Spec 145 FR-055).
+func profilesClientBinding(ctx context.Context, views profilesAdminViews, clientID string) (any, error) {
+	data, err := views.ClientBindingData(ctx, clientID)
+	if err != nil {
+		return nil, err
+	}
+	if row, ok := data["client"].(map[string]any); ok {
+		delete(row, "from")
 	}
 	return data, nil
 }

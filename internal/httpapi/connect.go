@@ -380,6 +380,7 @@ func applyClientConnected(state *storage.OnboardingState, clientID string, now t
 	if client := connect.FindClient(clientID); client != nil && state.ClientLastSeen != nil {
 		for _, alias := range client.ClientInfoNames {
 			delete(state.ClientLastSeen, strings.ToLower(alias))
+			delete(state.ClientLastFrom, strings.ToLower(alias))
 		}
 	}
 }

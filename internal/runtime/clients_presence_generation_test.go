@@ -25,7 +25,7 @@ func TestRecordClientSeenAllowsFirstInitializeAfterRecentDisconnect(t *testing.T
 		ClientDisconnectedAt: map[string]time.Time{"cursor": disconnected},
 	}))
 	r := &Runtime{storageManager: mgr, logger: zap.NewNop()}
-	r.RecordClientSeen("cursor")
+	r.RecordClientSeen("cursor", nil)
 
 	state, err := mgr.GetOnboardingState()
 	require.NoError(t, err)
@@ -46,9 +46,9 @@ func TestRecordClientSeenCapsOtherNamesWithoutEvictingKnownAliases(t *testing.T)
 	t.Cleanup(func() { _ = mgr.Close() })
 	r := &Runtime{storageManager: mgr, logger: zap.NewNop()}
 	for i := 0; i < 40; i++ {
-		r.RecordClientSeen("other-client-" + strconv.Itoa(i))
+		r.RecordClientSeen("other-client-"+strconv.Itoa(i), nil)
 	}
-	r.RecordClientSeen("cursor")
+	r.RecordClientSeen("cursor", nil)
 
 	state, err := mgr.GetOnboardingState()
 	require.NoError(t, err)
@@ -61,9 +61,9 @@ func TestRecordClientSeenCreditsBridgedAndCodexClientNames(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = mgr.Close() })
 	r := &Runtime{storageManager: mgr, logger: zap.NewNop()}
-	r.RecordClientSeen("claude-ai (via mcp-remote 0.15.2)")
-	r.RecordClientSeen("codex-mcp-client")
-	r.RecordClientSeen("\x1bclaude-ai (via mcp-remote 0.15.2)")
+	r.RecordClientSeen("claude-ai (via mcp-remote 0.15.2)", nil)
+	r.RecordClientSeen("codex-mcp-client", nil)
+	r.RecordClientSeen("\x1bclaude-ai (via mcp-remote 0.15.2)", nil)
 
 	state, err := mgr.GetOnboardingState()
 	require.NoError(t, err)

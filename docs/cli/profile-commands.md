@@ -65,7 +65,7 @@ A write that would let a client bound to a profile escape it while `require_mcp_
 
 ## `mcpproxy client`
 
-`client list` and `client show` carry the credential and binding columns `CREDENTIAL PROFILE MODE SOURCE BLOCKED 24H` after the presence columns; `client list --profile <p|->` and `--client <id>` filter by the client's current binding. Warnings print to stderr with the command that fixes them.
+`client list` and `client show` carry the credential and binding columns `CREDENTIAL PROFILE MODE SOURCE BLOCKED 24H` after the presence columns; `FROM` (and `From:` in `client show`) is where the client last connected from; `client list --profile <p|->` and `--client <id>` filter by the client's current binding. Warnings print to stderr with the command that fixes them.
 
 | Command | What it does |
 |---|---|
