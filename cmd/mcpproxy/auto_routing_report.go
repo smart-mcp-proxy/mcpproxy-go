@@ -256,9 +256,17 @@ func daemonAddressOf(explicitPath string) *config.Config {
 	cfg := config.DefaultConfig()
 	for key, field := range map[string]*string{"listen": &cfg.Listen, "data_dir": &cfg.DataDir, "api_key": &cfg.APIKey} {
 		var value string
-		// A reference is resolved by the loader only; the default stands in.
-		if json.Unmarshal(file[key], &value) == nil && value != "" && !strings.Contains(value, "${") {
+		if json.Unmarshal(file[key], &value) != nil || value == "" {
+			continue
+		}
+		if !strings.Contains(value, "${") {
 			*field = value
+			continue
+		}
+		// A reference is resolved by the loader only; the default stands in,
+		// but it cannot tell which key files the loader refuses.
+		if key == "data_dir" && os.Getenv(config.EnvAPIKeyFile) != "" {
+			return nil
 		}
 	}
 	config.ApplyEnvOverrides(cfg)

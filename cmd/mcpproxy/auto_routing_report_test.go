@@ -465,6 +465,11 @@ func TestAutoRouting_InvalidLocalConfig(t *testing.T) {
 		t.Setenv(config.EnvAPIKeyFile, other)
 		dataDir = t.TempDir()
 		assert.Nil(t, daemonAddressOf(path), "--data-dir does not lift the rule")
+
+		require.NoError(t, os.WriteFile(path, []byte(`{"data_dir":"${env:SOMEWHERE}"}`), 0o600))
+		assert.Nil(t, daemonAddressOf(path), "the refused directory is not known")
+		t.Setenv(config.EnvAPIKeyFile, "")
+		assert.NotNil(t, daemonAddressOf(path))
 	})
 	t.Run("wrong key", func(t *testing.T) {
 		daemon.start(t, "wrong-key", invalid)

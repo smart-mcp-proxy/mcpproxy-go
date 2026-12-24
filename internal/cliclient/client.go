@@ -171,13 +171,25 @@ func NewClientWithAPIKey(endpoint, apiKey string, logger *zap.SugaredLogger) *Cl
 	}
 }
 
+func portOf(u *url.URL) string {
+	switch {
+	case u.Port() != "":
+		return u.Port()
+	case u.Scheme == "https":
+		return "443"
+	default:
+		return "80"
+	}
+}
+
 // refuseOtherHosts stops at a redirect that leaves the server asked: the
 // transport would send the API key along. Another port is another server; only
 // the upgrade from http to https on the default ports is the same one.
 func refuseOtherHosts(req *http.Request, via []*http.Request) error {
 	from, to := via[0].URL, req.URL
-	upgrade := from.Scheme == "http" && to.Scheme == "https" && from.Port() == "" && to.Port() == ""
-	if from.Hostname() != to.Hostname() || from.Port() != to.Port() || (from.Scheme != to.Scheme && !upgrade) || len(via) >= 10 {
+	same := from.Scheme == to.Scheme && portOf(from) == portOf(to)
+	upgrade := from.Scheme == "http" && to.Scheme == "https" && portOf(from) == "80" && portOf(to) == "443"
+	if from.Hostname() != to.Hostname() || (!same && !upgrade) || len(via) >= 10 {
 		return http.ErrUseLastResponse
 	}
 	return nil
