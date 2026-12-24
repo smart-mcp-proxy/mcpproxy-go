@@ -238,6 +238,9 @@ func daemonAddressOf(explicitPath string) *config.Config {
 		if _, err := os.Stat(config.ConfigFileName); err == nil {
 			path = config.ConfigFileName
 		}
+		if named := os.Getenv("MCPP_CONFIG"); named != "" {
+			path = named
+		}
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -259,14 +262,14 @@ func daemonAddressOf(explicitPath string) *config.Config {
 		}
 	}
 	config.ApplyEnvOverrides(cfg)
-	if dataDir != "" {
-		cfg.DataDir = dataDir
-	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = filepath.Dir(config.GetConfigPath(""))
 	}
 	if config.CheckAdminAPIKeyFile(cfg, path) != nil {
 		return nil // the loader refuses that key file; do not send what it holds
+	}
+	if dataDir != "" { // after the check, as in loadCLIConfig
+		cfg.DataDir = dataDir
 	}
 	return cfg
 }

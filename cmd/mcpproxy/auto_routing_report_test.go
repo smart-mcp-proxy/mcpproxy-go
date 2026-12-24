@@ -291,14 +291,15 @@ func TestCLIClient_KeepsTheKeyFromAnotherHost(t *testing.T) {
 		leaked <- r.Header.Get("X-API-Key")
 	}))
 	t.Cleanup(other.Close)
-	target := strings.Replace(other.URL, "127.0.0.1", "localhost", 1)
-	srv := httptest.NewServer(http.RedirectHandler(target, http.StatusFound))
-	t.Cleanup(srv.Close)
-	writeRoutingConfig(t, strings.TrimPrefix(srv.URL, "http://"), routingTestKey, "")
-	_, code := runStatusCLI(t, "table")
-	assert.Equal(t, 0, code)
-	_, err := cliclient.NewClientWithAPIKey(srv.URL, routingTestKey, nil).GetRouting(context.Background())
-	assert.Error(t, err)
+	for _, target := range []string{other.URL, strings.Replace(other.URL, "127.0.0.1", "localhost", 1)} {
+		srv := httptest.NewServer(http.RedirectHandler(target, http.StatusFound))
+		t.Cleanup(srv.Close)
+		writeRoutingConfig(t, strings.TrimPrefix(srv.URL, "http://"), routingTestKey, "")
+		_, code := runStatusCLI(t, "table")
+		assert.Equal(t, 0, code)
+		_, err := cliclient.NewClientWithAPIKey(srv.URL, routingTestKey, nil).GetRouting(context.Background())
+		assert.Error(t, err)
+	}
 	assert.Empty(t, leaked)
 }
 
@@ -438,9 +439,15 @@ func TestAutoRouting_InvalidLocalConfig(t *testing.T) {
 		t.Setenv("HOME", t.TempDir())
 		t.Chdir(filepath.Dir(path))
 		configFile, doctorConfigPath = "", ""
-		out, code := runStatusCLI(t, "table")
-		assert.Contains(t, out, msgDecided)
-		assert.Equal(t, 0, code)
+		check := func() {
+			out, code := runStatusCLI(t, "table")
+			assert.Contains(t, out, msgDecided)
+			assert.Equal(t, 0, code)
+		}
+		check()
+		t.Setenv("MCPP_CONFIG", path)
+		t.Chdir(t.TempDir())
+		check()
 	})
 	t.Run("the finding shows no key", func(t *testing.T) {
 		got := redactConfigError(fmt.Errorf("bad http://h/ui/?apikey=abc123secret and %s", routingTestKey), &config.Config{APIKey: routingTestKey})
@@ -450,8 +457,14 @@ func TestAutoRouting_InvalidLocalConfig(t *testing.T) {
 	t.Run("a refused key file is not sent", func(t *testing.T) {
 		path := daemon.start(t, routingTestKey, invalid)
 		t.Setenv(config.EnvAPIKeyFile, path)
+		assert.Nil(t, daemonAddressOf(path))
 		_, code := runStatusCLI(t, "table")
 		assert.Equal(t, ExitCodeConfigError, code)
+		other := filepath.Join(filepath.Dir(path), "other.txt")
+		require.NoError(t, os.WriteFile(other, []byte("secret"), 0o600))
+		t.Setenv(config.EnvAPIKeyFile, other)
+		dataDir = t.TempDir()
+		assert.Nil(t, daemonAddressOf(path), "--data-dir does not lift the rule")
 	})
 	t.Run("wrong key", func(t *testing.T) {
 		daemon.start(t, "wrong-key", invalid)

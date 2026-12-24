@@ -219,9 +219,15 @@ func TestAutoStatus_ThePolicyCapabilityIsPartOfTheScope(t *testing.T) {
 	f := newPolicyToolFixture(t, nil)
 	r := newAutoRouter(f.proxy, time.Now)
 	token := policyAgentCtx("work-readonly", "a1")
-	before := r.callerOf(token)
-	require.Equal(t, "work-readonly", before.label.Profile)
-	assert.Equal(t, before.key, r.callerOf(token).key)
+	key := func() string {
+		c := r.callerOf(token)
+		require.Equal(t, "work-readonly", c.label.Profile)
+		return c.key
+	}
+	f.grant("work-full") // another profile's edit changes nothing here
+	before := key()
+	f.grant("work-full")
+	require.Equal(t, before, key())
 	f.grant("work-readonly")
-	assert.NotEqual(t, before.key, r.callerOf(token).key)
+	assert.NotEqual(t, before, key())
 }
