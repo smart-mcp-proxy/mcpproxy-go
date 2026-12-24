@@ -172,6 +172,9 @@ type CounterRegistry struct {
 	// held across network I/O, and is read before mu is taken.
 	outcomes outcomeWindow
 
+	// Schema v18 (Spec 104 FR-026): sessions routed by auto, its own mutex too.
+	auto autoWindow
+
 	// now is the registry clock (time.Now; tests replace it).
 	now func() time.Time
 }
@@ -484,6 +487,9 @@ type RegistrySnapshot struct {
 	// Schema v17 (Spec 126 FR-035, FR-036): the completion window, bucketed,
 	// with the window's own coverage flag and opening age.
 	UpstreamOutcomes UpstreamOutcomes `json:"upstream_outcomes"`
+
+	// Schema v18 (Spec 104 FR-026): nil unless /mcp serves auto.
+	AutoRouting *AutoRouting `json:"auto_routing,omitempty"`
 }
 
 // TPAScannerStats projects the schema-v8 scanner counters out of the snapshot,
@@ -542,6 +548,7 @@ func (r *CounterRegistry) Snapshot() RegistrySnapshot {
 	}
 
 	outcomes := r.outcomes.view()
+	snap.AutoRouting = r.auto.view(false)
 
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -607,6 +614,7 @@ func (r *CounterRegistry) Drain() RegistrySnapshot {
 	// Schema v17: swap the completion window atomically under its own
 	// mutex; the next window opens now (window_age).
 	snap.UpstreamOutcomes = r.outcomes.drain(r.now().UTC())
+	snap.AutoRouting = r.auto.view(true)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -686,7 +694,7 @@ func (r *CounterRegistry) HasPendingCounters() bool {
 	// Schema v17: an outcome alone is unsent usage data (a window can hold
 	// outcomes with a zero dispatch count only in theory, but the shutdown
 	// flush must never skip one).
-	if r.outcomes.pending() {
+	if r.outcomes.pending() || r.auto.pending() {
 		return true
 	}
 
@@ -729,6 +737,7 @@ func (r *CounterRegistry) Reset() {
 	}
 	r.upstreamTotal.Store(0)
 	r.outcomes.reset(r.now().UTC())
+	r.auto.reset()
 
 	r.mu.Lock()
 	defer r.mu.Unlock()

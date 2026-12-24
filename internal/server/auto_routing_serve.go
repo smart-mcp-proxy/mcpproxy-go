@@ -30,6 +30,8 @@ type autoBinding struct {
 	scopeKey string // "" when no verdict was recorded
 	reason   autoroute.Reason
 	revision string
+	scope    autoroute.Scope
+	decided  bool // its verdict was made for this session, not reused
 
 	// terminated is set when the client ends the session: what is still
 	// running finishes, but nobody is told.
@@ -41,19 +43,20 @@ type autoBinding struct {
 
 func newAutoBinding(rec autoroute.Record, scopeKey string) *autoBinding {
 	return &autoBinding{
-		rung: rec.Rung, budget: rec.BudgetTokens, scopeKey: scopeKey, reason: rec.Reason, revision: rec.Revision,
+		rung: rec.Rung, budget: rec.BudgetTokens, scopeKey: scopeKey, reason: rec.Reason, revision: rec.Revision, scope: rec.Scope,
 		seen: map[string]*seenLists{},
 	}
 }
 
 // forSession is a new session's own binding to the verdict of b.
 func (b *autoBinding) forSession() *autoBinding {
-	return newAutoBinding(autoroute.Record{Rung: b.rung, BudgetTokens: b.budget, Reason: b.reason, Revision: b.revision}, b.scopeKey)
+	return newAutoBinding(autoroute.Record{Rung: b.rung, BudgetTokens: b.budget, Reason: b.reason, Revision: b.revision, Scope: b.scope}, b.scopeKey)
 }
 
-func (r *autoRouter) floorBinding() *autoBinding {
+// floorBinding is the floor without a recorded verdict; reason may be empty.
+func (r *autoRouter) floorBinding(reason autoroute.Reason) *autoBinding {
 	budget := r.p.currentConfig().EffectiveContextBudgetTokens()
-	return newAutoBinding(autoroute.Record{Rung: autoroute.RetrieveCompact, BudgetTokens: budget}, "")
+	return newAutoBinding(autoroute.Record{Rung: autoroute.RetrieveCompact, BudgetTokens: budget, Reason: reason}, "")
 }
 
 type autoBindingKey struct{}
@@ -203,6 +206,7 @@ func (s *Server) defaultMCPTransport(fixed *mcpserver.StreamableHTTPServer) http
 		return s.idleSessions.guard(fixed, fixed, nil)
 	}
 	r := s.mcpProxy.autoRouting
+	r.p.telemetryRegistry().ServeAutoRouting(r.telemetryState)
 	lanes := map[autoroute.Rung]http.Handler{}
 	for rung, srv := range r.surfaces {
 		transport := mcpserver.NewStreamableHTTPServer(srv, clientFacingStreamableOptions(s.liveConfig)...)
@@ -228,7 +232,7 @@ func (e *autoEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Session not found", http.StatusNotFound)
 		return
 	default:
-		b = e.router.floorBinding() // refused by the transport, with its own words
+		b = e.router.floorBinding("") // refused by the transport, with its own words
 	}
 	r = r.WithContext(context.WithValue(r.Context(), autoBindingKey{}, b))
 	lane := e.lanes[b.rung]
@@ -255,6 +259,7 @@ func (e *autoEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					e.router.tracker.Hold(b.scopeKey)
 				}
 				e.router.bind(created, b.forSession())
+				e.router.countSession(b)
 			}
 		}
 		lane.ServeHTTP(sw, r)

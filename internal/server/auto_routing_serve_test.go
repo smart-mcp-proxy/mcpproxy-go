@@ -890,7 +890,7 @@ func TestAutoServing_ARevokedTokenOpensNoStream(t *testing.T) {
 		Type: auth.AuthTypeAgent, AgentName: "gone", CredentialKind: auth.CredentialKindAgentToken,
 	})
 	w := httptest.NewRecorder()
-	f.p.autoRouting.serveStream(w, httptest.NewRequest(http.MethodGet, "/mcp", nil).WithContext(ctx), f.p.autoRouting.floorBinding(),
+	f.p.autoRouting.serveStream(w, httptest.NewRequest(http.MethodGet, "/mcp", nil).WithContext(ctx), f.p.autoRouting.floorBinding(""),
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("served") }))
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }

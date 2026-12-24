@@ -16,7 +16,7 @@ const (
 )
 
 func v17Payload(outcomes, dayTwo string) []byte {
-	b := `{"anonymous_id":"abc","schema_version":17`
+	b := `{"anonymous_id":"abc","schema_version":18`
 	if outcomes != "" {
 		b += `,"upstream_outcomes":` + outcomes
 	}

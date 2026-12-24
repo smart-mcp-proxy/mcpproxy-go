@@ -63,9 +63,10 @@ func NewTracker(now func() time.Time) *Tracker {
 }
 
 // Propose returns the verdict for a session that is initializing: the scope's
-// current one while its revision is unchanged, a fresh one otherwise. Nothing is
-// recorded, because the transport may still refuse the session.
-func (t *Tracker) Propose(in Input) Record {
+// current one while its revision is unchanged, a new one
+// (decided) otherwise. Nothing is recorded, because the transport may still
+// refuse the session.
+func (t *Tracker) Propose(in Input) (rec Record, decided bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
@@ -78,21 +79,21 @@ func (t *Tracker) Propose(in Input) Record {
 	}
 	switch {
 	case in.Fallback != "":
-		return fallbackRecord(in, now)
+		return fallbackRecord(in, now), true
 	case verdict != nil && verdict.Revision == in.Revision:
 		// Identical listings do not mean identical counts: a new tool may only
 		// be findable through retrieve_tools.
-		rec := *verdict
+		rec = *verdict
 		for i, c := range in.Candidates {
 			v := &rec.Candidates[i]
 			v.ListedTools, v.ListedServers = c.ListedTools, c.ListedServers
 			v.DiscoverableTools, v.DiscoverableServers = c.DiscoverableTools, c.DiscoverableServers
 		}
-		return rec
+		return rec, false
 	case verdict != nil:
-		return decideRecord(in, &History{Rung: verdict.Rung, Eligible: eligible}, now)
+		return decideRecord(in, &History{Rung: verdict.Rung, Eligible: eligible}, now), true
 	default:
-		return decideRecord(in, nil, now)
+		return decideRecord(in, nil, now), true
 	}
 }
 

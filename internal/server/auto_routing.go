@@ -21,6 +21,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/server/tokens"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 )
 
 // Spec 104: under routing_mode "auto" every initialize on /mcp measures the
@@ -131,7 +132,7 @@ func (r *autoRouter) propose(ctx context.Context) (b *autoBinding, publish func(
 		if rec := recover(); rec != nil {
 			r.p.logger.Error("auto routing measurement panicked", zap.Any("panic", rec))
 			if in.ScopeKey == "" {
-				b, publish = r.floorBinding(), func() {}
+				b, publish = r.floorBinding(autoroute.MeasurementError), func() {}
 				return
 			}
 			in.Fallback = autoroute.MeasurementError
@@ -140,7 +141,7 @@ func (r *autoRouter) propose(ctx context.Context) (b *autoBinding, publish func(
 	}()
 
 	if auth.AuthContextFromContext(ctx).IsRemote() {
-		return r.floorBinding(), func() {} // the tunnel serves its own fixed surface
+		return r.floorBinding(""), func() {} // the tunnel serves its own fixed surface
 	}
 	// Resolve the profile the way tools/list does, and record nothing on the
 	// session. The box makes the direct filters answer as for a listing.
@@ -171,12 +172,30 @@ func (r *autoRouter) propose(ctx context.Context) (b *autoBinding, publish func(
 }
 
 func (r *autoRouter) proposal(in autoroute.Input) (*autoBinding, func()) {
-	rec := r.tracker.Propose(in)
+	rec, decided := r.tracker.Propose(in)
 	r.p.logger.Debug("auto routing verdict",
 		zap.String("rung", string(rec.Rung)),
 		zap.String("reason", string(rec.Reason)),
 		zap.Int("budget_tokens", rec.BudgetTokens))
-	return newAutoBinding(rec, in.ScopeKey), func() { r.tracker.Publish(in, rec) }
+	b := newAutoBinding(rec, in.ScopeKey)
+	b.decided = decided
+	return b, func() { r.tracker.Publish(in, rec) }
+}
+
+// countSession tells telemetry that a session was bound to b.
+func (r *autoRouter) countSession(b *autoBinding) {
+	telemetry.RecordAutoBindingOn(r.p.telemetryRegistry(), telemetry.AutoBinding{
+		Rung: b.rung, Reason: b.reason, ScopeKey: hashJSON(b.scope), Decided: b.decided,
+	})
+}
+
+func (r *autoRouter) telemetryState() telemetry.AutoRoutingState {
+	state := telemetry.AutoRoutingState{BudgetTokens: r.p.currentConfig().EffectiveContextBudgetTokens()}
+	if d := r.tracker.Admin().Decision; d != nil && !d.Historical && d.Scope.Category == autoroute.ScopeUnscoped {
+		state.UnscopedVerdict = true
+		state.UnscopedTokens = d.Candidates[slices.Index(autoroute.Rungs[:], autoroute.DirectFull)].Tokens
+	}
+	return state
 }
 
 // autoCaller is the authorization a verdict is measured for.

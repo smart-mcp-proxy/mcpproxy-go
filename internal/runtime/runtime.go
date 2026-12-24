@@ -4965,11 +4965,17 @@ func (r *Runtime) GetToolCount() int {
 	return extractToolCount(stats)
 }
 
-// GetRoutingMode returns the current routing mode (implements telemetry.RuntimeStats).
+// GetRoutingMode returns the routing mode in service (implements
+// telemetry.RuntimeStats): the one /mcp bound, whatever the config says by now.
+// Without a bound /mcp it is the configured one, except that auto exists only
+// on /mcp: stdio then serves the default surface.
 func (r *Runtime) GetRoutingMode() string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.cfg == nil || r.cfg.RoutingMode == "" {
+	if r.servedRoutingMode != "" {
+		return r.servedRoutingMode
+	}
+	if r.cfg == nil || r.cfg.RoutingMode == "" || r.cfg.RoutingMode == config.RoutingModeAuto {
 		return config.RoutingModeRetrieveTools
 	}
 	return r.cfg.RoutingMode

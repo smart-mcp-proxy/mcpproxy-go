@@ -138,6 +138,25 @@ func TestServedRoutingMode_IsRecordedNotDerived(t *testing.T) {
 	assert.Equal(t, config.RoutingModeRetrieveTools, rt.ServedRoutingMode())
 }
 
+// FR-025 of spec 104: the heartbeat names the mode /mcp serves, not the one a
+// restart would adopt. Nothing but a bound /mcp serves auto.
+func TestGetRoutingMode_IsTheServedOne(t *testing.T) {
+	rt, _ := newPendingRestartRuntime(t)
+	assert.Equal(t, config.RoutingModeRetrieveTools, rt.GetRoutingMode())
+
+	rt.mu.Lock()
+	rt.cfg.RoutingMode = config.RoutingModeAuto
+	rt.mu.Unlock()
+	assert.Equal(t, config.RoutingModeRetrieveTools, rt.GetRoutingMode(), "stdio serves the default surface")
+
+	rt.SetServedRoutingMode(config.RoutingModeAuto)
+	assert.Equal(t, config.RoutingModeAuto, rt.GetRoutingMode())
+	rt.mu.Lock()
+	rt.cfg.RoutingMode = config.RoutingModeDirect
+	rt.mu.Unlock()
+	assert.Equal(t, config.RoutingModeAuto, rt.GetRoutingMode())
+}
+
 // Cancelling a pending switch — putting the field back to what the process is
 // already running — changes the file but must not promise a restart. Without
 // this the switcher's "Cancel — keep Retrieve" answered "Saved — restart
