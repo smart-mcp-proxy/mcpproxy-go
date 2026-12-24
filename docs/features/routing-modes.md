@@ -37,22 +37,19 @@ Set the routing mode in your config file (`~/.mcpproxy/mcp_config.json`):
 
 | Field | Type | Default | Values |
 |-------|------|---------|--------|
-| `routing_mode` | string | `"retrieve_tools"` | `retrieve_tools`, `direct`, `code_execution`, `auto` ([preview](#auto-preview)) |
+| `routing_mode` | string | `"retrieve_tools"` | `retrieve_tools`, `direct`, `code_execution`, [`auto`](#auto) |
 | `context_budget_tokens` | integer | `12000` | Any positive number; used by `auto` only |
 
 The configured routing mode determines which tools are served on the default `/mcp` endpoint. All three modes are always available on dedicated endpoints regardless of the config setting.
 
-## Auto (Preview)
+## Auto
 
-`"routing_mode": "auto"` finds out which tool surface fits a token budget, for
-each client session, on the tools that session can see.
-
-**It does not change what clients get yet.** `/mcp` serves the `retrieve_tools`
-surface, and a warning at startup says so. The verdict is only recorded, so you
-can see what your servers cost before the mode starts serving it.
+`"routing_mode": "auto"` gives each client session on `/mcp` the largest tool
+surface that fits a token budget, measured on the tools that session can see. A
+small setup gets every tool listed directly; a large one gets search.
 
 When a client initializes on `/mcp`, MCPProxy measures the real `tools/list` of
-three surfaces with its tokenizer and picks the first that fits
+three surfaces with its tokenizer and serves the first that fits
 `context_budget_tokens`:
 
 | Order | Surface | Same as |
@@ -61,11 +58,27 @@ three surfaces with its tokenizer and picks the first that fits
 | 2 | `direct_deferred` | `/mcp/all` with `direct_tool_response_mode: "deferred"` |
 | 3 | `retrieve_compact` | `/mcp/call`; chosen when no other surface fits |
 
-`code_execution`, when enabled, is counted on all three.
+`code_execution`, when enabled, is listed and counted on all three.
+
+- **A session keeps its surface until it ends.** Servers that connect or
+  disconnect, a new budget and a changed serialization setting affect the
+  sessions that start later. The tools listed on the surface still follow your
+  servers, and a client is notified only when its own list changed.
+- **`tool_response_mode` and `direct_tool_response_mode` do not apply to `/mcp`**
+  under `auto`. On `retrieve_compact` a call can still ask for
+  `detail: "full"`.
+- **Permissions do not depend on the surface.** Token scopes, profiles and
+  quarantine are checked on every request, as on the dedicated endpoints.
+- **After a restart, clients have to initialize again.** A request with a session
+  id that MCPProxy does not know gets a 404, which MCP clients answer with a new
+  `initialize`.
+- **Remote connections** through the tunnel always get `retrieve_compact`.
+
+The session's instructions end with a line that names the surface and the budget.
 
 - **A 10% band keeps the choice stable.** A surface that fitted last time still
   counts as fitting up to 110% of the budget. One that did not fit has to drop
-  below 90%. Changing the budget, or 24 hours without a new session, resets this.
+  below 90%. Changing the budget, or 24 hours without an open session, resets this.
 - **MCPProxy waits for servers that are still starting.** For up to 15 seconds
   after a server is added, enabled, approved or reconfigured, the verdict is
   `retrieve_compact` with the reason `catalog_pending`. A server that waits for
@@ -93,8 +106,7 @@ tool or a server. Agent tokens do not get `auto_routing`.
 | `tokenizer_unavailable` | Token counting is off (`tokenizer.enabled: false`) or failed |
 | `measurement_error` | Measuring failed; the core log has the details |
 
-Verdicts are kept in memory and end with the process. A client that uses the
-2026-07-28 protocol does not initialize, so it gets no verdict.
+Verdicts are kept in memory and end with the process.
 
 ## Dedicated Endpoints
 
@@ -105,7 +117,7 @@ Each routing mode has a dedicated MCP endpoint that is always available:
 | `/mcp/call` | `retrieve_tools` | BM25 search via `retrieve_tools` + `call_tool` variants |
 | `/mcp/all` | `direct` | All upstream tools with `serverName__toolName` naming |
 | `/mcp/code` | `code_execution` | JavaScript orchestration via `code_execution` tool |
-| `/mcp` | *(configured)* | Serves whichever mode is set in `routing_mode` (`auto` serves `retrieve_tools` during its preview) |
+| `/mcp` | *(configured)* | Serves whichever mode is set in `routing_mode` (`auto` chooses per session) |
 
 This means you can point different AI clients at different endpoints. For example, Claude Desktop at `/mcp` (retrieve_tools mode for token savings) and a CI/CD agent at `/mcp/all` (direct mode for simplicity).
 

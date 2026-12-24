@@ -22,6 +22,9 @@ func (p *MCPProxyServer) NotifyBindingChanged(tokenName string) {
 	if p.mainServer != nil {
 		p.mainServer.wakeOAuthStreams()
 	}
+	// Spec 104: a stream can be open under this credential on a session that
+	// another one initialized.
+	p.autoRouting.wake()
 	if p.sessionStore == nil {
 		return
 	}
@@ -36,6 +39,12 @@ func (p *MCPProxyServer) NotifyBindingChanged(tokenName string) {
 // server in turn (a session lives on exactly one, the others answer
 // ErrSessionNotFound), so a session is notified exactly once.
 func (p *MCPProxyServer) sendToolsListChanged(target sessionTarget) {
+	if target.Server == nil || p.autoRungOf(target.Server) != "" {
+		p.autoRouting.wake() // tells it if its listing changed
+		if target.Server != nil {
+			return
+		}
+	}
 	candidates := []*mcpserver.MCPServer{target.Server}
 	if target.Server == nil {
 		candidates = []*mcpserver.MCPServer{p.server, p.directServer, p.codeExecServer, p.callToolServer}

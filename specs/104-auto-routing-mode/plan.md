@@ -21,6 +21,8 @@ reviewed on its own:
 Slice 1 is a **preview**. The spec says `auto` is not offered to users before
 every FR has landed, so the value is accepted but not listed in
 `available_modes`, not offered by any UI, and logs a warning at startup.
+From slice 2 on the mode is served; it is still not listed in `available_modes`
+or offered by any UI until slice 4.
 
 ## State of the prerequisites (checked 2026-12-23)
 

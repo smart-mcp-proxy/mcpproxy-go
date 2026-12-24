@@ -8,7 +8,7 @@ import (
 
 const (
 	// historyTTL is how long a scope keeps its verdict and hysteresis after
-	// its last initialize.
+	// its last session ended.
 	historyTTL = 24 * time.Hour
 	maxRecent  = 20
 )
@@ -29,7 +29,8 @@ type scopeState struct {
 	verdict  *Record // last measured verdict, nil until there is one
 	eligible Eligibility
 	latest   Record // what the last session of the scope was bound to
-	boundAt  time.Time
+	open     int    // sessions still bound
+	endedAt  time.Time
 	seq      uint64
 }
 
@@ -50,7 +51,7 @@ func NewTracker(now func() time.Time) *Tracker {
 }
 
 // Bind returns the verdict for one new session: the scope's current one while
-// its revision is unchanged, a fresh one otherwise.
+// its revision is unchanged, a fresh one otherwise. Release undoes it.
 func (t *Tracker) Bind(in Input) Record {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -89,8 +90,28 @@ func (t *Tracker) Bind(in Input) Record {
 		t.rememberLocked(rec)
 	}
 	t.seq++
-	st.latest, st.boundAt, st.seq = rec, now, t.seq
+	st.latest, st.seq = rec, t.seq
+	st.open++
 	return rec
+}
+
+// Hold counts one more session on a scope that Bind returned a verdict for.
+func (t *Tracker) Hold(scopeKey string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if st := t.scopes[scopeKey]; st != nil {
+		st.open++
+	}
+}
+
+// Release tells that a session of the scope ended.
+func (t *Tracker) Release(scopeKey string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if st := t.scopes[scopeKey]; st != nil && st.open > 0 {
+		st.open--
+		st.endedAt = t.now()
+	}
 }
 
 func decideRecord(in Input, st *scopeState, now time.Time) Record {
@@ -152,7 +173,7 @@ func (t *Tracker) observeBudgetLocked(budget int) {
 
 func (t *Tracker) pruneLocked(now time.Time) {
 	for key, st := range t.scopes {
-		if now.Sub(st.boundAt) >= historyTTL {
+		if st.open == 0 && now.Sub(st.endedAt) >= historyTTL {
 			delete(t.scopes, key)
 		}
 	}

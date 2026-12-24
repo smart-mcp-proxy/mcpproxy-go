@@ -1527,6 +1527,7 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	// ("profiles", "credentials", "code_execution", "retrieve_tools", ...), and
 	// on /mcp/s/<server> every tool is an upstream tool carrying its bare name.
 	singleBase := append([]mcpserver.ServerOption{}, opts...)
+	p.routingBaseOpts = singleBase
 	opts = append(opts, p.sharedToolFilterOptions()...)
 
 	// Create direct mode server.
@@ -1737,13 +1738,22 @@ func (p *MCPProxyServer) refreshDirectModeToolsLocked() {
 	// a changed RequiredPermission — while the listing stays byte-identical.
 	toolsFP := toolSetFingerprint(serverTools)
 	routingFP := cat.routingFingerprint()
-	if directSurfaceUnchanged(p.directSurfaceToolsFP, p.directSurfaceRoutingFP, toolsFP, routingFP) {
+	unchanged := directSurfaceUnchanged(p.directSurfaceToolsFP, p.directSurfaceRoutingFP, toolsFP, routingFP)
+	// Spec 104: the auto rungs can change where this surface does not (a
+	// schema edit is invisible while it is deferred), and the reverse.
+	auto := p.autoRouting.renderDirect(cat)
+	if unchanged && (auto == nil || p.autoRouting.directUnchanged(auto)) {
 		p.logger.Debug("direct mode tools unchanged; skipping rebuild",
 			zap.Int("tool_count", len(directTools)))
 		return
 	}
 
-	p.directServer.SetTools(serverTools...)
+	if !unchanged {
+		p.directServer.SetTools(serverTools...)
+	}
+	if auto != nil {
+		p.autoRouting.publishDirect(auto)
+	}
 	if p.directRebuildPause != nil {
 		p.directRebuildPause()
 	}
@@ -1751,6 +1761,7 @@ func (p *MCPProxyServer) refreshDirectModeToolsLocked() {
 	p.directSurfaceToolsFP = toolsFP
 	p.directSurfaceRoutingFP = routingFP
 	p.refreshSingleServerSurfacesLocked(cat)
+	p.autoRouting.wake()
 
 	p.logger.Info("refreshed direct mode tools",
 		zap.Int("tool_count", len(directTools)),
@@ -1825,6 +1836,8 @@ func (p *MCPProxyServer) RefreshCallToolModeTools() {
 	}
 
 	p.callToolServer.SetTools(serverTools...)
+	p.autoRouting.publishCompact(serverTools)
+	p.autoRouting.wake()
 	p.callToolSurfaceFP = fp
 	p.callToolPublishes.Add(1)
 
@@ -1846,6 +1859,7 @@ func (p *MCPProxyServer) RefreshCallToolModeTools() {
 // matches the flag — mcp-go's AddTools notifies even for an empty batch, so an
 // unguarded call would announce a change on every unrelated reload.
 func (p *MCPProxyServer) RefreshCodeExecutionAvailability() {
+	p.refreshAutoDirectBuiltins()
 	p.RefreshCallToolModeTools()
 	p.RefreshCodeExecModeTools()
 	if p.server == nil {
@@ -2162,15 +2176,19 @@ func (p *MCPProxyServer) RefreshPrompts() {
 			zap.Int("total_prompt_count", len(all)))
 	}
 
+	p.setPrompts(all)
+}
+
+// setPrompts publishes the aggregated prompt set.
+func (p *MCPProxyServer) setPrompts(all []mcpserver.ServerPrompt) {
 	// Set on every routing-mode server (Spec 031), not just the default
 	// retrieve_tools server: /mcp is served via GetMCPServerForMode, which
 	// returns a routing-mode server in every non-default mode (PR #973
 	// review, P1) — those need the same aggregated prompt set.
-	for _, srv := range []*mcpserver.MCPServer{p.server, p.directServer, p.codeExecServer, p.callToolServer} {
-		if srv != nil {
-			srv.SetPrompts(all...)
-		}
+	for _, srv := range p.routingModeServers() {
+		srv.SetPrompts(all...)
 	}
+	p.autoRouting.wake()
 }
 
 // promptScanText projects a prompt's client-visible metadata (description + every
@@ -2249,7 +2267,7 @@ func (p *MCPProxyServer) GetMCPServerForMode(mode string) *mcpserver.MCPServer {
 		if p.codeExecServer != nil {
 			return p.codeExecServer
 		}
-	case config.RoutingModeRetrieveTools, config.RoutingModeAuto: // auto is a preview (Spec 104)
+	case config.RoutingModeRetrieveTools, config.RoutingModeAuto: // auto picks per session (Server.defaultMCPTransport)
 		if p.callToolServer != nil {
 			return p.callToolServer
 		}

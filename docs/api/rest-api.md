@@ -872,7 +872,7 @@ Get the current routing mode and available MCP endpoints.
 | `restart_required` | True exactly when `pending_routing_mode` is set. |
 | `tool_response_mode` | Spec 085 serialization of `retrieve_tools` results, resolved (`full` when unset). Hot-reloadable. |
 | `direct_tool_response_mode` | Spec 102 serialization of direct-surface listings, resolved (`full` when unset). Hot-reloadable. |
-| `auto_routing` | Only while `routing_mode` is `auto`, and only for administrators: `{applied, budget_tokens, state, latest[], recent[]}`. `applied` is `false` while the mode is a preview. `state` is `no_session_evaluated` or `decided`. The records are explained in [Auto (Preview)](../features/routing-modes.md#auto-preview). |
+| `auto_routing` | Only while `routing_mode` is `auto`, and only for administrators: `{applied, budget_tokens, state, latest[], recent[]}`. `applied` is `true`: `/mcp` serves each session the recorded surface. `state` is `no_session_evaluated` or `decided`. The records are explained in [Auto](../features/routing-modes.md#auto). |
 
 A restart-gated change is persisted immediately and reported as pending; later
 changes to other settings apply hot and leave it pending. Re-applying the mode

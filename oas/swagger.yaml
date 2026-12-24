@@ -504,7 +504,7 @@ components:
           description: |-
             Routing mode (Spec 031): how MCP tools are exposed to clients
             Valid values: "retrieve_tools" (default), "direct", "code_execution",
-            "auto" (Spec 104 preview: measured and recorded, not yet served)
+            "auto" (Spec 104: chosen per session)
           type: string
         secret_file_dirs:
           description: |-
@@ -13654,7 +13654,7 @@ paths:
         restart-pending value persisted on disk (empty when there is none).
         tool_response_mode and direct_tool_response_mode report the two serialization axes, resolved.
         auto_routing (administrators, only while routing_mode is auto) carries the measured verdicts;
-        applied is false: the auto mode is a preview and /mcp serves the retrieve_tools surface.
+        applied is true when /mcp serves each session the surface its verdict names.
       responses:
         "200":
           content:

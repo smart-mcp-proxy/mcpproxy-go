@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -22,10 +21,9 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/server/tokens"
 )
 
-// Spec 104, slice 1 (preview): under routing_mode "auto" every initialize on
-// /mcp measures the three candidate listings that session could be served and
-// records which one fits context_budget_tokens. The verdict is not applied:
-// /mcp keeps serving the retrieve_tools surface.
+// Spec 104: under routing_mode "auto" every initialize on /mcp measures the
+// three candidate listings that session could be served and binds it to the one
+// that fits context_budget_tokens (auto_routing_serve.go).
 
 // maxCountedPayloads bounds the token-count cache.
 const maxCountedPayloads = 256
@@ -41,6 +39,15 @@ type autoRouter struct {
 	// new catalog once.
 	countMu sync.Mutex
 	counts  map[string]int
+
+	// surfaces are the served instances, one per rung. The direct ones are
+	// published under directRefreshMu, both from one catalog.
+	surfaces map[autoroute.Rung]*mcpserver.MCPServer
+	directFP map[autoroute.Rung]string
+
+	mu       sync.Mutex
+	bindings map[string]*autoBinding // by session id
+	streams  map[*autoStream]struct{}
 }
 
 func newAutoRouter(p *MCPProxyServer, now func() time.Time) *autoRouter {
@@ -50,33 +57,30 @@ func newAutoRouter(p *MCPProxyServer, now func() time.Time) *autoRouter {
 		admissions:    autoroute.NewAdmissions(now, config.ConnectionEquivalent),
 		maxResultSize: func() int { return p.config.EffectiveMaxResultSizeChars() },
 		counts:        map[string]int{},
+		surfaces:      map[autoroute.Rung]*mcpserver.MCPServer{},
+		directFP:      map[autoroute.Rung]string{},
+		bindings:      map[string]*autoBinding{},
+		streams:       map[*autoStream]struct{}{},
+	}
+	for _, rung := range autoroute.Rungs {
+		r.surfaces[rung] = r.newSurface(rung)
+	}
+	r.publishCompact(p.buildCallToolModeTools())
+	if cat := p.loadDirectCatalog(); cat != nil {
+		r.publishDirect(r.renderDirect(cat))
 	}
 	r.observeConfig()
 	return r
 }
 
-// initAutoRouting switches the measurement on when auto is the configured mode
-// at construction. routing_mode is restart-gated, so that is the served one.
+// initAutoRouting switches the mode on when it is the configured one at
+// construction. routing_mode is restart-gated, so that is the served one.
 func (p *MCPProxyServer) initAutoRouting() {
 	if p.config.RoutingMode != config.RoutingModeAuto || p.hooks == nil {
 		return
 	}
 	p.autoRouting = newAutoRouter(p, time.Now)
-	p.hooks.AddAfterInitialize(func(ctx context.Context, _ any, _ *mcp.InitializeRequest, _ *mcp.InitializeResult) {
-		if ctx.Value(autoRoutedEndpointKey{}) != nil {
-			p.autoRouting.decide(ctx)
-		}
-	})
-}
-
-type autoRoutedEndpointKey struct{}
-
-// autoRoutedEndpoint marks the requests of /mcp and its aliases. The dedicated
-// endpoints share its MCP server instance and must never decide.
-func autoRoutedEndpoint(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), autoRoutedEndpointKey{}, true)))
-	})
+	p.installAutoRoutingHooks()
 }
 
 // observeConfig feeds the admission windows and the budget. It runs on every
@@ -113,23 +117,24 @@ func hashBytes(raw []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// decide records the verdict for the session initializing on ctx. It never
-// fails: an initialize must not depend on it.
-func (r *autoRouter) decide(ctx context.Context) {
+// decide returns the binding of the session initializing on ctx. It never
+// fails: an initialize must not depend on it. The caller releases the binding.
+func (r *autoRouter) decide(ctx context.Context) (b *autoBinding) {
 	var in autoroute.Input
 	defer func() {
 		if rec := recover(); rec != nil {
 			r.p.logger.Error("auto routing measurement panicked", zap.Any("panic", rec))
-			if in.ScopeKey != "" {
-				in.Fallback = autoroute.MeasurementError
-				r.tracker.Bind(in)
+			if in.ScopeKey == "" {
+				b = r.floorBinding()
+				return
 			}
+			in.Fallback = autoroute.MeasurementError
+			b = newAutoBinding(r.tracker.Bind(in), in.ScopeKey)
 		}
 	}()
 
-	authCtx := auth.AuthContextFromContext(ctx)
-	if authCtx.IsRemote() {
-		return // the tunnel serves its own fixed surface
+	if auth.AuthContextFromContext(ctx).IsRemote() {
+		return r.floorBinding() // the tunnel serves its own fixed surface
 	}
 	// Resolve the profile the way tools/list does, and record nothing on the
 	// session. The box makes the direct filters answer as for a listing.
@@ -143,10 +148,11 @@ func (r *autoRouter) decide(ctx context.Context) {
 	r.measure(ctx, cfg, caller, &in)
 
 	rec := r.tracker.Bind(in)
-	r.p.logger.Debug("auto routing verdict (preview, not applied)",
+	r.p.logger.Debug("auto routing verdict",
 		zap.String("rung", string(rec.Rung)),
 		zap.String("reason", string(rec.Reason)),
 		zap.Int("budget_tokens", rec.BudgetTokens))
+	return newAutoBinding(rec, in.ScopeKey)
 }
 
 // autoCaller is the authorization a verdict is measured for.
@@ -219,7 +225,7 @@ func (r *autoRouter) measure(ctx context.Context, cfg *config.Config, caller aut
 
 	hashes := make([]string, 0, len(autoroute.Rungs))
 	for i, rung := range autoroute.Rungs {
-		result, err := r.list(ctx, rung, cat)
+		result, err := r.list(ctx, rung)
 		if err != nil {
 			r.p.logger.Warn("auto routing could not list a candidate surface", zap.String("rung", string(rung)), zap.Error(err))
 			in.Fallback = autoroute.MeasurementError
@@ -303,47 +309,51 @@ func (c *directCatalog) servers() map[string]bool {
 	return out
 }
 
-// list asks a private instance of the candidate surface for tools/list: the
-// production filters and result hook, without the session and activity hooks.
-func (r *autoRouter) list(ctx context.Context, rung autoroute.Rung, cat *directCatalog) (*mcp.ListToolsResult, error) {
-	p := r.p
+// list answers tools/list on the rung's surface as the caller on ctx would be,
+// without the session and activity hooks.
+func (r *autoRouter) list(ctx context.Context, rung autoroute.Rung) (*mcp.ListToolsResult, error) {
 	hooks := &mcpserver.Hooks{}
 	registerMaxResultSizeHook(hooks, r.maxResultSize())
 	opts := append(cacheHintServerOptions(), mcpserver.WithToolCapabilities(true), mcpserver.WithHooks(hooks))
-	opts = append(opts, p.sharedToolFilterOptions()...)
+	opts = append(opts, r.toolFilterOptions(rung)...)
+	srv := mcpserver.NewMCPServer("mcpproxy-go", mcpServerVersion(), opts...)
 
 	var tools []mcpserver.ServerTool
-	switch rung {
-	case autoroute.DirectFull, autoroute.DirectDeferred:
-		mode := config.DirectToolResponseModeFull
-		if rung == autoroute.DirectDeferred {
-			mode = config.DirectToolResponseModeDeferred
-		}
-		rendered, _ := p.renderDirectCatalog(cat.renderCopy(mode))
-		tools = append(p.withDirectBuiltins(rendered), p.buildCodeExecutionTool()...)
-		opts = append(opts, p.directToolFilterOptions()...)
-	default:
-		for _, st := range p.callToolServer.ListTools() {
-			tools = append(tools, *st)
-		}
+	for _, st := range r.surfaces[rung].ListTools() {
+		tools = append(tools, *st)
 	}
-
-	srv := mcpserver.NewMCPServer("mcpproxy-go", mcpServerVersion(), opts...)
 	srv.SetTools(tools...)
-	switch resp := srv.HandleMessage(ctx, json.RawMessage(`{"jsonrpc":"2.0","id":"auto-routing","method":"tools/list"}`)).(type) {
-	case mcp.JSONRPCResponse:
-		switch result := resp.Result.(type) {
-		case *mcp.ListToolsResult:
-			return result, nil
-		case mcp.ListToolsResult:
-			return &result, nil
-		default:
-			return nil, fmt.Errorf("unexpected tools/list result %T", result)
-		}
-	case mcp.JSONRPCError:
-		return nil, fmt.Errorf("tools/list refused: %s", resp.Error.Message)
+	result, err := ask(ctx, srv, "tools/list")
+	if err != nil {
+		return nil, err
+	}
+	switch result := result.(type) {
+	case *mcp.ListToolsResult:
+		return result, nil
+	case mcp.ListToolsResult:
+		return &result, nil
 	default:
-		return nil, fmt.Errorf("unexpected tools/list response %T", resp)
+		return nil, fmt.Errorf("unexpected tools/list result %T", result)
+	}
+}
+
+func (r *autoRouter) toolFilterOptions(rung autoroute.Rung) []mcpserver.ServerOption {
+	opts := r.p.sharedToolFilterOptions()
+	if rung != autoroute.RetrieveCompact {
+		opts = append(opts, r.p.directToolFilterOptions()...)
+	}
+	return opts
+}
+
+// ask sends srv a list request and returns its result.
+func ask(ctx context.Context, srv *mcpserver.MCPServer, method string) (any, error) {
+	switch resp := srv.HandleMessage(ctx, json.RawMessage(`{"jsonrpc":"2.0","id":"auto-routing","method":"`+method+`"}`)).(type) {
+	case mcp.JSONRPCResponse:
+		return resp.Result, nil
+	case mcp.JSONRPCError:
+		return nil, fmt.Errorf("%s refused: %s", method, resp.Error.Message)
+	default:
+		return nil, fmt.Errorf("unexpected %s response %T", method, resp)
 	}
 }
 
@@ -423,6 +433,7 @@ func (s *Server) AutoRouting() *autoroute.Status {
 		return nil
 	}
 	status := &autoroute.Status{
+		Applied:      true,
 		BudgetTokens: s.mcpProxy.currentConfig().EffectiveContextBudgetTokens(),
 		State:        autoroute.StateDecided,
 		Snapshot:     s.mcpProxy.autoRouting.snapshot(),

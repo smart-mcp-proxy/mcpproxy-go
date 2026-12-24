@@ -95,13 +95,22 @@ func TestTrackerBudgetChangeResetsHistory(t *testing.T) {
 func TestTrackerHistoryExpires(t *testing.T) {
 	tr, clock := newTestTracker()
 	tr.Bind(input("a", "r1", 1000, measured(950, 500, 300)))
-	clock.t = clock.t.Add(23 * time.Hour)
+	tr.Hold("a")
+	tr.Release("a")
+	clock.t = clock.t.Add(48 * time.Hour)
 	held := tr.Bind(input("a", "r2", 1000, measured(1050, 500, 300)))
 	if held.Reason != HeldByHysteresis {
-		t.Fatalf("after 23h: %s", held.Reason)
+		t.Fatalf("while a session is open: %s", held.Reason)
 	}
-	// The 23h session renewed retention; the verdict for r2 does not outlive it.
-	clock.t = clock.t.Add(25 * time.Hour)
+	tr.Release("a")
+	tr.Release("a")
+	tr.Release("a") // one too many must not count
+	// A day from the end of the last session, the verdict is gone.
+	clock.t = clock.t.Add(24*time.Hour - time.Minute)
+	if s := tr.Snapshot(); len(s.Latest) != 1 {
+		t.Fatalf("expired early")
+	}
+	clock.t = clock.t.Add(time.Minute)
 	if s := tr.Snapshot(); len(s.Latest) != 0 {
 		t.Fatalf("an expired verdict is still reported as latest")
 	}

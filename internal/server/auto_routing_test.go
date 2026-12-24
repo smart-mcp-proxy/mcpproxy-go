@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -85,9 +84,12 @@ func (f *autoFixture) publish(tools []*config.ToolMetadata) {
 	for _, tool := range tools {
 		f.p.sigCache.Warm(tool.Hash, tool.ParamsJSON, tool.Description)
 	}
+	f.p.directDiscovery = func(context.Context) ([]*config.ToolMetadata, []string, error) { return tools, nil, nil }
 	cat := directCatalogFor(f.p, tools)
 	f.p.directServer.SetTools(f.p.withDirectBuiltins(f.p.renderDirectTools(cat))...)
 	f.p.publishDirectCatalog(cat)
+	f.p.autoRouting.publishDirect(f.p.autoRouting.renderDirect(cat))
+	f.p.autoRouting.wake()
 }
 
 func (f *autoFixture) decide(t testing.TB, ctx context.Context) autoroute.Record {
@@ -346,36 +348,18 @@ func TestAutoRouting_StopsWaiting(t *testing.T) {
 	})
 }
 
-// Only an initialize on the marked (/mcp) handler decides, and the listing it
-// serves is the unchanged retrieve_tools one.
 func TestAutoRouting_InitializeOnTheDefaultEndpointDecides(t *testing.T) {
 	f := newAutoFixture(t, []*config.ToolMetadata{readTool("a", "one")}, nil)
-	s := f.p.mainServer
-	assert.Same(t, f.p.callToolServer, f.p.GetMCPServerForMode(config.RoutingModeAuto))
-
-	serve := func(marked bool) string {
-		var h = s.mcpAuthMiddleware(mcpserver.NewStreamableHTTPServer(f.p.GetMCPServerForMode(config.RoutingModeAuto),
-			mcpserver.WithDisableLocalhostProtection(true)))
-		if marked {
-			h = autoRoutedEndpoint(h)
-		}
-		srv := httptest.NewServer(h)
-		t.Cleanup(func() { closeHTTPFixture(srv) })
-		return srv.URL
-	}
-	legacy := legacyEra()
-
-	newRawEraClient(t, serve(false), legacy)
-	assert.Empty(t, f.p.autoRouting.snapshot().Latest)
-
-	newRawEraClient(t, serve(true), legacy)
+	url := f.serve(t)
+	require.Empty(t, f.p.autoRouting.snapshot().Latest)
+	connectAuto(t, url, "")
 	snap := f.p.autoRouting.snapshot()
 	require.Len(t, snap.Latest, 1)
 	assert.Equal(t, autoroute.DirectFull, snap.Latest[0].Rung)
 
-	got := s.AutoRouting()
+	got := f.p.mainServer.AutoRouting()
 	require.NotNil(t, got)
-	assert.False(t, got.Applied)
+	assert.True(t, got.Applied)
 	assert.Equal(t, "decided", got.State)
 }
 

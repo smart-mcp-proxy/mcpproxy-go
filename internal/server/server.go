@@ -1570,7 +1570,7 @@ func (s *Server) Start(ctx context.Context) error {
 		// not serving.
 		s.runtime.SetServedRoutingMode(config.ResolveRoutingMode(routingMode))
 		if routingMode == config.RoutingModeAuto {
-			s.logger.Warn("routing_mode \"auto\" is a preview: it records which tool surface would fit context_budget_tokens (GET /api/v1/routing), and /mcp still serves the retrieve_tools surface",
+			s.logger.Info("routing_mode \"auto\": /mcp serves each session the largest tool surface that fits context_budget_tokens (GET /api/v1/routing)",
 				zap.Int("context_budget_tokens", cfg.EffectiveContextBudgetTokens()))
 		}
 		streamableServer := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(routingMode),
@@ -3775,8 +3775,8 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	sweepCtx, stopSweep := context.WithCancel(ctx)
 	defer stopSweep()
 	go s.idleSessions.run(sweepCtx)
-	mcpTransport := s.idleSessions.guard(streamableServer, streamableServer, nil)
-	mcpHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(autoRoutedEndpoint(clientFacingEraGuard(mcpTransport)))))))
+	mcpTransport := s.defaultMCPTransport(streamableServer)
+	mcpHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(mcpTransport))))))
 	routes.Handle("/mcp", mcpHandler)
 	routes.Handle("/mcp/", mcpHandler) // Handle trailing slash
 
