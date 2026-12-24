@@ -1784,7 +1784,7 @@
     },
     "routing_mode": {
       "type": "string",
-      "description": "Routing mode (Spec 031): how MCP tools are exposed to clients Valid values: \"retrieve_tools\" (default), \"direct\", \"code_execution\", \"auto\" (Spec 104 preview: measured and recorded, not yet served).",
+      "description": "Routing mode (Spec 031): how MCP tools are exposed to clients Valid values: \"retrieve_tools\" (default), \"direct\", \"code_execution\", \"auto\" (Spec 104: chosen per session).",
       "default": "retrieve_tools"
     },
     "context_budget_tokens": {
