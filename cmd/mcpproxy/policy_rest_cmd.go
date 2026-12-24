@@ -405,16 +405,9 @@ func (f *ruleFlags) rule() (*policy.Rule, error) {
 			if !ok || !ok2 || path == "" || kind == "" {
 				return nil, flagValidationError{fmt.Errorf("--arg %q: want path=kind:value", a)}
 			}
-			var v any = value
-			switch kind {
-			case "one_of", "not_one_of", "subset_of", "path_prefix":
-				v = strings.Split(value, ",")
-			case "min", "max":
-				n, err := strconv.ParseFloat(value, 64)
-				if err != nil {
-					return nil, flagValidationError{fmt.Errorf("--arg %q: %s needs a number", a, kind)}
-				}
-				v = n
+			v, err := parseCLIArgValue(kind, value)
+			if err != nil {
+				return nil, flagValidationError{fmt.Errorf("--arg %q: %v", a, err)}
 			}
 			raw, _ := json.Marshal(map[string]any{kind: v})
 			var m policy.Matcher
@@ -425,6 +418,65 @@ func (f *ruleFlags) rule() (*policy.Rule, error) {
 		}
 	}
 	return r, nil
+}
+
+// parseCLIArgValue turns the text after `--arg path=kind:` into the type the
+// matcher kind expects. equals / one_of operands follow JSON: true, false,
+// null and numbers keep those types, and anything else stays a string.
+// prefix and the other string kinds keep the raw text, so a prefix of `1`
+// is the string "1".
+func parseCLIArgValue(kind, value string) (any, error) {
+	switch kind {
+	case "equals", "not_equals":
+		return parseCLIArgScalar(value), nil
+	case "one_of", "not_one_of", "subset_of":
+		parts := strings.Split(value, ",")
+		out := make([]any, len(parts))
+		for i, part := range parts {
+			out[i] = parseCLIArgScalar(part)
+		}
+		return out, nil
+	case "path_prefix":
+		return strings.Split(value, ","), nil
+	case "min", "max":
+		n, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%s needs a number", kind)
+		}
+		return n, nil
+	case "min_length", "max_length":
+		n, err := strconv.Atoi(value)
+		if err != nil {
+			return nil, fmt.Errorf("%s needs an integer", kind)
+		}
+		return n, nil
+	case "present", "forbid":
+		switch value {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
+		default:
+			return nil, fmt.Errorf("%s needs a boolean", kind)
+		}
+	default:
+		return value, nil
+	}
+}
+
+// parseCLIArgScalar reads one matcher operand. A JSON boolean, number, null
+// or quoted string keeps that type; any other text is a plain string.
+func parseCLIArgScalar(value string) any {
+	var v any
+	if err := json.Unmarshal([]byte(value), &v); err != nil {
+		return value
+	}
+	switch v.(type) {
+	case nil, bool, float64, string:
+		return v
+	default:
+		return value
+	}
 }
 
 func newPolicyRuleWriteCmd(verb string) *cobra.Command {

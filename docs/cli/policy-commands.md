@@ -51,7 +51,7 @@ mcpproxy policy history
 mcpproxy policy rollback 11
 ```
 
-`--arg path=kind:value` adds an argument matcher to `rule add|set` (`kind` is a matcher name such as `prefix`, `one_of`, `max`; lists are comma-separated).
+`--arg path=kind:value` adds an argument matcher to `rule add|set` (`kind` is a matcher name such as `prefix`, `one_of`, `max`; lists are comma-separated). For `equals`, `not_equals`, `one_of`, `not_one_of` and `subset_of`, a value of `true`, `false`, `null` or a number is stored as that type; quote it (`"true"`) to keep a string.
 
 ## Proposals
 
