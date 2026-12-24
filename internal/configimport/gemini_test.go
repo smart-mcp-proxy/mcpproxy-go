@@ -93,6 +93,24 @@ func TestGeminiParser_Parse(t *testing.T) {
 		}
 	})
 
+	t.Run("type_not_a_string", func(t *testing.T) {
+		servers, err := parser.Parse([]byte(`{"mcpServers": {
+			"odd": {"url": "https://api.example.com/sse", "type": 42},
+			"good": {"url": "https://api.example.com/mcp", "type": "http"}
+		}}`))
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+
+		protocols := make(map[string]string)
+		for _, s := range servers {
+			protocols[s.Name] = s.Fields["protocol"].(string)
+		}
+		if protocols["odd"] != "sse" || protocols["good"] != "http" {
+			t.Errorf("protocols = %v, want odd: sse, good: http", protocols)
+		}
+	})
+
 	t.Run("oauth_mapping", func(t *testing.T) {
 		content, _ := os.ReadFile("testdata/gemini.json")
 		servers, _ := parser.Parse(content)

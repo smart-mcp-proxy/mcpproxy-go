@@ -253,6 +253,22 @@ func tryDetectJSON(content []byte) *DetectionResult {
 		}
 	}
 
+	// "gemini mcp add --transport http" writes url plus type "http" too. An
+	// oauth block tells it apart from Claude Code, whose parser would drop it.
+	for _, server := range serversMap {
+		serverMap, ok := server.(map[string]interface{})
+		if !ok || serverMap["type"] != "http" {
+			continue
+		}
+		if oauth, hasOAuth := serverMap["oauth"].(map[string]interface{}); hasOAuth && isGeminiOAuth(oauth) {
+			return &DetectionResult{
+				Format:     FormatGemini,
+				Confidence: "medium",
+				Indicators: []string{"json_format", "mcpServers_key", "type_http", "gemini_oauth_object"},
+			}
+		}
+	}
+
 	// Check for Claude Code specific type values that we might have missed
 	for _, server := range serversMap {
 		serverMap, ok := server.(map[string]interface{})
@@ -291,21 +307,11 @@ func tryDetectJSON(content []byte) *DetectionResult {
 			continue
 		}
 		if oauth, hasOAuth := serverMap["oauth"].(map[string]interface{}); hasOAuth {
-			// Keys only Gemini's oauth block has (Claude Code keeps no secret
-			// or redirect URI in its config).
-			isGemini := false
-			for _, k := range []string{"enabled", "clientSecret", "redirectUri"} {
-				if _, ok := oauth[k]; ok {
-					isGemini = true
-				}
-			}
 			_, hasPort := oauth["callbackPort"]
 			_, hasMetadata := oauth["authServerMetadataUrl"]
 			_, scopesString := oauth["scopes"].(string)
 			_, clientIDString := oauth["clientId"].(string)
-			_, scopesList := oauth["scopes"].([]interface{})
-			// A scopes array is Gemini's dialect; Claude Code's is a string.
-			if !isGemini && !scopesList && (hasPort || hasMetadata || scopesString || clientIDString) {
+			if !isGeminiOAuth(oauth) && (hasPort || hasMetadata || scopesString || clientIDString) {
 				return &DetectionResult{
 					Format:     FormatClaudeCode,
 					Confidence: "medium",
@@ -348,6 +354,20 @@ func tryDetectJSON(content []byte) *DetectionResult {
 		Confidence: "low",
 		Indicators: []string{"json_format", "mcpServers_key", "generic_fallback"},
 	}
+}
+
+// isGeminiOAuth reports whether an oauth object is written the way Gemini CLI
+// does and Claude Code does not: with a key that only Gemini has (Claude Code
+// keeps no secret or redirect URI in its config), or with scopes as an array
+// (a string in Claude Code).
+func isGeminiOAuth(oauth map[string]interface{}) bool {
+	for _, k := range []string{"enabled", "clientSecret", "redirectUri"} {
+		if _, ok := oauth[k]; ok {
+			return true
+		}
+	}
+	_, scopesList := oauth["scopes"].([]interface{})
+	return scopesList
 }
 
 // hasWhitespace reports whether s contains any Unicode whitespace (not just

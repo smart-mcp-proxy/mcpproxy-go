@@ -23,7 +23,7 @@ type GeminiServerConfig struct {
 	// Transport (httpUrl > url > command)
 	HTTPUrl string `json:"httpUrl,omitempty"` // HTTP streaming (priority)
 	URL     string `json:"url,omitempty"`     // SSE endpoint, unless Type says http
-	Type    string `json:"type,omitempty"`    // stdio, sse, http; written by "gemini mcp add"
+	Type    any    `json:"type,omitempty"`    // stdio, sse, http; written by "gemini mcp add". Any, so that a wrong type here does not fail the whole file
 	Command string `json:"command,omitempty"` // Stdio
 
 	// Common

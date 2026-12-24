@@ -107,6 +107,35 @@ func TestDetectFormat(t *testing.T) {
 			wantConfidence: "low",
 		},
 		{
+			name: "gemini_http_with_oauth_scopes_list",
+			content: `{
+				"mcpServers": {
+					"plain": {"url": "https://example.com/plain", "type": "http"},
+					"remote": {
+						"url": "https://example.com/mcp",
+						"type": "http",
+						"oauth": {"clientId": "example-client", "scopes": ["read"]}
+					}
+				}
+			}`,
+			wantFormat:     FormatGemini,
+			wantConfidence: "medium",
+		},
+		{
+			name: "claude_code_http_with_oauth_scopes_string",
+			content: `{
+				"mcpServers": {
+					"remote": {
+						"url": "https://example.com/mcp",
+						"type": "http",
+						"oauth": {"clientId": "example-client", "scopes": "read write"}
+					}
+				}
+			}`,
+			wantFormat:     FormatClaudeCode,
+			wantConfidence: "medium",
+		},
+		{
 			name: "claude_desktop_stdio_only",
 			content: `{
 				"mcpServers": {
