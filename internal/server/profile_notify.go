@@ -22,6 +22,9 @@ func (p *MCPProxyServer) NotifyBindingChanged(tokenName string) {
 	if p.mainServer != nil {
 		p.mainServer.wakeOAuthStreams()
 	}
+	// Spec 104: a stream can be open under this credential on a session that
+	// another one initialized.
+	p.autoRouting.wake()
 	if p.sessionStore == nil {
 		return
 	}

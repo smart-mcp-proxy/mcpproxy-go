@@ -20,7 +20,7 @@ import (
 // wakes all of them, and each re-validates the credential that opened it,
 // lists what that credential would be given on the session's rung, and writes a
 // notification to its own connection only when that differs from what the
-// credential last listed or was told about. mcp-go's session queue is not used:
+// stream was last told and from what the credential last listed. mcp-go's session queue is not used:
 // it cannot tell two streams of one session apart.
 
 type listKind int
@@ -36,7 +36,7 @@ var listChangedMethod = [listKinds]string{
 	listPrompts: mcp.MethodNotificationPromptsListChanged,
 }
 
-// seenLists is what one credential knows of its listings, as hashes.
+// seenLists is what one credential was last answered, as hashes.
 type seenLists struct {
 	hash [listKinds]string
 	rev  [listKinds]uint64
@@ -47,15 +47,12 @@ func (r *autoRouter) listed(ctx context.Context, b *autoBinding, kind listKind, 
 	principal := resourcePrincipalKeyFor(ctx)
 	b.mu.Lock()
 	s := b.seenBy(principal)
-	changed := s.hash[kind] != hash
 	s.hash[kind] = hash
 	s.rev[kind]++
 	b.mu.Unlock()
-	if changed {
-		// The answer may already be out of date: a change announced while it
-		// was computed would otherwise be forgotten.
-		r.wakeBinding(b)
-	}
+	// The answer may already be out of date: a change announced while it was
+	// computed would otherwise be forgotten.
+	r.wakeBinding(b)
 }
 
 // seenBy returns the record of a credential. The caller holds b.mu.
@@ -73,12 +70,29 @@ type autoStream struct {
 	r         *autoRouter
 	b         *autoBinding
 	listener  *resourceListener // carries the credential, for listenerContext
+	sid       string
 	principal string
 	reach     string
 	out       *streamWriter
 	interrupt func()
 	poke      chan struct{}
+
+	// What this stream was told, used by its goroutine only.
+	told [listKinds]toldList
 }
+
+// toldList is the listing a stream's client is known to know about.
+type toldList struct {
+	hash string
+	rev  uint64 // the list answer it was compared with
+	late int    // notices in a row for the same listing
+}
+
+// maxLateNotices bounds the notices that only say "your last list answer is
+// not this listing". One is needed when a change overtook the answer; more in
+// a row would mean the two are computed differently, and a client that lists
+// on every notice would never stop.
+const maxLateNotices = 3
 
 func (r *autoRouter) wake() { r.wakeBinding(nil) }
 
@@ -107,6 +121,7 @@ func (r *autoRouter) serveStream(w http.ResponseWriter, req *http.Request, b *au
 	s := &autoStream{
 		r: r, b: b,
 		listener:  &resourceListener{ctx: context.WithoutCancel(ctx)},
+		sid:       req.Header.Get(mcpserver.HeaderKeySessionID),
 		principal: resourcePrincipalKeyFor(ctx),
 		out:       &streamWriter{ResponseWriter: w, open: make(chan struct{})},
 		interrupt: stream.interrupt,
@@ -117,7 +132,12 @@ func (r *autoRouter) serveStream(w http.ResponseWriter, req *http.Request, b *au
 	}
 	// A credential that cannot be checked again later (a web session of the
 	// server edition) gets the rest of the stream but no list changes.
-	if live, err := r.p.listenerContext(s.listener); err == nil {
+	live, err := r.p.listenerContext(s.listener)
+	if ac := auth.AuthContextFromContext(ctx); err != nil && !ac.IsSessionPrincipal() {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized) // ended since it was checked
+		return
+	}
+	if err == nil {
 		s.reach = resourceReachKey(auth.AuthContextFromContext(live))
 		s.poke <- struct{}{}
 		r.mu.Lock()
@@ -168,45 +188,49 @@ func (s *autoStream) look(stream context.Context) (ok bool) {
 		}
 	}()
 	for kind := range listKinds {
-		for stream.Err() == nil {
-			s.b.mu.Lock()
-			rev := s.b.seenBy(s.principal).rev[kind]
-			s.b.mu.Unlock()
-			hash, err := s.listing(kind)
-			if err != nil {
-				s.r.p.logger.Warn("auto routing could not list for a stream", zap.Error(err))
-				break
-			}
-			// Checked after the listing, so nothing computed for a credential
-			// that ended meanwhile is announced.
-			live, err := s.r.p.listenerContext(s.listener)
-			if err != nil || resourceReachKey(auth.AuthContextFromContext(live)) != s.reach {
-				return false
-			}
-			s.b.mu.Lock()
-			seen := s.b.seenBy(s.principal)
-			if seen.rev[kind] != rev {
-				s.b.mu.Unlock()
-				continue // it listed meanwhile: compare with that
-			}
-			before := seen.hash[kind]
-			seen.hash[kind] = hash
-			seen.rev[kind]++
-			rev = seen.rev[kind]
-			s.b.mu.Unlock()
-			if before != "" && before != hash && s.out.notify(listChangedMethod[kind]) != nil {
-				// Not told: the credential's next stream has to say it.
-				s.b.mu.Lock()
-				if seen.rev[kind] == rev {
-					seen.hash[kind] = before
-				}
-				s.b.mu.Unlock()
-				return false
-			}
-			break
+		if stream.Err() != nil {
+			return true
+		}
+		// Read before listing: an answer recorded later wakes the stream again.
+		s.b.mu.Lock()
+		seen := *s.b.seenBy(s.principal)
+		s.b.mu.Unlock()
+		hash, err := s.listing(kind)
+		if err != nil {
+			s.r.p.logger.Warn("auto routing could not list for a stream", zap.Error(err))
+			continue
+		}
+		// Checked after the listing, so nothing computed for a credential that
+		// ended meanwhile is announced.
+		live, err := s.r.p.listenerContext(s.listener)
+		if err != nil || resourceReachKey(auth.AuthContextFromContext(live)) != s.reach {
+			return false
+		}
+		if s.told[kind].changed(hash, seen.hash[kind], seen.rev[kind]) && s.out.notify(listChangedMethod[kind]) != nil {
+			return false // the next stream compares with the last list answer
 		}
 	}
 	return true
+}
+
+// changed compares the current listing with what the stream was told and what
+// its credential was last answered ("" when it never listed), and takes it as
+// told.
+func (t *toldList) changed(now, answered string, rev uint64) bool {
+	before := *t
+	t.hash, t.rev = now, rev
+	switch {
+	case before.hash != "" && before.hash != now:
+		t.late = 0
+		return true
+	case rev == before.rev:
+		return false // nothing was answered since
+	case answered == now:
+		t.late = 0
+		return false
+	}
+	t.late++
+	return t.late <= maxLateNotices
 }
 
 // listing hashes what the stream's credential would be listed now.
@@ -219,6 +243,8 @@ func (s *autoStream) listing(kind listKind) (string, error) {
 	if ctx, err = p.freshResourceContext(ctx); err != nil {
 		return "", err
 	}
+	// The session's own set_profile selection shows in the listing.
+	ctx = s.r.surfaces[s.b.rung].WithContext(ctx, listingSession(s.sid))
 	ctx = withDirectRequestKindBox(context.WithValue(ctx, noResolutionRecordKey{}, struct{}{}))
 	setDirectRequestKind(ctx, directRequestKindList)
 	if kind == listTools {
@@ -316,3 +342,12 @@ func (w *streamWriter) close() {
 	defer w.mu.Unlock()
 	w.closed = true
 }
+
+// listingSession stands for a session while a stream lists for it. It receives
+// nothing.
+type listingSession string
+
+func (listingSession) Initialize()                                         {}
+func (listingSession) Initialized() bool                                   { return true }
+func (listingSession) NotificationChannel() chan<- mcp.JSONRPCNotification { return nil }
+func (s listingSession) SessionID() string                                 { return string(s) }

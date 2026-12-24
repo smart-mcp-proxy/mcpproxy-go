@@ -314,7 +314,9 @@ func (p *MCPProxyServer) installAutoRoutingHooks() {
 		if result.Capabilities.Tools != nil {
 			result.Capabilities.Tools.ListChanged = true
 		}
-		if result.Capabilities.Prompts != nil {
+		if cfg := p.currentConfig(); cfg == nil || !cfg.EnablePrompts {
+			result.Capabilities.Prompts = nil
+		} else if result.Capabilities.Prompts != nil {
 			result.Capabilities.Prompts.ListChanged = true
 		}
 	})

@@ -780,3 +780,112 @@ func TestAutoServing_AFailedNoticeIsNotForgotten(t *testing.T) {
 	}
 	expectNotice(t, c.listen(), toolsChanged)
 }
+
+// The stream lists what the session's own tools/list would, set_profile
+// selection included. Otherwise a client that refreshes on every notice never
+// stops.
+func TestAutoServing_ASelectedProfileDoesNotLoop(t *testing.T) {
+	mine, other := readTool("mine", "look"), readTool("other", "peek")
+	f := newAutoFixture(t, []*config.ToolMetadata{mine, other}, func(c *config.Config) {
+		c.Servers = []*config.ServerConfig{{Name: "mine", Enabled: true}, {Name: "other", Enabled: true}}
+		c.Profiles = []config.ProfileConfig{{Name: "small", Servers: []string{"mine"}}}
+	})
+	f.p.reachableMu.Lock() // both are connected
+	f.p.reachable, f.p.reachableAt = []string{"mine", "other"}, time.Now().Add(time.Hour)
+	f.p.reachableMu.Unlock()
+	url := f.serve(t)
+	f.budget(t, autoroute.RetrieveCompact)
+	c := connectAuto(t, url, "")
+	before := c.tools()
+	stream := c.listen()
+	expectSilence(t, stream)
+	_, body := c.rpc("tools/call", `{"name":"set_profile","arguments":{"profile":"small"}}`)
+	require.NotContains(t, body, `"isError":true`)
+	require.NotEqual(t, before["retrieve_tools"], c.tools()["retrieve_tools"], "the selection shows in the listing")
+	for range 5 {
+		select {
+		case <-stream:
+			c.tools()
+		case <-time.After(300 * time.Millisecond):
+			return
+		}
+	}
+	t.Fatal("every refresh is answered with another notification")
+}
+
+// FR-016e: the recipient is the stream, also when two share a credential.
+func TestAutoServing_EveryStreamHears(t *testing.T) {
+	one := readTool("a", "one")
+	f := newAutoFixture(t, []*config.ToolMetadata{one}, nil)
+	url := f.serve(t)
+	c := connectAuto(t, url, "")
+	c.tools()
+	first, second := c.listen(), c.listen()
+	expectSilence(t, first)
+	expectSilence(t, second)
+	f.publish([]*config.ToolMetadata{one, readTool("a", "two")})
+	expectNotice(t, first, toolsChanged)
+	expectNotice(t, second, toolsChanged)
+	c.tools()
+	expectSilence(t, first)
+	expectSilence(t, second)
+}
+
+// Nobody initialized a session with the narrow token, so the session store
+// does not know it.
+func TestAutoServing_RevokingAStreamsTokenClosesIt(t *testing.T) {
+	mine := readTool("mine", "look")
+	f := newAutoFixture(t, []*config.ToolMetadata{mine}, nil)
+	f.approve(t, mine)
+	url := f.serve(t)
+	admin := connectAuto(t, url, "")
+	reader := &autoClient{t: t, url: url, sid: admin.sid, token: f.token(t, "reader", []string{auth.PermRead}, "mine")}
+	stream := reader.listen()
+	expectSilence(t, stream)
+	require.NoError(t, f.p.storage.RevokeAgentToken("reader"))
+	f.p.NotifyBindingChanged("reader")
+	select {
+	case method, open := <-stream:
+		assert.Falsef(t, open, "got %q", method)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream stayed open")
+	}
+}
+
+// A token revoked between the request's authentication and the stream's setup
+// is refused like any other revoked token.
+func TestAutoServing_ARevokedTokenOpensNoStream(t *testing.T) {
+	f := newAutoFixture(t, []*config.ToolMetadata{readTool("a", "one")}, nil)
+	f.serve(t)
+	ctx := auth.WithAuthContext(context.Background(), &auth.AuthContext{
+		Type: auth.AuthTypeAgent, AgentName: "gone", CredentialKind: auth.CredentialKindAgentToken,
+	})
+	w := httptest.NewRecorder()
+	f.p.autoRouting.serveStream(w, httptest.NewRequest(http.MethodGet, "/mcp", nil).WithContext(ctx), f.p.autoRouting.floorBinding(),
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("served") }))
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestAutoServing_PromptsAreAdvertisedOnlyWhenOn(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		f := newAutoFixture(t, []*config.ToolMetadata{readTool("a", "one")}, func(c *config.Config) { c.EnablePrompts = on })
+		assert.Equal(t, on, connectAuto(t, f.serve(t), "").init.Capabilities.Prompts != nil)
+	}
+}
+
+// Whatever makes the two listings differ, a client that lists on every notice
+// comes to rest.
+func TestAutoServing_LateNoticesAreBounded(t *testing.T) {
+	var told toldList
+	notices := 0
+	for rev := range uint64(20) {
+		if told.changed("now", "answered", rev+1) {
+			notices++
+		}
+	}
+	assert.Equal(t, maxLateNotices, notices)
+	assert.False(t, told.changed("now", "now", 21))
+	assert.True(t, told.changed("now", "stale", 22), "a right answer starts over")
+	assert.True(t, told.changed("next", "stale", 22))
+	assert.False(t, told.changed("next", "stale", 22))
+}
