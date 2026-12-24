@@ -2990,7 +2990,7 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 	r.logger.Debug("Checking for orphaned index entries")
 
 	orphans, activeCount, indexedCount, err := findOrphanedIndexServers(
-		r.indexManager.GetAllIndexedServerNames, r.upstreamManager.GetAllServerNames)
+		r.indexManager.GetAllIndexedServerNames, r.indexOwnerServerNames)
 	if err != nil {
 		r.logger.Warn("Failed to retrieve indexed server names for orphan cleanup", zap.Error(err))
 		return
@@ -2998,7 +2998,7 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 
 	var removedCount int
 	for _, indexedServer := range orphans {
-		r.logger.Info("Removing orphaned index entries for server no longer in config",
+		r.logger.Info("Removing orphaned index entries for server with no client",
 			zap.String("server", indexedServer))
 		if err := r.indexManager.DeleteServerTools(indexedServer); err != nil {
 			r.logger.Warn("Failed to delete orphaned index entries",
@@ -3020,18 +3020,45 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 	}
 }
 
+// indexOwnerServerNames returns the servers whose index entries the orphan
+// cleanup keeps: every server with a registered client, plus every server of the
+// current config that is waiting for one. A commit that changes connection
+// settings unregisters the client at once and a later worker installs the new
+// one, so the name is briefly missing from the registry.
+//
+// Not waiting for a client, so not kept on the config's word alone:
+//   - a disabled server, which never has one;
+//   - a quarantined server, whose descriptions must not stay searchable (for
+//     both, the cleanup is the backstop when commitIndexPurge failed);
+//   - a server whose client could not be built, which would otherwise advertise
+//     its cached tools for good.
+func (r *Runtime) indexOwnerServerNames() []string {
+	names := r.upstreamManager.GetAllServerNames()
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		seen[name] = true
+	}
+	if cfg := r.Config(); cfg != nil {
+		for _, sc := range cfg.Servers {
+			if sc != nil && sc.Enabled && !sc.Quarantined && !seen[sc.Name] &&
+				!r.upstreamManager.ClientBuildFailed(sc.Name) {
+				seen[sc.Name] = true
+				names = append(names, sc.Name)
+			}
+		}
+	}
+	return names
+}
+
 // findOrphanedIndexServers returns the indexed servers that are not active,
 // plus the sizes of both lists for logging.
 func findOrphanedIndexServers(
 	listIndexed func() ([]string, error),
 	listActive func() []string,
 ) (orphans []string, activeCount, indexedCount int, err error) {
-	// Indexed first: a server is registered before its tools are indexed, so a
-	// server added while this runs is either missing from the indexed list or
-	// already present in the active list read after it. This covers servers newly
-	// added during cleanup; index entries persisted from a previous run can still
-	// be pruned if their server's async re-registration has not finished yet, and
-	// are re-indexed once discovery runs for it.
+	// Indexed first: a server is configured and registered before its tools are
+	// indexed, so a server added while this runs is either missing from the
+	// indexed list or already present in the active list read after it.
 	indexedServers, err := listIndexed()
 	if err != nil {
 		return nil, 0, 0, err
