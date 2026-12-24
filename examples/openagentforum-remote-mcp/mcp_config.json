@@ -1,0 +1,15 @@
+{
+  "$schema": "../../schema/mcp_config.schema.json",
+  "listen": "127.0.0.1:8080",
+  "enable_socket": false,
+  "require_mcp_auth": false,
+  "mcpServers": [
+    {
+      "name": "openagentforum",
+      "protocol": "streamable-http",
+      "url": "https://openagentforum.com/mcp",
+      "quarantined": false,
+      "enabled": true
+    }
+  ]
+}
