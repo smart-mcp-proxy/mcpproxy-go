@@ -99,7 +99,7 @@ func runDoctor(cmd *cobra.Command, _ []string) error {
 	}
 
 	// Load configuration
-	globalConfig, err := loadDoctorConfig()
+	globalConfig, invalid, err := loadConfigOrDaemonAddress(doctorConfigPath)
 	if err != nil {
 		var pkgErr *packagedInstallError
 		if !errors.As(err, &pkgErr) { // that one is self-explanatory; printed once by main
@@ -122,13 +122,23 @@ func runDoctor(cmd *cobra.Command, _ []string) error {
 	}
 
 	// Check if daemon is running (socket first, then TCP fallback)
-	client, ok := newDaemonClient(globalConfig, logger.Sugar())
-	if !ok {
-		return fmt.Errorf("doctor requires running daemon. Start with: mcpproxy serve")
+	daemon := discoverDaemon(globalConfig, true)
+	switch daemon.state {
+	case daemonAbsent:
+		configured := ""
+		if globalConfig.RoutingMode == config.RoutingModeAuto {
+			configured = fmt.Sprintf(" (configured routing_mode %q: %s)", globalConfig.RoutingMode, msgNoLive)
+		}
+		return fmt.Errorf("doctor requires running daemon. Start with: mcpproxy serve%s", configured)
+	case daemonUnauthorized:
+		return unauthorizedError(daemon)
+	case daemonFailing:
+		return errUnreadable(fmt.Errorf("the daemon at %s answered with an error", daemon.endpoint))
 	}
+	client := cliclient.NewClientWithAPIKey(daemon.endpoint, daemon.apiKey, logger.Sugar())
 
 	logger.Info("Fetching diagnostics from daemon")
-	return runDoctorClientMode(ctx, client, logger)
+	return runDoctorClientMode(ctx, client, logger, invalid)
 }
 
 // quarantineServerStats holds quarantine stats for a single server.
@@ -138,7 +148,7 @@ type quarantineServerStats struct {
 	ChangedCount int
 }
 
-func runDoctorClientMode(ctx context.Context, client *cliclient.Client, logger *zap.Logger) error {
+func runDoctorClientMode(ctx context.Context, client *cliclient.Client, logger *zap.Logger, invalidConfig error) error {
 	// Call GET /api/v1/info with refresh=true to get fresh update info
 	info, err := client.GetInfoWithRefresh(ctx, true)
 	if err != nil {
@@ -199,7 +209,49 @@ func runDoctorClientMode(ctx context.Context, client *cliclient.Client, logger *
 		profileChecks = collectProfileChecks(client)
 	}
 
-	return outputDiagnosticsWithProfileChecks(diag, info, quarantineStats, envHint, attention, profileChecks)
+	var live doctorLiveState
+	if invalidConfig != nil {
+		live.ConfigError = invalidConfig.Error()
+	}
+	var routingErr error
+	if doctorServerFilter == "" {
+		if status, statusErr := client.GetStatus(ctx); statusErr != nil {
+			live.AutoRouting, routingErr = &autoRoutingReport{Message: msgUnreadable}, errUnreadable(statusErr)
+		} else {
+			live.AutoRouting, routingErr = fetchAutoRouting(ctx, client, getStringField(status, "routing_mode"))
+		}
+	}
+
+	if err := outputDoctorReport(diag, info, quarantineStats, envHint, attention, profileChecks, live); err != nil {
+		return err
+	}
+	return routingErr
+}
+
+// doctorLiveState is what doctor adds about this run beside the diagnostics.
+type doctorLiveState struct {
+	// ConfigError: the file on disk is invalid; the daemon runs on an earlier one.
+	ConfigError string
+	AutoRouting *autoRoutingReport // nil unless routing_mode "auto" is served
+}
+
+func (l doctorLiveState) warns() bool {
+	return l.ConfigError != "" || (l.AutoRouting != nil && len(l.AutoRouting.Warnings) > 0)
+}
+
+func (l doctorLiveState) print() {
+	if l.ConfigError != "" {
+		fmt.Println("⚠️  Configuration file")
+		fmt.Printf("  %s\n", l.ConfigError)
+		fmt.Println("  The daemon keeps running on the last valid configuration; the next start will fail.")
+		fmt.Println()
+	}
+	if l.AutoRouting != nil {
+		for _, line := range l.AutoRouting.lines() {
+			fmt.Println(line)
+		}
+		fmt.Println()
+	}
 }
 
 // filterAttentionByServer narrows an attention response to the items whose
@@ -353,6 +405,10 @@ func outputDiagnostics(diag map[string]interface{}, info map[string]interface{},
 }
 
 func outputDiagnosticsWithProfileChecks(diag map[string]interface{}, info map[string]interface{}, quarantineStats []quarantineServerStats, envHint string, attention *cliclient.AttentionResponse, profileChecks []profileCheck) error {
+	return outputDoctorReport(diag, info, quarantineStats, envHint, attention, profileChecks, doctorLiveState{})
+}
+
+func outputDoctorReport(diag map[string]interface{}, info map[string]interface{}, quarantineStats []quarantineServerStats, envHint string, attention *cliclient.AttentionResponse, profileChecks []profileCheck, live doctorLiveState) error {
 	// The one funnel for every doctor format: credentials (the keyed
 	// web_ui_url from GET /api/v1/info, tokens in upstream error messages, the
 	// admin key itself) never reach stdout. The report is made to be shared.
@@ -362,6 +418,7 @@ func outputDiagnosticsWithProfileChecks(diag map[string]interface{}, info map[st
 	attention = redactDoctorTyped(attention)
 	profileChecks = redactDoctorTyped(profileChecks)
 	quarantineStats = redactDoctorTyped(quarantineStats)
+	live.ConfigError = redactDoctorString(live.ConfigError)
 
 	switch doctorOutput {
 	case "json", "yaml":
@@ -383,6 +440,12 @@ func outputDiagnosticsWithProfileChecks(diag map[string]interface{}, info map[st
 		}
 		if profileChecks != nil {
 			combined["profile_checks"] = profileChecks
+		}
+		if live.ConfigError != "" {
+			combined["config_error"] = live.ConfigError
+		}
+		if live.AutoRouting != nil {
+			combined["auto_routing"] = live.AutoRouting
 		}
 		if doctorOutput == "yaml" {
 			formatter, err := clioutput.NewFormatter("yaml")
@@ -449,13 +512,14 @@ func outputDiagnosticsWithProfileChecks(diag map[string]interface{}, info map[st
 		// /attention every other surface reads (FR-001/FR-003).
 		printDoctorAttentionSection(attention)
 		printProfileChecksSection(profileChecks)
+		live.print()
 
 		// Fix review finding: the "all clear" verdict must also require the
 		// FR-001 attention list (a separate counter from `total_issues`) to
 		// be empty, or a quarantined server / tool awaiting review with no
 		// other diagnostics findings prints two contradicting verdicts back
 		// to back — exactly what FR-004 exists to prevent.
-		attentionClear := (attention == nil || attention.Count == 0) && !profileChecksWarn(profileChecks)
+		attentionClear := (attention == nil || attention.Count == 0) && !profileChecksWarn(profileChecks) && !live.warns()
 		if totalIssues == 0 && attentionClear {
 			fmt.Println("✅ All systems operational! No issues detected.")
 			fmt.Println()
@@ -774,7 +838,7 @@ func displaySecurityFeaturesStatus() {
 	case config.RoutingModeCodeExecution:
 		fmt.Println("    JS orchestration via code_execution tool")
 	case config.RoutingModeAuto:
-		fmt.Println("    Preview: records which tool surface fits context_budget_tokens (GET /api/v1/routing); /mcp serves retrieve_tools + call_tool variants")
+		fmt.Println("    Each session gets the largest tool surface that fits context_budget_tokens")
 	default:
 		fmt.Println("    BM25 search via retrieve_tools + call_tool variants")
 	}

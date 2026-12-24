@@ -1412,7 +1412,7 @@ Spec: [130-skills-review-ux](./specs/130-skills-review-ux/) · PR: #1987 #1988
 | Release qualification gate (auto-QA matrix blocks the tag) | In progress | P0 | 4/4 (100%) | [081-release-qa-gate](./specs/081-release-qa-gate/) |  |
 | Action log / transparency — info at a glance | In progress | P1 | — |  |  |
 | tpa-db: versioned TPA signature database for the offline scanner | In progress | P1 | 117/117 (100%) | [101-tpa-db](./specs/101-tpa-db/) |  |
-| Auto routing mode: budget-fitted tool surface per session (spec 104) | In progress | P1 | 23/34 (68%) | [104-auto-routing-mode](./specs/104-auto-routing-mode/) |  |
+| Auto routing mode: budget-fitted tool surface per session (spec 104) | In progress | P1 | 28/34 (82%) | [104-auto-routing-mode](./specs/104-auto-routing-mode/) |  |
 | Token-efficiency benchmark: measured savings, published results | In progress | P1 | 62/64 (97%) | [103-token-bench](./specs/103-token-bench/) |  |
 | Telemetry identity & data quality (machine_id + CI-filter hardening) | In progress | P1 | — |  |  |
 | Telemetry v7: honest funnel + churn instrumentation | In progress | P1 | — | [080-telemetry-v7-churn](./specs/080-telemetry-v7-churn/) |  |
@@ -1582,7 +1582,7 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [101-tpa-db](./specs/101-tpa-db/) | `shipped` | 117/117 (100%) |
 | [102-schema-deferred](./specs/102-schema-deferred/) | `shipped` | 89/89 (100%) |
 | [103-token-bench](./specs/103-token-bench/) | `shipped` | 62/64 (97%) |
-| [104-auto-routing-mode](./specs/104-auto-routing-mode/) | `in-flight` | 23/34 (68%) |
+| [104-auto-routing-mode](./specs/104-auto-routing-mode/) | `in-flight` | 28/34 (82%) |
 | [105-agent-scope-hardening](./specs/105-agent-scope-hardening/) | `shipped` | 112/113 (99%) |
 | [106-security-residual-fixes](./specs/106-security-residual-fixes/) | `shipped` | 18/19 (95%) |
 | [107-server-edition-sso-hardening](./specs/107-server-edition-sso-hardening/) | `shipped` | 126/126 (100%) |

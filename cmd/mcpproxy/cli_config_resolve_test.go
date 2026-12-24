@@ -27,7 +27,7 @@ func managementLoaderCases() []loaderCase {
 		{"token", func(p string) { tokenConfigPath = p }, loadTokenConfig},
 		{"registry", func(p string) { registryConfigPath = p }, loadRegistryConfig},
 		{"upstream", func(p string) { upstreamConfigPath = p }, loadUpstreamConfig},
-		{"status", func(string) {}, loadStatusConfig},
+		{"status", func(string) {}, func() (*config.Config, error) { return loadCLIConfig(configFile) }},
 	}
 }
 

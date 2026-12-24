@@ -92,10 +92,18 @@ Read the verdicts with the API key:
 curl -H "X-API-Key: your-key" http://127.0.0.1:8080/api/v1/routing
 ```
 
-`auto_routing.latest` has one record per scope and `auto_routing.recent` the last
-20 new verdicts. Each has the chosen surface, the reason, the three token counts,
-the budget, tool and server counts, the scope and the time. No record names a
-tool or a server. Agent tokens do not get `auto_routing`.
+`auto_routing.decision` is the latest decision of a session without a token or
+profile scope, `auto_routing.latest` has one record per scope and
+`auto_routing.recent` the last 20 new verdicts. Each has the chosen surface, the
+reason, the three token counts, the budget, tool and server counts, the scope and
+the time. No record names a tool or a server.
+
+An agent token gets the decision for its own current authorization only. Without
+one, or after its servers, permissions or profile changed, the state is
+`no_current_authorized_verdict`, whoever else is connected; the commands below
+then print "no decision for this credential". `GET /api/v1/status` has the state,
+surface and reason in short, and `GET /api/v1/sessions` (administrators) has the
+surface of each live session.
 
 | Reason | Meaning |
 |--------|---------|
@@ -107,6 +115,110 @@ tool or a server. Agent tokens do not get `auto_routing`.
 | `measurement_error` | Measuring failed; the core log has the details |
 
 Verdicts are kept in memory and end with the process.
+
+### In the command line
+
+`mcpproxy status` and `mcpproxy doctor` print the decision:
+
+```text title="decided"
+Auto routing: latest decision
+  Surface:          direct_deferred (fitted)
+  Scope:            unscoped
+  Budget:           12000 tokens, band 10%
+  direct_full:      28400 tokens, not eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
+  direct_deferred:  9100 tokens, eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
+  retrieve_compact: 3200 tokens, eligible; lists 9 tools (0 servers), reaches 96 (6 servers)
+  Previous:         no history
+  Decided:          2026-12-24T09:30:00Z
+  Measured with:    cl100k_base
+  Revision:         4f1c2a90
+  Other scopes:     2 (GET /api/v1/routing lists them)
+```
+
+After 24 hours without a session the last decision stays on display, but takes no
+part in the next one:
+
+```text title="no_retained_verdict"
+Auto routing: last decision expired; historical:
+  Surface:          direct_deferred (fitted)
+  Scope:            unscoped
+  Budget:           12000 tokens, band 10%
+  direct_full:      28400 tokens, not eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
+  direct_deferred:  9100 tokens, eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
+  retrieve_compact: 3200 tokens, eligible; lists 9 tools (0 servers), reaches 96 (6 servers)
+  Previous:         no history
+  Decided:          2026-12-24T09:30:00Z
+  Measured with:    cl100k_base
+  Revision:         4f1c2a90
+```
+
+When only sessions with a token or a profile connected:
+
+```text title="no_unscoped_verdict"
+Auto routing: no unscoped session has connected; latest scoped decision:
+  Surface:          direct_deferred (fitted)
+  Scope:            profile work
+  Budget:           12000 tokens, band 10%
+  direct_full:      28400 tokens, not eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
+  direct_deferred:  9100 tokens, eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
+  retrieve_compact: 3200 tokens, eligible; lists 9 tools (0 servers), reaches 96 (6 servers)
+  Previous:         no history
+  Decided:          2026-12-24T09:30:00Z
+  Measured with:    cl100k_base
+  Revision:         4f1c2a90
+```
+
+A fallback names its reason:
+
+```text title="catalog_pending"
+Auto routing: latest decision
+  Surface:          retrieve_compact (catalog_pending)
+  Scope:            unscoped
+  Budget:           12000 tokens, band 10%
+  direct_full:      not measured (catalog_pending)
+  direct_deferred:  not measured (catalog_pending)
+  retrieve_compact: not measured (catalog_pending)
+  Previous:         no history
+  Decided:          2026-12-24T09:30:00Z
+```
+
+`doctor` warns when nothing fits the budget:
+
+```text title="budget_below_all"
+Auto routing: latest decision
+  Surface:          retrieve_compact (budget_below_all)
+  Scope:            unscoped
+  Budget:           3000 tokens, band 10%
+  direct_full:      28400 tokens, not eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
+  direct_deferred:  9100 tokens, not eligible; lists 96 tools (6 servers), reaches 96 (6 servers)
+  retrieve_compact: 3200 tokens, not eligible; lists 9 tools (0 servers), reaches 96 (6 servers)
+  Previous:         no history
+  Decided:          2026-12-24T09:30:00Z
+  Measured with:    cl100k_base
+  Revision:         4f1c2a90
+  Warning: no tool surface fits context_budget_tokens; the smallest one is served anyway. Raise the budget or enable fewer tools
+```
+
+Before the first session on `/mcp`, and with a daemon older than this feature:
+
+```text title="no_session_evaluated"
+Auto routing: no decision yet: no auto-routed session has connected
+```
+
+```text title="not_reported"
+Auto routing: decision not reported by this daemon version
+```
+
+| Situation | Text | Exit code |
+|-----------|------|-----------|
+| A decision, a fallback or one of the states above | as shown | 0 |
+| The daemon refused the credential | "unauthorized" and where the credential came from | 5 |
+| The daemon answered with something else | "daemon responded but the decision could not be read" | 1 |
+| No daemon is running | "no live decision available" | `status` 0, `doctor` 1 |
+
+If the configuration file is invalid while the daemon runs on an earlier version
+of it, both commands show the live state and the configuration error.
+`status --reset-key` refuses to touch such a file.
 
 ## Dedicated Endpoints
 

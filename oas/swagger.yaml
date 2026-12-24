@@ -2512,6 +2512,14 @@ components:
             type: string
           type: array
           uniqueItems: false
+        overridden_by_environment:
+          additionalProperties:
+            type: integer
+          description: |-
+            OverriddenByEnvironment holds, for each changed field that an
+            environment variable overrides, the value that stays in effect. The edit
+            itself is saved.
+          type: object
         requires_restart:
           type: boolean
         restart_reason:
@@ -3219,6 +3227,8 @@ components:
       type: object
     contracts.MCPSession:
       properties:
+        auto_routing:
+          $ref: '#/components/schemas/contracts.SessionRouting'
         client_id:
           description: |-
             Scope attribution (Spec 108 FR-033). ClientID and TokenName are the
@@ -4243,6 +4253,19 @@ components:
         total_server_tool_list_size:
           description: All upstream tools combined (tokens)
           type: integer
+      type: object
+    contracts.SessionRouting:
+      description: |-
+        AutoRouting is the tool surface this live session was bound to under
+        routing_mode "auto" (Spec 104). Absent for every other session and once
+        the session ended.
+      properties:
+        reason:
+          type: string
+        revision:
+          type: string
+        rung:
+          type: string
       type: object
     contracts.SkillContentResponse:
       properties:
@@ -13653,8 +13676,9 @@ paths:
         routing_mode is what /mcp is actually serving; pending_routing_mode carries a
         restart-pending value persisted on disk (empty when there is none).
         tool_response_mode and direct_tool_response_mode report the two serialization axes, resolved.
-        auto_routing (administrators, only while routing_mode is auto) carries the measured verdicts;
-        applied is true when /mcp serves each session the surface its verdict names.
+        auto_routing (only while routing_mode is auto) carries the measured verdicts: administrators get the
+        unscoped decision, the latest one of every scope and the recent ones; an agent token gets the
+        decision for its own current authorization, or the state no_current_authorized_verdict.
       responses:
         "200":
           content:
@@ -16824,6 +16848,7 @@ paths:
     get:
       description: |-
         Get comprehensive server status including running state, listen address, upstream statistics, and timestamp. For a scoped caller (an agent token; for a profile-pinned token, its allowed_servers intersected with the pin) upstream_stats lists only the servers it may enumerate and every counter is recomputed over them.
+        auto_routing (only while routing_mode is auto): state, rung and reason of the latest decision, for an agent token of its own scope only
         telemetry (admin only): effective telemetry state {enabled, source: env|config|default, disabled_by}
       responses:
         "200":

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"strings"
@@ -48,6 +49,13 @@ type StatusInfo struct {
 	// the "Token savings:" summary line (Spec 109-k, contracts/cli.md) is then
 	// omitted rather than printed as zero.
 	TokenSavings *StatusTokenSavings `json:"token_savings,omitempty"`
+	// AutoRouting is set only while routing_mode is "auto" (Spec 104).
+	AutoRouting *autoRoutingReport `json:"auto_routing,omitempty"`
+	// CredentialSource names the credential a running daemon refused.
+	CredentialSource string `json:"credential_source,omitempty"`
+	// ConfigError is why the configuration file is invalid, while the rest is
+	// what the running daemon reports.
+	ConfigError string `json:"config_error,omitempty"`
 }
 
 // StatusTokenSavings mirrors the fields of contracts.ServerTokenMetrics that
@@ -126,14 +134,22 @@ Examples:
 }
 
 func runStatus(cmd *cobra.Command, _ []string) error {
-	cfg, err := loadStatusConfig()
+	cfg, invalid, err := loadConfigOrDaemonAddress(configFile)
+	if err == nil && invalid != nil && statusResetKey {
+		err = invalid // saving would replace the file with defaults
+	}
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
 
+	// Look for the daemon with the key there is, before one is made up.
+	daemon := discoverDaemon(cfg, true)
+
 	// Ensure API key exists
-	if _, _, _, keyErr := cfg.EnsureAPIKey(); keyErr != nil {
-		return keyErr
+	if invalid == nil {
+		if _, _, _, keyErr := cfg.EnsureAPIKey(); keyErr != nil {
+			return keyErr
+		}
 	}
 
 	if w := differentInstanceWarning("", os.Args[1:]); w != "" {
@@ -177,12 +193,17 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 		cfg.APIKey = newKey
 		// Implicit --show-key with --reset-key
 		statusShowKey = true
+		daemon = discoverDaemon(cfg, true)
 	}
 
-	// Collect status info
-	info, err := collectStatus(cfg, configPath)
-	if err != nil {
-		return err
+	// Collect status info. An error comes with what there is to show.
+	info, statusErr := collectStatus(cfg, daemon, configPath)
+	if invalid != nil {
+		info.ConfigError = invalid.Error()
+	}
+	if statusResetKey {
+		// The running daemon keeps its old key until it restarts.
+		statusErr = nil
 	}
 
 	// Handle --web-url: print only the URL and exit
@@ -196,7 +217,10 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 
 	// Format and print output
 	format := clioutput.ResolveFormat(globalOutputFormat, globalJSONOutput)
-	return printStatusOutput(info, format)
+	if err := printStatusOutput(info, format); err != nil {
+		return err
+	}
+	return statusErr
 }
 
 // Mask both representations before any formatter sees the status. --web-url
@@ -216,15 +240,31 @@ func maskStatusCredentials(info *StatusInfo) {
 	}
 }
 
-func collectStatus(cfg *config.Config, configPath string) (*StatusInfo, error) {
+// collectStatus always returns something to show, also with an error.
+func collectStatus(cfg *config.Config, daemon daemonDiscovery, configPath string) (*StatusInfo, error) {
 	socketPath := socket.DetectSocketPath(cfg.DataDir)
 
-	// Daemon detection: socket first, then TCP fallback (cfg.Listen + API key).
-	if client, ok := newDaemonClient(cfg, nil); ok {
+	switch daemon.state {
+	case daemonReachable:
+		client := cliclient.NewClientWithAPIKey(daemon.endpoint, daemon.apiKey, nil)
 		return collectStatusFromDaemon(cfg, client, socketPath, configPath)
+	case daemonUnauthorized:
+		info := collectStatusFromConfig(cfg, socketPath, configPath)
+		info.State, info.CredentialSource, info.AutoRouting = "Unauthorized", daemon.keySource, nil
+		return info, unauthorizedError(daemon)
+	case daemonFailing:
+		return unreadableStatus(cfg, socketPath, configPath, fmt.Errorf("the daemon at %s answered with an error", daemon.endpoint))
 	}
-
 	return collectStatusFromConfig(cfg, socketPath, configPath), nil
+}
+
+func unreadableStatus(cfg *config.Config, socketPath, configPath string, err error) (*StatusInfo, error) {
+	info := collectStatusFromConfig(cfg, socketPath, configPath)
+	info.State = "Running (status could not be read)"
+	if info.AutoRouting != nil {
+		info.AutoRouting.Message = msgUnreadable
+	}
+	return info, errUnreadable(err)
 }
 
 func collectStatusFromDaemon(cfg *config.Config, client *cliclient.Client, socketPath, configPath string) (*StatusInfo, error) {
@@ -249,7 +289,13 @@ func collectStatusFromDaemon(cfg *config.Config, client *cliclient.Client, socke
 	info.ServerEditionInfo = collectServerEditionInfo(cfg)
 
 	// Get status data (running, listen_addr, upstream_stats)
-	statusData, err := client.GetStatus(ctx)
+	connected := false
+	statusData, err := client.GetStatus(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected = true },
+	}))
+	if err != nil && connected {
+		return unreadableStatus(cfg, socketPath, configPath, err)
+	}
 	if err != nil {
 		// Fall back to config-only mode if daemon query fails
 		return collectStatusFromConfig(cfg, socketPath, configPath), nil
@@ -269,6 +315,9 @@ func collectStatusFromDaemon(cfg *config.Config, client *cliclient.Client, socke
 	if mode, ok := statusData["routing_mode"].(string); ok && mode != "" {
 		info.RoutingMode = mode
 	}
+
+	var routingErr error
+	info.AutoRouting, routingErr = fetchAutoRouting(ctx, client, info.RoutingMode)
 
 	// Extract upstream stats
 	if stats, ok := statusData["upstream_stats"].(map[string]interface{}); ok {
@@ -326,7 +375,7 @@ func collectStatusFromDaemon(cfg *config.Config, client *cliclient.Client, socke
 	// Build MCP endpoint URLs
 	info.Endpoints = statusBuildEndpoints(info.ListenAddr)
 
-	return info, nil
+	return info, routingErr
 }
 
 // extractStatusTokenSavings reads the fields 'status' renders from a
@@ -364,6 +413,9 @@ func collectStatusFromConfig(cfg *config.Config, socketPath, configPath string) 
 	}
 
 	info.ServerEditionInfo = collectServerEditionInfo(cfg)
+	if routingMode == config.RoutingModeAuto {
+		info.AutoRouting = &autoRoutingReport{Message: msgNoLive}
+	}
 
 	return info
 }
@@ -664,6 +716,19 @@ func printStatusTable(info *StatusInfo) {
 	if info.ConfigPath != "" {
 		fmt.Printf("  %-12s %s\n", "Config:", info.ConfigPath)
 	}
+	if info.ConfigError != "" {
+		fmt.Printf("  %-12s %s\n", "Config error:", info.ConfigError)
+	}
+	if info.CredentialSource != "" {
+		fmt.Printf("  %-12s refused by the daemon (tried: %s)\n", "Credential:", info.CredentialSource)
+	}
+
+	if info.AutoRouting != nil {
+		fmt.Println()
+		for _, line := range info.AutoRouting.lines() {
+			fmt.Println(line)
+		}
+	}
 
 	if info.Endpoints != nil {
 		fmt.Println()
@@ -689,8 +754,4 @@ func printStatusTable(info *StatusInfo) {
 		fmt.Printf("  %-12s %s\n", "OAuth:", info.ServerEditionInfo.OAuthProvider)
 		fmt.Printf("  %-12s %s\n", "Admins:", strings.Join(info.ServerEditionInfo.AdminEmails, ", "))
 	}
-}
-
-func loadStatusConfig() (*config.Config, error) {
-	return loadCLIConfig(configFile)
 }

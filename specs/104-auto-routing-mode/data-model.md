@@ -29,4 +29,7 @@ eligible → `t ≤ 1.10·B`; previously ineligible → `t < 0.90·B`.
 **Scope history**: previous rung and eligibility. Dropped after 24 h, on a
 budget change (all scopes), and on a scope edit (the key changes).
 
+**Last bound**: per scope label (category and slug), the record a session was
+last bound to. Shown as `historical` once the scope expired; never used to decide.
+
 **Bounds**: recent verdicts ≤ 20; cached counts ≤ 256; scopes pruned with their history.
