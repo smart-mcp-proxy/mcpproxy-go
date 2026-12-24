@@ -4238,6 +4238,7 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocat
 	// either (the clear above refused it).
 	env := oauth.Env{Ctx: r.AppContext()}
 	var serverConfig *config.ServerConfig
+	var revokeOpts []oauth.RevokeOption
 	if hasClient && client != nil {
 		if g := client.Gate(); g != nil {
 			env.Transport = g.HTTPTransport()
@@ -4248,8 +4249,13 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocat
 		if serverConfig == nil {
 			serverConfig = client.GetConfig()
 		}
+		// Carry the expansion verdict so revocation does not mistake a
+		// resolved secret containing a reference pattern for an unresolved one.
+		if unresolvedOAuth, ok := client.UnresolvedOAuthCredentials(); ok {
+			revokeOpts = append(revokeOpts, oauth.WithUnresolvedClientCredentials(unresolvedOAuth))
+		}
 	}
-	revocation := oauth.RevokeLoggedOutToken(env, serverConfig, taken, r.logger)
+	revocation := oauth.RevokeLoggedOutToken(env, serverConfig, taken, r.logger, revokeOpts...)
 	return &revocation, nil
 }
 

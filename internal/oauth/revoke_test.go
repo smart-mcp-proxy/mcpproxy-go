@@ -451,3 +451,54 @@ func TestRevokeLoggedOutToken_UnresolvedClientSecretIsNotSent(t *testing.T) {
 	assert.Equal(t, "unresolved_secret", res.Detail)
 	assert.Empty(t, as.requests(), "the literal secret reference must not be sent")
 }
+
+// Issue #2396: the guard used the unanchored secret.IsSecretRef, so a
+// successfully resolved client secret whose own value merely contains a
+// ${type:name} substring was mistaken for an unresolved reference and
+// revocation was skipped. A real secret value must be sent.
+func TestRevokeLoggedOutToken_ResolvedSecretContainingRefPatternIsSent(t *testing.T) {
+	as := newRevokeAS(t)
+	sc := as.serverConfig("resolved-pattern")
+	sc.OAuth.ClientID = "static-client"
+	sc.OAuth.ClientSecret = "rotated-${env:OTHER_TOKEN}-value"
+
+	res := RevokeLoggedOutToken(Env{}, sc, taken(liveRecord()), nil)
+	assert.Equal(t, contracts.TokenRevocationRevoked, res.Status,
+		"a resolved secret that only contains a reference pattern must still be revoked")
+	reqs := as.requests()
+	require.Len(t, reqs, 2, "refresh and access token are both revoked")
+	assert.Equal(t, "rotated-${env:OTHER_TOKEN}-value", reqs[0].Get("client_secret"))
+	assert.Equal(t, "static-client", reqs[0].Get("client_id"))
+}
+
+// The resolver verdict is authoritative: a field expansion that failed is
+// skipped even when the retained value no longer matches the loose pattern.
+func TestRevokeLoggedOutToken_CarriedUnresolvedVerdictSkips(t *testing.T) {
+	as := newRevokeAS(t)
+	sc := as.serverConfig("carried-skip")
+	sc.OAuth.ClientID = "static-client"
+	sc.OAuth.ClientSecret = "literal-credential-text"
+
+	res := RevokeLoggedOutToken(Env{}, sc, taken(liveRecord()), nil,
+		WithUnresolvedClientCredentials(UnresolvedClientCredentials{ClientSecret: true}))
+	assert.Equal(t, contracts.TokenRevocationSkipped, res.Status)
+	assert.Equal(t, "unresolved_secret", res.Detail)
+	assert.Empty(t, as.requests())
+}
+
+// A successful resolution carries a clear verdict, so a secret whose resolved
+// value is itself exactly a ${type:name}-shaped string is sent rather than
+// re-inspected and rejected.
+func TestRevokeLoggedOutToken_CarriedResolvedVerdictSendsRefShapedValue(t *testing.T) {
+	as := newRevokeAS(t)
+	sc := as.serverConfig("carried-resolved")
+	sc.OAuth.ClientID = "static-client"
+	sc.OAuth.ClientSecret = "${env:LOOKS_LIKE_REF}"
+
+	res := RevokeLoggedOutToken(Env{}, sc, taken(liveRecord()), nil,
+		WithUnresolvedClientCredentials(UnresolvedClientCredentials{}))
+	assert.Equal(t, contracts.TokenRevocationRevoked, res.Status)
+	reqs := as.requests()
+	require.Len(t, reqs, 2)
+	assert.Equal(t, "${env:LOOKS_LIKE_REF}", reqs[0].Get("client_secret"))
+}

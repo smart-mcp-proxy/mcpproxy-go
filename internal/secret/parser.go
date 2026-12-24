@@ -8,8 +8,10 @@ import (
 )
 
 var (
-	// secretRefRegex matches ${type:name} patterns
+	// secretRefRegex matches ${type:name} patterns anywhere in a string.
 	secretRefRegex = regexp.MustCompile(`\$\{([^:}]+):([^}]+)\}`)
+	// wholeSecretRefRegex matches a value that is exactly one reference.
+	wholeSecretRefRegex = regexp.MustCompile(`\A\$\{([^:}]+):([^}]+)\}\z`)
 )
 
 // ParseSecretRef parses a string that may contain secret references
@@ -29,6 +31,13 @@ func ParseSecretRef(input string) (*Ref, error) {
 // IsSecretRef returns true if the string looks like a secret reference
 func IsSecretRef(input string) bool {
 	return secretRefRegex.MatchString(input)
+}
+
+// IsCompleteSecretRef reports whether input is exactly one secret reference
+// and nothing else. Unlike IsSecretRef, an anchored match does not flag a
+// resolved secret value that merely contains a ${type:name} substring.
+func IsCompleteSecretRef(input string) bool {
+	return wholeSecretRefRegex.MatchString(input)
 }
 
 // FindSecretRefs finds all secret references in a string

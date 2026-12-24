@@ -2781,6 +2781,31 @@ func (mc *Client) ResolvedConfig() *config.ServerConfig {
 	return mc.coreClient.GetConfig()
 }
 
+// UnresolvedOAuthCredentials reports which static OAuth client fields remain
+// unexpanded references in the running client's resolved config. The boolean
+// is false when no core client/resolution verdict is available, in which case
+// the caller should keep the value-based fallback. This is the resolver verdict
+// carried into logout revocation so the guard does not re-match the credential
+// values (issue #2396).
+func (mc *Client) UnresolvedOAuthCredentials() (oauth.UnresolvedClientCredentials, bool) {
+	var out oauth.UnresolvedClientCredentials
+	if mc == nil || mc.coreClient == nil {
+		return out, false
+	}
+	var unresolved *core.UnresolvedSecretError
+	if errors.As(mc.coreClient.UnresolvedSecrets(), &unresolved) && unresolved != nil {
+		for _, ref := range unresolved.Refs {
+			switch ref.Field {
+			case "OAuth.ClientID":
+				out.ClientID = true
+			case "OAuth.ClientSecret":
+				out.ClientSecret = true
+			}
+		}
+	}
+	return out, true
+}
+
 // OAuthKeyURL is the URL this instance's stored OAuth token is keyed on: the
 // core client's resolved URL (references expanded), which is what its token
 // store uses, or the configured URL when there is no core client. The two

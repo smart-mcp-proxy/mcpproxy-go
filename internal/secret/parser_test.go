@@ -119,6 +119,29 @@ func TestIsSecretRef(t *testing.T) {
 	}
 }
 
+func TestIsCompleteSecretRef(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  bool
+	}{
+		{name: "whole env reference", input: "${env:MY_VAR}", want: true},
+		{name: "whole keyring reference", input: "${keyring:my-key}", want: true},
+		{name: "reference with surrounding text", input: "prefix-${env:MY_VAR}", want: false},
+		{name: "reference followed by text", input: "${env:MY_VAR}-suffix", want: false},
+		{name: "resolved secret containing a pattern", input: "rotated-${env:OTHER}-value", want: false},
+		{name: "plain text", input: "plain text", want: false},
+		{name: "malformed reference", input: "${env:", want: false},
+		{name: "empty string", input: "", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, IsCompleteSecretRef(tt.input))
+		})
+	}
+}
+
 func TestFindSecretRefs(t *testing.T) {
 	tests := []struct {
 		name  string

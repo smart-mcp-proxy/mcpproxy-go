@@ -82,15 +82,19 @@ const (
 // daemon), only to an https endpoint (http on a loopback host), and never
 // follow a redirect. No token, secret or response body reaches a log line or
 // the result; endpoints are reported by host.
-func RevokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken storage.LoggedOutOAuthToken, logger *zap.Logger) contracts.TokenRevocation {
+func RevokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken storage.LoggedOutOAuthToken, logger *zap.Logger, opts ...RevokeOption) contracts.TokenRevocation {
 	if logger == nil {
 		logger = zap.NewNop()
+	}
+	options := &revokeOptions{}
+	for _, opt := range opts {
+		opt(options)
 	}
 	name := ""
 	if serverConfig != nil {
 		name = serverConfig.Name
 	}
-	res := revokeLoggedOutToken(env, serverConfig, taken, logger)
+	res := revokeLoggedOutToken(env, serverConfig, taken, logger, options)
 	logger.Info("OAuth logout: upstream token revocation",
 		zap.String("server", name),
 		zap.String("status", res.Status),
@@ -99,7 +103,32 @@ func RevokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken stor
 	return res
 }
 
-func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken storage.LoggedOutOAuthToken, logger *zap.Logger) contracts.TokenRevocation {
+// UnresolvedClientCredentials is the secret-resolver verdict for the static
+// OAuth client_id/client_secret fields. It is authoritative for the revocation
+// guard: when supplied, revoke skips exactly the flagged fields and does not
+// re-match the final values, because a successfully resolved secret can
+// itself contain a ${type:name} substring (issue #2396).
+type UnresolvedClientCredentials struct {
+	ClientID     bool
+	ClientSecret bool
+}
+
+type revokeOptions struct {
+	unresolved *UnresolvedClientCredentials
+}
+
+// RevokeOption configures a revocation call.
+type RevokeOption func(*revokeOptions)
+
+// WithUnresolvedClientCredentials carries the expansion result for the
+// static OAuth client credentials produced while resolving the config copy.
+func WithUnresolvedClientCredentials(unresolved UnresolvedClientCredentials) RevokeOption {
+	return func(o *revokeOptions) {
+		o.unresolved = &unresolved
+	}
+}
+
+func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken storage.LoggedOutOAuthToken, logger *zap.Logger, options *revokeOptions) contracts.TokenRevocation {
 	if taken.Unreadable {
 		return contracts.TokenRevocation{Status: contracts.TokenRevocationSkipped, Detail: revokeDetailUnreadable}
 	}
@@ -159,13 +188,16 @@ func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken stor
 	}
 
 	clientID, clientSecret := rec.ClientID, rec.ClientSecret
-	if serverConfig.OAuth != nil && serverConfig.OAuth.ClientID != "" {
+	staticClient := serverConfig.OAuth != nil && serverConfig.OAuth.ClientID != ""
+	if staticClient {
 		clientID, clientSecret = serverConfig.OAuth.ClientID, serverConfig.OAuth.ClientSecret
 	}
 	// Login and refresh refuse an unresolved reference. Logout still clears
 	// the local token, but the revocation must not post the reference text
-	// (issue #2396).
-	if secret.IsSecretRef(clientID) || secret.IsSecretRef(clientSecret) {
+	// (issue #2396). The resolver's verdict is authoritative when the caller
+	// carries it; otherwise only a value that is itself one complete
+	// reference is refused, so a resolved secret containing a pattern is sent.
+	if clientCredentialUnresolved(clientID, clientSecret, staticClient, options) {
 		return contracts.TokenRevocation{Status: contracts.TokenRevocationSkipped, Detail: revokeDetailUnresolvedSecret}
 	}
 	method := revocationAuthMethod(clientSecret, f.methods)
@@ -195,6 +227,23 @@ func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken stor
 		return contracts.TokenRevocation{Status: contracts.TokenRevocationFailed, Detail: firstFailure, Endpoint: host}
 	}
 	return contracts.TokenRevocation{Status: contracts.TokenRevocationRevoked, Endpoint: host}
+}
+
+// clientCredentialUnresolved decides whether the selected client credentials
+// are still an unexpanded secret reference and must not be posted. When the
+// caller carried the config expansion verdict, it is authoritative for the
+// static pair: a resolved secret may contain a ${type:name} substring, so the
+// values are not re-matched. Without a verdict (direct callers and tests), a
+// value is refused only when it is itself exactly one reference. The stored
+// DCR pair is a registered credential and is never a config reference.
+func clientCredentialUnresolved(clientID, clientSecret string, staticClient bool, options *revokeOptions) bool {
+	if options != nil && options.unresolved != nil {
+		if !staticClient {
+			return false
+		}
+		return options.unresolved.ClientID || options.unresolved.ClientSecret
+	}
+	return secret.IsCompleteSecretRef(clientID) || secret.IsCompleteSecretRef(clientSecret)
 }
 
 // revocationAuthMethod picks how a confidential client authenticates at the

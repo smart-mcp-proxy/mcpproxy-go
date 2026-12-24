@@ -124,21 +124,36 @@ func ClearOAuthTokenStandalone(globalConfig *config.Config, serverName string, l
 	// client does, so a static client secret is sent as its value. A
 	// reference that does not resolve stays in the copy; revocation then
 	// skips rather than posting the reference text. The logout stands.
-	resolved := resolveServerConfig(globalConfig, serverConfig)
-	revocation := oauth.RevokeLoggedOutToken(oauth.Env{}, resolved, taken, logger.Desugar())
+	resolved, expansionErrs, resolvedOK := resolveServerConfig(globalConfig, serverConfig)
+	var revokeOpts []oauth.RevokeOption
+	if resolvedOK {
+		unresolved := oauth.UnresolvedClientCredentials{}
+		for _, expansionErr := range expansionErrs {
+			switch expansionErr.FieldPath {
+			case "OAuth.ClientID":
+				unresolved.ClientID = true
+			case "OAuth.ClientSecret":
+				unresolved.ClientSecret = true
+			}
+		}
+		revokeOpts = append(revokeOpts, oauth.WithUnresolvedClientCredentials(unresolved))
+	}
+	revocation := oauth.RevokeLoggedOutToken(oauth.Env{}, resolved, taken, logger.Desugar(), revokeOpts...)
 	return &revocation, nil
 }
 
 // resolveServerConfig returns a copy of serverConfig with its ${env:...} /
 // ${keyring:...} / ${file:...} references resolved, as the login client
-// holds it. A reference that does not resolve stays literal. The copy holds
-// resolved secrets: never show or log it.
-func resolveServerConfig(globalConfig *config.Config, serverConfig *config.ServerConfig) *config.ServerConfig {
+// holds it, together with the expansion errors and whether a resolver ran. A
+// reference that does not resolve stays literal and is reported in the
+// returned errors. The copy holds resolved secrets: never show or log it.
+func resolveServerConfig(globalConfig *config.Config, serverConfig *config.ServerConfig) (*config.ServerConfig, []secret.SecretExpansionError, bool) {
 	resolved := config.CopyServerConfig(serverConfig)
-	if resolver := config.BuildSecretResolver(globalConfig, globalConfig.ConfigFilePathForPolicy(), secret.ScopeUpstream); resolver != nil {
-		_ = resolver.ExpandStructSecretsCollectErrors(context.Background(), resolved)
+	resolver := config.BuildSecretResolver(globalConfig, globalConfig.ConfigFilePathForPolicy(), secret.ScopeUpstream)
+	if resolver == nil {
+		return resolved, nil, false
 	}
-	return resolved
+	return resolved, resolver.ExpandStructSecretsCollectErrors(context.Background(), resolved), true
 }
 
 // StoredOAuthServerKey is the oauth_tokens bucket key a standalone command
