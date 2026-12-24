@@ -5491,9 +5491,11 @@ func (s *Server) handleGetConfigSecrets(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// ExtractConfigSecrets also reports keyring availability from the same
-	// non-interactive probe used to classify each reference, keeping the
-	// per-secret state and the write gate consistent.
+	// The read snapshot above is prompt-free. The Add/Store controls use the
+	// deterministic write gate so an idle-but-activatable desktop keyring is
+	// still offered as an explicit write, while headless/macOS-opt-in refusals
+	// disable it.
+	configSecrets.KeyringAvailable, configSecrets.KeyringReason = resolver.KeyringWriteGate()
 	s.writeSuccess(w, configSecrets)
 }
 

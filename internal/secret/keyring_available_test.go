@@ -48,10 +48,10 @@ func TestKeyringProvider_IsAvailableWithReason_Available(t *testing.T) {
 // TestKeyringProvider_IsAvailableWithReason_MacWriteGateNotOptedIn pins that
 // on macOS, without the MCPPROXY_KEYRING_WRITE opt-in (or a tray-launched
 // core setting it), IsAvailableWithReason reports UNAVAILABLE even when the
-// read-only probe would succeed. This is a write-availability signal (it
-// backs GET /secrets/config's keyring_available, and the CLI's pre-check in
-// applySecretFlags before --secret-env/--secret-header), so it must agree
-// with what Store() will actually do: Store() unconditionally refuses with
+// read-only probe would succeed. This is a write-availability signal: the
+// REST handler maps WriteGate() to keyring_available, and the CLI's pre-check
+// in applySecretFlags before --secret-env/--secret-header calls this method.
+// It must agree with what Store() will actually do: Store() unconditionally refuses with
 // ErrKeyringUnavailable on macOS when writesEnabled() is false, regardless
 // of probe health. Before this fix, IsAvailableWithReason ran only the
 // read-only probe and ignored the write gate entirely, so it reported
@@ -220,4 +220,19 @@ func TestKeyringProvider_ReasonedProbeRefreshesAvailabilityCache(t *testing.T) {
 	if p.isKnownUnavailable() {
 		t.Fatal("locked probe must not mark the write cache unavailable")
 	}
+}
+
+// TestKeyringProvider_WriteGateDesktopAllowsExplicitWrites ensures an idle or
+// not-yet-activated desktop Secret Service is not treated as a deterministic
+// Store refusal. The gate deliberately performs no Get probe.
+func TestKeyringProvider_WriteGateDesktopAllowsExplicitWrites(t *testing.T) {
+	clearHeadlessEnv(t)
+	p := NewKeyringProvider()
+	if runtime.GOOS == "darwin" {
+		p.SetWritesEnabled(true)
+	}
+
+	ok, reason := p.WriteGate()
+	require.True(t, ok, "desktop write gate should permit an explicit write attempt: %s", reason)
+	require.Empty(t, reason)
 }

@@ -2,6 +2,7 @@ package secret
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -22,6 +23,9 @@ type statusKeyringProvider struct {
 	legacyCalls    int
 	ctxAvailable   bool
 	ctxReason      string
+	writeGate      bool
+	writeReason    string
+	writeGateCalls int
 }
 
 func (p *statusKeyringProvider) CanResolve(string) bool { return true }
@@ -58,6 +62,11 @@ func (p *statusKeyringProvider) IsAvailableWithReasonContext(_ context.Context) 
 	return p.ctxAvailable, p.ctxReason
 }
 
+func (p *statusKeyringProvider) WriteGate() (bool, string) {
+	p.writeGateCalls++
+	return p.writeGate, p.writeReason
+}
+
 func TestExtractConfigSecrets_KeyringUsesNonInteractiveReader(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -66,18 +75,18 @@ func TestExtractConfigSecrets_KeyringUsesNonInteractiveReader(t *testing.T) {
 		available    bool
 		ctxAvailable bool
 		resolveErr   error
-		wantState    *bool
+		wantState    string
 		wantResolve  int
 	}{
-		{name: "unlocked reader says set", readHandled: true, readErr: nil, ctxAvailable: true, wantState: boolPtr(true)},
-		{name: "locked reader is unknown, not missing", readHandled: true, readErr: ErrKeyringReadLocked, ctxAvailable: true, wantState: nil},
-		{name: "unavailable reader is unknown, not missing", readHandled: true, readErr: ErrKeyringReadUnavailable, ctxAvailable: true, wantState: nil},
-		{name: "ambiguous reader is unknown, not missing", readHandled: true, readErr: ErrKeyringReadAmbiguous, ctxAvailable: true, wantState: nil},
-		{name: "definitely missing is false", readHandled: true, readErr: ErrKeyringReadMissing, ctxAvailable: true, wantState: boolPtr(false)},
-		{name: "reader declines and provider available resolves", readHandled: false, available: true, ctxAvailable: true, wantState: boolPtr(true), wantResolve: 1},
-		{name: "reader declines and not found is false", readHandled: false, available: true, ctxAvailable: true, resolveErr: keyring.ErrNotFound, wantState: boolPtr(false), wantResolve: 1},
-		{name: "reader declines and backend error is unknown", readHandled: false, available: true, ctxAvailable: true, resolveErr: errSomeBackend, wantState: nil, wantResolve: 1},
-		{name: "status probe unavailable hides state without reader or resolve", readHandled: false, available: false, ctxAvailable: false, wantState: nil, wantResolve: 0},
+		{name: "unlocked reader says set", readHandled: true, readErr: nil, ctxAvailable: true, wantState: KeyringSecretStateSet},
+		{name: "locked reader is unknown, not missing", readHandled: true, readErr: ErrKeyringReadLocked, ctxAvailable: true, wantState: KeyringSecretStateUnknown},
+		{name: "unavailable reader is unknown, not missing", readHandled: true, readErr: ErrKeyringReadUnavailable, ctxAvailable: true, wantState: KeyringSecretStateUnknown},
+		{name: "ambiguous reader is unknown, not missing", readHandled: true, readErr: ErrKeyringReadAmbiguous, ctxAvailable: true, wantState: KeyringSecretStateUnknown},
+		{name: "definitely missing is missing", readHandled: true, readErr: ErrKeyringReadMissing, ctxAvailable: true, wantState: KeyringSecretStateMissing},
+		{name: "reader declines and provider available resolves", readHandled: false, available: true, ctxAvailable: true, wantState: KeyringSecretStateSet, wantResolve: 1},
+		{name: "reader declines and not found is missing", readHandled: false, available: true, ctxAvailable: true, resolveErr: keyring.ErrNotFound, wantState: KeyringSecretStateMissing, wantResolve: 1},
+		{name: "reader declines and backend error is unknown", readHandled: false, available: true, ctxAvailable: true, resolveErr: errSomeBackend, wantState: KeyringSecretStateUnknown, wantResolve: 1},
+		{name: "status probe unavailable hides state without reader or resolve", readHandled: false, available: false, ctxAvailable: false, wantState: KeyringSecretStateUnknown, wantResolve: 0},
 	}
 
 	for _, tt := range tests {
@@ -89,6 +98,7 @@ func TestExtractConfigSecrets_KeyringUsesNonInteractiveReader(t *testing.T) {
 				resolveErr:   tt.resolveErr,
 				ctxAvailable: tt.ctxAvailable,
 				ctxReason:    "probe-reason",
+				writeGate:    true,
 			}
 			r := NewResolver()
 			r.RegisterProvider("keyring", provider)
@@ -100,18 +110,16 @@ func TestExtractConfigSecrets_KeyringUsesNonInteractiveReader(t *testing.T) {
 			status, err := r.ExtractConfigSecrets(t.Context(), &cfg)
 			require.NoError(t, err)
 			require.Len(t, status.Secrets, 1)
-			require.Equal(t, 1, provider.reasonCalls, "availability is probed once for the snapshot")
-			require.Equal(t, tt.ctxAvailable, status.KeyringAvailable)
-			require.Equal(t, "probe-reason", status.KeyringReason)
-			if tt.wantState == nil {
-				require.Nil(t, status.Secrets[0].IsSet)
-			} else {
-				require.NotNil(t, status.Secrets[0].IsSet)
-				require.Equal(t, *tt.wantState, *status.Secrets[0].IsSet)
-			}
+			require.Equal(t, 1, provider.reasonCalls, "read availability is probed once for the snapshot")
+			require.Equal(t, tt.ctxAvailable, status.KeyringReadAvailable)
+			require.Equal(t, "probe-reason", status.KeyringReadReason)
+			require.Empty(t, status.KeyringAvailable, "Extract leaves the write gate to the HTTP layer")
+			secretStatus := status.Secrets[0]
+			require.Equal(t, tt.wantState, secretStatus.State)
+			require.Equal(t, tt.wantState == KeyringSecretStateSet, secretStatus.IsSet)
 			require.Equal(t, tt.wantResolve, provider.resolveCalls)
 			if !tt.ctxAvailable {
-				require.Zero(t, provider.readCalls, "an unavailable write gate must not read individual entries")
+				require.Zero(t, provider.readCalls, "an unavailable read probe must not read individual entries")
 				require.Zero(t, provider.availableCalls, "the status path must not run the interactive availability probe")
 				return
 			}
@@ -119,7 +127,7 @@ func TestExtractConfigSecrets_KeyringUsesNonInteractiveReader(t *testing.T) {
 				require.Equal(t, 1, provider.readCalls)
 				require.Zero(t, provider.availableCalls, "status enumeration must not run the interactive availability probe")
 			} else {
-				// The reader is consulted but declines; the legacy path follows.
+				// The reader is consulted but declines; the legacy read path follows.
 				require.Equal(t, 1, provider.readCalls)
 				require.Equal(t, 1, provider.availableCalls)
 			}
@@ -127,12 +135,12 @@ func TestExtractConfigSecrets_KeyringUsesNonInteractiveReader(t *testing.T) {
 	}
 }
 
-func TestKeyringAvailability_SplitStatusAndWriteChecks(t *testing.T) {
-	provider := &statusKeyringProvider{ctxAvailable: false, ctxReason: "locked"}
+func TestKeyringAvailability_SplitReadStatusAndWriteChecks(t *testing.T) {
+	provider := &statusKeyringProvider{ctxAvailable: false, ctxReason: "locked", writeGate: false, writeReason: "headless"}
 	r := NewResolver()
 	r.RegisterProvider("keyring", provider)
 
-	// The REST status path uses the context-aware, prompt-free probe.
+	// The REST status path uses the context-aware, prompt-free READ probe.
 	ok, reason := r.KeyringAvailabilityContext(t.Context())
 	require.False(t, ok)
 	require.Equal(t, "locked", reason)
@@ -145,10 +153,53 @@ func TestKeyringAvailability_SplitStatusAndWriteChecks(t *testing.T) {
 	require.Equal(t, "legacy", reason)
 	require.Equal(t, 1, provider.legacyCalls)
 	require.Equal(t, 1, provider.reasonCalls, "the legacy check must not call the context probe")
+
+	// The UI Add gate is deterministic and separate from both probes.
+	ok, reason = r.KeyringWriteGate()
+	require.False(t, ok)
+	require.Equal(t, "headless", reason)
+	require.Equal(t, 1, provider.writeGateCalls)
 }
 
 func TestKeyringAvailabilityContext_WithoutProvider(t *testing.T) {
 	ok, reason := NewResolver().KeyringAvailabilityContext(t.Context())
 	require.False(t, ok)
 	require.NotEmpty(t, reason)
+}
+
+func TestKeyringWriteGate_WithoutProvider(t *testing.T) {
+	ok, reason := NewResolver().KeyringWriteGate()
+	require.False(t, ok)
+	require.NotEmpty(t, reason)
+}
+
+func TestKeyringSecretStatus_WireCompatibility(t *testing.T) {
+	tests := []struct {
+		state string
+		isSet bool
+	}{
+		{KeyringSecretStateSet, true},
+		{KeyringSecretStateMissing, false},
+		{KeyringSecretStateUnknown, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.state, func(t *testing.T) {
+			status := KeyringSecretStatus{
+				Ref:   Ref{Type: SecretTypeKeyring, Name: "fixture", Original: "${keyring:fixture}"},
+				IsSet: tt.isSet,
+				State: tt.state,
+			}
+			data, err := json.Marshal(status)
+			require.NoError(t, err)
+
+			var decoded struct {
+				IsSet bool   `json:"is_set"`
+				State string `json:"state"`
+			}
+			require.NoError(t, json.Unmarshal(data, &decoded))
+			require.Equal(t, tt.isSet, decoded.IsSet, "old boolean clients must decode every state")
+			require.Equal(t, tt.state, decoded.State)
+		})
+	}
 }

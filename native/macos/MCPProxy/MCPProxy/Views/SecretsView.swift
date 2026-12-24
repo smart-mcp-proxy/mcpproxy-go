@@ -5,8 +5,8 @@
 // referenced in server configurations. Matches the Web UI Secrets page.
 //
 // Uses the /api/v1/secrets/config endpoint which returns the actual response
-// shape with secret_ref objects and an optional is_set value for keyring
-// entries: true, false, or null when the keyring state cannot be read safely.
+// shape with a boolean is_set field kept for older clients and an optional
+// state field ("set", "missing", or "unknown") for keyring entries.
 
 import SwiftUI
 
@@ -25,14 +25,41 @@ struct ConfigSecret: Codable, Identifiable, Equatable {
 
     let secretRef: SecretRefInfo
     let isSet: Bool?
+    let state: String?
 
-    var isKnownSet: Bool { isSet == true }
-    var isDefinitelyMissing: Bool { isSet == false }
-    var isUnknown: Bool { isSet == nil }
+    var isKnownSet: Bool {
+        switch state {
+        case "set":
+            return true
+        case "missing", "unknown":
+            return false
+        default:
+            return state == nil && isSet == true
+        }
+    }
+
+    var isDefinitelyMissing: Bool {
+        switch state {
+        case "missing":
+            return true
+        case "set", "unknown":
+            return false
+        default:
+            return state == nil && isSet == false
+        }
+    }
+
+    var isUnknown: Bool {
+        if let state {
+            return state != "set" && state != "missing"
+        }
+        return isSet == nil
+    }
 
     enum CodingKeys: String, CodingKey {
         case secretRef = "secret_ref"
         case isSet = "is_set"
+        case state
     }
 }
 
@@ -44,6 +71,7 @@ struct ConfigSecretsResponse: Codable {
     let totalEnvVars: Int?
     let keyringAvailable: Bool?
     let keyringReason: String?
+    let keyringReadReason: String?
 
     enum CodingKeys: String, CodingKey {
         case secrets
@@ -52,6 +80,7 @@ struct ConfigSecretsResponse: Codable {
         case totalEnvVars = "total_env_vars"
         case keyringAvailable = "keyring_available"
         case keyringReason = "keyring_reason"
+        case keyringReadReason = "keyring_read_reason"
     }
 }
 
@@ -64,6 +93,7 @@ struct SecretsView: View {
     @State private var envVars: [ConfigSecret] = []
     @State private var keyringAvailable: Bool?
     @State private var keyringReason: String?
+    @State private var keyringReadReason: String?
     @State private var isLoading = false
     @State private var searchText = ""
     @State private var filterType = "all"
@@ -208,7 +238,9 @@ struct SecretsView: View {
                     ForEach(filteredEntries) { entry in
                         SecretRow(
                             entry: entry,
-                            keyringReason: keyringReason,
+                            readReason: keyringReadReason,
+                            writeReason: keyringReason,
+                            writeAvailable: keyringAvailable == true,
                             appState: appState,
                             onDelete: {
                                 Task { await loadSecrets() }
@@ -311,11 +343,13 @@ struct SecretsView: View {
                 envVars = payload.environmentVars ?? []
                 keyringAvailable = payload.keyringAvailable
                 keyringReason = payload.keyringReason
+                keyringReadReason = payload.keyringReadReason
             } else if let direct = try? decoder.decode(ConfigSecretsResponse.self, from: data) {
                 secrets = direct.secrets ?? []
                 envVars = direct.environmentVars ?? []
                 keyringAvailable = direct.keyringAvailable
                 keyringReason = direct.keyringReason
+                keyringReadReason = direct.keyringReadReason
             }
         } catch {}
     }
@@ -440,7 +474,9 @@ struct SecretsView: View {
 
 struct SecretRow: View {
     let entry: ConfigSecret
-    let keyringReason: String?
+    let readReason: String?
+    let writeReason: String?
+    let writeAvailable: Bool
     @ObservedObject var appState: AppState
     let onDelete: () -> Void
     @Environment(\.fontScale) var fontScale
@@ -475,8 +511,8 @@ struct SecretRow: View {
                     .font(.scaled(.caption, scale: fontScale))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
-                if entry.isUnknown, let keyringReason, !keyringReason.isEmpty {
-                    Text(keyringReason)
+                if entry.isUnknown, let readReason, !readReason.isEmpty {
+                    Text(readReason)
                         .font(.scaled(.caption2, scale: fontScale))
                         .foregroundStyle(.orange)
                         .lineLimit(2)
@@ -493,7 +529,7 @@ struct SecretRow: View {
                 Label("Unknown", systemImage: "questionmark.circle.fill")
                     .font(.scaled(.caption, scale: fontScale))
                     .foregroundStyle(.orange)
-                    .help(keyringReason ?? "The keyring state could not be determined.")
+                    .help(readReason ?? "The keyring state could not be determined.")
             }
 
             if entry.secretRef.type == "keyring" {
@@ -507,7 +543,8 @@ struct SecretRow: View {
                             .foregroundColor(.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .help("Update secret value")
+                    .disabled(!writeAvailable)
+                    .help(writeAvailable ? "Update secret value" : (writeReason ?? "Writes are unavailable."))
 
                     // Delete button with confirmation
                     Button(role: .destructive) {
@@ -517,7 +554,8 @@ struct SecretRow: View {
                             .foregroundStyle(.red)
                     }
                     .buttonStyle(.borderless)
-                    .help("Delete secret")
+                    .disabled(!writeAvailable)
+                    .help(writeAvailable ? "Delete secret" : (writeReason ?? "Writes are unavailable."))
                 } else if entry.isDefinitelyMissing {
                     // Set value button
                     Button {
@@ -528,7 +566,8 @@ struct SecretRow: View {
                             .foregroundColor(.blue)
                     }
                     .buttonStyle(.borderless)
-                    .help("Set secret value")
+                    .disabled(!writeAvailable)
+                    .help(writeAvailable ? "Set secret value" : (writeReason ?? "Writes are unavailable."))
                 }
             }
         }

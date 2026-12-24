@@ -674,10 +674,14 @@ export interface EnvVarStatus {
   is_set: boolean
 }
 
+export type KeyringSecretState = 'set' | 'missing' | 'unknown'
+
 export interface KeyringSecretStatus {
   secret_ref: SecretRef
-  // true = set, false = definitely missing, null = cannot tell (locked keyring).
-  is_set: boolean | null
+  // Wire compatibility: false covers both missing and unknown on old servers.
+  // New servers also send state so clients can distinguish the two.
+  is_set: boolean
+  state?: KeyringSecretState
 }
 
 export interface ConfigSecretsResponse {
@@ -685,11 +689,13 @@ export interface ConfigSecretsResponse {
   environment_vars: EnvVarStatus[]
   total_secrets: number
   total_env_vars: number
-  // FR-065: whether the OS keyring provider is usable, and why not when it
-  // isn't — the Paste/Manual/Catalog secret toggle disables itself with this
-  // reason instead of failing silently on Add.
+  // FR-065: deterministic write-gate availability and reason for Add/Store
+  // surfaces (headless or macOS write opt-in).
   keyring_available: boolean
   keyring_reason?: string
+  // Prompt-free read availability used to explain unknown per-entry state.
+  keyring_read_available?: boolean
+  keyring_read_reason?: string
 }
 
 // Tool Call History types

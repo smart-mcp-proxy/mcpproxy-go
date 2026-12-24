@@ -184,9 +184,10 @@ func (r *Resolver) KeyringAvailability() (bool, string) {
 	return false, "keyring unavailable"
 }
 
-// KeyringAvailabilityContext is the deadline-aware variant for the REST
+// KeyringAvailabilityContext is the deadline-aware READ variant for the REST
 // status path. The real keyring provider uses a non-interactive probe on
-// Linux so merely opening /secrets/config cannot raise an unlock prompt.
+// Linux so merely opening /secrets/config cannot raise an unlock prompt. It
+// does not apply write-only gates such as the macOS keychain opt-in.
 func (r *Resolver) KeyringAvailabilityContext(ctx context.Context) (bool, string) {
 	provider, exists := r.providers["keyring"]
 	if !exists {
@@ -197,7 +198,27 @@ func (r *Resolver) KeyringAvailabilityContext(ctx context.Context) (bool, string
 	}); ok {
 		return reasoned.IsAvailableWithReasonContext(ctx)
 	}
-	return r.KeyringAvailability()
+	if provider.IsAvailable() {
+		return true, ""
+	}
+	return false, "keyring unavailable"
+}
+
+// KeyringWriteGate reports deterministic write refusals without running the
+// prompt-capable availability probe. The REST Add controls use this so a
+// desktop Secret Service that merely has not been activated yet remains an
+// explicit write option.
+func (r *Resolver) KeyringWriteGate() (bool, string) {
+	provider, exists := r.providers["keyring"]
+	if !exists {
+		return false, "no keyring provider registered"
+	}
+	if gate, ok := provider.(interface{ WriteGate() (bool, string) }); ok {
+		return gate.WriteGate()
+	}
+	// Test doubles and alternate providers can decide via Store itself; do not
+	// block the UI on an unknown deterministic gate.
+	return true, ""
 }
 
 // nonInteractiveKeyringReader is implemented by the real KeyringProvider and
@@ -465,11 +486,11 @@ func (r *Resolver) ExtractConfigSecrets(ctx context.Context, v interface{}) (*Co
 	allRefs := []Ref{}
 	r.extractSecretRefs(reflect.ValueOf(v), "", &allRefs)
 
-	// Probe keyring availability once for the whole snapshot. When the status
-	// probe says the keyring is not usable, every reference is reported as
-	// unknown rather than missing: the same gate backs Store/Delete, so the
-	// UI must not offer writes that would be rejected.
-	keyringAvailable, keyringReason := r.KeyringAvailabilityContext(ctx)
+	// Probe read availability once for the whole snapshot. When the read
+	// probe cannot safely resolve entries, report them as unknown rather than
+	// missing. This is independent of the write gate; macOS read access works
+	// even when writes require an explicit opt-in.
+	readAvailable, readReason := r.KeyringAvailabilityContext(ctx)
 
 	// Separate secrets by type
 	var keyringStatus []KeyringSecretStatus
@@ -479,21 +500,31 @@ func (r *Resolver) ExtractConfigSecrets(ctx context.Context, v interface{}) (*Co
 	for _, ref := range allRefs {
 		switch ref.Type {
 		case "keyring":
-			// Check if keyring secret can be resolved. The status path must
-			// never trigger an unlock prompt, so prefer the non-interactive
-			// reader; see keyringRefState. A nil state means locked/unknown
-			// rather than definitely missing.
-			var isSet *bool
-			if keyringAvailable {
+			// The status path must never trigger an unlock prompt, so prefer
+			// the non-interactive reader; see keyringRefState. A nil state
+			// means locked/unknown rather than definitely missing.
+			var state *bool
+			if readAvailable {
 				if provider, exists := r.providers["keyring"]; exists {
-					isSet = keyringRefState(ctx, provider, ref)
+					state = keyringRefState(ctx, provider, ref)
 				}
 			}
 
-			keyringStatus = append(keyringStatus, KeyringSecretStatus{
-				Ref:   ref,
-				IsSet: isSet,
-			})
+			status := KeyringSecretStatus{Ref: ref}
+			switch {
+			case state == nil:
+				// Keep is_set=false for old clients and use the optional state
+				// field to distinguish unknown from a definite missing entry.
+				status.IsSet = false
+				status.State = KeyringSecretStateUnknown
+			case *state:
+				status.IsSet = true
+				status.State = KeyringSecretStateSet
+			default:
+				status.IsSet = false
+				status.State = KeyringSecretStateMissing
+			}
+			keyringStatus = append(keyringStatus, status)
 		case "env":
 			envRefs = append(envRefs, ref)
 
@@ -513,12 +544,12 @@ func (r *Resolver) ExtractConfigSecrets(ctx context.Context, v interface{}) (*Co
 	}
 
 	return &ConfigSecretsResponse{
-		Secrets:          keyringStatus,
-		EnvironmentVars:  envStatus,
-		TotalSecrets:     len(keyringStatus),
-		TotalEnvVars:     len(envRefs),
-		KeyringAvailable: keyringAvailable,
-		KeyringReason:    keyringReason,
+		Secrets:              keyringStatus,
+		EnvironmentVars:      envStatus,
+		TotalSecrets:         len(keyringStatus),
+		TotalEnvVars:         len(envRefs),
+		KeyringReadAvailable: readAvailable,
+		KeyringReadReason:    readReason,
 	}, nil
 }
 

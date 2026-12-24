@@ -436,31 +436,42 @@ func (p *KeyringProvider) IsAvailable() bool {
 }
 
 // IsAvailableWithReason behaves like IsAvailable but also returns a short,
-// user-facing reason when unavailable ("" when available). Used by
-// GET /secrets/config (FR-065) so the Web/macOS/CLI secret toggle can explain
-// why it is disabled instead of just going dark, and by the CLI's
-// applySecretFlags pre-check before --secret-env/--secret-header.
+// user-facing reason when unavailable ("" when available). It is the CLI
+// write preflight for applySecretFlags before --secret-env/--secret-header.
+// The REST status path uses WriteGate for keyring_available and
+// IsAvailableWithReasonContext for keyring_read_available instead.
 //
-// Both of those callers care about WRITE availability, not just whether a
-// read-only probe succeeds: Store() has its own hard gate on macOS (it
-// refuses unconditionally unless the caller opted in via
-// MCPPROXY_KEYRING_WRITE / SetWritesEnabled — see writesEnabled()), because
-// keyring.Set can pop a destructive system modal there. A plain probe-based
-// answer would tell a headless `mcpproxy serve` or the CLI's own in-process
-// resolver "available", and the very next Store() call would then fail with
-// ErrKeyringUnavailable. So this checks the macOS write gate first and only
-// falls through to the read-only probe once writes are actually permitted.
+// This caller cares about WRITE availability, not just whether a read-only
+// probe succeeds: Store() has its own hard gate on macOS (it refuses
+// unconditionally unless the caller opted in via MCPPROXY_KEYRING_WRITE /
+// SetWritesEnabled — see writesEnabled()), because keyring.Set can pop a
+// destructive system modal there. A plain probe-based answer would tell a
+// headless `mcpproxy serve` or the CLI's own in-process resolver "available",
+// and the very next Store() call would then fail with ErrKeyringUnavailable.
+// So this checks the macOS write gate first and only falls through to the
+// read-only probe once writes are actually permitted.
 const macWriteOptInReason = "OS keychain writes require opting in on macOS outside the tray app (set MCPPROXY_KEYRING_WRITE=1, or use the tray, which opts in automatically)"
 
-// IsAvailableWithReason is the legacy interactive/write preflight used by
-// the CLI. It deliberately keeps the go-keyring Get probe, which can activate
-// the Secret Service or raise an unlock prompt for an explicit `secrets set`.
-func (p *KeyringProvider) IsAvailableWithReason() (bool, string) {
+// WriteGate reports the deterministic conditions under which Store/Delete
+// refuse a write, without running the prompt-capable availability probe. The
+// REST UI uses it to decide whether Add controls can be offered; it must not
+// block read-only status on macOS when writes are not opted in.
+func (p *KeyringProvider) WriteGate() (bool, string) {
 	if isHeadlessEnvironment() {
 		return false, headlessUnavailableReason()
 	}
 	if runtime.GOOS == "darwin" && !p.writesEnabled() {
 		return false, macWriteOptInReason
+	}
+	return true, ""
+}
+
+// IsAvailableWithReason is the legacy interactive/write preflight used by
+// the CLI. It deliberately keeps the go-keyring Get probe, which can activate
+// the Secret Service or raise an unlock prompt for an explicit `secrets set`.
+func (p *KeyringProvider) IsAvailableWithReason() (bool, string) {
+	if ok, reason := p.WriteGate(); !ok {
+		return false, reason
 	}
 	if p.IsAvailable() {
 		return true, ""
@@ -480,18 +491,16 @@ const (
 	keyringProbeUnavailable
 )
 
-// IsAvailableWithReasonContext is the deadline-aware variant used by the
-// REST status path. On Linux it prefers the non-interactive Secret Service
-// probe (no service activation, no unlock prompt); see
-// keyring_probe_linux.go. The headless answer deliberately matches
-// IsAvailable/Store so the Web UI never offers storage that POST /secrets
-// would reject.
+// IsAvailableWithReasonContext is the deadline-aware READ probe used by the
+// REST status path. It must not apply the macOS write opt-in gate: a core
+// without write opt-in can still read keychain values. On Linux it prefers the
+// non-interactive Secret Service probe (no service activation, no unlock
+// prompt); see keyring_probe_linux.go. The headless answer deliberately
+// matches IsAvailable/Store so the Web UI never offers storage that POST
+// /secrets would reject.
 func (p *KeyringProvider) IsAvailableWithReasonContext(ctx context.Context) (bool, string) {
 	if isHeadlessEnvironment() {
 		return false, headlessUnavailableReason()
-	}
-	if runtime.GOOS == "darwin" && !p.writesEnabled() {
-		return false, macWriteOptInReason
 	}
 	if available, reason, outcome := keyringStatusProbe(ctx, p); outcome != keyringProbeFallback {
 		if available {

@@ -108,16 +108,16 @@ func TestLinuxKeyringPrivateSession(t *testing.T) {
 		Token string
 	}{Token: "${keyring:keyring-fixture}"}
 	for _, step := range []struct {
-		phase   string
-		want    error
-		wantSet *bool
+		phase     string
+		want      error
+		wantState string
 	}{
-		{"unavailable", ErrKeyringReadUnavailable, nil},
-		{"missing", ErrKeyringReadMissing, boolPtr(false)},
-		{"blank", ErrKeyringReadMissing, boolPtr(false)},
-		{"present", nil, boolPtr(true)},
-		{"locked", ErrKeyringReadLocked, nil},
-		{"present", nil, boolPtr(true)},
+		{"unavailable", ErrKeyringReadUnavailable, KeyringSecretStateUnknown},
+		{"missing", ErrKeyringReadMissing, KeyringSecretStateMissing},
+		{"blank", ErrKeyringReadMissing, KeyringSecretStateMissing},
+		{"present", nil, KeyringSecretStateSet},
+		{"locked", ErrKeyringReadLocked, KeyringSecretStateUnknown},
+		{"present", nil, KeyringSecretStateSet},
 	} {
 		require.True(t, lines.Scan(), "fixture stopped before %s", step.phase)
 		require.Equal(t, step.phase, lines.Text())
@@ -148,16 +148,14 @@ func TestLinuxKeyringPrivateSession(t *testing.T) {
 			require.Less(t, time.Since(start), 5*time.Second, "locked reads waited for a prompt")
 		}
 		// The REST status snapshot must use the same non-interactive read.
-		// Locked/unavailable phases are unknown (nil), not definitely missing.
+		// Locked/unavailable phases are unknown, not definitely missing; the
+		// wire boolean stays false for both false states.
 		status, err := r.ExtractConfigSecrets(ctx, &statusCfg)
 		require.NoError(t, err)
 		require.Len(t, status.Secrets, 1)
-		if step.wantSet == nil {
-			require.Nil(t, status.Secrets[0].IsSet, step.phase)
-		} else {
-			require.NotNil(t, status.Secrets[0].IsSet, step.phase)
-			require.Equal(t, *step.wantSet, *status.Secrets[0].IsSet, step.phase)
-		}
+		secretStatus := status.Secrets[0]
+		require.Equal(t, step.wantState, secretStatus.State, step.phase)
+		require.Equal(t, step.wantState == KeyringSecretStateSet, secretStatus.IsSet, step.phase)
 		_, err = io.WriteString(ack, "next\n")
 		require.NoError(t, err)
 	}
