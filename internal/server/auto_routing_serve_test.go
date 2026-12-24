@@ -753,16 +753,20 @@ func TestAutoServing_AReconnectCountsNothing(t *testing.T) {
 	}
 }
 
-// BenchmarkAutoServing_Connect measures SC-004: the p95 of an initialize under
-// auto against the one under retrieve_tools. Not a test, because the race
-// detector and a shared runner stretch it by more than the bound. Run with
-// -benchtime=200x and without -race.
+// BenchmarkAutoServing_Connect compares the p95 of a warm initialize under auto
+// with the one under retrieve_tools, for the cached half of SC-004. It times
+// the whole client round trip, which is a little more than SC-004 bounds, and
+// logs the first verdict. Not a test, because the race detector and a shared
+// runner stretch it by more than the bound. Run with -benchtime=200x and
+// without -race.
 func BenchmarkAutoServing_Connect(b *testing.B) {
 	f := newAutoFixture(b, loadDeferredLargeCorpus(b), nil)
 	auto := f.serve(b)
 	hs := httptest.NewServer(f.p.mainServer.mcpAuthMiddleware(mcpserver.NewStreamableHTTPServer(f.p.callToolServer, clientFacingStreamableOptions(nil)...)))
 	b.Cleanup(func() { closeHTTPFixture(hs) })
+	start := time.Now()
 	connectAuto(b, auto, "")
+	b.Logf("first verdict %s", time.Since(start))
 	for _, bc := range []struct{ name, url string }{{"retrieve_tools", hs.URL}, {"auto", auto}} {
 		b.Run(bc.name, func(b *testing.B) {
 			var took []time.Duration
