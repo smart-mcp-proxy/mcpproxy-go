@@ -31,9 +31,8 @@ const (
 	RoutingModeRetrieveTools = "retrieve_tools" // Default: BM25 search via retrieve_tools + call_tool_read/write/destructive
 	RoutingModeDirect        = "direct"         // All upstream tools exposed directly with serverName__toolName naming
 	RoutingModeCodeExecution = "code_execution" // JS orchestration via code_execution tool with tool catalog
-	// RoutingModeAuto (Spec 104, preview): measures per session which surface
-	// fits context_budget_tokens and records the verdict. /mcp still serves the
-	// retrieve_tools surface.
+	// RoutingModeAuto (Spec 104): /mcp serves each session the largest of three
+	// surfaces that fits context_budget_tokens.
 	RoutingModeAuto = "auto"
 
 	// DefaultContextBudgetTokens is the Spec 104 tools/list budget when
@@ -678,7 +677,7 @@ type Config struct {
 
 	// Routing mode (Spec 031): how MCP tools are exposed to clients
 	// Valid values: "retrieve_tools" (default), "direct", "code_execution",
-	// "auto" (Spec 104 preview: measured and recorded, not yet served)
+	// "auto" (Spec 104: chosen per session)
 	RoutingMode string `json:"routing_mode,omitempty" mapstructure:"routing-mode"`
 
 	// ContextBudgetTokens (Spec 104) is the most tokens the initial tools/list

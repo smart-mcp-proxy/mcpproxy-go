@@ -36,6 +36,12 @@ func (p *MCPProxyServer) NotifyBindingChanged(tokenName string) {
 // server in turn (a session lives on exactly one, the others answer
 // ErrSessionNotFound), so a session is notified exactly once.
 func (p *MCPProxyServer) sendToolsListChanged(target sessionTarget) {
+	if target.Server == nil || p.autoRungOf(target.Server) != "" {
+		p.autoRouting.wake() // tells it if its listing changed
+		if target.Server != nil {
+			return
+		}
+	}
 	candidates := []*mcpserver.MCPServer{target.Server}
 	if target.Server == nil {
 		candidates = []*mcpserver.MCPServer{p.server, p.directServer, p.codeExecServer, p.callToolServer}

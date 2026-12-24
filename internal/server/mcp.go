@@ -20,6 +20,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cache"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/callerr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -334,8 +335,11 @@ type MCPProxyServer struct {
 	// together under it, and a retirement detaches all three under it. It is
 	// never held across serving a request or shutting a transport down.
 	singleServerOpts []mcpserver.ServerOption
-	singleServersMu  sync.Mutex
-	singleServers    map[string]*singleServerSurface
+	// routingBaseOpts are the options every routing-mode server starts from
+	// (Spec 104 builds its instances from them).
+	routingBaseOpts []mcpserver.ServerOption
+	singleServersMu sync.Mutex
+	singleServers   map[string]*singleServerSurface
 	// singleServerGens is each endpoint's generation. It only grows within a
 	// process; a retirement advances it, so the session ids it issued earlier
 	// are refused.
@@ -2455,6 +2459,9 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 	// buildToolEntry below, after the query/rank/filter pipeline completed.
 	detailParam := request.GetString("detail", "")
 	responseMode := p.effectiveToolResponseMode(detailParam)
+	if p.autoRungOf(mcpserver.ServerFromContext(ctx)) == autoroute.RetrieveCompact && detailParam != responseMode {
+		responseMode = config.ToolResponseModeCompact // Spec 104 FR-015: only the call itself can ask for more
+	}
 	if routingMode == config.RoutingModeCodeExecution {
 		// FR-011 / spec §Out-of-scope: describe_tool is not exposed on the
 		// code-execution surface in v1, so a compact response would point the

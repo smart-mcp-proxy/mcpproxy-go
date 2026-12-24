@@ -250,7 +250,7 @@ func (p *MCPProxyServer) currentResourceStamp(server string) (upstream.ResourceS
 // surfaces. /mcp/s/<server> is not one of them.
 func (p *MCPProxyServer) routingModeServers() []*mcpserver.MCPServer {
 	var out []*mcpserver.MCPServer
-	for _, srv := range []*mcpserver.MCPServer{p.server, p.directServer, p.codeExecServer, p.callToolServer} {
+	for _, srv := range append([]*mcpserver.MCPServer{p.server, p.directServer, p.codeExecServer, p.callToolServer}, p.autoSurfaces()...) {
 		if srv != nil {
 			out = append(out, srv)
 		}

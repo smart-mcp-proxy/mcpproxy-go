@@ -409,18 +409,18 @@ func TestHandleGetRouting_AutoRouting(t *testing.T) {
 		require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 		return resp.Data
 	}
-	status := &autoroute.Status{BudgetTokens: 12000, State: autoroute.StateDecided, Snapshot: autoroute.Snapshot{
+	status := &autoroute.Status{Applied: true, BudgetTokens: 12000, State: autoroute.StateDecided, Snapshot: autoroute.Snapshot{
 		Latest: []autoroute.Record{{Rung: autoroute.DirectFull, Reason: autoroute.Fitted}}, Recent: []autoroute.Record{},
 	}}
 
 	admin := get(t, config.RoutingModeAuto, status, auth.AdminContext())
 	assert.Equal(t, "auto", admin["routing_mode"])
-	assert.Contains(t, admin["description"], "preview")
-	assert.NotContains(t, admin["available_modes"], "auto", "not offered while it is a preview")
+	assert.Contains(t, admin["description"], "context_budget_tokens")
+	assert.NotContains(t, admin["available_modes"], "auto", "not offered as a choice yet")
 	assert.Equal(t, false, admin["restart_required"])
 	ar, ok := admin["auto_routing"].(map[string]interface{})
 	require.True(t, ok)
-	assert.Equal(t, false, ar["applied"])
+	assert.Equal(t, true, ar["applied"])
 	assert.Equal(t, "decided", ar["state"])
 	assert.Equal(t, "direct_full", ar["latest"].([]interface{})[0].(map[string]interface{})["rung"])
 	assert.Equal(t, []interface{}{}, ar["recent"])

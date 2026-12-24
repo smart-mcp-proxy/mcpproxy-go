@@ -1734,7 +1734,7 @@ func (s *Server) handleGetStatus(w http.ResponseWriter, r *http.Request) {
 	s.writeSuccess(w, response)
 }
 
-const autoRoutingDescription = "Records which tool surface fits context_budget_tokens (preview); serves retrieve_tools + call_tool variants"
+const autoRoutingDescription = "Serves each session the largest tool surface that fits context_budget_tokens"
 
 // handleGetRouting godoc
 // @Summary Get routing mode information
@@ -1743,7 +1743,7 @@ const autoRoutingDescription = "Records which tool surface fits context_budget_t
 // @Description restart-pending value persisted on disk (empty when there is none).
 // @Description tool_response_mode and direct_tool_response_mode report the two serialization axes, resolved.
 // @Description auto_routing (administrators, only while routing_mode is auto) carries the measured verdicts;
-// @Description applied is false: the auto mode is a preview and /mcp serves the retrieve_tools surface.
+// @Description applied is true when /mcp serves each session the surface its verdict names.
 // @Tags status
 // @Produce json
 // @Security ApiKeyAuth
