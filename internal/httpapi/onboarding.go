@@ -318,6 +318,7 @@ func (s *Server) computeOnboardingState(ctx context.Context) (*OnboardingStateRe
 		state = &storage.OnboardingState{}
 	}
 	resp.State = *state
+	resp.State.ClientLastFrom = nil // Spec 145 FR-055: only the clients doors show addresses
 
 	// Spec 046 v2: pull activation state for the Verify tab.
 	resp.FirstMCPClientEver, resp.MCPClientsSeenEver = s.controller.GetActivationFirstMCPClient()

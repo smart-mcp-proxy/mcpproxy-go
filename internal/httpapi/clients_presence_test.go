@@ -317,8 +317,8 @@ func TestClientsPresence_SeparatesTransformedNameFromFormerSuffixLookalike(t *te
 	digest := transformed.Key[strings.LastIndexByte(transformed.Key, ':')+1:]
 	ordinaryName := "zed-" + digest
 	ordinary := clientidentity.FromRaw(ordinaryName)
-	rt.RecordClientSeen(transformedName)
-	rt.RecordClientSeen(ordinaryName)
+	rt.RecordClientSeen(transformedName, nil)
+	rt.RecordClientSeen(ordinaryName, nil)
 	state, err := rt.GetOnboardingState()
 	require.NoError(t, err)
 	require.Len(t, state.ClientLastSeen, 2, "each raw name must retain its own serialized presence key")
@@ -376,7 +376,7 @@ func TestClientsPresence_InitializeAndSessionShareUnknownIdentity(t *testing.T) 
 	t.Cleanup(func() { require.NoError(t, rt.Close()) })
 
 	const rawName = "\x1bcursor"
-	rt.RecordClientSeen(rawName)
+	rt.RecordClientSeen(rawName, nil)
 	state, err := rt.GetOnboardingState()
 	require.NoError(t, err)
 	ctrl := &clientPresenceController{state: state, sessions: []*contracts.MCPSession{{
@@ -522,8 +522,8 @@ func TestClientsPresence_CreditsBridgedClaudeDesktopAndCodex(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, rt.Close()) })
 
-	rt.RecordClientSeen("claude-ai (via mcp-remote 0.15.2)")
-	rt.RecordClientSeen("codex-mcp-client")
+	rt.RecordClientSeen("claude-ai (via mcp-remote 0.15.2)", nil)
+	rt.RecordClientSeen("codex-mcp-client", nil)
 	state, err := rt.GetOnboardingState()
 	require.NoError(t, err)
 	ctrl := &clientPresenceController{state: state, sessions: []*contracts.MCPSession{
