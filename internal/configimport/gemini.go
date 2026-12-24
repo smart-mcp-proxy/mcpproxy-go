@@ -22,7 +22,8 @@ type GeminiMCPGlobal struct {
 type GeminiServerConfig struct {
 	// Transport (httpUrl > url > command)
 	HTTPUrl string `json:"httpUrl,omitempty"` // HTTP streaming (priority)
-	URL     string `json:"url,omitempty"`     // SSE endpoint
+	URL     string `json:"url,omitempty"`     // SSE endpoint, unless Type says http
+	Type    string `json:"type,omitempty"`    // stdio, sse, http; written by "gemini mcp add"
 	Command string `json:"command,omitempty"` // Stdio
 
 	// Common
@@ -88,6 +89,9 @@ func (p *GeminiParser) Parse(content []byte) ([]*ParsedServer, error) {
 			url = serverCfg.HTTPUrl
 		} else if serverCfg.URL != "" {
 			protocol = "sse"
+			if serverCfg.Type == "http" {
+				protocol = "http"
+			}
 			url = serverCfg.URL
 		} else {
 			protocol = "stdio"

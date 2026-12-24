@@ -74,6 +74,25 @@ func TestGeminiParser_Parse(t *testing.T) {
 		}
 	})
 
+	t.Run("url_with_type", func(t *testing.T) {
+		// "gemini mcp add --transport http|sse" writes url plus type.
+		for typ, want := range map[string]string{"http": "http", "sse": "sse"} {
+			content := []byte(`{"mcpServers": {"remote": {"url": "https://api.example.com/mcp", "type": "` + typ + `"}}}`)
+
+			servers, err := parser.Parse(content)
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+
+			if servers[0].Fields["protocol"] != want {
+				t.Errorf("protocol for type %q should be %s, got %s", typ, want, servers[0].Fields["protocol"])
+			}
+			if servers[0].Fields["url"] != "https://api.example.com/mcp" {
+				t.Errorf("url for type %q should be kept, got %s", typ, servers[0].Fields["url"])
+			}
+		}
+	})
+
 	t.Run("oauth_mapping", func(t *testing.T) {
 		content, _ := os.ReadFile("testdata/gemini.json")
 		servers, _ := parser.Parse(content)
