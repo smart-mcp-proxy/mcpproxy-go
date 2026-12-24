@@ -110,13 +110,16 @@ func TestAllStreamableMountsUseSharedCaptureOptions(t *testing.T) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "server.go", nil, 0)
 	require.NoError(t, err)
-	var mounts int
+	var mounts, idleGuards int
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if ok && sel.Sel.Name == "guard" {
+			idleGuards++
+		}
 		if !ok || sel.Sel.Name != "NewStreamableHTTPServer" {
 			return true
 		}
@@ -136,6 +139,7 @@ func TestAllStreamableMountsUseSharedCaptureOptions(t *testing.T) {
 		return true
 	})
 	assert.Equal(t, 7, mounts, "/mcp, /mcp/all, /mcp/code, /mcp/call, /mcp/p/<slug>, /mcp/s/<server> and the remote /mcp/oauth/<client-id> transport (Spec 145)")
+	assert.Equal(t, mounts, idleGuards, "each transport's sessions go idle through idleSessions.guard (Spec 104)")
 
 	// singleServerStreamableOptions (the /mcp/s/<server> mount) must itself be
 	// built on clientFacingStreamableOptions.

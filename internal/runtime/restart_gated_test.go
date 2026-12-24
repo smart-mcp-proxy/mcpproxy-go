@@ -60,6 +60,10 @@ func TestPinRestartGatedCoversEveryRestartGatedField(t *testing.T) {
 		// (Runtime.New → SetSessionWindow); both settings UIs mark it
 		// restart-gated (review round 14, D1).
 		"session_retention_days": func(c *config.Config) { c.SessionRetentionDays = c.SessionRetentionDays + 23 },
+		// Spec 104 FR-004: the management tools are registered once, when the
+		// MCP servers are built.
+		"read_only_mode":     func(c *config.Config) { c.ReadOnlyMode = !c.ReadOnlyMode },
+		"disable_management": func(c *config.Config) { c.DisableManagement = !c.DisableManagement },
 	}
 
 	for name, mutate := range mutations {

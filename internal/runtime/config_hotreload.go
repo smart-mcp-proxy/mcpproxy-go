@@ -449,12 +449,6 @@ func DetectConfigChanges(oldCfg, newCfg *config.Config) *ConfigApplyResult {
 	}
 
 	// Security settings (can be hot-reloaded)
-	if oldCfg.ReadOnlyMode != newCfg.ReadOnlyMode {
-		result.ChangedFields = append(result.ChangedFields, "read_only_mode")
-	}
-	if oldCfg.DisableManagement != newCfg.DisableManagement {
-		result.ChangedFields = append(result.ChangedFields, "disable_management")
-	}
 	if oldCfg.AllowServerAdd != newCfg.AllowServerAdd {
 		result.ChangedFields = append(result.ChangedFields, "allow_server_add")
 	}
@@ -663,8 +657,10 @@ var undiffedHotConfigFields = []string{
 // is opened; adopting a new key mid-process would split oauth_tokens between
 // two keys. SessionRetentionDays (Spec 124) sets the work-session window once
 // in Runtime.New (ActivityService.SetSessionWindow). EnableClientFeatures is
-// declared to each upstream at initialize.
-var restartGatedConfigFields = []string{"TrayEndpoint", "EnableSocket", "DebugSearch", "Tokenizer", "EnablePrompts", "Instructions", "OAuthTokenEncryptionKey", "SessionRetentionDays", "EnableClientFeatures", "PolicyFile"}
+// declared to each upstream at initialize. ReadOnlyMode and DisableManagement
+// decide which management tools the MCP servers register when they are built
+// (Spec 104 FR-004).
+var restartGatedConfigFields = []string{"TrayEndpoint", "EnableSocket", "DebugSearch", "Tokenizer", "EnablePrompts", "Instructions", "OAuthTokenEncryptionKey", "SessionRetentionDays", "EnableClientFeatures", "PolicyFile", "ReadOnlyMode", "DisableManagement"}
 
 func configFieldValue(cfg *config.Config, goName string) interface{} {
 	return reflect.ValueOf(cfg).Elem().FieldByName(goName).Interface()
