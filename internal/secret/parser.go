@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	// secretRefRegex matches ${type:name} patterns
+	// secretRefRegex matches ${type:name} patterns anywhere in a string.
 	secretRefRegex = regexp.MustCompile(`\$\{([^:}]+):([^}]+)\}`)
 )
 

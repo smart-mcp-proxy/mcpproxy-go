@@ -18,6 +18,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -450,4 +451,122 @@ func TestRevokeLoggedOutToken_UnresolvedClientSecretIsNotSent(t *testing.T) {
 	assert.Equal(t, contracts.TokenRevocationSkipped, res.Status)
 	assert.Equal(t, "unresolved_secret", res.Detail)
 	assert.Empty(t, as.requests(), "the literal secret reference must not be sent")
+}
+
+// Issue #2396: the guard used the unanchored secret.IsSecretRef, so a
+// successfully resolved client secret whose own value merely contains a
+// ${type:name} substring was mistaken for an unresolved reference. When the
+// caller carries a clean resolution verdict, such a value must be sent.
+func TestRevokeLoggedOutToken_ResolvedSecretContainingRefPatternIsSent(t *testing.T) {
+	as := newRevokeAS(t)
+	sc := as.serverConfig("resolved-pattern")
+	sc.OAuth.ClientID = "static-client"
+	sc.OAuth.ClientSecret = "rotated-${env:OTHER_TOKEN}-value"
+
+	res := RevokeLoggedOutToken(Env{}, sc, taken(liveRecord()), nil,
+		WithUnresolvedClientCredentials(UnresolvedClientCredentials{}))
+	assert.Equal(t, contracts.TokenRevocationRevoked, res.Status,
+		"a resolved secret that only contains a reference pattern must still be revoked")
+	reqs := as.requests()
+	require.Len(t, reqs, 2, "refresh and access token are both revoked")
+	assert.Equal(t, "rotated-${env:OTHER_TOKEN}-value", reqs[0].Get("client_secret"))
+	assert.Equal(t, "static-client", reqs[0].Get("client_id"))
+}
+
+// Case 1 from review: without a verdict the resolution is unverified, so the
+// conservative substring check stays in force and a partly unresolved value
+// is refused even though it is not one complete reference.
+func TestRevokeLoggedOutToken_NoVerdictKeepsSubstringGuard(t *testing.T) {
+	for _, secret := range []string{"prefix-${env:X}", "${env:X}-suffix", "${env:missing}"} {
+		as := newRevokeAS(t)
+		sc := as.serverConfig("unverified")
+		sc.OAuth.ClientID = "static-client"
+		sc.OAuth.ClientSecret = secret
+
+		res := RevokeLoggedOutToken(Env{}, sc, taken(liveRecord()), nil)
+		assert.Equal(t, contracts.TokenRevocationSkipped, res.Status, secret)
+		assert.Equal(t, "unresolved_secret", res.Detail, secret)
+		assert.Empty(t, as.requests(), secret)
+	}
+}
+
+// Case 2 from review: the persisted/stored pair is not described by the
+// config verdict, so it is checked on its own even when a verdict is present
+// and the config has no static client.
+func TestRevokeLoggedOutToken_StoredPairIsCheckedDespiteVerdict(t *testing.T) {
+	for _, storedSecret := range []string{"${env:X}", "prefix-${env:X}"} {
+		as := newRevokeAS(t)
+		sc := as.serverConfig("stored")
+		// OAuth block exists but names no static client, so the record pair is used.
+		rec := liveRecord()
+		rec.ClientID = "dcr-client"
+		rec.ClientSecret = storedSecret
+
+		res := RevokeLoggedOutToken(Env{}, sc, taken(rec), nil,
+			WithUnresolvedClientCredentials(UnresolvedClientCredentials{}))
+		assert.Equal(t, contracts.TokenRevocationSkipped, res.Status, storedSecret)
+		assert.Equal(t, "unresolved_secret", res.Detail, storedSecret)
+		assert.Empty(t, as.requests(), storedSecret)
+	}
+}
+
+// A nil option must not panic.
+func TestRevokeLoggedOutToken_NilOptionIsIgnored(t *testing.T) {
+	as := newRevokeAS(t)
+	sc := as.serverConfig("nil-opt")
+	sc.OAuth.ClientID = "static-client"
+	sc.OAuth.ClientSecret = revokeTestSecret
+
+	res := RevokeLoggedOutToken(Env{}, sc, taken(liveRecord()), nil, nil)
+	assert.Equal(t, contracts.TokenRevocationRevoked, res.Status)
+}
+
+// The expansion-error field paths map to the two OAuth credentials.
+func TestUnresolvedClientCredentialsFromExpansion(t *testing.T) {
+	errs := []secret.SecretExpansionError{
+		{FieldPath: "URL"},
+		{FieldPath: "OAuth.ClientID"},
+		{FieldPath: "Headers[Authorization]"},
+		{FieldPath: "OAuth.ClientSecret"},
+		{FieldPath: "OAuth.Scopes"},
+	}
+	got := UnresolvedClientCredentialsFromExpansion(errs)
+	assert.True(t, got.ClientID)
+	assert.True(t, got.ClientSecret)
+
+	none := UnresolvedClientCredentialsFromExpansion([]secret.SecretExpansionError{{FieldPath: "URL"}})
+	assert.False(t, none.ClientID)
+	assert.False(t, none.ClientSecret)
+}
+
+// The resolver verdict is authoritative: a field expansion that failed is
+// skipped even when the retained value no longer matches the loose pattern.
+func TestRevokeLoggedOutToken_CarriedUnresolvedVerdictSkips(t *testing.T) {
+	as := newRevokeAS(t)
+	sc := as.serverConfig("carried-skip")
+	sc.OAuth.ClientID = "static-client"
+	sc.OAuth.ClientSecret = "literal-credential-text"
+
+	res := RevokeLoggedOutToken(Env{}, sc, taken(liveRecord()), nil,
+		WithUnresolvedClientCredentials(UnresolvedClientCredentials{ClientSecret: true}))
+	assert.Equal(t, contracts.TokenRevocationSkipped, res.Status)
+	assert.Equal(t, "unresolved_secret", res.Detail)
+	assert.Empty(t, as.requests())
+}
+
+// A successful resolution carries a clear verdict, so a secret whose resolved
+// value is itself exactly a ${type:name}-shaped string is sent rather than
+// re-inspected and rejected.
+func TestRevokeLoggedOutToken_CarriedResolvedVerdictSendsRefShapedValue(t *testing.T) {
+	as := newRevokeAS(t)
+	sc := as.serverConfig("carried-resolved")
+	sc.OAuth.ClientID = "static-client"
+	sc.OAuth.ClientSecret = "${env:LOOKS_LIKE_REF}"
+
+	res := RevokeLoggedOutToken(Env{}, sc, taken(liveRecord()), nil,
+		WithUnresolvedClientCredentials(UnresolvedClientCredentials{}))
+	assert.Equal(t, contracts.TokenRevocationRevoked, res.Status)
+	reqs := as.requests()
+	require.Len(t, reqs, 2)
+	assert.Equal(t, "${env:LOOKS_LIKE_REF}", reqs[0].Get("client_secret"))
 }
