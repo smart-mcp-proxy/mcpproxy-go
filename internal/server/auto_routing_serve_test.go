@@ -725,31 +725,60 @@ func TestAutoServing_ThroughTheRealServer(t *testing.T) {
 	assert.True(t, env.proxyServer.AutoRouting().Applied)
 }
 
-// SC-004, with room for a loaded CI runner; the numbers are logged.
-func TestAutoServing_ConnectLatency(t *testing.T) {
-	if testing.Short() {
-		t.Skip("200 sessions")
+// SC-004: a session on an unchanged catalog reuses the token counts. The cached
+// counts are falsified, so a verdict that counted again would show the true ones.
+func TestAutoServing_AReconnectCountsNothing(t *testing.T) {
+	f := newAutoFixture(t, []*config.ToolMetadata{readTool("a", "one"), readTool("b", "two")}, nil)
+	url := f.serve(t)
+	connectAuto(t, url, "")
+	r := f.p.autoRouting
+	want := r.snapshot().Latest[0].Candidates
+
+	const off = 100_000
+	r.countMu.Lock()
+	require.NotEmpty(t, r.counts)
+	for hash := range r.counts {
+		r.counts[hash] += off
 	}
-	f := newAutoFixture(t, loadDeferredLargeCorpus(t), nil)
-	auto := f.serve(t)
+	r.countMu.Unlock()
+
+	budget := f.rt.Config().EffectiveContextBudgetTokens() + 1 // a new record, the same listings
+	f.rt.Config().ContextBudgetTokens = &budget
+	connectAuto(t, url, "")
+	rec := r.snapshot().Latest[0]
+	require.Equal(t, budget, rec.BudgetTokens)
+	for i, c := range rec.Candidates {
+		require.NotNil(t, c.Tokens)
+		assert.Equalf(t, *want[i].Tokens+off, *c.Tokens, "%s was counted again", c.Rung)
+	}
+}
+
+// BenchmarkAutoServing_Connect compares the p95 of a warm initialize under auto
+// with the one under retrieve_tools, for the cached half of SC-004. It times
+// the whole client round trip, which is a little more than SC-004 bounds, and
+// logs the first verdict. Not a test, because the race detector and a shared
+// runner stretch it by more than the bound. Run with -benchtime=200x and
+// without -race.
+func BenchmarkAutoServing_Connect(b *testing.B) {
+	f := newAutoFixture(b, loadDeferredLargeCorpus(b), nil)
+	auto := f.serve(b)
 	hs := httptest.NewServer(f.p.mainServer.mcpAuthMiddleware(mcpserver.NewStreamableHTTPServer(f.p.callToolServer, clientFacingStreamableOptions(nil)...)))
-	t.Cleanup(func() { closeHTTPFixture(hs) })
+	b.Cleanup(func() { closeHTTPFixture(hs) })
 	start := time.Now()
-	connectAuto(t, auto, "")
-	first := time.Since(start)
-	p95 := func(url string) time.Duration {
-		var took []time.Duration
-		for range 200 {
-			start := time.Now()
-			connectAuto(t, url, "")
-			took = append(took, time.Since(start))
-		}
-		slices.Sort(took)
-		return took[189]
+	connectAuto(b, auto, "")
+	b.Logf("first verdict %s", time.Since(start))
+	for _, bc := range []struct{ name, url string }{{"retrieve_tools", hs.URL}, {"auto", auto}} {
+		b.Run(bc.name, func(b *testing.B) {
+			var took []time.Duration
+			for range b.N {
+				start := time.Now()
+				connectAuto(b, bc.url, "")
+				took = append(took, time.Since(start))
+			}
+			slices.Sort(took)
+			b.ReportMetric(float64(took[len(took)*95/100].Microseconds())/1000, "p95-ms")
+		})
 	}
-	base, cached := p95(hs.URL), p95(auto)
-	t.Logf("527 tools: first verdict %s; p95 of an initialize: retrieve_tools %s, auto %s", first, base, cached)
-	assert.Less(t, cached, base+time.Second)
 }
 
 type brokenWriter struct{ http.ResponseWriter }
