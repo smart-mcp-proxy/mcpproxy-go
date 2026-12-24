@@ -448,7 +448,7 @@ func TestAutoRoutingOnTheReadDoors(t *testing.T) {
 		admin := get(t, srv, srv.handleGetRouting, auth.AdminContext())
 		assert.Equal(t, "auto", admin["routing_mode"])
 		assert.Contains(t, admin["description"], "context_budget_tokens")
-		assert.NotContains(t, admin["available_modes"], "auto", "not offered as a choice yet")
+		assert.Equal(t, []interface{}{"retrieve_tools", "direct", "code_execution", "auto"}, admin["available_modes"])
 		ar := admin["auto_routing"].(map[string]interface{})
 		assert.Equal(t, true, ar["applied"])
 		assert.Equal(t, "decided", ar["state"])

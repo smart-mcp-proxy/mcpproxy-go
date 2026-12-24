@@ -276,7 +276,7 @@ func (s *Server) clientRoutingPayload() map[string]interface{} {
 		"routing_mode":              routingMode,
 		"description":               description,
 		"endpoints":                 map[string]interface{}{"default": "/mcp", "direct": "/mcp/all", "code_execution": "/mcp/code", "retrieve_tools": "/mcp/call"},
-		"available_modes":           []string{config.RoutingModeRetrieveTools, config.RoutingModeDirect, config.RoutingModeCodeExecution},
+		"available_modes":           availableRoutingModes,
 		"code_execution_enabled":    codeExecutionEnabled,
 		"tool_response_mode":        toolResponseMode,
 		"direct_tool_response_mode": directToolResponseMode,

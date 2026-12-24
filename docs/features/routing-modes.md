@@ -116,6 +116,26 @@ surface of each live session.
 
 Verdicts are kept in memory and end with the process.
 
+### In the Web UI and the macOS app
+
+While `auto` is served, the **Mode** control under **Clients → Endpoint & mode** in
+the Web UI, the page of the same name in the macOS app and the **Routing** line of
+the tray menu show the latest decision of a session without a token or profile scope: the list it
+got, its tokens against the budget, the reason, and the size of all three lists
+(none if nothing could be measured).
+They use these names:
+
+| Name | Surface |
+|------|---------|
+| All tools, full schemas | `direct_full` |
+| All tools, signatures | `direct_deferred` |
+| Search first | `retrieve_compact` |
+
+If only clients with a token or profile have connected, they show the latest of
+those decisions and say so. The budget is **Token budget for Auto** in
+**Settings → General**. If `MCPPROXY_CONTEXT_BUDGET_TOKENS` is set, the saved
+value has no effect and the save message says so.
+
 ### In the command line
 
 `mcpproxy status` and `mcpproxy doctor` print the decision:
@@ -196,7 +216,7 @@ Auto routing: latest decision
   Decided:          2026-12-24T09:30:00Z
   Measured with:    cl100k_base
   Revision:         4f1c2a90
-  Warning: no tool surface fits context_budget_tokens; the smallest one is served anyway. Raise the budget or enable fewer tools
+  Warning: no tool surface fits context_budget_tokens; retrieve_compact is served anyway. Raise the budget or enable fewer tools
 ```
 
 Before the first session on `/mcp`, and with a daemon older than this feature:
@@ -395,7 +415,7 @@ curl -H "X-API-Key: your-key" http://127.0.0.1:8080/api/v1/routing
     "code_execution": "/mcp/code",
     "retrieve_tools": "/mcp/call"
   },
-  "available_modes": ["retrieve_tools", "direct", "code_execution"],
+  "available_modes": ["retrieve_tools", "direct", "code_execution", "auto"],
   "tool_response_mode": "full",
   "direct_tool_response_mode": "full",
   "pending_routing_mode": "",
@@ -419,18 +439,20 @@ curl -H "X-API-Key: your-key" http://127.0.0.1:8080/api/v1/status
 
 ### From the Web UI
 
-The **Mode** control in the header is a switcher. Its **Surface** tab lists the
-three routing modes with what each costs an agent and which dedicated endpoint
-always serves it; its **Schema detail** tab holds the two serialization axes
-(`tool_response_mode` and `direct_tool_response_mode`), which apply immediately.
+The **Mode** control under **Clients → Endpoint & mode** is a switcher. Its
+**Surface** tab lists the routing modes with what each costs an agent and which
+dedicated endpoint always serves it (`auto` has none). While `auto` is served, the
+tab also shows the [latest decision](#in-the-web-ui-and-the-macos-app). Its
+**Schema detail** tab holds the two serialization axes (`tool_response_mode` and
+`direct_tool_response_mode`), which apply immediately.
 
-Picking a routing mode saves it and marks it **pending**: the header keeps naming
-the mode `/mcp` is still serving, and the panel says which mode the next start
-will adopt — plus the dedicated endpoint that already serves it, if you would
+Picking a routing mode saves it and marks it **pending**: the control keeps naming
+the mode `/mcp` is still serving, and the panel says which mode the next start will
+adopt — plus the dedicated endpoint that already serves it, if you would
 rather point your client there than restart. **Cancel — keep &lt;mode&gt;** reverts a
 pending choice.
 
-The same three fields also live in **Settings → General**.
+The same three fields and `context_budget_tokens` also live in **Settings → General**.
 
 ### From the config file
 

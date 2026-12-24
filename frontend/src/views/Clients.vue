@@ -135,7 +135,7 @@ function endpointDescription(name: string | number): string {
   switch (name) {
     case 'default': {
       const mode = store.routing?.routing_mode
-      return `Default endpoint (${mode === 'direct' ? 'direct' : mode === 'code_execution' ? 'code execution' : 'retrieve tools'} mode)`
+      return `Default endpoint (${mode === 'direct' ? 'direct' : mode === 'code_execution' ? 'code execution' : mode === 'auto' ? 'auto' : 'retrieve tools'} mode)`
     }
     case 'retrieve_tools': return 'Retrieve tools + call_tool_read/write/destructive'
     case 'direct': return 'Direct access to all tools (serverName__toolName)'

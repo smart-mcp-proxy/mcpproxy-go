@@ -1739,6 +1739,14 @@ func (s *Server) handleGetStatus(w http.ResponseWriter, r *http.Request) {
 	s.writeSuccess(w, response)
 }
 
+// availableRoutingModes are the values an operator may choose, in display order.
+var availableRoutingModes = []string{
+	config.RoutingModeRetrieveTools,
+	config.RoutingModeDirect,
+	config.RoutingModeCodeExecution,
+	config.RoutingModeAuto,
+}
+
 const autoRoutingDescription = "Serves each session the largest tool surface that fits context_budget_tokens"
 
 // handleGetRouting godoc
@@ -1815,11 +1823,7 @@ func (s *Server) handleGetRouting(w http.ResponseWriter, r *http.Request) {
 			"code_execution": "/mcp/code",
 			"retrieve_tools": "/mcp/call",
 		},
-		"available_modes": []string{
-			config.RoutingModeRetrieveTools,
-			config.RoutingModeDirect,
-			config.RoutingModeCodeExecution,
-		},
+		"available_modes":           availableRoutingModes,
 		"code_execution_enabled":    codeExecutionEnabled,
 		"tool_response_mode":        toolResponseMode,
 		"direct_tool_response_mode": directToolResponseMode,

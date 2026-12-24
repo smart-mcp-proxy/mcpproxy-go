@@ -1147,6 +1147,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         summary.isEnabled = false
         menu.addItem(summary)
 
+        // Spec 104 FR-023: what "auto" routing chose, with the figures below it.
+        if appState.coreState == .connected, let auto = appState.autoRouting {
+            let item = NSMenuItem(title: auto.menuTitle, action: nil, keyEquivalent: "")
+            let details = NSMenu()
+            for line in auto.menuLines {
+                let row = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+                row.isEnabled = false
+                details.addItem(row)
+            }
+            item.submenu = details
+            menu.addItem(item)
+        }
+
         // Error state
         if case .error(let coreError) = appState.coreState {
             let errorItem = NSMenuItem(title: coreError.userMessage, action: nil, keyEquivalent: "")

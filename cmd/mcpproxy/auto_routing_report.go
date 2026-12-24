@@ -98,7 +98,7 @@ func newAutoRoutingReport(info *cliclient.RoutingInfo) *autoRoutingReport {
 		}
 	}
 	if d := s.Decision; d != nil && d.Reason == autoroute.BudgetBelowAll {
-		rep.Warnings = append(rep.Warnings, "no tool surface fits context_budget_tokens; the smallest one is served anyway. Raise the budget or enable fewer tools")
+		rep.Warnings = append(rep.Warnings, "no tool surface fits context_budget_tokens; retrieve_compact is served anyway. Raise the budget or enable fewer tools")
 	}
 	for _, m := range []struct{ field, value, full string }{
 		{"tool_response_mode", info.ToolResponseMode, config.ToolResponseModeFull},

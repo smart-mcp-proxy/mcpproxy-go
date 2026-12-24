@@ -1428,9 +1428,11 @@ struct RoutingInfo: Codable, Equatable {
     let pendingRoutingMode: String?
     let restartRequired: Bool?
     let codeExecutionEnabled: Bool?
+    let autoRouting: AutoRoutingStatus?
 
     enum CodingKeys: String, CodingKey {
         case description, endpoints
+        case autoRouting = "auto_routing"
         case routingMode = "routing_mode"
         case availableModes = "available_modes"
         case pendingRoutingMode = "pending_routing_mode"
@@ -1445,6 +1447,7 @@ struct RoutingInfo: Codable, Equatable {
         case "retrieve_tools": return "Retrieve tools"
         case "direct": return "Direct"
         case "code_execution": return "Code execution"
+        case "auto": return "Auto"
         default: return mode.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }
