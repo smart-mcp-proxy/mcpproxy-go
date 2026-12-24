@@ -11,7 +11,7 @@
           :type="masked ? 'password' : 'text'"
           class="input input-bordered input-sm w-full font-mono"
           :value="modelValue"
-          :placeholder="mode === 'secret' ? 'Value stored in the OS keyring on Add' : 'Value'"
+          :placeholder="placeholder"
           autocomplete="off"
           spellcheck="false"
           data-1p-ignore
@@ -80,6 +80,8 @@ interface Props {
   // Row-unique accessible name for the value input (e.g. "Header 2 value"),
   // so duplicate or empty names never leave two inputs indistinguishable.
   inputLabel?: string
+  // The field already has a pasted value that is kept while the input is blank.
+  hasPastedValue?: boolean
 }
 const props = defineProps<Props>()
 const inputId = `secret-toggle-${useId()}`
@@ -95,6 +97,13 @@ const emit = defineEmits<{
 const revealed = ref(false)
 const sensitive = computed(() => props.mode === 'secret' || looksSecret(props.name))
 const masked = computed(() => sensitive.value && !revealed.value)
+
+const placeholder = computed(() => {
+  if (props.hasPastedValue) {
+    return props.mode === 'secret' ? 'Pasted value, stored in the OS keyring on Add' : 'Pasted value, type to replace it'
+  }
+  return props.mode === 'secret' ? 'Value stored in the OS keyring on Add' : 'Value'
+})
 
 function setMode(mode: 'value' | 'secret') {
   if (mode === 'secret' && !props.keyringAvailable) return

@@ -5915,10 +5915,27 @@ components:
             argv flag (which the preview necessarily redacted for display) is
             never overwritten with the masked placeholder.
           type: object
+        env_secret_refs:
+          additionalProperties:
+            type: string
+          description: |-
+            EnvSecretRefs/HeaderSecretRefs move values that are already in Content
+            into the OS keyring on apply: field name -> keyring entry name. The
+            value parsed here is stored under that name and the server keeps only
+            its ${keyring:<name>} reference. The Paste tab needs this for a field
+            left in Secret mode without typing a new value, since the preview never
+            tells it the value. A field with no value, or whose value is already a
+            reference, is left as it is. Ignored in a preview; an apply with refs
+            must resolve to a single server.
+          type: object
         format:
           description: Optional format hint
           type: string
         header_override:
+          additionalProperties:
+            type: string
+          type: object
+        header_secret_refs:
           additionalProperties:
             type: string
           type: object

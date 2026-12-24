@@ -12,18 +12,27 @@ export interface SecretField {
   name: string
   value: string
   mode: 'value' | 'secret'
+  // The server side already has a value for this field (parsed from pasted
+  // text) that this client never sees. A blank `value` then means "keep it".
+  hasPastedValue?: boolean
 }
 
 export interface ResolvedSecretFields {
   env: Record<string, string>
   headers: Record<string, string>
   writtenRefs: string[]
+  // Fields that keep their pasted value but move it to the OS keyring: field
+  // name -> ref name, for the import call to store server-side.
+  envSecretRefs: Record<string, string>
+  headerSecretRefs: Record<string, string>
 }
 
 /**
  * resolveSecretFields writes each 'secret'-mode field to the OS keyring and
  * returns env/headers maps ready to send to POST /servers (or PATCH), with
- * ${keyring:<ref>} in place of the raw value for secret fields.
+ * ${keyring:<ref>} in place of the raw value for secret fields. A blank field
+ * with hasPastedValue is in neither map: it keeps its pasted value, and in
+ * 'secret' mode it is listed in envSecretRefs/headerSecretRefs instead.
  *
  * Throws (and rolls back everything it wrote so far) if any keyring write
  * fails, so the caller never ends up with a server config that references a
@@ -33,8 +42,11 @@ export async function resolveSecretFields(serverName: string, fields: SecretFiel
   const env: Record<string, string> = {}
   const headers: Record<string, string> = {}
   const writtenRefs: string[] = []
+  const envSecretRefs: Record<string, string> = {}
+  const headerSecretRefs: Record<string, string> = {}
 
-  const valueFields = fields.filter((f) => f.mode === 'value')
+  const keepsPasted = (f: SecretField) => !!f.hasPastedValue && f.value === ''
+  const valueFields = fields.filter((f) => f.mode === 'value' && !keepsPasted(f))
   const secretFields = fields.filter((f) => f.mode === 'secret')
 
   for (const f of valueFields) {
@@ -43,7 +55,7 @@ export async function resolveSecretFields(serverName: string, fields: SecretFiel
   }
 
   if (secretFields.length === 0) {
-    return { env, headers, writtenRefs }
+    return { env, headers, writtenRefs, envSecretRefs, headerSecretRefs }
   }
 
   // One taken-name check up front (GET /secrets/refs), then tracked locally
@@ -69,6 +81,12 @@ export async function resolveSecretFields(serverName: string, fields: SecretFiel
   try {
     for (const f of secretFields) {
       const ref = refName(serverName, f.kind, f.name, (n) => taken.has(n))
+      if (keepsPasted(f)) {
+        taken.add(ref)
+        if (f.kind === 'env') envSecretRefs[f.name] = ref
+        else headerSecretRefs[f.name] = ref
+        continue
+      }
       const stored = await api.setSecret(ref, f.value)
       if (!stored.success) {
         throw new Error(stored.error || `Failed to store secret for ${f.kind} ${f.name}`)
@@ -84,7 +102,7 @@ export async function resolveSecretFields(serverName: string, fields: SecretFiel
     throw err
   }
 
-  return { env, headers, writtenRefs }
+  return { env, headers, writtenRefs, envSecretRefs, headerSecretRefs }
 }
 
 /** rollbackSecrets deletes only the refs THIS add wrote — never a pre-existing entry. */

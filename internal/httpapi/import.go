@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,9 +14,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/configimport"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 )
 
 // ImportRequest represents a request to import servers from JSON/TOML content
@@ -38,6 +42,17 @@ type ImportRequest struct {
 	EnvOverride    map[string]string `json:"env_override,omitempty"`
 	HeaderOverride map[string]string `json:"header_override,omitempty"`
 
+	// EnvSecretRefs/HeaderSecretRefs move values that are already in Content
+	// into the OS keyring on apply: field name -> keyring entry name. The
+	// value parsed here is stored under that name and the server keeps only
+	// its ${keyring:<name>} reference. The Paste tab needs this for a field
+	// left in Secret mode without typing a new value, since the preview never
+	// tells it the value. A field with no value, or whose value is already a
+	// reference, is left as it is. Ignored in a preview; an apply with refs
+	// must resolve to a single server.
+	EnvSecretRefs    map[string]string `json:"env_secret_refs,omitempty"`
+	HeaderSecretRefs map[string]string `json:"header_secret_refs,omitempty"`
+
 	// AllowPasteFallback opts into detecting a bare URL or a single command
 	// line (FR-064) when Format/format detection would otherwise fail — see
 	// configimport.ImportOptions.AllowPasteFallback for why this must stay
@@ -57,6 +72,10 @@ type ImportRequest struct {
 type ImportFieldOverrides struct {
 	Env     map[string]string
 	Headers map[string]string
+
+	// See ImportRequest.EnvSecretRefs/HeaderSecretRefs.
+	EnvSecretRefs    map[string]string
+	HeaderSecretRefs map[string]string
 }
 
 // ImportResponse represents the response from an import operation
@@ -424,9 +443,19 @@ func (s *Server) handleImportServersJSON(w http.ResponseWriter, r *http.Request)
 	// Parse query parameter for preview
 	preview := r.URL.Query().Get("preview") == "true"
 
+	hasSecretRefs := len(req.EnvSecretRefs) > 0 || len(req.HeaderSecretRefs) > 0
+	// Same gate as POST /secrets: these write keyring entries.
+	if hasSecretRefs && !auth.AuthorizeServerOp(auth.AuthContextFromContext(r.Context()), auth.ServerOpSecretWrite) {
+		s.writeError(w, r, http.StatusForbidden, "operation requires admin access")
+		return
+	}
+
 	var fieldOverrides *ImportFieldOverrides
-	if len(req.EnvOverride) > 0 || len(req.HeaderOverride) > 0 {
-		fieldOverrides = &ImportFieldOverrides{Env: req.EnvOverride, Headers: req.HeaderOverride}
+	if len(req.EnvOverride) > 0 || len(req.HeaderOverride) > 0 || hasSecretRefs {
+		fieldOverrides = &ImportFieldOverrides{
+			Env: req.EnvOverride, Headers: req.HeaderOverride,
+			EnvSecretRefs: req.EnvSecretRefs, HeaderSecretRefs: req.HeaderSecretRefs,
+		}
 	}
 
 	// A pasted empty "{}" previews as "nothing to import", not a 400 about an
@@ -581,7 +610,12 @@ func (s *Server) runImport(r *http.Request, content []byte, formatHint string, s
 	// runs BEFORE the response is built so the enrichment (env/headers
 	// classification, summary, tags) describes the values actually persisted
 	// instead of the pre-override source values.
+	var storedSecrets []secret.Ref
 	if !preview && fieldOverrides != nil {
+		storedSecrets, err = s.storeImportedSecrets(r.Context(), result.Imported, fieldOverrides)
+		if err != nil {
+			return nil, err
+		}
 		for _, imported := range result.Imported {
 			if len(fieldOverrides.Env) > 0 {
 				if imported.Server.Env == nil {
@@ -628,6 +662,9 @@ func (s *Server) runImport(r *http.Request, content []byte, formatHint string, s
 					Details: err.Error(),
 				})
 			}
+		}
+		if len(kept) == 0 {
+			s.deleteImportedSecrets(r.Context(), storedSecrets)
 		}
 		result.Imported = kept
 		result.Summary.Imported = len(result.Imported)
@@ -744,6 +781,70 @@ func parseFormat(format string) configimport.ConfigFormat {
 		return configimport.FormatCommand
 	default:
 		return configimport.FormatUnknown
+	}
+}
+
+// storeImportedSecrets moves the values named in overrides.EnvSecretRefs and
+// HeaderSecretRefs from the imported server to the OS keyring and leaves their
+// references in their place. It returns the entries it wrote. On an error it
+// has already deleted them, so a failed import leaves nothing behind.
+func (s *Server) storeImportedSecrets(ctx context.Context, imported []*configimport.ImportedServer, overrides *ImportFieldOverrides) ([]secret.Ref, error) {
+	if len(imported) == 0 || len(overrides.EnvSecretRefs)+len(overrides.HeaderSecretRefs) == 0 {
+		return nil, nil
+	}
+	if len(imported) > 1 {
+		return nil, fmt.Errorf("env_secret_refs and header_secret_refs need exactly one server, got %d: select it with server_names", len(imported))
+	}
+	resolver := s.controller.GetSecretResolver()
+	if resolver == nil {
+		return nil, errors.New("secret resolver not available")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	var stored []secret.Ref
+	server := imported[0].Server
+	for _, group := range []struct {
+		kind         string
+		values, refs map[string]string
+	}{
+		{"env", server.Env, overrides.EnvSecretRefs},
+		{"header", server.Headers, overrides.HeaderSecretRefs},
+	} {
+		for field, name := range group.refs {
+			value := group.values[field]
+			if value == "" || secret.IsSecretRef(value) {
+				continue
+			}
+			ref := secret.Ref{Type: secretTypeKeyring, Name: name}
+			err := errors.New("secret name is required")
+			if name != "" {
+				err = resolver.Store(ctx, ref, value)
+			}
+			if err != nil {
+				s.deleteImportedSecrets(ctx, stored)
+				return nil, fmt.Errorf("failed to store secret for %s %s: %w", group.kind, field, err)
+			}
+			stored = append(stored, ref)
+			group.values[field] = fmt.Sprintf("${%s:%s}", secretTypeKeyring, name)
+		}
+	}
+	return stored, nil
+}
+
+// deleteImportedSecrets takes back what storeImportedSecrets wrote. Best
+// effort: the import has already failed with an error of its own.
+func (s *Server) deleteImportedSecrets(ctx context.Context, refs []secret.Ref) {
+	if len(refs) == 0 {
+		return
+	}
+	// Also when the failure was the request being cancelled.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	for _, ref := range refs {
+		if err := s.controller.GetSecretResolver().Delete(ctx, ref); err != nil {
+			s.logger.Warnw("Failed to delete the secret of a failed import", "name", ref.Name, "error", err)
+		}
 	}
 }
 

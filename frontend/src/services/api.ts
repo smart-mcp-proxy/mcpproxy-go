@@ -1504,6 +1504,10 @@ class APIService {
     // effect when preview is false. See PasteServer.vue's handleAdd.
     env_override?: Record<string, string>
     header_override?: Record<string, string>
+    // Field name -> keyring entry name, for values that are already in
+    // `content` and should be moved to the OS keyring on apply.
+    env_secret_refs?: Record<string, string>
+    header_secret_refs?: Record<string, string>
     // Opt into detecting a bare URL or single command line (FR-064) when
     // JSON/TOML detection fails. Only the Paste tab sets this — every other
     // caller (the general "Import config" panel, canonical-path import)
@@ -1520,6 +1524,8 @@ class APIService {
         server_names: params.server_names,
         env_override: params.env_override,
         header_override: params.header_override,
+        env_secret_refs: params.env_secret_refs,
+        header_secret_refs: params.header_secret_refs,
         allow_paste_fallback: params.allow_paste_fallback
       })
     })

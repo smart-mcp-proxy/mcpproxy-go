@@ -21,7 +21,7 @@ describe('resolveSecretFields', () => {
     const result = await resolveSecretFields('srv', [
       { kind: 'env', name: 'PORT', value: '8080', mode: 'value' },
     ])
-    expect(result).toEqual({ env: { PORT: '8080' }, headers: {}, writtenRefs: [] })
+    expect(result).toEqual({ env: { PORT: '8080' }, headers: {}, writtenRefs: [], envSecretRefs: {}, headerSecretRefs: {} })
     expect(api.getSecretRefs).not.toHaveBeenCalled()
   })
 
