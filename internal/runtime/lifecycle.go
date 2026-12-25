@@ -423,7 +423,7 @@ func (r *Runtime) discoverAndIndexTools(ctx context.Context, dueOnly bool) error
 	// (Spec 117 PR-3, FR-031), so every server's result is applied in
 	// capture order: a result older than one already applied for that server
 	// (a concurrent connect or tools/list_changed pass) writes nothing.
-	tools, listed, captures, err := r.upstreamManager.DiscoverToolsReportCaptured(ctx, dueOnly)
+	tools, listed, captures, report, err := r.upstreamManager.DiscoverToolsDetailedCaptured(ctx, dueOnly)
 	if err != nil {
 		return fmt.Errorf("failed to discover tools: %w", err)
 	}
@@ -445,7 +445,27 @@ func (r *Runtime) discoverAndIndexTools(ctx context.Context, dueOnly bool) error
 	staleEmpty := r.markZeroToolServersDiscovered(listed, toolsByServer, gens, instanceGens, captures)
 
 	if len(tools) == 0 {
-		r.logger.Warn("No tools discovered from upstream servers")
+		outcome := report.Outcome()
+		fields := []zap.Field{
+			zap.String("event", "discovery_sweep"),
+			zap.String("category", "discovery"),
+			zap.String("outcome", outcome),
+			zap.String("reason", report.Reason()),
+			zap.Int("eligible_servers", report.EligibleServers),
+			zap.Int("due_servers", report.DueServers),
+			zap.Int("listed_success", report.ListedSuccess),
+			zap.Int("empty_success", report.EmptySuccess),
+			zap.Int("failed_list", report.FailedList),
+			zap.Int("skipped_not_due", report.SkippedNotDue),
+			zap.Int("skipped_other", report.SkippedOther),
+		}
+
+		if outcome == upstream.DiscoveryOutcomeHealthyNoDue {
+			r.logger.Debug("No tools discovered from upstream servers", fields...)
+		} else {
+			r.logger.Warn("No tools discovered from upstream servers", fields...)
+		}
+
 		r.relistStaleSweepServers(ctx, staleEmpty)
 		return nil
 	}

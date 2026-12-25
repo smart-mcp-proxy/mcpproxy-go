@@ -1394,7 +1394,7 @@ func (m *Manager) pruneSweptState(known map[string]struct{}) {
 // Security: Tools from quarantined servers are NOT discovered to prevent
 // Tool Poisoning Attacks (TPA) from exposing potentially malicious tool descriptions.
 func (m *Manager) DiscoverTools(ctx context.Context) ([]*config.ToolMetadata, error) {
-	tools, _, _, err := m.discoverTools(ctx, false)
+	tools, _, _, _, err := m.discoverTools(ctx, false)
 	return tools, err
 }
 
@@ -1405,7 +1405,7 @@ func (m *Manager) DiscoverTools(ctx context.Context) ([]*config.ToolMetadata, er
 // FR-009: the discovery-completed marker must be stamped for the former and
 // left alone for the latter).
 func (m *Manager) DiscoverToolsReport(ctx context.Context, dueOnly bool) ([]*config.ToolMetadata, []string, error) {
-	tools, listed, _, err := m.discoverTools(ctx, dueOnly)
+	tools, listed, _, _, err := m.discoverTools(ctx, dueOnly)
 	return tools, listed, err
 }
 
@@ -1414,6 +1414,13 @@ func (m *Manager) DiscoverToolsReport(ctx context.Context, dueOnly bool) ([]*con
 // FR-031): the sweep applies each server's inventory in capture order, not
 // under one ticket for the whole sweep.
 func (m *Manager) DiscoverToolsReportCaptured(ctx context.Context, dueOnly bool) ([]*config.ToolMetadata, []string, map[string]managed.InventoryCapture, error) {
+	tools, listed, captures, _, err := m.discoverTools(ctx, dueOnly)
+	return tools, listed, captures, err
+}
+
+// DiscoverToolsDetailedCaptured is DiscoverToolsReportCaptured with the
+// low-cardinality sweep report used by structured logging.
+func (m *Manager) DiscoverToolsDetailedCaptured(ctx context.Context, dueOnly bool) ([]*config.ToolMetadata, []string, map[string]managed.InventoryCapture, *DiscoveryReport, error) {
 	return m.discoverTools(ctx, dueOnly)
 }
 
@@ -1426,7 +1433,7 @@ func (m *Manager) DiscoverToolsReportCaptured(ctx context.Context, dueOnly bool)
 // release QA). A server that connected after the sweep started can appear
 // here too; that only costs one extra retry.
 func (m *Manager) DiscoverToolsWithFailures(ctx context.Context) ([]*config.ToolMetadata, []string, error) {
-	tools, listed, _, err := m.discoverTools(ctx, false)
+	tools, listed, _, _, err := m.discoverTools(ctx, false)
 	if err != nil {
 		return tools, nil, err
 	}
@@ -1460,7 +1467,7 @@ func (m *Manager) DiscoverToolsWithFailures(ctx context.Context) ([]*config.Tool
 // event-driven callers (connect, reload, manual refresh) use DiscoverTools for a
 // full sweep (spec 074, US3/SC-006/FR-005).
 func (m *Manager) DiscoverToolsDue(ctx context.Context) ([]*config.ToolMetadata, error) {
-	tools, _, _, err := m.discoverTools(ctx, true)
+	tools, _, _, _, err := m.discoverTools(ctx, true)
 	return tools, err
 }
 
@@ -1468,7 +1475,7 @@ func (m *Manager) DiscoverToolsDue(ctx context.Context) ([]*config.ToolMetadata,
 // discovery sweep runs at once.
 const discoveryListConcurrency = 8
 
-func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.ToolMetadata, []string, map[string]managed.InventoryCapture, error) {
+func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.ToolMetadata, []string, map[string]managed.InventoryCapture, *DiscoveryReport, error) {
 	type clientSnapshot struct {
 		id          string
 		name        string
@@ -1516,14 +1523,14 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 	var allTools []*config.ToolMetadata
 	var listed []string
 	captures := make(map[string]managed.InventoryCapture)
-	connectedCount := 0
-	skippedNotDue := 0
+	report := &DiscoveryReport{DueOnly: dueOnly}
 	known := make(map[string]struct{}, len(snapshots))
 	var due []clientSnapshot
 
 	for _, snapshot := range snapshots {
 		client := snapshot.client
 		if client == nil {
+			report.SkippedOther++
 			continue
 		}
 		if snapshot.name != "" {
@@ -1531,6 +1538,7 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 		}
 
 		if !snapshot.enabled {
+			report.SkippedOther++
 			continue
 		}
 
@@ -1539,6 +1547,7 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 			m.logger.Debug("Skipping quarantined client for tool discovery",
 				zap.String("id", snapshot.id),
 				zap.String("server", snapshot.name))
+			report.SkippedOther++
 			continue
 		}
 
@@ -1547,8 +1556,11 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 				zap.String("id", snapshot.id),
 				zap.String("server", snapshot.name),
 				zap.String("state", client.GetState().String()))
+			report.SkippedOther++
 			continue
 		}
+
+		report.EligibleServers++
 
 		// Honor per-server tool_discovery_interval on the periodic sweep: skip
 		// servers that are disabled (<=0) or not yet due for a re-list.
@@ -1560,12 +1572,12 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 					zap.String("id", snapshot.id),
 					zap.String("server", snapshot.name),
 					zap.Duration("interval", interval))
-				skippedNotDue++
+				report.SkippedNotDue++
 				continue
 			}
 		}
 
-		connectedCount++
+		report.DueServers++
 		due = append(due, snapshot)
 	}
 
@@ -1597,13 +1609,26 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 			// to retry is not an error — and on a healthy install with several
 			// stdio servers this fired ~1x/min each, forever, which is what
 			// made main.log rotate every couple of hours.
+			reasonClass := classifyDiscoveryListError(res.err)
+			report.FailedList++
+			report.Failures = append(report.Failures, DiscoveryFailure{
+				Server:      snapshot.name,
+				ReasonClass: reasonClass,
+			})
 			m.logger.Warn("Failed to list tools from client",
 				zap.String("id", snapshot.id),
 				zap.String("server", snapshot.name),
+				zap.String("category", "discovery"),
+				zap.String("outcome", "list_failed"),
+				zap.String("reason_class", reasonClass),
 				zap.Error(res.err))
 			continue
 		}
 
+		report.ListedSuccess++
+		if len(res.tools) == 0 {
+			report.EmptySuccess++
+		}
 		// Record the sweep only after a successful list so a transient failure
 		// retries on the next cycle rather than waiting a full interval.
 		m.markSwept(snapshot.name, now)
@@ -1620,13 +1645,30 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 	// Keep the per-server sweep-time map bounded as servers come and go.
 	m.pruneSweptState(known)
 
-	m.logger.Info("Discovered tools from upstream servers",
+	outcome := report.Outcome()
+	fields := []zap.Field{
+		zap.String("event", "discovery_sweep"),
+		zap.String("category", "discovery"),
+		zap.String("outcome", outcome),
+		zap.String("reason", report.Reason()),
 		zap.Int("total_tools", len(allTools)),
-		zap.Int("connected_servers", connectedCount),
+		zap.Int("connected_servers", report.DueServers),
+		zap.Int("eligible_servers", report.EligibleServers),
+		zap.Int("due_servers", report.DueServers),
+		zap.Int("listed_success", report.ListedSuccess),
+		zap.Int("empty_success", report.EmptySuccess),
+		zap.Int("failed_list", report.FailedList),
+		zap.Int("skipped_not_due", report.SkippedNotDue),
+		zap.Int("skipped_other", report.SkippedOther),
 		zap.Bool("due_only", dueOnly),
-		zap.Int("skipped_not_due", skippedNotDue))
+	}
+	if outcome == DiscoveryOutcomeHealthyNoDue {
+		m.logger.Debug("Discovered tools from upstream servers", fields...)
+	} else {
+		m.logger.Info("Discovered tools from upstream servers", fields...)
+	}
 
-	return allTools, listed, captures, nil
+	return allTools, listed, captures, report, nil
 }
 
 // tryReconnectOnUse attempts a single synchronous reconnect for a disconnected
