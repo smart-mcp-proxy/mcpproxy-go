@@ -143,7 +143,7 @@ description: "Task list for Spec 133 — admin_action audit events"
 
 ## Phase 6: Polish — PR-5 strict
 
-- [ ] T064 Registry test turns any remaining `pending` row into a failure in internal/audit/admindoors_test.go
+- [x] T064 Registry test turns any remaining `pending` row into a failure in internal/audit/admindoors_test.go
 - [ ] T065 [P] `CLAUDE.md` Recent Changes entry for Spec 133 in CLAUDE.md
 - [ ] T066 [P] Final pass of docs/features/audit-log.md: the recorded-today table becomes the full action list
 
