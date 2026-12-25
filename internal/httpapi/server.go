@@ -381,6 +381,10 @@ type Server struct {
 	// later apply would silently drop the earlier one's change.
 	patchConfigMu sync.Mutex
 
+	// importSecretsMu serializes choosing a free keyring name and storing under
+	// it, see storeImportedSecrets.
+	importSecretsMu sync.Mutex
+
 	// telemetryRegistry is the Tier 2 counter aggregator (Spec 042). May be
 	// nil before SetTelemetryRegistry is called; middlewares use the nil-safe
 	// telemetry helpers so the call sites do not need to nil-check.

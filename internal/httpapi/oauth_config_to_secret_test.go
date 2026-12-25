@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zalando/go-keyring"
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -20,7 +21,11 @@ type memoryKeyring map[string]string
 
 func (k memoryKeyring) CanResolve(t string) bool { return t == secret.SecretTypeKeyring }
 func (k memoryKeyring) Resolve(_ context.Context, ref secret.Ref) (string, error) {
-	return k[ref.Name], nil
+	v, ok := k[ref.Name]
+	if !ok {
+		return "", keyring.ErrNotFound
+	}
+	return v, nil
 }
 func (k memoryKeyring) Store(_ context.Context, ref secret.Ref, v string) error {
 	k[ref.Name] = v

@@ -1550,6 +1550,7 @@ export interface ImportEnvFieldPreview {
 
 export interface ImportHeaderFieldPreview {
   name: string
+  value_present: boolean
   secret_like: boolean
   empty_or_placeholder: boolean
 }
