@@ -198,6 +198,21 @@ func TestMaskSecretValue(t *testing.T) {
 			input: "",
 			want:  "****",
 		},
+		{
+			name:  "short multi-byte value stays fully masked",
+			input: "паро",
+			want:  "****",
+		},
+		{
+			name:  "medium multi-byte value keeps two characters",
+			input: "пароль",
+			want:  "па****",
+		},
+		{
+			name:  "long multi-byte value keeps ends on character boundaries",
+			input: "🔑secret-value",
+			want:  "🔑se****ue",
+		},
 	}
 
 	for _, tt := range tests {
