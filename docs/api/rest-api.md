@@ -874,13 +874,60 @@ Get the current routing mode and available MCP endpoints.
 | `restart_required` | True exactly when `pending_routing_mode` is set. |
 | `tool_response_mode` | Spec 085 serialization of `retrieve_tools` results, resolved (`full` when unset). Hot-reloadable. |
 | `direct_tool_response_mode` | Spec 102 serialization of direct-surface listings, resolved (`full` when unset). Hot-reloadable. |
-| `auto_routing` | Only while `routing_mode` is `auto`: `{applied, budget_tokens, state, decision}`, for administrators also `latest[]`, `recent[]`, `other_scopes` and `overridden_by_environment`. An agent token gets the decision for its own current authorization, or the state `no_current_authorized_verdict`. `state` is `decided`, `no_session_evaluated`, `no_unscoped_verdict` (`decision` is the latest scoped one), `no_retained_verdict` (`decision` expired and has `historical: true`), or the reason of a fallback. The records are explained in [Auto](../features/routing-modes.md#auto). |
+| `auto_routing` | Only while `routing_mode` is `auto`: `{applied, budget_tokens, state, decision}`, for administrators also `latest[]`, `recent[]`, `other_scopes` and `overridden_by_environment`. An agent token gets the decision for its own current authorization, or the state `no_current_authorized_verdict`. `state` is `decided`, `no_session_evaluated`, `no_unscoped_verdict` (`decision` is the latest scoped one), `no_retained_verdict` (`decision` expired and has `historical: true`), or the reason of a fallback. See [Auto routing records](#auto-routing-records). |
 
 A restart-gated change is persisted immediately and reported as pending; later
 changes to other settings apply hot and leave it pending. Re-applying the mode
 that is already being served clears it.
 
 See [Routing Modes](../features/routing-modes.md) for details on each mode.
+
+##### Auto routing records
+
+`auto_routing` for an administrator, with 45 tools and one session so far:
+
+```json
+{
+  "applied": true,
+  "budget_tokens": 12000,
+  "state": "decided",
+  "decision": {
+    "rung": "direct_full",
+    "reason": "fitted",
+    "held": false,
+    "candidates": [
+      {"rung": "direct_full", "tokens": 7457, "eligible": true, "listed_tools": 45, "listed_servers": 7, "discoverable_tools": 45, "discoverable_servers": 7},
+      {"rung": "direct_deferred", "tokens": 5642, "eligible": true, "listed_tools": 45, "listed_servers": 7, "discoverable_tools": 45, "discoverable_servers": 7},
+      {"rung": "retrieve_compact", "tokens": 6403, "eligible": true, "listed_tools": 0, "listed_servers": 0, "discoverable_tools": 45, "discoverable_servers": 7}
+    ],
+    "budget_tokens": 12000,
+    "hysteresis_percent": 10,
+    "encoding": "cl100k_base",
+    "scope": {"category": "unscoped"},
+    "revision": "12000-aa0e9576…",
+    "decided_at": "2026-12-23T12:00:00Z",
+    "prior_eligibility": null
+  },
+  "other_scopes": 0,
+  "latest": ["…the same record…"],
+  "recent": ["…the same record…"]
+}
+```
+
+| Field of a record | Meaning |
+|-------------------|---------|
+| `rung`, `reason` | The surface served and [why](../features/routing-modes.md#reading-the-decision) |
+| `held` | The 10% band kept the previous surface |
+| `candidates[].tokens` | Size of that surface's `tools/list`; `null` with an `unavailable_reason` when it was not measured. The counts are `null` then too |
+| `candidates[].eligible` | It fitted, with the [band](../features/routing-modes.md#when-the-choice-changes) applied |
+| `candidates[].listed_tools`, `listed_servers` | Upstream tools in the list, and the servers they come from. MCPProxy's own tools are not counted |
+| `candidates[].discoverable_tools`, `discoverable_servers` | Upstream tools a session can find on that surface: those listed, or for `retrieve_compact` those a search can return. That includes tools of a server that is offline and tools the token may not call |
+| `budget_tokens`, `hysteresis_percent`, `encoding` | The budget, the band and the tokenizer encoding used |
+| `scope` | `category` is `unscoped`, `token_scoped` or `profile`; `profile` has the name |
+| `revision` | Changes when one of the three lists, the budget, the encoding or the scope changes. The `discoverable_*` counts can change without it. Absent, like `encoding`, when nothing was measured |
+| `decided_at` | When the decision was made. Sessions that reuse it do not change it |
+| `previous_rung`, `prior_eligibility` | The surface of the scope's previous decision, and which surfaces fitted then. Without one, `previous_rung` is absent and `prior_eligibility` is `null` |
+| `historical` | `true` when the decision expired and is only shown |
 
 #### MCP tool surface: compact responses and describe_tool (Spec 085)
 

@@ -1692,7 +1692,7 @@ Controls how upstream MCP tools are exposed to AI agents on the default `/mcp` e
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `routing_mode` | string | `"retrieve_tools"` | How tools are exposed: `retrieve_tools`, `direct`, `code_execution`, or `auto` |
-| `context_budget_tokens` | integer | `12000` | Most tokens the initial `tools/list` may cost. Used only by `routing_mode: "auto"`. Zero and negative values are rejected. Applies to the next session without a restart. Env: `MCPPROXY_CONTEXT_BUDGET_TOKENS` |
+| `context_budget_tokens` | integer | `12000` | Token budget for the initial `tools/list`, used only by `routing_mode: "auto"`. Not a hard limit: when nothing fits, the search surface is served anyway, whatever its size. Zero and negative values are rejected. Applies to the next session without a restart; a surface that fitted before may exceed it by [10%](features/routing-modes.md#when-the-choice-changes). Env: `MCPPROXY_CONTEXT_BUDGET_TOKENS` |
 
 **Available modes:**
 
@@ -1701,7 +1701,7 @@ Controls how upstream MCP tools are exposed to AI agents on the default `/mcp` e
 | `retrieve_tools` | BM25 search via `retrieve_tools` + `call_tool_read/write/destructive` (default, most token-efficient) |
 | `direct` | All upstream tools exposed directly as `serverName__toolName` |
 | `code_execution` | JavaScript orchestration via `code_execution` tool with tool catalog |
-| `auto` | Each session gets the largest surface that fits `context_budget_tokens`. See [Auto](features/routing-modes.md#auto) |
+| `auto` | Each session gets the largest surface that fits `context_budget_tokens`, or search when nothing larger fits. See [Auto](features/routing-modes.md#auto) and its [worked figures](features/routing-modes.md#worked-figures) |
 
 All three modes are always available on dedicated endpoints regardless of config: `/mcp/all` (direct), `/mcp/code` (code_execution), `/mcp/call` (retrieve_tools).
 
