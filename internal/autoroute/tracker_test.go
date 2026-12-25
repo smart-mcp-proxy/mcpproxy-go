@@ -195,7 +195,7 @@ func TestTrackerReusedVerdictCarriesCurrentCounts(t *testing.T) {
 // Bind is one accepted initialize.
 func (t *Tracker) Bind(in Input) Record {
 	t.ObserveBudget(in.Budget)
-	rec := t.Propose(in)
+	rec, _ := t.Propose(in)
 	t.Publish(in, rec)
 	return rec
 }
@@ -207,10 +207,35 @@ func TestTracker_ALateVerdictKeepsTheNewBudgetsHistory(t *testing.T) {
 	tr := NewTracker(time.Now)
 	tr.ObserveBudget(900)
 	late := input("a", "old", 900, measured(850, 500, 300))
-	rec := tr.Propose(late)
+	rec, _ := tr.Propose(late)
 	tr.Bind(input("a", "r1", 1000, measured(950, 500, 300)))
 	tr.Publish(late, rec)
 	if got := tr.Bind(input("a", "r2", 1000, measured(1050, 500, 300))); got.Reason != HeldByHysteresis {
 		t.Fatalf("the history of the budget in force was lost: %+v", got)
 	}
+}
+
+// Telemetry counts decisions, not sessions (FR-026).
+func TestTracker_ProposeTellsADecisionFromAReuse(t *testing.T) {
+	tr, clock := newTestTracker()
+	in := input("a", "r1", 1000, measured(950, 500, 300))
+	tr.ObserveBudget(in.Budget)
+	propose := func(in Input, want bool) {
+		t.Helper()
+		rec, decided := tr.Propose(in)
+		if decided != want {
+			t.Fatalf("decided = %v, want %v", decided, want)
+		}
+		tr.Publish(in, rec)
+	}
+	propose(in, true)
+	propose(in, false)
+	tr.Release("a")
+	tr.Release("a")
+	clock.t = clock.t.Add(24 * time.Hour)
+	propose(in, true) // expired: decided again from the same measurement
+	pending := in
+	pending.Fallback = CatalogPending
+	propose(pending, true)
+	propose(in, false)
 }

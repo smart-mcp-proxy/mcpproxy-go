@@ -31,6 +31,9 @@ const (
 	MeasurementError     Reason = "measurement_error"
 )
 
+// Reasons is every reason, for those that count them.
+var Reasons = [6]Reason{Fitted, HeldByHysteresis, BudgetBelowAll, CatalogPending, TokenizerUnavailable, MeasurementError}
+
 // HysteresisPercent is the fixed band around the budget (FR-007).
 const HysteresisPercent = 10
 

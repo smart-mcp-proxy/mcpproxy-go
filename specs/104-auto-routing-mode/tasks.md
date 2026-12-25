@@ -59,8 +59,8 @@
 
 ## Phase 7: US6, telemetry (slice 5)
 
-- [ ] T060 [US6] Report the served mode (FR-025) in `internal/runtime/runtime.go`
-- [ ] T061 [US6] Aggregate record, schema bump, scanner rule (FR-026, FR-027) in `internal/telemetry/`
+- [x] T060 [US6] Report the served mode (FR-025) in `internal/runtime/runtime.go`
+- [x] T061 [US6] Aggregate record, schema bump, scanner rule (FR-026, FR-027) in `internal/telemetry/`
 
 ## Phase 8: Polish
 
