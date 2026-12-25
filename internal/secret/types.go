@@ -68,10 +68,22 @@ type EnvVarStatus struct {
 	IsSet bool `json:"is_set"`
 }
 
-// KeyringSecretStatus represents the status of a keyring secret reference
+// Keyring reference states. State is optional so older clients that only
+// understand the boolean IsSet field continue to decode the snapshot.
+const (
+	KeyringSecretStateSet     = "set"
+	KeyringSecretStateMissing = "missing"
+	KeyringSecretStateUnknown = "unknown"
+)
+
+// KeyringSecretStatus reports whether a keyring reference is set. IsSet remains
+// a plain boolean for wire compatibility with older tray clients: it is false
+// for both "missing" and "unknown". New clients should read State to tell the
+// two false cases apart.
 type KeyringSecretStatus struct {
-	Ref   Ref  `json:"secret_ref"`
-	IsSet bool `json:"is_set"`
+	Ref   Ref    `json:"secret_ref"`
+	IsSet bool   `json:"is_set"`
+	State string `json:"state,omitempty"`
 }
 
 // ConfigSecretsResponse contains secrets and environment variables referenced in config
@@ -81,10 +93,14 @@ type ConfigSecretsResponse struct {
 	TotalSecrets    int                   `json:"total_secrets"`
 	TotalEnvVars    int                   `json:"total_env_vars"`
 
-	// KeyringAvailable and KeyringReason (FR-065) report whether the OS
-	// keyring provider is usable, from the provider's own IsAvailable()
-	// probe. When false, the Value/Secret toggle on Paste/Manual/Catalog
-	// surfaces is disabled and shows KeyringReason.
+	// KeyringAvailable/KeyringReason are the deterministic write gate used by
+	// Add/Store surfaces. They do not run an interactive prompt probe on GET.
 	KeyringAvailable bool   `json:"keyring_available"`
 	KeyringReason    string `json:"keyring_reason,omitempty"`
+
+	// KeyringReadAvailable/KeyringReadReason describe whether the status path
+	// could read the keyring without prompting. Per-reference State is derived
+	// from this read path, independently of the macOS write opt-in.
+	KeyringReadAvailable bool   `json:"keyring_read_available"`
+	KeyringReadReason    string `json:"keyring_read_reason,omitempty"`
 }

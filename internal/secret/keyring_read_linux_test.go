@@ -98,18 +98,26 @@ func TestLinuxKeyringPrivateSession(t *testing.T) {
 	require.NotEmpty(t, localBusSocket(lines.Text()))
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", lines.Text())
 	t.Setenv("CI", "")
+	// The fixture bus is a desktop-equivalent session; disable the headless
+	// fast path so the status availability probe reaches it.
+	t.Setenv("DISPLAY", ":0")
+	t.Setenv("WAYLAND_DISPLAY", "")
 	r := NewTestWildcardResolver().ForKeyringRecovery()
 	ref := Ref{Type: SecretTypeKeyring, Name: "keyring-fixture"}
+	statusCfg := struct {
+		Token string
+	}{Token: "${keyring:keyring-fixture}"}
 	for _, step := range []struct {
-		phase string
-		want  error
+		phase     string
+		want      error
+		wantState string
 	}{
-		{"unavailable", ErrKeyringReadUnavailable},
-		{"missing", ErrKeyringReadMissing},
-		{"blank", ErrKeyringReadMissing},
-		{"present", nil},
-		{"locked", ErrKeyringReadLocked},
-		{"present", nil},
+		{"unavailable", ErrKeyringReadUnavailable, KeyringSecretStateUnknown},
+		{"missing", ErrKeyringReadMissing, KeyringSecretStateMissing},
+		{"blank", ErrKeyringReadMissing, KeyringSecretStateMissing},
+		{"present", nil, KeyringSecretStateSet},
+		{"locked", ErrKeyringReadLocked, KeyringSecretStateUnknown},
+		{"present", nil, KeyringSecretStateSet},
 	} {
 		require.True(t, lines.Scan(), "fixture stopped before %s", step.phase)
 		require.Equal(t, step.phase, lines.Text())
@@ -139,6 +147,15 @@ func TestLinuxKeyringPrivateSession(t *testing.T) {
 			}
 			require.Less(t, time.Since(start), 5*time.Second, "locked reads waited for a prompt")
 		}
+		// The REST status snapshot must use the same non-interactive read.
+		// Locked/unavailable phases are unknown, not definitely missing; the
+		// wire boolean stays false for both false states.
+		status, err := r.ExtractConfigSecrets(ctx, &statusCfg)
+		require.NoError(t, err)
+		require.Len(t, status.Secrets, 1)
+		secretStatus := status.Secrets[0]
+		require.Equal(t, step.wantState, secretStatus.State, step.phase)
+		require.Equal(t, step.wantState == KeyringSecretStateSet, secretStatus.IsSet, step.phase)
 		_, err = io.WriteString(ack, "next\n")
 		require.NoError(t, err)
 	}

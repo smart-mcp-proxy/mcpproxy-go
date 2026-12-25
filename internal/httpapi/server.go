@@ -5495,11 +5495,12 @@ func (s *Server) handleGetConfigSecrets(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// FR-065: report whether the OS keyring is usable so the Paste/Manual/
-	// Catalog secret toggle can disable itself with the reason instead of
-	// failing silently on Add.
-	configSecrets.KeyringAvailable, configSecrets.KeyringReason = resolver.KeyringAvailability()
-
+	// The read snapshot above is prompt-free. The Add/Store controls use the
+	// context-aware write gate: it shares the non-interactive Linux bus
+	// presence probe, while headless/macOS-opt-in refusals remain deterministic
+	// and an idle-but-activatable desktop keyring stays offered for explicit
+	// writes.
+	configSecrets.KeyringAvailable, configSecrets.KeyringReason = resolver.KeyringWriteGateContext(ctx)
 	s.writeSuccess(w, configSecrets)
 }
 

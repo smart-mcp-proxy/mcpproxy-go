@@ -21,6 +21,7 @@ function emptySecrets() {
       environment_vars: [],
       total_secrets: 0,
       total_env_vars: 0,
+      keyring_available: true,
     },
   }
 }
@@ -84,6 +85,7 @@ describe('Secrets page add-secret CTA (UX audit F8)', () => {
         environment_vars: [],
         total_secrets: 1,
         total_env_vars: 0,
+        keyring_available: true,
       },
     })
 
