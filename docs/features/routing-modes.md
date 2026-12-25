@@ -71,14 +71,18 @@ configured tokenizer. The order is a preference, not a size order: with few tool
   `retrieve_compact` a call can still ask for `detail: "full"`.
 - **Permissions do not depend on the surface.** Token scopes, profiles and
   quarantine are checked on every request, as on the dedicated endpoints.
-- **Remote connections** through the tunnel always get `retrieve_compact`.
+- **Remote connections** through the tunnel always get the fixed surface of
+  `/mcp/call`, with the configured `tool_response_mode`.
 
 The session's instructions end with a line that names the surface and the budget.
 
 ### Worked figures
 
-Two fixed tool sets that MCPProxy is tested with, for a new administrator session
-with `code_execution` off and the management tools on. Token counts are rounded.
+Two fixed tool sets that MCPProxy is tested with
+([45 tools](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/main/specs/083-discovery-profiler/datasets/corpus_v2.tools.json),
+[527 tools](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/main/specs/083-discovery-profiler/datasets/livemcptool_snapshot/tools.json)),
+for a new administrator session with `code_execution` off, the management tools on,
+all signatures computed and the `cl100k_base` encoding. Token counts are rounded.
 
 | Tools | Servers | Budget | `direct_full` | `direct_deferred` | `retrieve_compact` | Served | Reason |
 |-------|---------|--------|---------------|-------------------|--------------------|--------|--------|
@@ -102,11 +106,12 @@ start later. The tools listed on the surface still follow your servers, and a
 client is notified only when its own list changed.
 
 For the next session, a 10% band around the budget keeps the choice stable. Each
-surface is checked by itself:
+surface is checked by itself against the last decision that measured it. Sessions
+that could not be measured, such as `catalog_pending`, do not count:
 
-| Surface in the previous decision | Fits now when it measures | At 12,000 tokens |
-|----------------------------------|---------------------------|------------------|
-| No previous decision | at most the budget | up to 12,000 |
+| Surface in the last measured decision | Fits now when it measures | At 12,000 tokens |
+|---------------------------------------|---------------------------|------------------|
+| None yet | at most the budget | up to 12,000 |
 | Fitted | at most 110% of the budget | up to 13,200 |
 | Did not fit | less than 90% of the budget | below 10,800 |
 
@@ -165,11 +170,11 @@ a server. Who sees what:
 | Where | Administrator | Agent token |
 |-------|---------------|-------------|
 | `GET /api/v1/routing` | The main decision, the latest of each scope (`latest`) and the last 20 new ones (`recent`) | The decision for its own current scope |
-| `GET /api/v1/status` | State, surface and reason of the main decision | The same for its own scope |
-| `GET /api/v1/sessions` | Surface, reason and revision of each live session | Not available |
+| `GET /api/v1/status` | State, surface and reason of the main decision; with `no_unscoped_verdict` the full record | The same for its own scope |
+| `GET /api/v1/sessions` | Surface, reason and revision of each live session on `/mcp`; none for the dedicated endpoints | Not available |
 | `mcpproxy status`, `mcpproxy doctor` | The main decision in full | Its own, or "no decision for this credential" |
 | Web UI, macOS app | The main decision with its token counts | Not available |
-| [Telemetry](./telemetry.md#schema-v18--auto-routing-spec-104) | Counts and size ranges only, over all scopes | Not available |
+| [Telemetry](./telemetry.md#schema-v18--auto-routing-spec-104) | Session counts over all scopes, and the size range of the main decision | Not available |
 
 The main decision is that of the latest session without a token or profile scope.
 `state` says what is shown in its place when there is none:
@@ -180,7 +185,7 @@ The main decision is that of the latest session without a token or profile scope
 | `catalog_pending`, `tokenizer_unavailable`, `measurement_error` | The latest session could not be measured | `retrieve_compact`, without token counts |
 | `no_session_evaluated` | No session has connected to `/mcp` since the start. The dedicated endpoints do not count | None |
 | `no_unscoped_verdict` | Only sessions with a token or a profile connected | The latest of theirs, with its scope |
-| `no_retained_verdict` | The last session ended 24 hours ago or more | The last one, marked `historical` |
+| `no_retained_verdict` | The last session without a token or profile scope ended 24 hours ago or more | Its decision, marked `historical` |
 | `no_current_authorized_verdict` | Agent tokens only: no session with its current servers, permissions and profile | None, whoever else is connected |
 
 The reasons:

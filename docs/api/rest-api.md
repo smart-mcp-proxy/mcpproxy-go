@@ -921,10 +921,11 @@ See [Routing Modes](../features/routing-modes.md) for details on each mode.
 | `candidates[].tokens` | Size of that surface's `tools/list`; `null` with an `unavailable_reason` when it was not measured. The counts are `null` then too |
 | `candidates[].eligible` | It fitted, with the [band](../features/routing-modes.md#when-the-choice-changes) applied |
 | `candidates[].listed_tools`, `listed_servers` | Upstream tools in the list, and the servers they come from. MCPProxy's own tools are not counted |
-| `candidates[].discoverable_tools`, `discoverable_servers` | Upstream tools a session can reach on that surface, by the list or by search |
+| `candidates[].discoverable_tools`, `discoverable_servers` | Upstream tools a session can find on that surface: those listed, or for `retrieve_compact` those a search can return. That includes tools of a server that is offline and tools the token may not call |
 | `budget_tokens`, `hysteresis_percent`, `encoding` | The budget, the band and the tokenizer encoding used |
 | `scope` | `category` is `unscoped`, `token_scoped` or `profile`; `profile` has the name |
-| `revision` | Changes when anything that was measured changes |
+| `revision` | Changes when one of the three lists, the budget, the encoding or the scope changes. The `discoverable_*` counts can change without it. Absent, like `encoding`, when nothing was measured |
+| `decided_at` | When the decision was made. Sessions that reuse it do not change it |
 | `previous_rung`, `prior_eligibility` | The surface of the scope's previous decision, and which surfaces fitted then. Without one, `previous_rung` is absent and `prior_eligibility` is `null` |
 | `historical` | `true` when the decision expired and is only shown |
 

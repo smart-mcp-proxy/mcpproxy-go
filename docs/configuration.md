@@ -1692,7 +1692,7 @@ Controls how upstream MCP tools are exposed to AI agents on the default `/mcp` e
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `routing_mode` | string | `"retrieve_tools"` | How tools are exposed: `retrieve_tools`, `direct`, `code_execution`, or `auto` |
-| `context_budget_tokens` | integer | `12000` | Most tokens the initial `tools/list` may cost. Used only by `routing_mode: "auto"`. Zero and negative values are rejected. Applies to the next session without a restart; a surface that already fitted may exceed it by [10%](features/routing-modes.md#when-the-choice-changes). Env: `MCPPROXY_CONTEXT_BUDGET_TOKENS` |
+| `context_budget_tokens` | integer | `12000` | Token budget for the initial `tools/list`, used only by `routing_mode: "auto"`. Not a hard limit: when nothing fits, the search surface is served anyway, whatever its size. Zero and negative values are rejected. Applies to the next session without a restart; a surface that fitted before may exceed it by [10%](features/routing-modes.md#when-the-choice-changes). Env: `MCPPROXY_CONTEXT_BUDGET_TOKENS` |
 
 **Available modes:**
 
