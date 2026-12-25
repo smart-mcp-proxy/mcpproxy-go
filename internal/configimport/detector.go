@@ -253,19 +253,13 @@ func tryDetectJSON(content []byte) *DetectionResult {
 		}
 	}
 
-	// "gemini mcp add --transport http" writes url plus type "http" too. An
-	// oauth block tells it apart from Claude Code, whose parser would drop it.
-	for _, server := range serversMap {
-		serverMap, ok := server.(map[string]interface{})
-		if !ok || serverMap["type"] != "http" {
-			continue
-		}
-		if oauth, hasOAuth := serverMap["oauth"].(map[string]interface{}); hasOAuth && isGeminiOAuth(oauth) {
-			return &DetectionResult{
-				Format:     FormatGemini,
-				Confidence: "medium",
-				Indicators: []string{"json_format", "mcpServers_key", "type_http", "gemini_oauth_object"},
-			}
+	// "gemini mcp add --transport http" writes url plus type "http" too, and
+	// Claude Code's parser would drop most of its oauth block.
+	if hasGeminiHTTPOAuth(serversMap) {
+		return &DetectionResult{
+			Format:     FormatGemini,
+			Confidence: "medium",
+			Indicators: []string{"json_format", "mcpServers_key", "type_http", "gemini_oauth_object"},
 		}
 	}
 
@@ -307,11 +301,21 @@ func tryDetectJSON(content []byte) *DetectionResult {
 			continue
 		}
 		if oauth, hasOAuth := serverMap["oauth"].(map[string]interface{}); hasOAuth {
+			// Keys only Gemini's oauth block has (Claude Code keeps no secret
+			// or redirect URI in its config).
+			isGemini := false
+			for _, k := range []string{"enabled", "clientSecret", "redirectUri"} {
+				if _, ok := oauth[k]; ok {
+					isGemini = true
+				}
+			}
 			_, hasPort := oauth["callbackPort"]
 			_, hasMetadata := oauth["authServerMetadataUrl"]
 			_, scopesString := oauth["scopes"].(string)
 			_, clientIDString := oauth["clientId"].(string)
-			if !isGeminiOAuth(oauth) && (hasPort || hasMetadata || scopesString || clientIDString) {
+			_, scopesList := oauth["scopes"].([]interface{})
+			// A scopes array is Gemini's dialect; Claude Code's is a string.
+			if !isGemini && !scopesList && (hasPort || hasMetadata || scopesString || clientIDString) {
 				return &DetectionResult{
 					Format:     FormatClaudeCode,
 					Confidence: "medium",
@@ -356,18 +360,44 @@ func tryDetectJSON(content []byte) *DetectionResult {
 	}
 }
 
-// isGeminiOAuth reports whether an oauth object is written the way Gemini CLI
-// does and Claude Code does not: with a key that only Gemini has (Claude Code
-// keeps no secret or redirect URI in its config), or with scopes as an array
-// (a string in Claude Code).
-func isGeminiOAuth(oauth map[string]interface{}) bool {
-	for _, k := range []string{"enabled", "clientSecret", "redirectUri"} {
-		if _, ok := oauth[k]; ok {
-			return true
+// hasGeminiHTTPOAuth reports whether a server of type "http" has an oauth block
+// that imports as Gemini's. The format counts for the whole file, so it is false
+// when another block would lose something as Gemini's: one with a key that only
+// Claude Code has, or with a client ID that Gemini's mapping leaves out.
+func hasGeminiHTTPOAuth(servers map[string]interface{}) bool {
+	found := false
+	for _, server := range servers {
+		serverMap, _ := server.(map[string]interface{})
+		oauth, ok := serverMap["oauth"].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		_, hasPort := oauth["callbackPort"]
+		_, hasMetadata := oauth["authServerMetadataUrl"]
+		_, scopesString := oauth["scopes"].(string)
+		if hasPort || hasMetadata || scopesString {
+			return false
+		}
+		if importsAsGeminiOAuth(oauth) {
+			found = found || serverMap["type"] == "http"
+		} else if clientID, _ := oauth["clientId"].(string); clientID != "" {
+			return false
 		}
 	}
-	_, scopesList := oauth["scopes"].([]interface{})
-	return scopesList
+	return found
+}
+
+// importsAsGeminiOAuth reports whether mapGeminiOAuth keeps this oauth block.
+func importsAsGeminiOAuth(oauth map[string]interface{}) bool {
+	raw, err := json.Marshal(oauth)
+	if err != nil {
+		return false
+	}
+	var parsed GeminiOAuth
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return false
+	}
+	return mapGeminiOAuth(map[string]interface{}{"oauth": &parsed}) != nil
 }
 
 // hasWhitespace reports whether s contains any Unicode whitespace (not just

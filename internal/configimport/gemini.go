@@ -53,6 +53,10 @@ type GeminiOAuth struct {
 	ClientSecret string   `json:"clientSecret,omitempty"`
 	Scopes       []string `json:"scopes,omitempty"`
 	RedirectURI  string   `json:"redirectUri,omitempty"`
+
+	// Any, so that a wrong type here does not fail the whole file
+	AuthorizationURL any `json:"authorizationUrl,omitempty"`
+	TokenURL         any `json:"tokenUrl,omitempty"`
 }
 
 // GeminiParser parses Gemini CLI configuration files.

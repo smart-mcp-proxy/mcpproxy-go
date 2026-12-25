@@ -65,6 +65,8 @@ func MapToServerConfig(parsed *ParsedServer, now time.Time) (*config.ServerConfi
 		}
 	case FormatGemini:
 		if oauth := mapGeminiOAuth(parsed.Fields); oauth != nil {
+			// First, since the Validate below also rejects a bad endpoint.
+			warnings = append(warnings, setGeminiEndpoints(oauth, parsed.Fields["oauth"].(*GeminiOAuth))...)
 			// oauth.redirect_uri PINS the callback URL, so a genuinely malformed
 			// value (non-loopback host, no explicit port, wrong scheme) copied
 			// verbatim turns an importable server into a permanent connect
@@ -136,6 +138,37 @@ func mapGeminiOAuth(fields map[string]interface{}) *config.OAuthConfig {
 		Scopes:       oauth.Scopes,
 		RedirectURI:  oauth.RedirectURI,
 	}
+}
+
+// setGeminiEndpoints carries over the endpoints named in Gemini's oauth block,
+// so that the client secret goes where the file says and not to whatever
+// discovery returns. It returns a warning for each one mcpproxy cannot use.
+func setGeminiEndpoints(oauth *config.OAuthConfig, src *GeminiOAuth) []string {
+	var warnings []string
+	for _, e := range []struct {
+		name  string
+		value any
+		dst   *string
+	}{
+		{"authorizationUrl", src.AuthorizationURL, &oauth.AuthorizationEndpoint},
+		{"tokenUrl", src.TokenURL, &oauth.TokenEndpoint},
+	} {
+		if e.value == nil || e.value == "" {
+			continue
+		}
+		reason := "not a string"
+		if url, ok := e.value.(string); ok {
+			*e.dst = url
+			errs := config.ValidateOAuthEndpointOverrides(oauth)
+			if len(errs) == 0 {
+				continue
+			}
+			*e.dst = ""
+			reason = errs[0].Message // does not echo the value
+		}
+		warnings = append(warnings, fmt.Sprintf("oauth.%s is not usable by mcpproxy and was dropped (%s); the client credentials will go to the endpoint that the server advertises instead", e.name, reason))
+	}
+	return warnings
 }
 
 // mapClaudeCodeOAuth extracts OAuth config from Claude Code's oauth field, with

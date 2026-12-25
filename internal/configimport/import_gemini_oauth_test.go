@@ -1,0 +1,106 @@
+package configimport
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+)
+
+// importHTTPOAuth imports type "http" servers with these oauth blocks and
+// returns their configs and warnings by server name.
+func importHTTPOAuth(t *testing.T, blocks map[string]string) (ConfigFormat, map[string]*config.OAuthConfig, map[string]string) {
+	t.Helper()
+	var entries []string
+	for name, oauth := range blocks {
+		entries = append(entries, fmt.Sprintf(`%q: {"type": "http", "url": "https://example.com/%s", "oauth": %s}`, name, name, oauth))
+	}
+	result, err := Import([]byte(`{"mcpServers": {`+strings.Join(entries, ",")+`}}`), nil)
+	require.NoError(t, err)
+	require.Len(t, result.Imported, len(blocks), "failed: %v", result.Failed)
+
+	oauth := map[string]*config.OAuthConfig{}
+	warnings := map[string]string{}
+	for _, s := range result.Imported {
+		assert.Equal(t, "http", s.Server.Protocol)
+		oauth[s.Server.Name] = s.Server.OAuth
+		warnings[s.Server.Name] = strings.Join(s.Warnings, "\n")
+	}
+	return result.Format, oauth, warnings
+}
+
+func TestImport_GeminiHTTPOAuth(t *testing.T) {
+	format, oauth, warnings := importHTTPOAuth(t, map[string]string{"remote": `{
+		"enabled": true, "clientId": "c", "clientSecret": "s", "scopes": ["read"],
+		"redirectUri": "http://localhost:7777/oauth2callback",
+		"authorizationUrl": "https://auth.example.com/authorize", "tokenUrl": "https://auth.example.com/token"
+	}`})
+
+	assert.Equal(t, FormatGemini, format)
+	assert.Equal(t, &config.OAuthConfig{
+		ClientID: "c", ClientSecret: "s", Scopes: []string{"read"},
+		RedirectURI:           "http://localhost:7777/oauth2callback",
+		AuthorizationEndpoint: "https://auth.example.com/authorize",
+		TokenEndpoint:         "https://auth.example.com/token",
+	}, oauth["remote"])
+	assert.NotContains(t, warnings["remote"], "dropped")
+}
+
+// The secret must not quietly go somewhere else than the file says.
+func TestImport_GeminiOAuthUnusableEndpointIsWarnedAbout(t *testing.T) {
+	_, oauth, warnings := importHTTPOAuth(t, map[string]string{"remote": `{
+		"enabled": true, "clientId": "c", "clientSecret": "s", "redirectUri": "http://localhost:7777/cb",
+		"authorizationUrl": 42, "tokenUrl": "http://user:hunter2@auth.example.com/token"
+	}`})
+
+	assert.Equal(t, &config.OAuthConfig{
+		ClientID: "c", ClientSecret: "s", RedirectURI: "http://localhost:7777/cb",
+	}, oauth["remote"], "a bad endpoint costs only itself")
+	assert.Contains(t, warnings["remote"], "oauth.authorizationUrl is not usable by mcpproxy and was dropped")
+	assert.Contains(t, warnings["remote"], "oauth.tokenUrl is not usable by mcpproxy and was dropped")
+	assert.NotContains(t, warnings["remote"], "hunter2")
+}
+
+// Gemini ignores a block without "enabled": true, so such a file keeps the
+// client ID by staying with the Claude Code parser.
+func TestImport_HTTPOAuthNotEnabledKeepsClientID(t *testing.T) {
+	for name, block := range map[string]string{
+		"absent": `{"clientId": "c", "redirectUri": "http://localhost:7777/cb"}`,
+		"false":  `{"enabled": false, "clientId": "c"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, oauth, _ := importHTTPOAuth(t, map[string]string{"remote": block})
+			require.NotNil(t, oauth["remote"])
+			assert.Equal(t, "c", oauth["remote"].ClientID)
+		})
+	}
+}
+
+// One server written the Gemini way must not cost another one its settings.
+func TestImport_HTTPOAuthMixedFile(t *testing.T) {
+	for name, tt := range map[string]struct {
+		other string
+		want  *config.OAuthConfig
+	}{
+		"scopes string": {`{"clientId": "b", "scopes": "read"}`, &config.OAuthConfig{ClientID: "b", Scopes: []string{"read"}}},
+		"metadata url": {
+			`{"authServerMetadataUrl": "https://auth.example.com/meta"}`,
+			&config.OAuthConfig{Scopes: []string{}, AuthServerMetadataURL: "https://auth.example.com/meta"},
+		},
+		"client id only": {`{"clientId": "b"}`, &config.OAuthConfig{ClientID: "b", Scopes: []string{}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, oauth, _ := importHTTPOAuth(t, map[string]string{
+				"a": `{"enabled": true, "clientId": "a"}`,
+				"b": tt.other,
+			})
+			require.NotNil(t, oauth["a"])
+			assert.Equal(t, "a", oauth["a"].ClientID)
+			assert.Equal(t, tt.want, oauth["b"])
+		})
+	}
+}
