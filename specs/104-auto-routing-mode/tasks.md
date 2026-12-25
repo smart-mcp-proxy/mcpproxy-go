@@ -64,7 +64,7 @@
 
 ## Phase 8: Polish
 
-- [ ] T070 Worked figures and the full state tables (FR-024) in `docs/features/routing-modes.md`
+- [x] T070 Worked figures and the full state tables (FR-024) in `docs/features/routing-modes.md`
 
 ## Dependencies
 

@@ -4,12 +4,12 @@ title: Routing Modes
 sidebar_label: Routing Modes
 sidebar_position: 2
 description: Configure how MCPProxy exposes upstream tools to AI agents
-keywords: [routing, modes, direct, code_execution, retrieve_tools, mcp]
+keywords: [routing, modes, auto, direct, code_execution, retrieve_tools, mcp]
 ---
 
 # Routing Modes
 
-MCPProxy supports three routing modes that control how upstream MCP tools are exposed to AI agents. Each mode offers different tradeoffs between token efficiency, flexibility, and simplicity.
+MCPProxy supports three routing modes that control how upstream MCP tools are exposed to AI agents. Each mode offers different tradeoffs between token efficiency, flexibility, and simplicity. A fourth setting, [`auto`](#auto), picks a tool surface for each session.
 
 ## Overview
 
@@ -18,6 +18,7 @@ MCPProxy supports three routing modes that control how upstream MCP tools are ex
 | `retrieve_tools` | BM25 search via `retrieve_tools` + `call_tool_read/write/destructive` | Large tool sets (50+ tools), token-sensitive workloads |
 | `direct` | All tools exposed as `serverName__toolName` | Small tool sets, simple setups, maximum compatibility |
 | `code_execution` | `code_execution` + `retrieve_tools` for discovery | Multi-step orchestration, reduced round-trips |
+| [`auto`](#auto) | The largest tool list that fits a token budget, chosen per session | Tool sets that grow, clients with different scopes |
 
 To serve **one** upstream server at its own URL, under its own tool names and with its own instructions, use [`/mcp/s/<server>`](./single-server-endpoints.md).
 
@@ -48,73 +49,152 @@ The configured routing mode determines which tools are served on the default `/m
 surface that fits a token budget, measured on the tools that session can see. A
 small setup gets every tool listed directly; a large one gets search.
 
-When a client initializes on `/mcp`, MCPProxy measures the real `tools/list` of
-three surfaces with its tokenizer and serves the first that fits
-`context_budget_tokens`:
+### How the surface is chosen
+
+When a client initializes on `/mcp`, MCPProxy measures three surfaces for that
+session and serves the first that fits `context_budget_tokens`:
 
 | Order | Surface | Same as |
 |-------|---------|---------|
 | 1 | `direct_full` | `/mcp/all` with full schemas |
 | 2 | `direct_deferred` | `/mcp/all` with `direct_tool_response_mode: "deferred"` |
-| 3 | `retrieve_compact` | `/mcp/call`; chosen when no other surface fits |
+| 3 | `retrieve_compact` | `/mcp/call` with `tool_response_mode: "compact"`; also served when nothing fits |
 
-`code_execution`, when enabled, is listed and counted on all three.
+What is measured is the complete `tools/list` result the session would get:
+names, descriptions, schemas and MCPProxy's own tools, counted with the
+configured tokenizer. The order is a preference, not a size order: with few tools
+`retrieve_compact` can be larger than `direct_deferred`.
 
-- **A session keeps its surface until it ends.** Servers that connect or
-  disconnect, a new budget and a changed serialization setting affect the
-  sessions that start later. The tools listed on the surface still follow your
-  servers, and a client is notified only when its own list changed.
+- **`code_execution`**, when enabled, is listed and counted on all three.
 - **`tool_response_mode` and `direct_tool_response_mode` do not apply to `/mcp`**
-  under `auto`. On `retrieve_compact` a call can still ask for
-  `detail: "full"`.
+  under `auto`, and `mcpproxy doctor` says so when one is not `full`. On
+  `retrieve_compact` a call can still ask for `detail: "full"`.
 - **Permissions do not depend on the surface.** Token scopes, profiles and
   quarantine are checked on every request, as on the dedicated endpoints.
-- **After a restart, clients have to initialize again.** A request with a session
-  id that MCPProxy does not know gets a 404, which MCP clients answer with a new
-  `initialize`.
 - **Remote connections** through the tunnel always get `retrieve_compact`.
 
 The session's instructions end with a line that names the surface and the budget.
 
-- **A 10% band keeps the choice stable.** A surface that fitted last time still
-  counts as fitting up to 110% of the budget. One that did not fit has to drop
-  below 90%. Changing the budget, or 24 hours without an open session, resets this.
-- **MCPProxy waits for servers that are still starting.** For up to 15 seconds
-  after a server is added, enabled, approved or reconfigured, the verdict is
-  `retrieve_compact` with the reason `catalog_pending`. A server that waits for
-  a service it depends on starts its 15 seconds when the service is ready.
-- **Each scope has its own verdict**: administrators, each agent-token scope and
-  each profile are measured on their own tools.
+### Worked figures
 
-Read the verdicts with the API key:
+Two fixed tool sets that MCPProxy is tested with, for a new administrator session
+with `code_execution` off and the management tools on. Token counts are rounded.
+
+| Tools | Servers | Budget | `direct_full` | `direct_deferred` | `retrieve_compact` | Served | Reason |
+|-------|---------|--------|---------------|-------------------|--------------------|--------|--------|
+| 45 | 7 | 12,000 | 7,500 | 5,600 | 6,400 | `direct_full` | `fitted` |
+| 45 | 7 | 7,000 | 7,500 | 5,600 | 6,400 | `direct_deferred` | `fitted` |
+| 45 | 7 | 5,000 | 7,500 | 5,600 | 6,400 | `retrieve_compact` | `budget_below_all` |
+| 527 | 70 | 12,000 | 107,700 | 72,300 | 6,400 | `retrieve_compact` | `fitted` |
+| 527 | 70 | 80,000 | 107,700 | 72,300 | 6,400 | `direct_deferred` | `fitted` |
+| 527 | 70 | 120,000 | 107,700 | 72,300 | 6,400 | `direct_full` | `fitted` |
+
+Your own numbers depend on how long your tools' descriptions and schemas are, so
+45 tools of yours can cost more or less. `retrieve_compact` barely grows with the
+number of tools. It also names up to 30 connected servers, which these figures
+leave out. Read the real counts with `mcpproxy status`.
+
+### When the choice changes
+
+**A session keeps its surface until it ends.** Servers that connect or disconnect,
+a new budget and a changed serialization setting affect only the sessions that
+start later. The tools listed on the surface still follow your servers, and a
+client is notified only when its own list changed.
+
+For the next session, a 10% band around the budget keeps the choice stable. Each
+surface is checked by itself:
+
+| Surface in the previous decision | Fits now when it measures | At 12,000 tokens |
+|----------------------------------|---------------------------|------------------|
+| No previous decision | at most the budget | up to 12,000 |
+| Fitted | at most 110% of the budget | up to 13,200 |
+| Did not fit | less than 90% of the budget | below 10,800 |
+
+Example at the default budget, one session after another while the tools change:
+
+| Session | `direct_full` | `direct_deferred` | `retrieve_compact` | Served | Reason |
+|---------|---------------|-------------------|--------------------|--------|--------|
+| 1 | 11,400 | 8,600 | 6,400 | `direct_full` | `fitted` |
+| 2 | 12,400 | 9,300 | 6,400 | `direct_full` | `held_by_hysteresis` |
+| 3 | 13,800 | 10,300 | 6,400 | `direct_deferred` | `fitted` |
+| 4 | 11,400 | 8,600 | 6,400 | `direct_deferred` | `held_by_hysteresis` |
+| 5 | 10,700 | 8,000 | 6,400 | `direct_full` | `fitted` |
+
+The band applies to all three, so `retrieve_compact` can be served although
+`direct_deferred` is just under the budget, if it did not fit before.
+
+The previous decision is forgotten, and the plain budget applies again, after:
+
+- a change of the budget
+- a change of the token's servers or permissions, or of the profile's servers or rules
+- 24 hours without an open session of that scope
+- a restart. Clients then have to initialize again: a request with a session id
+  that MCPProxy does not know gets a 404, which MCP clients answer with a new
+  `initialize`.
+
+### Servers that are still starting
+
+MCPProxy decides only when every enabled server the session can reach is settled.
+Until then the session gets `retrieve_compact` with the reason `catalog_pending`,
+and keeps it; the next session is decided again. A server is settled when one of
+these is true:
+
+- its tools are published, or it connected and has none
+- MCPProxy stopped trying to connect to it
+- 15 seconds passed since it was added, enabled, approved or reconfigured, or
+  since MCPProxy started
+- it waits for a service that cannot start until its configuration is changed
+
+A server that waits for a service it depends on starts its 15 seconds when the
+service is ready. Disabled and quarantined servers are not waited for.
+
+### Reading the decision
+
+**Each scope has its own decision**: administrators, each agent-token scope and
+each profile are measured on their own tools. Read them with the API key:
 
 ```bash
 curl -H "X-API-Key: your-key" http://127.0.0.1:8080/api/v1/routing
 ```
 
-`auto_routing.decision` is the latest decision of a session without a token or
-profile scope, `auto_routing.latest` has one record per scope and
-`auto_routing.recent` the last 20 new verdicts. Each has the chosen surface, the
-reason, the three token counts, the budget, tool and server counts, the scope and
-the time. No record names a tool or a server.
+Each record has the chosen surface, the reason, the three token counts, the
+budget, tool and server counts, the scope and the time
+([all fields](../api/rest-api.md#auto-routing-records)). No record names a tool or
+a server. Who sees what:
 
-An agent token gets the decision for its own current authorization only. Without
-one, or after its servers, permissions or profile changed, the state is
-`no_current_authorized_verdict`, whoever else is connected; the commands below
-then print "no decision for this credential". `GET /api/v1/status` has the state,
-surface and reason in short, and `GET /api/v1/sessions` (administrators) has the
-surface of each live session.
+| Where | Administrator | Agent token |
+|-------|---------------|-------------|
+| `GET /api/v1/routing` | The main decision, the latest of each scope (`latest`) and the last 20 new ones (`recent`) | The decision for its own current scope |
+| `GET /api/v1/status` | State, surface and reason of the main decision | The same for its own scope |
+| `GET /api/v1/sessions` | Surface, reason and revision of each live session | Not available |
+| `mcpproxy status`, `mcpproxy doctor` | The main decision in full | Its own, or "no decision for this credential" |
+| Web UI, macOS app | The main decision with its token counts | Not available |
+| [Telemetry](./telemetry.md#schema-v18--auto-routing-spec-104) | Counts and size ranges only, over all scopes | Not available |
+
+The main decision is that of the latest session without a token or profile scope.
+`state` says what is shown in its place when there is none:
+
+| State | When | Decision shown |
+|-------|------|----------------|
+| `decided` | A session was measured | The latest one |
+| `catalog_pending`, `tokenizer_unavailable`, `measurement_error` | The latest session could not be measured | `retrieve_compact`, without token counts |
+| `no_session_evaluated` | No session has connected to `/mcp` since the start. The dedicated endpoints do not count | None |
+| `no_unscoped_verdict` | Only sessions with a token or a profile connected | The latest of theirs, with its scope |
+| `no_retained_verdict` | The last session ended 24 hours ago or more | The last one, marked `historical` |
+| `no_current_authorized_verdict` | Agent tokens only: no session with its current servers, permissions and profile | None, whoever else is connected |
+
+The reasons:
 
 | Reason | Meaning |
 |--------|---------|
 | `fitted` | The first surface that fits |
-| `held_by_hysteresis` | Kept from the previous verdict by the 10% band |
+| `held_by_hysteresis` | Kept from the previous decision by the 10% band |
 | `budget_below_all` | No surface fits the budget |
 | `catalog_pending` | A server in scope has not published its tools yet |
 | `tokenizer_unavailable` | Token counting is off (`tokenizer.enabled: false`) or failed |
 | `measurement_error` | Measuring failed; the core log has the details |
 
-Verdicts are kept in memory and end with the process.
+Decisions are kept in memory and end with the process.
 
 ### In the Web UI and the macOS app
 
