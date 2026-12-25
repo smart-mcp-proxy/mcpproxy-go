@@ -419,7 +419,7 @@ jobs:
           cp -r frontend/dist web/frontend/
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a  # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6  # v10.0.0
         with:
           version: v2.9.0
           args: --config .github/.golangci.yml --timeout=10m
@@ -436,7 +436,7 @@ jobs:
       # step the server edition ships unlinted. Same config, same version — the
       # only difference is the tag set.
       - name: golangci-lint (server edition)
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a  # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6  # v10.0.0
         with:
           version: v2.9.0
           args: --config .github/.golangci.yml --build-tags server --timeout=10m
