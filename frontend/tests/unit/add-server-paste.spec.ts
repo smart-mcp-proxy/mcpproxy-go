@@ -369,8 +369,8 @@ describe('PasteServer', () => {
       })
       expect(apply?.env_override).toBeUndefined()
       expect(apply?.header_override).toBeUndefined()
-      expect(apply?.env_secret_refs).toEqual({ GITHUB_TOKEN: 'demo-env-github-token' })
-      expect(apply?.header_secret_refs).toEqual({ Authorization: 'demo-header-authorization' })
+      expect(apply?.env_secrets).toEqual(['GITHUB_TOKEN'])
+      expect(apply?.header_secrets).toEqual(['Authorization'])
       expect(api.setSecret).not.toHaveBeenCalled()
     })
 
@@ -380,7 +380,7 @@ describe('PasteServer', () => {
         (wrapper) => wrapper.find('[data-test="secret-toggle-env-REGION"] input').setValue('eu')
       )
       expect(apply?.env_override).toEqual({ REGION: 'eu' })
-      expect(apply?.env_secret_refs).toBeUndefined()
+      expect(apply?.env_secrets).toBeUndefined()
     })
 
     it('says that a pasted value is kept', async () => {
@@ -388,13 +388,24 @@ describe('PasteServer', () => {
       expect(wrapper.find('[data-test="secret-toggle-value-input"]').attributes('placeholder')).toContain('Pasted value')
     })
 
-    it('still asks for the value of a secret that was pasted as a placeholder', async () => {
-      vi.mocked(api.setSecret).mockResolvedValue({ success: false, error: 'Secret value is required' })
-      const { wrapper, apply } = await pasteAndAdd({
-        env: [{ name: 'API_KEY', value_present: true, secret_like: true, empty_or_placeholder: true }],
+    it('keeps a variable that was pasted empty', async () => {
+      const { apply } = await pasteAndAdd({
+        env: [{ name: 'MODE', value_present: false, secret_like: false, empty_or_placeholder: true }],
       })
+      expect(apply).toBeDefined()
+      expect(apply?.env_override).toBeUndefined()
+    })
+
+    it('still asks for the value of a secret that was pasted as a placeholder', async () => {
+      const { wrapper, apply } = await pasteAndAdd(
+        { env: [{ name: 'API_KEY', value_present: true, secret_like: true, empty_or_placeholder: true }] },
+        async () => {
+          vi.mocked(api.setSecret).mockResolvedValue({ success: false, error: 'Secret value is required' })
+        }
+      )
+      expect(api.setSecret).toHaveBeenCalledWith('demo-env-api-key', '')
+      expect(wrapper.find('[data-test="paste-add-error"]').text()).toBe('Secret value is required')
       expect(apply).toBeUndefined()
-      expect(wrapper.find('[data-test="paste-add-error"]').exists()).toBe(true)
     })
   })
 })

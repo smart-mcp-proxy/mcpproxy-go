@@ -190,10 +190,11 @@ async function handleAdd() {
   let writtenRefs: string[] = []
   try {
     const p = preview.value
-    const fields = [
-      ...(p.env || []).map((f) => ({ kind: 'env' as const, name: f.name, value: values[`env:${f.name}`] || '', mode: modes[`env:${f.name}`] || 'value', hasPastedValue: hasPastedValue(f, 'env') })),
-      ...(p.headers || []).map((f) => ({ kind: 'header' as const, name: f.name, value: values[`header:${f.name}`] || '', mode: modes[`header:${f.name}`] || 'value', hasPastedValue: hasPastedValue(f, 'header') })),
-    ]
+    const toField = (kind: 'env' | 'header') => (f: ImportEnvFieldPreview | ImportHeaderFieldPreview) => {
+      const mode = modes[`${kind}:${f.name}`] || 'value'
+      return { kind, name: f.name, value: values[`${kind}:${f.name}`] || '', mode, keepIfBlank: mode === 'value' || hasPastedValue(f, kind) }
+    }
+    const fields = [...(p.env || []).map(toField('env')), ...(p.headers || []).map(toField('header'))]
     const resolved = await resolveSecretFields(p.name, fields)
     writtenRefs = resolved.writtenRefs
 
@@ -208,8 +209,8 @@ async function handleAdd() {
     // the user's SecretToggle edits (plain value or a keyring ref) across,
     // since those never appeared in the preview at all. A field left blank
     // is not an edit: it keeps the value the backend parses, and in Secret
-    // mode env_secret_refs/header_secret_refs name the keyring entry the
-    // backend moves that value to.
+    // mode env_secrets/header_secrets ask the backend to move that value to
+    // the keyring.
     // Deliberately no `format` hint here: detection is a pure function of
     // content, so re-detecting the identical previewRawContent reproduces
     // the exact same format preview already showed. (format.value from a
@@ -223,8 +224,8 @@ async function handleAdd() {
       server_names: [p.name],
       env_override: Object.keys(resolved.env).length > 0 ? resolved.env : undefined,
       header_override: Object.keys(resolved.headers).length > 0 ? resolved.headers : undefined,
-      env_secret_refs: Object.keys(resolved.envSecretRefs).length > 0 ? resolved.envSecretRefs : undefined,
-      header_secret_refs: Object.keys(resolved.headerSecretRefs).length > 0 ? resolved.headerSecretRefs : undefined,
+      env_secrets: resolved.envSecrets.length > 0 ? resolved.envSecrets : undefined,
+      header_secrets: resolved.headerSecrets.length > 0 ? resolved.headerSecrets : undefined,
       allow_paste_fallback: true,
     })
     if (!resp.success || !resp.data || resp.data.imported.length === 0) {

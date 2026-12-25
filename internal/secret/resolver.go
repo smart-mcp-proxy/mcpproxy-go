@@ -2,9 +2,12 @@ package secret
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
+
+	"github.com/zalando/go-keyring"
 )
 
 // NewResolver returns a safe proxy-scoped resolver with file reads disabled.
@@ -138,6 +141,21 @@ func (r *Resolver) Delete(ctx context.Context, ref Ref) error {
 	}
 
 	return provider.Delete(ctx, ref)
+}
+
+// KeyringNameTaken reports whether the keyring already has an entry with this
+// name. It asks for the entry itself: the name list behind ListAll can miss one,
+// and is empty when the keyring did not answer.
+func (r *Resolver) KeyringNameTaken(ctx context.Context, name string) (bool, error) {
+	_, err := r.Resolve(ctx, Ref{Type: SecretTypeKeyring, Name: name})
+	switch {
+	case err == nil, errors.Is(err, ErrKeyringReadMissing): // the latter: there, but blank
+		return true, nil
+	case errors.Is(err, keyring.ErrNotFound):
+		return false, nil
+	default:
+		return false, err
+	}
 }
 
 // ListAll lists all secret references from all providers

@@ -5915,19 +5915,21 @@ components:
             argv flag (which the preview necessarily redacted for display) is
             never overwritten with the masked placeholder.
           type: object
-        env_secret_refs:
-          additionalProperties:
-            type: string
+        env_secrets:
           description: |-
-            EnvSecretRefs/HeaderSecretRefs move values that are already in Content
-            into the OS keyring on apply: field name -> keyring entry name. The
-            value parsed here is stored under that name and the server keeps only
-            its ${keyring:<name>} reference. The Paste tab needs this for a field
-            left in Secret mode without typing a new value, since the preview never
-            tells it the value. A field with no value, or whose value is already a
-            reference, is left as it is. Ignored in a preview; an apply with refs
-            must resolve to a single server.
-          type: object
+            EnvSecrets/HeaderSecrets name fields whose value in Content goes to the
+            OS keyring on apply, so that the server keeps only a ${keyring:<name>}
+            reference. The entry name is chosen here and never one already in use.
+            The Paste tab needs this for a field left in Secret mode without typing
+            a new value, since the preview never tells it the value. A field with no
+            value, or whose whole value is one reference, is left as it is; one that
+            mixes text and a reference is refused. A field cannot also be in the
+            override map. Nothing is stored in a preview; an apply must resolve to a
+            single server.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         format:
           description: Optional format hint
           type: string
@@ -5935,10 +5937,11 @@ components:
           additionalProperties:
             type: string
           type: object
-        header_secret_refs:
-          additionalProperties:
+        header_secrets:
+          items:
             type: string
-          type: object
+          type: array
+          uniqueItems: false
         server_names:
           description: 'Optional: import only these servers'
           items:

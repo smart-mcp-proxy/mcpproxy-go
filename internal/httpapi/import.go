@@ -42,16 +42,17 @@ type ImportRequest struct {
 	EnvOverride    map[string]string `json:"env_override,omitempty"`
 	HeaderOverride map[string]string `json:"header_override,omitempty"`
 
-	// EnvSecretRefs/HeaderSecretRefs move values that are already in Content
-	// into the OS keyring on apply: field name -> keyring entry name. The
-	// value parsed here is stored under that name and the server keeps only
-	// its ${keyring:<name>} reference. The Paste tab needs this for a field
-	// left in Secret mode without typing a new value, since the preview never
-	// tells it the value. A field with no value, or whose value is already a
-	// reference, is left as it is. Ignored in a preview; an apply with refs
-	// must resolve to a single server.
-	EnvSecretRefs    map[string]string `json:"env_secret_refs,omitempty"`
-	HeaderSecretRefs map[string]string `json:"header_secret_refs,omitempty"`
+	// EnvSecrets/HeaderSecrets name fields whose value in Content goes to the
+	// OS keyring on apply, so that the server keeps only a ${keyring:<name>}
+	// reference. The entry name is chosen here and never one already in use.
+	// The Paste tab needs this for a field left in Secret mode without typing
+	// a new value, since the preview never tells it the value. A field with no
+	// value, or whose whole value is one reference, is left as it is; one that
+	// mixes text and a reference is refused. A field cannot also be in the
+	// override map. Nothing is stored in a preview; an apply must resolve to a
+	// single server.
+	EnvSecrets    []string `json:"env_secrets,omitempty"`
+	HeaderSecrets []string `json:"header_secrets,omitempty"`
 
 	// AllowPasteFallback opts into detecting a bare URL or a single command
 	// line (FR-064) when Format/format detection would otherwise fail — see
@@ -73,9 +74,9 @@ type ImportFieldOverrides struct {
 	Env     map[string]string
 	Headers map[string]string
 
-	// See ImportRequest.EnvSecretRefs/HeaderSecretRefs.
-	EnvSecretRefs    map[string]string
-	HeaderSecretRefs map[string]string
+	// See ImportRequest.EnvSecrets/HeaderSecrets.
+	EnvSecrets    []string
+	HeaderSecrets []string
 }
 
 // ImportResponse represents the response from an import operation
@@ -443,18 +444,22 @@ func (s *Server) handleImportServersJSON(w http.ResponseWriter, r *http.Request)
 	// Parse query parameter for preview
 	preview := r.URL.Query().Get("preview") == "true"
 
-	hasSecretRefs := len(req.EnvSecretRefs) > 0 || len(req.HeaderSecretRefs) > 0
+	hasSecrets := len(req.EnvSecrets) > 0 || len(req.HeaderSecrets) > 0
 	// Same gate as POST /secrets: these write keyring entries.
-	if hasSecretRefs && !auth.AuthorizeServerOp(auth.AuthContextFromContext(r.Context()), auth.ServerOpSecretWrite) {
+	if hasSecrets && !auth.AuthorizeServerOp(auth.AuthContextFromContext(r.Context()), auth.ServerOpSecretWrite) {
 		s.writeError(w, r, http.StatusForbidden, "operation requires admin access")
+		return
+	}
+	if field, ok := overriddenSecret(&req); ok {
+		s.writeError(w, r, http.StatusBadRequest, fmt.Sprintf("%s has both a new value and a request to store the pasted one: send one of them", field))
 		return
 	}
 
 	var fieldOverrides *ImportFieldOverrides
-	if len(req.EnvOverride) > 0 || len(req.HeaderOverride) > 0 || hasSecretRefs {
+	if len(req.EnvOverride) > 0 || len(req.HeaderOverride) > 0 || hasSecrets {
 		fieldOverrides = &ImportFieldOverrides{
 			Env: req.EnvOverride, Headers: req.HeaderOverride,
-			EnvSecretRefs: req.EnvSecretRefs, HeaderSecretRefs: req.HeaderSecretRefs,
+			EnvSecrets: req.EnvSecrets, HeaderSecrets: req.HeaderSecrets,
 		}
 	}
 
@@ -784,16 +789,70 @@ func parseFormat(format string) configimport.ConfigFormat {
 	}
 }
 
-// storeImportedSecrets moves the values named in overrides.EnvSecretRefs and
-// HeaderSecretRefs from the imported server to the OS keyring and leaves their
-// references in their place. It returns the entries it wrote. On an error it
+// overriddenSecret returns a field that is both in a secrets list and in the
+// matching override map of the request.
+func overriddenSecret(req *ImportRequest) (string, bool) {
+	for _, name := range req.EnvSecrets {
+		if _, ok := req.EnvOverride[name]; ok {
+			return "env " + name, true
+		}
+	}
+	for _, name := range req.HeaderSecrets {
+		for override := range req.HeaderOverride {
+			if strings.EqualFold(name, override) { // HTTP header names ignore case
+				return "header " + name, true
+			}
+		}
+	}
+	return "", false
+}
+
+// importedSecret is one field of an imported server whose value moves to the
+// OS keyring. values is the server's own env or header map.
+type importedSecret struct {
+	kind, field string
+	values      map[string]string
+}
+
+// importedSecrets lists the fields of the server that have a value to move. It
+// fails, before anything is stored, on a value that would leave literal text in
+// the config next to a reference.
+func importedSecrets(server *config.ServerConfig, overrides *ImportFieldOverrides) ([]importedSecret, error) {
+	var all, moves []importedSecret
+	for _, name := range overrides.EnvSecrets {
+		all = append(all, importedSecret{"env", name, server.Env})
+	}
+	for _, name := range overrides.HeaderSecrets {
+		all = append(all, importedSecret{"header", name, server.Headers})
+	}
+	for _, m := range all {
+		value := m.values[m.field]
+		if value == "" || secret.IsWholeSecretRef(value) {
+			continue
+		}
+		if secret.IsSecretRef(value) {
+			return nil, fmt.Errorf("%s %s mixes text with a secret reference, so it cannot be stored as a secret: enter its whole value, or keep it as a plain value", m.kind, m.field)
+		}
+		moves = append(moves, m)
+	}
+	return moves, nil
+}
+
+// storeImportedSecrets moves the values named in overrides.EnvSecrets and
+// HeaderSecrets from the imported server to the OS keyring and leaves their
+// references in their place. It returns the entries it created. On an error it
 // has already deleted them, so a failed import leaves nothing behind.
 func (s *Server) storeImportedSecrets(ctx context.Context, imported []*configimport.ImportedServer, overrides *ImportFieldOverrides) ([]secret.Ref, error) {
-	if len(imported) == 0 || len(overrides.EnvSecretRefs)+len(overrides.HeaderSecretRefs) == 0 {
+	if len(imported) == 0 || len(overrides.EnvSecrets)+len(overrides.HeaderSecrets) == 0 {
 		return nil, nil
 	}
 	if len(imported) > 1 {
-		return nil, fmt.Errorf("env_secret_refs and header_secret_refs need exactly one server, got %d: select it with server_names", len(imported))
+		return nil, fmt.Errorf("env_secrets and header_secrets need exactly one server, got %d: select it with server_names", len(imported))
+	}
+	server := imported[0].Server
+	moves, err := importedSecrets(server, overrides)
+	if err != nil {
+		return nil, err
 	}
 	resolver := s.controller.GetSecretResolver()
 	if resolver == nil {
@@ -802,37 +861,45 @@ func (s *Server) storeImportedSecrets(ctx context.Context, imported []*configimp
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
+	// Two imports must not both find the same name free.
+	s.importSecretsMu.Lock()
+	defer s.importSecretsMu.Unlock()
+
 	var stored []secret.Ref
-	server := imported[0].Server
-	for _, group := range []struct {
-		kind         string
-		values, refs map[string]string
-	}{
-		{"env", server.Env, overrides.EnvSecretRefs},
-		{"header", server.Headers, overrides.HeaderSecretRefs},
-	} {
-		for field, name := range group.refs {
-			value := group.values[field]
-			if value == "" || secret.IsSecretRef(value) {
-				continue
-			}
-			ref := secret.Ref{Type: secretTypeKeyring, Name: name}
-			err := errors.New("secret name is required")
-			if name != "" {
-				err = resolver.Store(ctx, ref, value)
-			}
-			if err != nil {
-				s.deleteImportedSecrets(ctx, stored)
-				return nil, fmt.Errorf("failed to store secret for %s %s: %w", group.kind, field, err)
-			}
-			stored = append(stored, ref)
-			group.values[field] = fmt.Sprintf("${%s:%s}", secretTypeKeyring, name)
+	for _, m := range moves {
+		value := m.values[m.field]
+		if secret.IsWholeSecretRef(value) {
+			continue // the same field was listed twice
 		}
+		ref, err := freeKeyringRef(ctx, resolver, server.Name, m)
+		if err == nil {
+			// Even a failed Store can have written the entry, and the name was free.
+			stored = append(stored, ref)
+			err = resolver.Store(ctx, ref, value)
+		}
+		if err != nil {
+			s.deleteImportedSecrets(ctx, stored)
+			return nil, fmt.Errorf("failed to store secret for %s %s: %w", m.kind, m.field, err)
+		}
+		m.values[m.field] = fmt.Sprintf("${%s:%s}", ref.Type, ref.Name)
 	}
 	return stored, nil
 }
 
-// deleteImportedSecrets takes back what storeImportedSecrets wrote. Best
+// freeKeyringRef picks the entry name for one field, never one that is in use.
+func freeKeyringRef(ctx context.Context, resolver *secret.Resolver, serverName string, m importedSecret) (secret.Ref, error) {
+	var err error
+	name := secret.RefName(serverName, m.kind, m.field, func(candidate string) bool {
+		var taken bool
+		if err = ctx.Err(); err == nil {
+			taken, err = resolver.KeyringNameTaken(ctx, candidate)
+		}
+		return taken && err == nil
+	})
+	return secret.Ref{Type: secretTypeKeyring, Name: name}, err
+}
+
+// deleteImportedSecrets takes back what storeImportedSecrets created. Best
 // effort: the import has already failed with an error of its own.
 func (s *Server) deleteImportedSecrets(ctx context.Context, refs []secret.Ref) {
 	if len(refs) == 0 {

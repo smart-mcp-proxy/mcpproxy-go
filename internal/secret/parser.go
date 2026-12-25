@@ -31,6 +31,12 @@ func IsSecretRef(input string) bool {
 	return secretRefRegex.MatchString(input)
 }
 
+// IsWholeSecretRef returns true if the string is one secret reference and
+// nothing else, so that no literal text remains next to it.
+func IsWholeSecretRef(input string) bool {
+	return input != "" && secretRefRegex.FindString(input) == input
+}
+
 // FindSecretRefs finds all secret references in a string
 func FindSecretRefs(input string) []*Ref {
 	matches := secretRefRegex.FindAllStringSubmatch(input, -1)

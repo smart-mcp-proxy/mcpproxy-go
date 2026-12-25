@@ -38,11 +38,10 @@ type ImportedField struct {
 	Name string `json:"name" yaml:"name"`
 	// ValuePresent is true when the source config set a non-empty value.
 	ValuePresent bool `json:"value_present" yaml:"value_present"`
-	// SecretLike is a name-based heuristic (research D13):
-	// (?i)(token|secret|password|passwd|api[_-]?key|[_-]key$|auth|credential|
-	// private[_-]?key). Delegates to oauth.IsSensitiveKeyName /
-	// IsSensitiveHeaderName — the SAME heuristic the redaction and
-	// reveal-secret-headers surfaces already use, so every door agrees on
+	// SecretLike is true when the name looks like it holds a credential
+	// (oauth.IsSensitiveKeyName / IsSensitiveHeaderName), or when the value
+	// itself does, whatever its name: `X-Acme: ghp_…`. Both halves are the
+	// SAME rules the redaction surfaces already use, so every door agrees on
 	// what "looks like a secret" means.
 	SecretLike bool `json:"secret_like" yaml:"secret_like"`
 	// EmptyOrPlaceholder is true when the value is empty or an obvious
@@ -128,9 +127,9 @@ func describeFields(values map[string]string, isHeader bool) []ImportedField {
 	fields := make([]ImportedField, 0, len(names))
 	for _, name := range names {
 		value := values[name]
-		secretLike := oauth.IsSensitiveKeyName(name)
+		secretLike := oauth.IsSensitiveKeyName(name) || oauth.LiveRedaction.EnvValue(name, value) != value
 		if isHeader {
-			secretLike = oauth.IsSensitiveHeaderName(name)
+			secretLike = oauth.IsSensitiveHeaderName(name) || oauth.LiveRedaction.HeaderValue(name, value) != value
 		}
 		fields = append(fields, ImportedField{
 			Name:               name,

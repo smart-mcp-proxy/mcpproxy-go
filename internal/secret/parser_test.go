@@ -270,3 +270,20 @@ func TestDetectPotentialSecret(t *testing.T) {
 		})
 	}
 }
+
+func TestIsWholeSecretRef(t *testing.T) {
+	for input, want := range map[string]bool{
+		"${keyring:name}":          true,
+		"${env:NAME}":              true,
+		"":                         false,
+		"plain":                    false,
+		"${NAME}":                  false,
+		"Bearer ${env:NAME}":       false,
+		"${env:NAME}-suffix":       false,
+		"${env:FIRST}${env:OTHER}": false,
+	} {
+		if got := IsWholeSecretRef(input); got != want {
+			t.Errorf("IsWholeSecretRef(%q) = %v, want %v", input, got, want)
+		}
+	}
+}
