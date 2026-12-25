@@ -59,7 +59,7 @@ func TestDetectFormat(t *testing.T) {
 				"mcpServers": {
 					"remote": {
 						"url": "https://example.com/sse",
-						"oauth": {"clientId": "example-client", "scopes": ["read"]}
+						"oauth": {"enabled": true, "clientId": "example-client", "scopes": ["read"]}
 					}
 				}
 			}`,
@@ -105,6 +105,49 @@ func TestDetectFormat(t *testing.T) {
 			}`,
 			wantFormat:     FormatCursor,
 			wantConfidence: "low",
+		},
+		{
+			name: "gemini_http_with_oauth",
+			content: `{
+				"mcpServers": {
+					"plain": {"url": "https://example.com/plain", "type": "http"},
+					"remote": {
+						"url": "https://example.com/mcp",
+						"type": "http",
+						"oauth": {"enabled": true, "clientId": "example-client", "scopes": ["read"]}
+					}
+				}
+			}`,
+			wantFormat:     FormatGemini,
+			wantConfidence: "medium",
+		},
+		{
+			name: "http_with_oauth_gemini_would_drop",
+			content: `{
+				"mcpServers": {
+					"remote": {
+						"url": "https://example.com/mcp",
+						"type": "http",
+						"oauth": {"clientId": "example-client", "redirectUri": "http://localhost:7777/cb"}
+					}
+				}
+			}`,
+			wantFormat:     FormatClaudeCode,
+			wantConfidence: "medium",
+		},
+		{
+			name: "claude_code_http_with_oauth_scopes_string",
+			content: `{
+				"mcpServers": {
+					"remote": {
+						"url": "https://example.com/mcp",
+						"type": "http",
+						"oauth": {"clientId": "example-client", "scopes": "read write"}
+					}
+				}
+			}`,
+			wantFormat:     FormatClaudeCode,
+			wantConfidence: "medium",
 		},
 		{
 			name: "claude_desktop_stdio_only",
