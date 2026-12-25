@@ -14,6 +14,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/supervisor"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
@@ -447,8 +448,8 @@ func (r *Runtime) discoverAndIndexTools(ctx context.Context, dueOnly bool) error
 	if len(tools) == 0 {
 		outcome := report.Outcome()
 		fields := []zap.Field{
-			zap.String("event", "discovery_sweep"),
-			zap.String("category", "discovery"),
+			zap.String("event", logs.EventDiscoverySweep),
+			zap.String("category", logs.CategoryDiscovery),
 			zap.String("outcome", outcome),
 			zap.String("reason", report.Reason()),
 			zap.Int("eligible_servers", report.EligibleServers),

@@ -11,6 +11,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -875,7 +876,11 @@ func (m *RefreshManager) handleRefreshFailureFor(serverName string, err error, m
 		zap.Error(err),
 		zap.String("error_type", errorType),
 		zap.Int("http_status", httpStatus),
-		zap.Int("retry_count", retryCount))
+		zap.Int("retry_count", retryCount),
+		logs.StructuredEventField(logs.EventOAuthRefreshFailed),
+		logs.StructuredCategoryField(logs.CategorySecurityAuth),
+		logs.StructuredOutcomeField(logs.OutcomeRefreshRejected),
+		zap.String(logs.FieldReason, string(cls)))
 
 	// Terminal failures stop immediately: the refresh token is invalid
 	// (invalid_grant), the client was rejected (invalid_client, FR-009), the
