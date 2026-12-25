@@ -90,6 +90,10 @@ func TestContextBudgetTokens_File(t *testing.T) {
 	})
 	for _, bad := range []string{"lots", "0", "-5", "12k", "99999999999999999999"} {
 		t.Run("env "+bad+" is refused by name", func(t *testing.T) {
+			// The refused load still records the env override for this
+			// process; without the reset it leaks into whichever test the
+			// shuffle runs next (TestContextBudgetTokens_Validation saw -1).
+			t.Cleanup(ResetProcessOverrides)
 			t.Setenv("MCPPROXY_CONTEXT_BUDGET_TOKENS", bad)
 			_, err := load(t, 9000)
 			require.ErrorContains(t, err, "MCPPROXY_CONTEXT_BUDGET_TOKENS")
