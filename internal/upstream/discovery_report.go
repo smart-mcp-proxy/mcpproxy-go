@@ -6,6 +6,8 @@ import (
 	"net"
 	"strings"
 
+	uptransport "github.com/mark3labs/mcp-go/client/transport"
+
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/diagnostics"
 )
 
@@ -96,6 +98,20 @@ func classifyDiscoveryListError(err error) string {
 		return "timeout"
 	}
 
+	// Shutdown/reload cancellation is distinct from a real deadline.
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+
+	// mcp-go surfaces OAuth/401 refusals as typed errors or sentinels, often
+	// wrapped by the transport layer. Match them before generic text fallbacks
+	// so a "transport error" wrapper does not hide the authorization class.
+	if errors.Is(err, uptransport.ErrAuthorizationRequired) ||
+		errors.Is(err, uptransport.ErrOAuthAuthorizationRequired) ||
+		errors.Is(err, uptransport.ErrUnauthorized) {
+		return "auth_rejected"
+	}
+
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return "timeout"
@@ -127,6 +143,14 @@ func classifyDiscoveryListError(err error) string {
 		strings.Contains(msg, "timed out"),
 		strings.Contains(msg, "i/o timeout"):
 		return "timeout"
+	// Decode/malformed-response evidence is checked before the generic
+	// "transport error" wrapper, which mcp-go prepends around decode failures.
+	case strings.Contains(msg, "invalid response"),
+		strings.Contains(msg, "failed to decode response"),
+		strings.Contains(msg, "unexpected end of json"),
+		strings.Contains(msg, "invalid json"),
+		strings.Contains(msg, "decode"):
+		return "invalid_response"
 	case strings.Contains(msg, "connection refused"),
 		strings.Contains(msg, "connection reset"),
 		strings.Contains(msg, "no such host"),
@@ -135,11 +159,6 @@ func classifyDiscoveryListError(err error) string {
 		strings.Contains(msg, "network is unreachable"),
 		strings.Contains(msg, "transport error"):
 		return "transport_unavailable"
-	case strings.Contains(msg, "invalid response"),
-		strings.Contains(msg, "unexpected end of json"),
-		strings.Contains(msg, "invalid json"),
-		strings.Contains(msg, "decode"):
-		return "invalid_response"
 	default:
 		return "unknown"
 	}

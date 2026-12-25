@@ -3,9 +3,11 @@ package upstream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
+	uptransport "github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/server"
 	servertest "github.com/mark3labs/mcp-go/server/servertest"
 	"github.com/stretchr/testify/assert"
@@ -94,9 +96,10 @@ func TestDiscoveryReportClassifiesListFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, report.FailedList)
 	require.Len(t, report.Failures, 1)
-	assert.Contains(t, []string{
-		"auth_rejected", "transport_unavailable", "timeout", "invalid_response", "unknown",
-	}, report.Failures[0].ReasonClass)
+	// Closing the upstream before the sweep makes tools/list fail with a
+	// refused connection, which must pin the transport class rather than the
+	// catch-all "unknown".
+	assert.Equal(t, "transport_unavailable", report.Failures[0].ReasonClass)
 	assert.Equal(t, "failed", report.Outcome())
 
 	failureLogs := logs.FilterMessage("Failed to list tools from client").All()
@@ -108,9 +111,47 @@ func TestDiscoveryReportClassifiesListFailure(t *testing.T) {
 }
 
 func TestClassifyDiscoveryListError(t *testing.T) {
-	assert.Equal(t, "timeout", classifyDiscoveryListError(context.DeadlineExceeded))
-	assert.Equal(t, "auth_rejected", classifyDiscoveryListError(errors.New("HTTP 401 unauthorized")))
-	assert.Equal(t, "unknown", classifyDiscoveryListError(nil))
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "nil", err: nil, want: "unknown"},
+		{name: "deadline exceeded", err: context.DeadlineExceeded, want: "timeout"},
+		{name: "wrapped deadline exceeded", err: fmt.Errorf("tools/list: %w", context.DeadlineExceeded), want: "timeout"},
+		{name: "canceled", err: context.Canceled, want: "canceled"},
+		{name: "wrapped canceled", err: fmt.Errorf("shutdown: %w", context.Canceled), want: "canceled"},
+		{name: "text 401", err: errors.New("HTTP 401 unauthorized"), want: "auth_rejected"},
+		{name: "authorization required sentinel", err: fmt.Errorf("failed to list tools: %w", uptransport.ErrAuthorizationRequired), want: "auth_rejected"},
+		{name: "oauth authorization required typed", err: &uptransport.OAuthAuthorizationRequiredError{}, want: "auth_rejected"},
+		{
+			name: "oauth typed error wrapped in transport error",
+			err:  uptransport.NewError(&uptransport.AuthorizationRequiredError{}),
+			want: "auth_rejected",
+		},
+		{
+			name: "unauthorized sentinel",
+			err:  fmt.Errorf("initialize: %w", uptransport.ErrUnauthorized),
+			want: "auth_rejected",
+		},
+		{
+			name: "malformed response decode wrapped as transport error",
+			err: uptransport.NewError(fmt.Errorf(
+				"failed to decode response: %w",
+				errors.New("invalid character 'p' looking for beginning of value"),
+			)),
+			want: "invalid_response",
+		},
+		{name: "plain decode error", err: errors.New("failed to decode response: unexpected end of JSON input"), want: "invalid_response"},
+		{name: "connection refused", err: errors.New("dial tcp 127.0.0.1:1: connect: connection refused"), want: "transport_unavailable"},
+		{name: "transport error reset", err: errors.New("transport error: read tcp: connection reset by peer"), want: "transport_unavailable"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, classifyDiscoveryListError(tt.err))
+		})
+	}
 }
 
 func TestDiscoveryReportOutcome(t *testing.T) {
