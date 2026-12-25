@@ -2534,8 +2534,8 @@ List activity records with filtering and pagination.
 | `client` | string | Filter by client id (the client's binding); `-` selects records with none |
 | `token` | string | Filter by the token name in effect (also matches records written before Profiles v3 through their stored agent name); `-` selects records with none. `agent` is an alias of `token`; naming two different tokens returns `400` |
 | `client_name` | string | Filter by the client's self-reported `clientInfo.name`. Advisory, never authoritative: a client can claim any name. Accepted by `GET /activity` and `GET /activity/export` only |
-| `start_time` | string | Filter after this time (RFC3339) |
-| `end_time` | string | Filter before this time (RFC3339) |
+| `start_time` | string | Filter after this time (RFC3339). A value that is not RFC3339 returns `400` |
+| `end_time` | string | Filter before this time (RFC3339). A value that is not RFC3339 returns `400` |
 | `limit` | integer | Max records (1-100, default: 50) |
 | `offset` | integer | Pagination offset (default: 0) |
 

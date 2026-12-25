@@ -19,13 +19,19 @@ import (
 // (the Web UI's Tool calls view and the CLI's --view calls).
 func TestParseActivityFilters_Attempts(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/activity?attempts=true", nil)
-	assert.True(t, parseActivityFilters(req).Attempts)
+	filter, err := parseActivityFilters(req)
+	require.NoError(t, err)
+	assert.True(t, filter.Attempts)
 
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/activity", nil)
-	assert.False(t, parseActivityFilters(req).Attempts)
+	filter, err = parseActivityFilters(req)
+	require.NoError(t, err)
+	assert.False(t, filter.Attempts)
 
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/activity?attempts=false", nil)
-	assert.False(t, parseActivityFilters(req).Attempts)
+	filter, err = parseActivityFilters(req)
+	require.NoError(t, err)
+	assert.False(t, filter.Attempts)
 }
 
 // A companion decision is not an attempt of its own: the summary counts its

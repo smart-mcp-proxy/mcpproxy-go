@@ -458,8 +458,8 @@ GET /api/v1/activity
 | `session_id` | string | Filter by MCP session ID |
 | `request_id` | string | Filter by request ID: matches a row's `request_id` (for a `call_tool_*` dispatch, the attempt id) or its `transport_request_id` (the REST `X-Request-Id`). A non-administrator caller matches `transport_request_id` only on rows its own token wrote; the filter never widens the rows a caller may see |
 | `status` | string | Filter by status: `success`, `error`, `blocked` |
-| `start_time` | string | Filter after this time (RFC3339) |
-| `end_time` | string | Filter before this time (RFC3339) |
+| `start_time` | string | Filter after this time (RFC3339). A value that is not RFC3339 returns `400` |
+| `end_time` | string | Filter before this time (RFC3339). A value that is not RFC3339 returns `400` |
 | `limit` | integer | Max records (1-100, default: 50) |
 | `offset` | integer | Pagination offset (default: 0) |
 | `include_call_tool` | boolean | Include `call_tool_*` internal tool calls (default: false). Excluded by default because every dispatch has a paired `tool_call` (or rejection) record with the same `request_id`. |
