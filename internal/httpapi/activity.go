@@ -21,7 +21,9 @@ import (
 )
 
 // parseActivityFilters extracts activity filter parameters from the request query string.
-func parseActivityFilters(r *http.Request) storage.ActivityFilter {
+// A start_time or end_time that is not RFC3339 is an error: dropping it would
+// return unfiltered rows that the caller believes are inside the requested window.
+func parseActivityFilters(r *http.Request) (storage.ActivityFilter, error) {
 	filter := storage.DefaultActivityFilter()
 	q := r.URL.Query()
 
@@ -57,15 +59,19 @@ func parseActivityFilters(r *http.Request) storage.ActivityFilter {
 
 	// Time range filters
 	if startTimeStr := q.Get("start_time"); startTimeStr != "" {
-		if t, err := time.Parse(time.RFC3339, startTimeStr); err == nil {
-			filter.StartTime = t
+		t, err := time.Parse(time.RFC3339, startTimeStr)
+		if err != nil {
+			return storage.ActivityFilter{}, fmt.Errorf("invalid start_time %q: use RFC3339 (e.g. 2025-01-01T00:00:00Z)", startTimeStr)
 		}
+		filter.StartTime = t
 	}
 
 	if endTimeStr := q.Get("end_time"); endTimeStr != "" {
-		if t, err := time.Parse(time.RFC3339, endTimeStr); err == nil {
-			filter.EndTime = t
+		t, err := time.Parse(time.RFC3339, endTimeStr)
+		if err != nil {
+			return storage.ActivityFilter{}, fmt.Errorf("invalid end_time %q: use RFC3339 (e.g. 2025-01-01T00:00:00Z)", endTimeStr)
 		}
+		filter.EndTime = t
 	}
 
 	// Pagination
@@ -156,7 +162,7 @@ func parseActivityFilters(r *http.Request) storage.ActivityFilter {
 	}
 
 	filter.Validate()
-	return filter
+	return filter, nil
 }
 
 // applyActivityScope stamps the caller's server entitlement onto a filter
@@ -255,7 +261,11 @@ func (s *Server) handleListActivity(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	filter := parseActivityFilters(r)
+	filter, err := parseActivityFilters(r)
+	if err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
 	applyActivityScope(r.Context(), &filter)
 
 	activities, total, err := s.controller.ListActivities(filter)
@@ -774,7 +784,11 @@ func (s *Server) handleExportActivity(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	filter := parseActivityFilters(r)
+	filter, err := parseActivityFilters(r)
+	if err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
 	applyActivityScope(r.Context(), &filter)
 
 	// Re-parse limit/offset from query for export — parseActivityFilters caps at 100 via Validate(),

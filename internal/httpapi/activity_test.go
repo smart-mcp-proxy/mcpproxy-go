@@ -124,7 +124,8 @@ func TestParseActivityFilters(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest("GET", "/api/v1/activity?"+tt.query, nil)
-			filter := parseActivityFilters(req)
+			filter, err := parseActivityFilters(req)
+			require.NoError(t, err)
 
 			assert.Equal(t, tt.expected.Types, filter.Types)
 			assert.Equal(t, tt.expected.Server, filter.Server)
@@ -142,7 +143,8 @@ func TestParseActivityFilters_TimeRange(t *testing.T) {
 	endTime := "2024-06-30T23:59:59Z"
 	req := httptest.NewRequest("GET", "/api/v1/activity?start_time="+startTime+"&end_time="+endTime, nil)
 
-	filter := parseActivityFilters(req)
+	filter, err := parseActivityFilters(req)
+	require.NoError(t, err)
 
 	expectedStart, _ := time.Parse(time.RFC3339, startTime)
 	expectedEnd, _ := time.Parse(time.RFC3339, endTime)
@@ -319,7 +321,8 @@ func TestParseActivityFilters_SensitiveDataFilters(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest("GET", "/api/v1/activity?"+tt.query, nil)
-			filter := parseActivityFilters(req)
+			filter, err := parseActivityFilters(req)
+			require.NoError(t, err)
 
 			// Check sensitive data pointer
 			if tt.wantSensitive == nil {
