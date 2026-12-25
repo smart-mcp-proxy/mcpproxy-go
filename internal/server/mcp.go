@@ -4019,7 +4019,8 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 				zap.String("tool", actualToolName),
 				zap.String("scope", string(limitErr.Scope)),
 				zap.String("reason", string(limitErr.Reason)),
-				zap.Int("limit", limitErr.Limit))
+				zap.Int("limit", limitErr.Limit),
+				logs.StructuredCategoryField(logs.CategorySecurityRateLimit))
 			recordShed(ctx, limitErr)
 			// Spec 107: the shed is this attempt's tool_call (outcome
 			// rejected) — the limiter runs after every gate, so never a

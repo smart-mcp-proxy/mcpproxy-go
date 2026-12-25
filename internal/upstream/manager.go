@@ -22,6 +22,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientrelay"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/qahooks"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
@@ -1647,8 +1648,8 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 
 	outcome := report.Outcome()
 	fields := []zap.Field{
-		zap.String("event", "discovery_sweep"),
-		zap.String("category", "discovery"),
+		zap.String("event", logs.EventDiscoverySweep),
+		zap.String("category", logs.CategoryDiscovery),
 		zap.String("outcome", outcome),
 		zap.String("reason", report.Reason()),
 		zap.Int("total_tools", len(allTools)),
