@@ -681,6 +681,16 @@ test('activity rows open their details from the keyboard, at every width', async
 // on the still-reachable Add Secret dialog below.
 // ---------------------------------------------------------------------------
 test('the Add Secret modal takes focus, traps Tab and closes on Escape', async ({ page }) => {
+  // The sweep core runs on a host with no OS keyring, and since #2429 it says
+  // so: keyring_available is false and the page disables Add Secret with the
+  // reason. This test is about the modal's focus handling, so the status is
+  // answered as writable here; the rest of the response is the core's own.
+  await page.route('**/api/v1/secrets/config*', async (route) => {
+    const response = await route.fetch()
+    const body = await response.json()
+    if (body?.data) body.data.keyring_available = true
+    await route.fulfill({ response, json: body })
+  })
   await goto(page, '/secrets')
 
   const trigger = page.locator('[data-test="secrets-add-button"]')
