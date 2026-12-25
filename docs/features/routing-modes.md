@@ -171,10 +171,10 @@ a server. Who sees what:
 |-------|---------------|-------------|
 | `GET /api/v1/routing` | The main decision, the latest of each scope (`latest`) and the last 20 new ones (`recent`) | The decision for its own current scope |
 | `GET /api/v1/status` | State, surface and reason of the main decision; with `no_unscoped_verdict` the full record | The same for its own scope |
-| `GET /api/v1/sessions` | Surface, reason and revision of each live session on `/mcp`; none for the dedicated endpoints | Not available |
+| `GET /api/v1/sessions` | Surface, reason and, when it was measured, revision of each live session on `/mcp`; none for the dedicated endpoints | Not available |
 | `mcpproxy status`, `mcpproxy doctor` | The main decision in full | Its own, or "no decision for this credential" |
 | Web UI, macOS app | The main decision with its token counts | Not available |
-| [Telemetry](./telemetry.md#schema-v18--auto-routing-spec-104) | Session counts over all scopes, and the size range of the main decision | Not available |
+| [Telemetry](./telemetry.md#schema-v18--auto-routing-spec-104) | Session counts over all scopes, and the size range of the full tool list (`direct_full`) in the main decision | Not available |
 
 The main decision is that of the latest session without a token or profile scope.
 `state` says what is shown in its place when there is none:
