@@ -3960,6 +3960,10 @@ func (m *Manager) ClearOAuthTokenForLogoutOf(serverName string, instance *manage
 	// coordinator's latch, cooldown and re-registration state of every
 	// binding of the key, so the next sign-in starts clean (Spec 116 PR2b).
 	// The tokens of a replacement are deleted too, so its state goes as well.
+	m.mu.Lock()
+	delete(m.oauthKeys, serverName)
+	m.mu.Unlock()
+
 	forgotten := ""
 	for _, c := range []*managed.Client{client, current} {
 		if key := c.OAuthServerKey(); key != "" && key != forgotten {
