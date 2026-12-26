@@ -6260,11 +6260,13 @@ func (s *Server) handleReplayToolCall(w http.ResponseWriter, r *http.Request) {
 			s.logger.Warnw("Tool call replay shed by concurrency limiter",
 				"id", id,
 				"scope", string(limitErr.Scope),
-				"reason", string(limitErr.Reason))
+				"reason", string(limitErr.Reason),
+				logs.FieldCategory, logs.CategorySecurityRateLimit)
 			s.writeError(w, r, http.StatusTooManyRequests, limitErr.UserMessage())
 			return
 		}
-		s.logger.Errorw("Failed to replay tool call", "id", id, "error", err)
+		s.logger.Errorw("Failed to replay tool call", "id", id, "error", err,
+			logs.FieldCategory, logs.CategoryProxyOperation)
 		s.writeError(w, r, http.StatusInternalServerError, fmt.Sprintf("Failed to replay tool call: %v", err))
 		return
 	}
@@ -6941,11 +6943,13 @@ func (s *Server) handleCallTool(w http.ResponseWriter, r *http.Request) {
 			s.logger.Warnw("Tool call shed by concurrency limiter",
 				"tool", request.ToolName,
 				"scope", string(limitErr.Scope),
-				"reason", string(limitErr.Reason))
+				"reason", string(limitErr.Reason),
+				logs.FieldCategory, logs.CategorySecurityRateLimit)
 			s.writeError(w, r, http.StatusTooManyRequests, limitErr.UserMessage())
 			return
 		}
-		s.logger.Errorw("Failed to call tool", "tool", request.ToolName, "error", err)
+		s.logger.Errorw("Failed to call tool", "tool", request.ToolName, "error", err,
+			logs.FieldCategory, logs.CategoryProxyOperation)
 		s.writeError(w, r, http.StatusInternalServerError, fmt.Sprintf("Failed to call tool: %v", err))
 		return
 	}

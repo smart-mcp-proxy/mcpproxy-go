@@ -191,6 +191,7 @@ const sidebars = {
         'operations/shutdown-behavior',
         'features/observability',
         'logging',
+        'observability/structured-logging',
         'socket-communication',
         'registries',
         'features/linux-package-repos',

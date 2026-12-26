@@ -11,6 +11,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/remoteingress"
 )
 
@@ -73,6 +74,9 @@ type remoteRefusalEvent struct {
 
 func (e remoteRefusalEvent) fields() []zap.Field {
 	f := []zap.Field{
+		logs.StructuredEventField(logs.EventRemoteRequestRefused),
+		logs.StructuredCategoryField(logs.CategorySecurityAuth),
+		logs.StructuredOutcomeField(logs.OutcomeRefused),
 		zap.String("reason", e.reason),
 		zap.String("signal", e.signal),
 		zap.Int("status", e.status),
@@ -319,6 +323,9 @@ func (l *remoteRefusalLog) rollWindowLocked(now time.Time) {
 	l.windowLines = 0
 	if l.overflow > 0 {
 		l.emitLocked(remoteRefusalOverflowMessage,
+			logs.StructuredEventField(logs.EventRemoteRequestSummary),
+			logs.StructuredCategoryField(logs.CategorySecurityAuth),
+			logs.StructuredOutcomeField(logs.OutcomeSuppressedSummary),
 			zap.Int("suppressed", l.overflow),
 			zap.Time("since", l.overflowFrom))
 		l.overflow = 0
@@ -357,7 +364,12 @@ func (l *remoteRefusalLog) summarizeForcedLocked(k remoteRefusalKey, c *remoteRe
 		// which must never be offered to a ban tool as the visitor.
 		clientIP, peer = "unknown", p
 	}
-	fields := []zap.Field{zap.String("client_ip", clientIP)}
+	fields := []zap.Field{
+		logs.StructuredEventField(logs.EventRemoteRequestSummary),
+		logs.StructuredCategoryField(logs.CategorySecurityAuth),
+		logs.StructuredOutcomeField(logs.OutcomeSuppressedSummary),
+		zap.String("client_ip", clientIP),
+	}
 	if peer != "" {
 		fields = append(fields, zap.String("peer", peer))
 	}
@@ -431,6 +443,9 @@ func (l *remoteRefusalLog) flushAll() {
 	// listener restarted in the same minute gets no fresh budget.
 	if l.overflow > 0 {
 		l.emitLocked(remoteRefusalOverflowMessage,
+			logs.StructuredEventField(logs.EventRemoteRequestSummary),
+			logs.StructuredCategoryField(logs.CategorySecurityAuth),
+			logs.StructuredOutcomeField(logs.OutcomeSuppressedSummary),
 			zap.Int("suppressed", l.overflow),
 			zap.Time("since", l.overflowFrom))
 		l.overflow = 0
