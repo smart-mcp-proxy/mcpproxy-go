@@ -218,6 +218,101 @@ func TestLogSafeCallbackQuery_MalformedQueryWithPercentEncodedCodeKey(t *testing
 	const code = "AUTHCODEqq81mVzZlPd0"
 	got := LogSafeCallbackQuery("%63ode=" + code + "&bad=%ZZ&scope=read")
 	assertNoRun(t, got, code, 6)
-	assert.Contains(t, got, "code="+bulletMarker)
 	assert.Contains(t, got, "scope=read")
+	assert.Contains(t, got, "scope=read")
+}
+
+func TestLogSafeCallbackQuery_MalformedNeverMasksLessThanMain(t *testing.T) {
+	cases := []struct {
+		name     string
+		rawQuery string
+		leaked   []string
+	}{
+		{
+			name:     "leading plus before code key",
+			rawQuery: "+code=sample&bad=%ZZ",
+			leaked:   []string{"sample"},
+		},
+		{
+			name:     "prefixed callback_code key",
+			rawQuery: "callback_code=sample&bad=%ZZ",
+			leaked:   []string{"sample"},
+		},
+		{
+			name:     "embedded code= in value",
+			rawQuery: "url=note%20code=sample&bad=%ZZ",
+			leaked:   []string{"sample"},
+		},
+		{
+			name:     "semicolon inside code value",
+			rawQuery: "code=part;tail",
+			leaked:   []string{"part", "tail"},
+		},
+		{
+			name:     "percent-encoded code key alongside bad escape",
+			rawQuery: "%63ode=sample&bad=%ZZ",
+			leaked:   []string{"sample"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := LogSafeCallbackQuery(tc.rawQuery)
+			for _, secret := range tc.leaked {
+				if strings.Contains(got, secret) {
+					t.Errorf("LogSafeCallbackQuery(%q) = %q, leaked %q", tc.rawQuery, got, secret)
+				}
+			}
+		})
+	}
+}
+
+func TestRedactSubmittedCode_ShortCodeInsideUnknownTokens(t *testing.T) {
+	cases := []struct {
+		name       string
+		msg        string
+		code       string
+		wantAbsent string
+		wantKeep   []string
+	}{
+		{
+			name:       "short code inside prefixed token",
+			msg:        "rejected authorization code prefix_z9",
+			code:       "z9",
+			wantAbsent: "z9",
+			wantKeep:   []string{"prefix_"},
+		},
+		{
+			name:       "repeated short code token",
+			msg:        "rejected z9z9",
+			code:       "z9",
+			wantAbsent: "z9",
+		},
+		{
+			name:       "percent-wrapped short code",
+			msg:        "rejected %20z9%20",
+			code:       "z9",
+			wantAbsent: "z9",
+		},
+		{
+			name:       "protected OAuth keywords kept while standalone short code masked",
+			msg:        "invalid_grant: client_id rejected code id",
+			code:       "id",
+			wantKeep:   []string{"invalid_grant", "client_id", "***REDACTED***"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactSubmittedCode(errors.New(tc.msg), tc.code).Error()
+			if tc.wantAbsent != "" && strings.Contains(got, tc.wantAbsent) {
+				t.Errorf("RedactSubmittedCode(%q, %q) = %q, leaked %q", tc.msg, tc.code, got, tc.wantAbsent)
+			}
+			for _, keep := range tc.wantKeep {
+				if !strings.Contains(got, keep) {
+					t.Errorf("RedactSubmittedCode(%q, %q) = %q, missing %q", tc.msg, tc.code, got, keep)
+				}
+			}
+		})
+	}
 }

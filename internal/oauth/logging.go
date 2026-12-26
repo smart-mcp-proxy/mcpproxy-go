@@ -1376,10 +1376,40 @@ func (e *submittedCodeError) Error() string { return e.text }
 func (e *submittedCodeError) Unwrap() error { return e.err }
 
 // minUnboundedCodeRedactLen is the minimum length at which RedactSubmittedCode
-// performs arbitrary substring replacement. Shorter codes (e.g., "id") are
-// only redacted at token boundaries so they do not corrupt fixed diagnostics
-// such as "oauth.client_id" or error keywords like "invalid_grant" (issue #2413).
+// replaces substrings unconditionally. For shorter codes (e.g., "id"), fixed
+// OAuth/protocol diagnostic identifiers in shortCodeProtectedWords are left
+// intact while every other occurrence—including inside longer unknown tokens
+// like "prefix_z9", "z9z9", or "%20z9%20"—is still masked (issue #2413).
 const minUnboundedCodeRedactLen = 6
+
+var shortCodeProtectedWords = map[string]bool{
+	"access_denied":           true,
+	"access_token":            true,
+	"authorization_code":      true,
+	"client_id":               true,
+	"client_secret":           true,
+	"code_challenge":          true,
+	"code_challenge_method":   true,
+	"code_verifier":           true,
+	"error_description":       true,
+	"error_uri":               true,
+	"expires_in":              true,
+	"grant_type":              true,
+	"id_token":                true,
+	"invalid_client":          true,
+	"invalid_grant":           true,
+	"invalid_request":         true,
+	"invalid_scope":           true,
+	"oauth":                   true,
+	"redirect_uri":            true,
+	"refresh_token":           true,
+	"response_type":           true,
+	"server_error":            true,
+	"temporarily_unavailable": true,
+	"token_type":              true,
+	"unauthorized_client":     true,
+	"unsupported_grant_type":  true,
+}
 
 func isCodeTokenChar(b byte) bool {
 	return (b >= 'a' && b <= 'z') ||
@@ -1388,7 +1418,7 @@ func isCodeTokenChar(b byte) bool {
 		b == '_'
 }
 
-func replaceTokenBounded(s, target, repl string) string {
+func replaceOutsideProtectedWords(s, target, repl string) string {
 	if target == "" {
 		return s
 	}
@@ -1403,13 +1433,20 @@ func replaceTokenBounded(s, target, repl string) string {
 		}
 		start := i + idx
 		end := start + len(target)
-		leftWord := start > 0 && isCodeTokenChar(s[start-1])
-		rightWord := end < len(s) && isCodeTokenChar(s[end])
-		if !leftWord && !rightWord {
+		tokStart := start
+		for tokStart > 0 && isCodeTokenChar(s[tokStart-1]) {
+			tokStart--
+		}
+		tokEnd := end
+		for tokEnd < len(s) && isCodeTokenChar(s[tokEnd]) {
+			tokEnd++
+		}
+		enclosing := strings.ToLower(s[tokStart:tokEnd])
+		if len(enclosing) > len(target) && shortCodeProtectedWords[enclosing] {
+			b.WriteString(s[i:end])
+		} else {
 			b.WriteString(s[i:start])
 			b.WriteString(repl)
-		} else {
-			b.WriteString(s[i:end])
 		}
 		i = end
 	}
@@ -1428,7 +1465,7 @@ func RedactSubmittedCode(err error, code string) error {
 	// writes "<" as \u003c) to the raw and form-encoded ones.
 	for _, form := range append(SentValueSpellings(code), url.QueryEscape(code)) {
 		if len(form) < minUnboundedCodeRedactLen {
-			text = replaceTokenBounded(text, form, redactedMarker)
+			text = replaceOutsideProtectedWords(text, form, redactedMarker)
 		} else {
 			text = strings.ReplaceAll(text, form, redactedMarker)
 		}
@@ -1511,29 +1548,31 @@ func LogSafeCallbackQuery(rawQuery string) string {
 	}
 	values, err := url.ParseQuery(rawQuery)
 	if err != nil {
-		// Malformed query: scrub each segment individually so percent-encoded
-		// sensitive keys (such as "%63ode=...") are still masked even when a
-		// sibling parameter has invalid percent-encoding (issue #2413).
-		rawParts := strings.FieldsFunc(rawQuery, func(r rune) bool { return r == '&' || r == ';' })
-		scrubbed := make([]string, 0, len(rawParts))
-		for _, part := range rawParts {
+		// Malformed query: run the whole-string free-form scrubber first so
+		// fallback redaction always masks at least as much as ScrubUpstreamText,
+		// then additionally mask any `&`-delimited segment whose percent-decoded
+		// key names a sensitive callback parameter such as "%63ode=..." (issue #2413).
+		base := ScrubUpstreamText(rawQuery)
+		rawParts := strings.Split(base, "&")
+		for i, part := range rawParts {
 			k, v, hasEq := strings.Cut(part, "=")
-			if !hasEq {
-				scrubbed = append(scrubbed, ScrubUpstreamText(part))
+			if !hasEq || v == "" || v == redactedMarker || v == bulletMarker {
 				continue
 			}
 			unescapedKey, kErr := url.QueryUnescape(k)
 			if kErr != nil {
-				scrubbed = append(scrubbed, ScrubUpstreamText(part))
 				continue
 			}
-			unescapedVal, vErr := url.QueryUnescape(v)
-			if vErr != nil {
-				unescapedVal = v
+			lowerKey := strings.ToLower(unescapedKey)
+			if lowerKey == "state" || isSensitiveQueryParam(unescapedKey) {
+				unescapedVal, vErr := url.QueryUnescape(v)
+				if vErr != nil {
+					unescapedVal = v
+				}
+				rawParts[i] = k + "=" + callbackParamField(unescapedKey, unescapedVal)
 			}
-			scrubbed = append(scrubbed, unescapedKey+"="+callbackParamField(unescapedKey, unescapedVal))
 		}
-		return strings.Join(scrubbed, "&")
+		return strings.Join(rawParts, "&")
 	}
 	names := make([]string, 0, len(values))
 	for name := range values {

@@ -236,7 +236,10 @@ func completeOAuthFlow(ctx context.Context, authURL string) error {
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return fmt.Errorf("submit authorization form: %s", stripQueryFromError(err.Error()))
+		return fmt.Errorf("submit authorization form: %w", &scrubbedError{
+			msg: stripQueryFromError(err.Error()),
+			err: err,
+		})
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
@@ -274,3 +277,11 @@ func stripQueryFromError(msg string) string {
 	}
 	return b.String()
 }
+
+type scrubbedError struct {
+	msg string
+	err error
+}
+
+func (e *scrubbedError) Error() string { return e.msg }
+func (e *scrubbedError) Unwrap() error { return e.err }

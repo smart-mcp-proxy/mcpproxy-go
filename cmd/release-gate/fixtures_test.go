@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -106,5 +107,20 @@ func TestCompleteOAuthFlow_ErrorsDoNotCarryTheCode(t *testing.T) {
 				t.Errorf("the error carries the authorization code: %v", err)
 			}
 		})
+	}
+}
+
+func TestCompleteOAuthFlow_PreservesContextCanceledUnwrap(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := completeOAuthFlow(ctx, "http://127.0.0.1:1/authorize?code=SECRET_CODE_999")
+	if err == nil {
+		t.Fatal("expected error for canceled context")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected errors.Is(err, context.Canceled), got %v", err)
+	}
+	if strings.Contains(err.Error(), "SECRET_CODE_999") {
+		t.Fatalf("expected query secret to be stripped from error, got %q", err.Error())
 	}
 }
