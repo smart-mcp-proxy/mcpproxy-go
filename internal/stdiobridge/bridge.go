@@ -1865,11 +1865,9 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		return true
 	}
 	if p.replay && instance != pinned {
-		// Another core answered: a restart, not an idle expiry. A session it
-		// may have made is still ended.
-		b.mu.Lock()
-		b.sess = sessionHeaders{id: sid, instance: instance}
-		b.mu.Unlock()
+		// Another core answered: a restart, not an idle expiry. Nothing of its
+		// answer is adopted, so the shutdown sends it no DELETE either (the
+		// expired session's id is already dropped).
 		b.terminate(&ExitError{Code: 1, Line: msgLostLine})
 		return true
 	}

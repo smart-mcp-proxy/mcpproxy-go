@@ -29,6 +29,7 @@ type idleCore struct {
 	streamCtx  map[string]context.Context
 	refuseInit bool
 	replaceBy  *string // the instance id of the core that takes over
+	made       int     // sessions given to a replayed initialize
 	onReplay   func()  // runs before a second initialize is answered
 }
 
@@ -52,6 +53,13 @@ func (c *idleCore) wrapHandler(next http.Handler) http.Handler {
 		c.mu.Unlock()
 		if onReplay != nil && id == "" && r.Method == http.MethodPost && len(c.inits()) > 1 {
 			onReplay()
+			defer func() {
+				if w.Header().Get(headerSession) != "" {
+					c.mu.Lock()
+					c.made++
+					c.mu.Unlock()
+				}
+			}()
 		}
 		if gone {
 			http.Error(w, "Session not found", http.StatusNotFound)
@@ -569,6 +577,33 @@ func TestIdleExpiry_ReplacedCoreExits(t *testing.T) {
 				assert.Len(t, c.inits(), 1, "refused on the connection, before the initialize")
 			}
 		})
+	}
+}
+
+// Nothing is adopted from the answer of another core: the session it made for
+// the replayed initialize is not ended with the client's credential.
+func TestIdleExpiry_ReplacedCoreGetsNoDelete(t *testing.T) {
+	for _, next := range []string{"inst-2", ""} {
+		c := newIdleCore(t, "inst-1", true)
+		answered := make(chan string, 1)
+		c.onReplay = func() { answered <- c.instanceID() }
+		o := defaultOptions(c.explicit())
+		o.Credential = "a-user-chosen-key"
+		h := startBridge(t, o)
+		c.openSession(h)
+		c.expire()
+		c.replaceAfter404(next)
+		h.send(echoCall("2", "first"))
+		h.recvID(2)
+		h.send(echoCall("3", "second"))
+		requireLostExit(t, h)
+		assert.Equal(t, next, <-answered, "the other core answered the replay")
+		waitFor(t, "its answer to carry a session id", func() bool {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return c.made == 1
+		})
+		assert.Empty(t, c.sent(http.MethodDelete, ""), "instance %q", next)
 	}
 }
 
