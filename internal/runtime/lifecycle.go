@@ -470,13 +470,11 @@ func (r *Runtime) discoverAndIndexTools(ctx context.Context, dueOnly bool) error
 		return nil
 	}
 
-	// Snapshot the set of currently-known servers so we can prune entries for
-	// servers that have been removed from config and avoid an unbounded map.
+	// Snapshot the set of currently-known servers (registered clients plus
+	// configured servers whose client may be unregistered during reconnect) so
+	// we only prune entries for servers removed from config (issue #2427).
 	knownServers := r.upstreamManager.GetAllServerNames()
-	knownServerSet := make(map[string]struct{}, len(knownServers))
-	for _, name := range knownServers {
-		knownServerSet[name] = struct{}{}
-	}
+	knownServerSet := r.knownServerNamesForLastGoodPrune()
 
 	// Prune entries for servers removed from config. Fresh snapshots are NOT
 	// published here: each server's snapshot, capture stamp and approval
@@ -3018,9 +3016,21 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 
 	var removedCount int
 	for _, indexedServer := range orphans {
+		// Serialize the re-check and delete against commitDiscoveredTools
+		// (which holds captureSnapLock while indexing) so a corrective commit
+		// that installed a client and indexed tools after findOrphanedIndexServers
+		// cannot have its fresh index entries wiped (issue #2427).
+		lock := r.captureSnapLock(indexedServer)
+		lock.Lock()
+		if r.isIndexOwnerServer(indexedServer) {
+			lock.Unlock()
+			continue
+		}
 		r.logger.Info("Removing orphaned index entries for server with no client",
 			zap.String("server", indexedServer))
-		if err := r.indexManager.DeleteServerTools(indexedServer); err != nil {
+		err := r.indexManager.DeleteServerTools(indexedServer)
+		lock.Unlock()
+		if err != nil {
 			r.logger.Warn("Failed to delete orphaned index entries",
 				zap.String("server", indexedServer),
 				zap.Error(err))
@@ -3040,25 +3050,84 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 	}
 }
 
+// knownServerNamesForLastGoodPrune returns the union of registered client names
+// and configured server names so DiscoverAndIndexTools only prunes lastGoodTools
+// for servers actually removed from config, not ones whose client is briefly
+// unregistered during a reconnect or edit (issue #2427).
+func (r *Runtime) knownServerNamesForLastGoodPrune() map[string]struct{} {
+	knownServers := r.upstreamManager.GetAllServerNames()
+	knownServerSet := make(map[string]struct{}, len(knownServers))
+	for _, name := range knownServers {
+		knownServerSet[name] = struct{}{}
+	}
+	if cfg := r.Config(); cfg != nil {
+		for _, sc := range cfg.Servers {
+			if sc != nil && sc.Name != "" {
+				knownServerSet[sc.Name] = struct{}{}
+			}
+		}
+	}
+	return knownServerSet
+}
+
+// isIndexOwnerServer reports whether serverName currently owns index entries
+// under the same rules as indexOwnerServerNames.
+func (r *Runtime) isIndexOwnerServer(serverName string) bool {
+	var configured *config.ServerConfig
+	if cfg := r.Config(); cfg != nil {
+		for _, sc := range cfg.Servers {
+			if sc != nil && sc.Name == serverName {
+				configured = sc
+				break
+			}
+		}
+	}
+	// A quarantined server's descriptions must never stay searchable, even if
+	// its client is already registered (issue #2427).
+	if configured != nil && configured.Quarantined {
+		return false
+	}
+	if _, ok := r.upstreamManager.GetClient(serverName); ok {
+		return true
+	}
+	return configured != nil && configured.Enabled && !configured.Quarantined &&
+		!r.upstreamManager.ClientBuildFailed(serverName)
+}
+
 // indexOwnerServerNames returns the servers whose index entries the orphan
-// cleanup keeps: every server with a registered client, plus every server of the
-// current config that is waiting for one. A commit that changes connection
-// settings unregisters the client at once and a later worker installs the new
-// one, so the name is briefly missing from the registry.
+// cleanup keeps: every non-quarantined server with a registered client, plus
+// every server of the current config that is waiting for one. A commit that
+// changes connection settings unregisters the client at once and a later worker
+// installs the new one, so the name is briefly missing from the registry.
 //
-// Not waiting for a client, so not kept on the config's word alone:
-//   - a disabled server, which never has one;
-//   - a quarantined server, whose descriptions must not stay searchable (for
-//     both, the cleanup is the backstop when commitIndexPurge failed);
+// Not kept:
+//   - a disabled server without a client;
+//   - a quarantined server, even if a client is registered, so its descriptions
+//     never stay searchable when commitIndexPurge failed (issue #2427);
 //   - a server whose client could not be built, which would otherwise advertise
 //     its cached tools for good.
 func (r *Runtime) indexOwnerServerNames() []string {
-	names := r.upstreamManager.GetAllServerNames()
-	seen := make(map[string]bool, len(names))
-	for _, name := range names {
-		seen[name] = true
+	cfg := r.Config()
+	quarantined := make(map[string]bool)
+	if cfg != nil {
+		for _, sc := range cfg.Servers {
+			if sc != nil && sc.Quarantined {
+				quarantined[sc.Name] = true
+			}
+		}
 	}
-	if cfg := r.Config(); cfg != nil {
+
+	registered := r.upstreamManager.GetAllServerNames()
+	names := make([]string, 0, len(registered))
+	seen := make(map[string]bool, len(registered))
+	for _, name := range registered {
+		if quarantined[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	if cfg != nil {
 		for _, sc := range cfg.Servers {
 			if sc != nil && sc.Enabled && !sc.Quarantined && !seen[sc.Name] &&
 				!r.upstreamManager.ClientBuildFailed(sc.Name) {

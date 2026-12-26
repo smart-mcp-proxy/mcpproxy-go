@@ -173,3 +173,81 @@ func TestConnectWorker_PrunesIndexWhenClientCannotBeBuilt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, tools)
 }
+
+// Issue #2427 (window 1): even after the connect worker registers a client for
+// a quarantined server, orphan cleanup must still prune any leftover indexed
+// tools whose earlier commitIndexPurge failed.
+func TestCleanupOrphanedIndexEntries_PrunesQuarantinedServerWithRegisteredClient(t *testing.T) {
+	const name = "quarantined-with-client"
+	rt := runtimeWithRegisteredServer(t, name)
+
+	_, err := rt.Commit("test", func(tx *CommitTx) error { return tx.SetQuarantined(name, true) })
+	require.NoError(t, err)
+	require.True(t, spec116Live(rt, name).Quarantined)
+	require.Eventually(t, func() bool {
+		_, ok := rt.upstreamManager.GetClient(name)
+		return ok
+	}, 10*time.Second, 5*time.Millisecond, "the quarantined server's client is registered")
+
+	// Simulate leftover index entries from a failed commitIndexPurge.
+	indexTwoTools(t, rt, name)
+
+	rt.cleanupOrphanedIndexEntries()
+
+	tools, err := rt.indexManager.GetToolsByServer(name)
+	require.NoError(t, err)
+	assert.Empty(t, tools, "quarantined server tools must be pruned even when its client is registered")
+}
+
+// Issue #2427 (window 2): cleanupOrphanedIndexEntries must serialize its
+// ownership re-check and delete under captureSnapLock so a server re-added and
+// indexed while cleanup is waiting for the lock keeps its freshly indexed tools.
+func TestCleanupOrphanedIndexEntries_ReChecksOwnershipUnderCaptureLock(t *testing.T) {
+	const name = "readded-mid-cleanup"
+	rt, _ := newSpec116Runtime(t, nil,
+		explicitServer(&config.ServerConfig{Name: name, URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: false}),
+	)
+	indexTwoTools(t, rt, name)
+
+	// Hold captureSnapLock so cleanup finds "readded-mid-cleanup" as an orphan
+	// (currently disabled) and then blocks before deleting its tools.
+	lock := rt.captureSnapLock(name)
+	lock.Lock()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		rt.cleanupOrphanedIndexEntries()
+	}()
+
+	// Give cleanup time to finish findOrphanedIndexServers and block on captureSnapLock.
+	time.Sleep(30 * time.Millisecond)
+
+	// Re-enable the server in config before releasing the lock.
+	_, err := rt.Commit("test", func(tx *CommitTx) error {
+		return tx.SetEnabled(name, true)
+	})
+	require.NoError(t, err)
+	lock.Unlock()
+
+	<-done
+
+	tools, err := rt.indexManager.GetToolsByServer(name)
+	require.NoError(t, err)
+	assert.Len(t, tools, 2, "freshly re-enabled server tools must not be deleted by a concurrent orphan cleanup")
+}
+
+// Issue #2427 (related): knownServerNamesForLastGoodPrune must include
+// configured servers whose client is temporarily unregistered during reconnect
+// so DiscoverAndIndexTools does not prematurely prune their lastGoodTools.
+func TestKnownServerNamesForLastGoodPrune_IncludesConfiguredServerWithoutClient(t *testing.T) {
+	const name = "configured-no-client"
+	rt, _ := newSpec116Runtime(t, nil,
+		explicitServer(&config.ServerConfig{Name: name, URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: false}),
+	)
+	require.NotContains(t, rt.upstreamManager.GetAllServerNames(), name)
+
+	known := rt.knownServerNamesForLastGoodPrune()
+	_, ok := known[name]
+	assert.True(t, ok, "configured server without a registered client should stay in knownServerSet")
+}
