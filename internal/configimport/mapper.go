@@ -128,7 +128,9 @@ func mapGeminiOAuth(fields map[string]interface{}) *config.OAuthConfig {
 		return nil
 	}
 
-	if !oauth.Enabled || oauth.ClientID == "" {
+	// Gemini ignores a block that is not enabled. An enabled block with no
+	// client ID is dynamic registration: mcpproxy registers the client itself.
+	if !oauth.Enabled {
 		return nil
 	}
 
