@@ -2,6 +2,7 @@ package configimport
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -65,8 +66,12 @@ func MapToServerConfig(parsed *ParsedServer, now time.Time) (*config.ServerConfi
 		}
 	case FormatGemini:
 		if oauth := mapGeminiOAuth(parsed.Fields); oauth != nil {
+			srcOAuth := parsed.Fields["oauth"].(*GeminiOAuth)
+			if srcOAuth.ClientID == "" && srcOAuth.ClientSecret != "" {
+				warnings = append(warnings, "oauth.clientSecret was dropped because oauth.clientId is not set")
+			}
 			// First, since the Validate below also rejects a bad endpoint.
-			warnings = append(warnings, setGeminiEndpoints(oauth, parsed.Fields["oauth"].(*GeminiOAuth))...)
+			warnings = append(warnings, setGeminiEndpoints(oauth, srcOAuth)...)
 			// oauth.redirect_uri PINS the callback URL, so a genuinely malformed
 			// value (non-loopback host, no explicit port, wrong scheme) copied
 			// verbatim turns an importable server into a permanent connect
@@ -76,7 +81,11 @@ func MapToServerConfig(parsed *ParsedServer, now time.Time) (*config.ServerConfi
 			// #1304) - so only a value Validate() actually rejects gets dropped.
 			if oauth.RedirectURI != "" {
 				if err := oauth.Validate(); err != nil {
-					warnings = append(warnings, fmt.Sprintf("oauth.redirect_uri %q is not usable by mcpproxy and was dropped (%v); mcpproxy will allocate its own callback URL", oauth.RedirectURI, err))
+					if host := safeRedirectURIHost(oauth.RedirectURI); host != "" {
+						warnings = append(warnings, fmt.Sprintf("oauth.redirect_uri (host %q) is not usable by mcpproxy and was dropped; mcpproxy will allocate its own callback URL", host))
+					} else {
+						warnings = append(warnings, "oauth.redirect_uri is not usable by mcpproxy and was dropped; mcpproxy will allocate its own callback URL")
+					}
 					oauth.RedirectURI = ""
 				}
 			}
@@ -134,12 +143,29 @@ func mapGeminiOAuth(fields map[string]interface{}) *config.OAuthConfig {
 		return nil
 	}
 
+	// A clientSecret is unused without a clientId and an unresolved secret
+	// reference would otherwise block the connection.
+	clientSecret := oauth.ClientSecret
+	if oauth.ClientID == "" {
+		clientSecret = ""
+	}
+
 	return &config.OAuthConfig{
 		ClientID:     oauth.ClientID,
-		ClientSecret: oauth.ClientSecret,
+		ClientSecret: clientSecret,
 		Scopes:       oauth.Scopes,
 		RedirectURI:  oauth.RedirectURI,
 	}
+}
+
+// safeRedirectURIHost extracts only host (and optional port) from a redirect URI
+// so warnings never echo userinfo, paths, queries, or fragments.
+func safeRedirectURIHost(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Host
 }
 
 // setGeminiEndpoints carries over the endpoints named in Gemini's oauth block,

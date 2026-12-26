@@ -1,6 +1,7 @@
 package configimport
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -40,10 +41,10 @@ type GeminiServerConfig struct {
 	ExcludeTools []string `json:"excludeTools,omitempty"` // Not supported
 
 	// OAuth
-	AuthProviderType     string       `json:"authProviderType,omitempty"`
-	OAuth                *GeminiOAuth `json:"oauth,omitempty"`
-	TargetAudience       string       `json:"targetAudience,omitempty"`
-	TargetServiceAccount string       `json:"targetServiceAccount,omitempty"`
+	AuthProviderType     string          `json:"authProviderType,omitempty"`
+	OAuth                json.RawMessage `json:"oauth,omitempty"` // RawMessage so a malformed sibling oauth value does not fail the whole file
+	TargetAudience       string          `json:"targetAudience,omitempty"`
+	TargetServiceAccount string          `json:"targetServiceAccount,omitempty"`
 }
 
 // GeminiOAuth represents OAuth configuration in Gemini config.
@@ -101,6 +102,17 @@ func (p *GeminiParser) Parse(content []byte) ([]*ParsedServer, error) {
 			protocol = "stdio"
 		}
 
+		var oauthCfg *GeminiOAuth
+		var oauthWarning string
+		if rawOAuth := bytes.TrimSpace(serverCfg.OAuth); len(rawOAuth) > 0 && !bytes.Equal(rawOAuth, []byte("null")) {
+			var parsedOAuth GeminiOAuth
+			if err := json.Unmarshal(rawOAuth, &parsedOAuth); err != nil {
+				oauthWarning = "oauth field is malformed and was skipped"
+			} else {
+				oauthCfg = &parsedOAuth
+			}
+		}
+
 		parsed := &ParsedServer{
 			Name:         name,
 			SourceFormat: FormatGemini,
@@ -112,10 +124,13 @@ func (p *GeminiParser) Parse(content []byte) ([]*ParsedServer, error) {
 				"url":         url,
 				"headers":     serverCfg.Headers,
 				"protocol":    protocol,
-				"oauth":       serverCfg.OAuth,
+				"oauth":       oauthCfg,
 				"description": serverCfg.Description,
 			},
 			Warnings: []string{},
+		}
+		if oauthWarning != "" {
+			parsed.Warnings = append(parsed.Warnings, oauthWarning)
 		}
 
 		// Log warnings for unsupported fields
