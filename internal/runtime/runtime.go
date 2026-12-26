@@ -3227,11 +3227,18 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 					zap.String("url", oauth.AuditRedaction.URLValue(url)),
 					zap.Bool("has_explicit_oauth_config", serverStatus.Config.OAuth != nil))
 
-				// Generate server key matching PersistentTokenStore format
-				combined := fmt.Sprintf("%s|%s", serverStatus.Name, url)
-				hash := sha256.Sum256([]byte(combined))
-				hashStr := hex.EncodeToString(hash[:])
-				serverKey := fmt.Sprintf("%s_%s", serverStatus.Name, hashStr[:16])
+				// Generate server key matching PersistentTokenStore format.
+				// The token is stored under the URL with references resolved, so
+				// prefer the instance's key over one built from the configured
+				// text (issue #2445).
+				serverKey := oauth.GenerateServerKey(serverStatus.Name, url)
+				if r.upstreamManager != nil {
+					if client, ok := r.upstreamManager.GetClient(serverStatus.Name); ok && client != nil {
+						if k := client.OAuthServerKey(); k != "" {
+							serverKey = k
+						}
+					}
+				}
 
 				r.logger.Debug("Generated OAuth token lookup key",
 					zap.String("server", serverStatus.Name),
