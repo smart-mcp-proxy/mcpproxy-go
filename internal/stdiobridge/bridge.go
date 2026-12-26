@@ -73,6 +73,7 @@ type Options struct {
 	PeerCheck        func(net.Conn) error
 	HandshakeTimeout time.Duration
 	StdoutStall      time.Duration
+	ReopenInterval   time.Duration
 }
 
 // Bridge relays newline-delimited JSON-RPC between stdin/stdout and the
@@ -131,6 +132,14 @@ type Bridge struct {
 	lost          bool // the generation ended; nothing more is sent
 	sessionGone   bool // the core proved the session gone: no DELETE
 	live          map[*exchange]struct{}
+
+	// Re-opening an expired idle session (reopen.go).
+	initializedMsg *message           // the client's notifications/initialized
+	initResult     []byte             // the first session's initialize result
+	awaitReopen    bool               // the session expired; the re-open has not started
+	reopenedAt     time.Time          // when the last re-open started (wall clock)
+	hasState       bool               // the client set per-session state in the core
+	streamCancel   context.CancelFunc // ends the current standalone stream
 }
 
 type phase int
@@ -153,6 +162,8 @@ type pending struct {
 	// msgInitialized is the client's notifications/initialized when it was
 	// read before the initialize answer (first initialize only).
 	msgInitialized *message
+	replay         bool // the bridge's own replay of initialize: never answered to the client
+	resent         bool // the second and last send of an undelivered message
 	ex             *exchange
 	wrote          chan struct{} // closed once the request was written
 	wroteOnce      sync.Once
@@ -196,6 +207,9 @@ func New(o Options) *Bridge {
 	}
 	if o.StdoutStall == 0 {
 		o.StdoutStall = defaultStdoutStall
+	}
+	if o.ReopenInterval == 0 {
+		o.ReopenInterval = minReopenInterval
 	}
 	b := &Bridge{
 		o:            o,
@@ -785,6 +799,7 @@ func (b *Bridge) enqueueOrdinary(p *pending) {
 	}
 	b.queue = append(b.queue, p)
 	b.queueBytes += len(p.msg.raw)
+	b.startReopenLocked()
 	b.queueCond.Broadcast()
 	b.mu.Unlock()
 }
@@ -1113,8 +1128,11 @@ func (b *Bridge) postControl(gen uint64, body []byte, live func() bool, q *seria
 		// The liveness of the mapping or request is checked again, with
 		// b.mu held, as the first byte is committed.
 		res := b.exchange(gen, body, "", false, &pending{ex: ex})
-		if res.gone {
-			b.sessionLost(true)
+		switch {
+		case res.gone && res.expired:
+			b.sessionExpired(gen, true, nil)
+		case res.gone:
+			b.sessionLost(gen, true)
 		}
 		if res.kind != resAccepted {
 			b.log.Debug("control frame not accepted", zap.Int("status", res.status))
@@ -1206,6 +1224,7 @@ type exchangeResult struct {
 	text     string
 	endsGen  bool
 	gone     bool // the answer proves the session gone or the instance changed
+	expired  bool // a 404 from the instance the session was made with
 	tooLarge bool
 }
 
@@ -1220,8 +1239,15 @@ func (b *Bridge) sendOrdinary(p *pending) {
 		matchKey = p.msg.idKey
 	}
 	res := b.exchange(gen, p.msg.raw, matchKey, p.request, p)
-	if res.endsGen {
-		b.sessionLost(res.gone)
+	b.noteState(p, res)
+	switch {
+	case res.expired:
+		b.sessionExpired(gen, res.gone, p)
+	case res.endsGen:
+		b.sessionLost(gen, res.gone)
+	}
+	if res.kind == resUndelivered && b.requeue(p) {
+		return
 	}
 	if !p.request {
 		if res.kind != resAccepted {
@@ -1383,13 +1409,14 @@ func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, tr
 	text := refusalText(body, b.o.Credential)
 	switch {
 	case trusted && status == http.StatusNotFound:
-		return exchangeResult{kind: resUndelivered, endsGen: true, gone: true, status: status, text: text}
+		return exchangeResult{kind: resUndelivered, endsGen: true, gone: true, expired: true, status: status, text: text}
 	case trusted && status >= 300 && status < 500 && status != http.StatusRequestTimeout:
 		return exchangeResult{kind: resRefusal, status: status, text: text}
 	case !isRequest && status < 500 && status != http.StatusNotFound:
 		return exchangeResult{kind: resRefusal, status: status, text: text}
 	}
-	return exchangeResult{kind: resUncertain, status: status, text: text, endsGen: status == http.StatusNotFound}
+	gone := status == http.StatusNotFound
+	return exchangeResult{kind: resUncertain, status: status, text: text, endsGen: gone, expired: gone}
 }
 
 func (b *Bridge) readJSONAnswer(body io.Reader, matchKey string, status int) exchangeResult {
@@ -1615,19 +1642,28 @@ func (b *Bridge) serverNotification(m *message, gen uint64, stop <-chan struct{}
 	b.w.enqueue(outFrame{data: out, gen: gen}, stop)
 }
 
-// sessionLost ends the current generation. Recovery (re-open and replay,
-// FR-009b) is not implemented yet, so the bridge ends with exit 1: held and
-// later requests get the not-delivered error, in-flight ones finish with
+// sessionLost ends generation gen and the bridge, with exit 1; it does nothing
+// when that generation already ended. Only an expired idle session is re-opened
+// (sessionExpired); the wider recovery of FR-009b is not implemented yet. Held
+// and later requests get the not-delivered error, in-flight ones finish with
 // their own outcome. Every exchange of the generation that has not written
 // a byte is fenced, so nothing more reaches the old target. gone records
 // that the core proved the session gone (no DELETE is sent then).
-func (b *Bridge) sessionLost(gone bool) {
+func (b *Bridge) sessionLost(gen uint64, gone bool) {
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.gen == gen {
+		b.sessionLostLocked(gone)
+	} else if b.lost && gone {
+		b.sessionGone = true
+	}
+}
+
+func (b *Bridge) sessionLostLocked(gone bool) {
 	if gone {
 		b.sessionGone = true
 	}
 	if b.lost {
-		b.mu.Unlock()
 		return
 	}
 	b.lost = true
@@ -1643,7 +1679,6 @@ func (b *Bridge) sessionLost(gone bool) {
 		}
 	}
 	b.queueCond.Broadcast()
-	b.mu.Unlock()
 }
 
 // ---------------------------------------------------------------- handshake
@@ -1809,6 +1844,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	b.target = t
 	b.sess = sessionHeaders{id: sid, instance: instance}
 	b.trusted = t.cand.Kind == KindIPC && instance != ""
+	first := b.initResult
 	gen := b.gen
 	b.mu.Unlock()
 
@@ -1846,8 +1882,9 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		return true
 	}
 	if res.resp.errorObj != nil {
-		b.finish(p)
-		b.relayResponseUntil(p, res.resp, b.reqCtx.Done()) // accepted: never dropped (FR-009a)
+		if b.finish(p) {
+			b.relayResponseUntil(p, res.resp, b.reqCtx.Done()) // accepted: never dropped (FR-009a)
+		}
 		b.terminate(&ExitError{Code: 1, Line: msgInitRefusedLine})
 		return true
 	}
@@ -1872,6 +1909,11 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		b.failInitialize(p, codeInternal, msgWithheld, nil)
 		return true
 	}
+	if p.replay && !sameContract(first, res.resp.result) {
+		// The client's view of the core would be wrong (Story 5.4).
+		b.terminate(&ExitError{Code: 1, Line: msgLostLine})
+		return true
+	}
 	b.mu.Lock()
 	if b.gen != gen {
 		// The generation ended while the answer was read (e.g. a reply on
@@ -1881,6 +1923,9 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		return true
 	}
 	b.sess.version = version
+	if !p.replay {
+		b.initResult = res.resp.result
+	}
 	b.mu.Unlock()
 	b.finish(p)
 	// The initialize answer is queued before the phase changes, so nothing
@@ -1888,7 +1933,8 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	// Accepted above (the generation check): a matching response is never
 	// dropped once accepted, even when the generation ends before stdout
 	// takes it (FR-009a); a stalled stdout is the watchdog's to end.
-	queued := b.relayResponseUntil(p, res.resp, b.reqCtx.Done())
+	// The answer to a replay is the bridge's own (FR-009b).
+	queued := p.replay || b.relayResponseUntil(p, res.resp, b.reqCtx.Done())
 	if !queued {
 		if b.stopping() {
 			return true // the shutdown grace period ended the wait: not a stdout failure
@@ -1954,6 +2000,10 @@ func (b *Bridge) failInitializeUnlessStopping(p *pending, msg string, data any) 
 func (b *Bridge) failInitialize(p *pending, code int, msg string, data any) {
 	if b.finish(p) {
 		b.emitError(p.msg, code, msg, data)
+	}
+	if p.replay && msg == msgUncertain {
+		b.terminate(&ExitError{Code: 1, Line: msgLostLine})
+		return
 	}
 	b.terminate(&ExitError{Code: 1, Line: lineFor(msg)})
 }
@@ -2034,11 +2084,13 @@ func (b *Bridge) completeHandshake(m *message) {
 	defer b.inflight.Done()
 	b.mu.Lock()
 	gen := b.gen
+	reopened := b.initializedMsg != nil
+	b.initializedMsg = m
 	b.mu.Unlock()
 
 	res := b.timedExchange(gen, m.raw, b.o.HandshakeTimeout)
 	if res.gone || res.endsGen {
-		b.sessionLost(res.gone)
+		b.sessionLost(gen, res.gone)
 		return
 	}
 	if res.kind == resUndelivered && b.stopping() {
@@ -2069,6 +2121,9 @@ func (b *Bridge) completeHandshake(m *message) {
 	b.gateOpen = true
 	b.queueCond.Broadcast()
 	b.mu.Unlock()
+	if reopened {
+		b.announceLists(gen)
+	}
 }
 
 // timedExchange is exchange bounded by timeout.
@@ -2135,6 +2190,11 @@ func (b *Bridge) getStream(gen uint64, opened func(), startupDeadline time.Time)
 		// A GET that sends no headers within the handshake timeout is closed
 		// and handled as a dropped stream (FR-009a).
 		ctx, cancel := context.WithCancel(b.reqCtx)
+		b.mu.Lock()
+		if b.gen == gen {
+			b.streamCancel = cancel
+		}
+		b.mu.Unlock()
 		wait := b.o.HandshakeTimeout
 		if left := time.Until(startupDeadline); !barrierOpen && !startupDeadline.IsZero() && left > 0 {
 			wait = min(wait, left) // past the deadline a retry gets the full timeout
@@ -2153,7 +2213,7 @@ func (b *Bridge) getStream(gen uint64, opened func(), startupDeadline time.Time)
 			cancel()
 			if b.stopping() {
 				if errors.Is(err, errInstanceChanged) && !ex.possiblyWritten() {
-					b.sessionLost(true) // held requests are told (exit stays 0)
+					b.sessionLost(gen, true) // held requests are told (exit stays 0)
 				}
 				return
 			}
@@ -2163,7 +2223,7 @@ func (b *Bridge) getStream(gen uint64, opened func(), startupDeadline time.Time)
 				openBarrier()
 			} else if !ex.possiblyWritten() {
 				// Dial failure: the core went away (or a new run answered).
-				b.sessionLost(errors.Is(err, errInstanceChanged))
+				b.sessionLost(gen, errors.Is(err, errInstanceChanged))
 				return
 			}
 		} else {
@@ -2187,14 +2247,14 @@ func (b *Bridge) getStream(gen uint64, opened func(), startupDeadline time.Time)
 // must not be retried.
 func (b *Bridge) handleGETAnswer(resp *http.Response, gen uint64, sh sessionHeaders, trusted bool, opened func()) bool {
 	if got, one := singleInstance(resp.Header); sh.instance != "" && (!one || got != sh.instance) {
-		b.sessionLost(one && got != "") // a missing id does not prove the session gone
+		b.sessionLost(gen, one && got != "") // a missing id does not prove the session gone
 		return true
 	}
 	if !sessionHeadersBounded(resp.Header) {
 		if resp.StatusCode == http.StatusNotFound {
 			// The status alone proves the session gone: end the generation
 			// before the barrier opens, as for a bounded 404.
-			b.sessionLost(trusted)
+			b.sessionLost(gen, trusted)
 			opened()
 			return true
 		}
@@ -2234,7 +2294,7 @@ func (b *Bridge) handleGETAnswer(resp *http.Response, gen uint64, sh sessionHead
 	case status == http.StatusNotFound:
 		// End the generation before the barrier opens, so no held message
 		// is released toward a session the GET proved gone.
-		b.sessionLost(trusted)
+		b.sessionExpired(gen, trusted, nil)
 		opened()
 		return true
 	case status >= 500:

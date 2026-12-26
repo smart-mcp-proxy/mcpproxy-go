@@ -84,7 +84,12 @@ An unknown server or profile is reported to the client as the core's 404 text, a
 
 - stdout carries only JSON-RPC messages, one per line. Logs, warnings and errors go to stderr (`--log-level`, default `warn`). `--log-to-file`, `--log-dir`, `--output` and `--json` are refused.
 - Closing stdin (or the first SIGINT/SIGTERM) lets in-flight requests finish for up to 2 seconds, ends the HTTP session and exits 0 within 5 seconds. A second signal exits at once (130 / 143).
-- **Core restarts:** in this version the bridge does not reconnect. When the core goes away or restarts, requests in flight get an error (`Connection to MCPProxy lost; the request may have been processed.` when it may have run), stderr says `the connection to MCPProxy was lost; restart the MCP client to reconnect`, and the bridge exits 1. Restart the client (or the MCP server inside it) after updating MCPProxy. A request whose delivery is uncertain is never resent.
+- **Idle sessions:** the core [ends an HTTP session after 30 idle minutes](../features/routing-modes.md#idle-sessions). The bridge then opens a new one by itself, on the same endpoint, and stays running: at once over the socket, at the client's next message with `--url`. The client gets `list_changed` notifications for the lists the core offers, so it reads them again. With `--url`, a request that is itself answered with `404` gets the "may have been processed" error below and is not resent; the next one opens the new session. The bridge still exits 1, as after a core restart, when
+  - a request was still waiting for its answer when the session was lost;
+  - the client had chosen a profile with `set_profile`, set a log level or subscribed to a resource, because the new session would not have that state;
+  - the new session cannot be opened within `--wait`, is refused, or offers other capabilities;
+  - the new session is lost again within a minute.
+- **Core restarts:** in this version the bridge does not reconnect to a restarted core. When the core goes away or restarts, requests in flight get an error (`Connection to MCPProxy lost; the request may have been processed.` when it may have run), stderr says `the connection to MCPProxy was lost; restart the MCP client to reconnect`, and the bridge exits 1. Restart the client (or the MCP server inside it) after updating MCPProxy. A request whose delivery is uncertain is never resent.
 - Server-to-client requests (sampling, elicitation, roots) and notifications are relayed. Their ids are rewritten to `mcpproxy-stdio-…` on the way out and restored on the reply, so client request ids starting with `mcpproxy-stdio-` are reserved.
 
 ## Exit codes
