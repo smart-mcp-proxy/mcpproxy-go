@@ -1375,6 +1375,46 @@ type submittedCodeError struct {
 func (e *submittedCodeError) Error() string { return e.text }
 func (e *submittedCodeError) Unwrap() error { return e.err }
 
+// minUnboundedCodeRedactLen is the minimum length at which RedactSubmittedCode
+// performs arbitrary substring replacement. Shorter codes (e.g., "id") are
+// only redacted at token boundaries so they do not corrupt fixed diagnostics
+// such as "oauth.client_id" or error keywords like "invalid_grant" (issue #2413).
+const minUnboundedCodeRedactLen = 6
+
+func isCodeTokenChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') ||
+		(b >= 'A' && b <= 'Z') ||
+		(b >= '0' && b <= '9') ||
+		b == '_'
+}
+
+func replaceTokenBounded(s, target, repl string) string {
+	if target == "" {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	i := 0
+	for {
+		idx := strings.Index(s[i:], target)
+		if idx < 0 {
+			b.WriteString(s[i:])
+			return b.String()
+		}
+		start := i + idx
+		end := start + len(target)
+		leftWord := start > 0 && isCodeTokenChar(s[start-1])
+		rightWord := end < len(s) && isCodeTokenChar(s[end])
+		if !leftWord && !rightWord {
+			b.WriteString(s[i:start])
+			b.WriteString(repl)
+		} else {
+			b.WriteString(s[i:end])
+		}
+		i = end
+	}
+}
+
 // RedactSubmittedCode removes the authorization code that was just submitted
 // from the text of an exchange error. Providers can echo it in their error
 // description or body, where neither a parameter name nor a known secret format
@@ -1387,7 +1427,11 @@ func RedactSubmittedCode(err error, code string) error {
 	// SentValueSpellings adds the JSON spellings (Go's HTML-escaping encoder
 	// writes "<" as \u003c) to the raw and form-encoded ones.
 	for _, form := range append(SentValueSpellings(code), url.QueryEscape(code)) {
-		text = strings.ReplaceAll(text, form, redactedMarker)
+		if len(form) < minUnboundedCodeRedactLen {
+			text = replaceTokenBounded(text, form, redactedMarker)
+		} else {
+			text = strings.ReplaceAll(text, form, redactedMarker)
+		}
 	}
 	if text == err.Error() {
 		return err
@@ -1467,9 +1511,29 @@ func LogSafeCallbackQuery(rawQuery string) string {
 	}
 	values, err := url.ParseQuery(rawQuery)
 	if err != nil {
-		// Unparseable: fall back to the free-form rule rather than publishing
-		// it, and say so.
-		return ScrubUpstreamText(rawQuery)
+		// Malformed query: scrub each segment individually so percent-encoded
+		// sensitive keys (such as "%63ode=...") are still masked even when a
+		// sibling parameter has invalid percent-encoding (issue #2413).
+		rawParts := strings.FieldsFunc(rawQuery, func(r rune) bool { return r == '&' || r == ';' })
+		scrubbed := make([]string, 0, len(rawParts))
+		for _, part := range rawParts {
+			k, v, hasEq := strings.Cut(part, "=")
+			if !hasEq {
+				scrubbed = append(scrubbed, ScrubUpstreamText(part))
+				continue
+			}
+			unescapedKey, kErr := url.QueryUnescape(k)
+			if kErr != nil {
+				scrubbed = append(scrubbed, ScrubUpstreamText(part))
+				continue
+			}
+			unescapedVal, vErr := url.QueryUnescape(v)
+			if vErr != nil {
+				unescapedVal = v
+			}
+			scrubbed = append(scrubbed, unescapedKey+"="+callbackParamField(unescapedKey, unescapedVal))
+		}
+		return strings.Join(scrubbed, "&")
 	}
 	names := make([]string, 0, len(values))
 	for name := range values {
