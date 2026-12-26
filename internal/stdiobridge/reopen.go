@@ -1,9 +1,11 @@
 package stdiobridge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -15,8 +17,8 @@ import (
 // other loss (requests in flight, a core restart, session state that would have
 // to be replayed, FR-009b) still ends the bridge: see sessionLost.
 
-// minReopenInterval bounds re-opening: a session lost sooner than this after it
-// was re-opened did not expire idle, so the bridge ends instead of looping.
+// minReopenInterval bounds re-opening: a session lost sooner than this after
+// its re-open was complete did not expire idle, so the bridge ends instead of looping.
 const minReopenInterval = time.Minute
 
 // sessionExpired handles a 404 that reports the session of generation gen gone.
@@ -32,6 +34,11 @@ func (b *Bridge) sessionExpired(gen uint64, gone bool, self *pending) {
 		b.sessionLostLocked(gone)
 		return
 	}
+	var undelivered *pending
+	if gone { // a trusted core's 404 is an answer from before dispatch
+		undelivered = self
+	}
+	b.requeueLocked(undelivered)
 	b.gen++
 	b.gateOpen = false
 	b.sessionGone = gone
@@ -60,9 +67,7 @@ func (b *Bridge) canReopenLocked(self *pending) bool {
 	if !b.gateOpen || b.hasState || b.stopping() {
 		return false
 	}
-	// Wall clock: the target may have expired the session while this machine
-	// slept, which the monotonic clock does not count.
-	if !b.reopenedAt.IsZero() && time.Now().Round(0).Sub(b.reopenedAt) < b.o.ReopenInterval {
+	if !b.reopenedAt.IsZero() && time.Since(b.reopenedAt) < b.o.ReopenInterval {
 		return false
 	}
 	for ex := range b.live {
@@ -79,25 +84,36 @@ func (b *Bridge) canReopenLocked(self *pending) bool {
 	return true
 }
 
-// requeue holds a message that was provably not delivered to an expired
-// session, to be sent once more on the next one (FR-009). It reports false
-// when the message has to be answered now.
-func (b *Bridge) requeue(p *pending) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if p.gen == b.gen || p.done || p.cancelled || p.resent || b.lost || b.heldFailed || b.stopping() {
-		return false
+// requeueLocked puts the messages of the ending generation that were provably
+// not delivered back at the head of the queue, in stdin order, to be sent once
+// more on the next session (FR-009). It runs with the cutover, so no later
+// message can overtake them. One that does not fit FR-007's limits is answered
+// as not delivered by its worker.
+func (b *Bridge) requeueLocked(undelivered *pending) {
+	var again []*pending
+	for p := range b.dispatched {
+		if p.gen != b.gen || p.done || p.cancelled || p.resent {
+			continue
+		}
+		if !p.ex.fenceIfUnwritten() && p != undelivered {
+			continue
+		}
+		again = append(again, p)
 	}
-	p.done = true // its cancellation, if one waits, is not sent
-	again := &pending{msg: p.msg, request: p.request, resent: true}
-	if p.request {
-		b.pending[p.msg.idKey] = again
+	slices.SortFunc(again, func(x, y *pending) int { return cmp.Compare(x.seq, y.seq) })
+	for i, p := range again {
+		if len(b.queue)+i >= maxHeldMessages || b.queueBytes+len(p.msg.raw) > maxHeldBytes {
+			again = again[:i]
+			break
+		}
+		p.done, p.requeued = true, true
+		again[i] = &pending{msg: p.msg, request: p.request, resent: true}
+		if p.request {
+			b.pending[p.msg.idKey] = again[i]
+		}
+		b.queueBytes += len(p.msg.raw)
 	}
-	b.queue = append([]*pending{again}, b.queue...)
-	b.queueBytes += len(p.msg.raw)
-	b.startReopenLocked()
-	b.queueCond.Broadcast()
-	return true
+	b.queue = append(again, b.queue...)
 }
 
 // startReopenLocked starts the re-open an expired session waits for, once.
@@ -106,9 +122,10 @@ func (b *Bridge) startReopenLocked() {
 		return
 	}
 	b.awaitReopen = false
-	b.sess, b.sessionGone = sessionHeaders{}, false
+	// The instance stays pinned: the idle case is the same core. A connection
+	// or an answer of another one ends the bridge (tryInitialize).
+	b.sess, b.sessionGone = sessionHeaders{instance: b.sess.instance}, false
 	b.phase = phaseHandshake
-	b.reopenedAt = time.Now().Round(0)
 	t := b.target
 	p := &pending{msg: b.initReq.msg, request: true, done: true, replay: true, msgInitialized: b.initializedMsg}
 	go func() {
@@ -130,7 +147,10 @@ func (b *Bridge) reopen(p *pending, t *target) {
 		}
 		attemptEnd := time.Now().Add(at)
 		ready := at > 0
-		if ready && t.cand.Kind != KindExplicit {
+		// With a pinned instance the IPC dialer checks /ready on the initialize's
+		// own connection and tells a replaced core from one that is not ready.
+		checkedOnDial := t.cand.Kind == KindIPC && b.sessionInstance() != ""
+		if ready && t.cand.Kind != KindExplicit && !checkedOnDial {
 			ctx, cancel := context.WithDeadline(b.reqCtx, attemptEnd)
 			ready = t.ready(ctx, b.userAgent)
 			cancel()
@@ -187,8 +207,10 @@ func (b *Bridge) announceLists(gen uint64) {
 			ListChanged bool `json:"listChanged"`
 		}
 		if json.Unmarshal(init.Capabilities[name], &c) == nil && c.ListChanged {
-			frame := []byte(`{"jsonrpc":"2.0","method":"notifications/` + name + `/list_changed"}`)
-			b.w.enqueue(outFrame{data: frame, gen: gen}, b.reqCtx.Done())
+			m, err := parseFrame([]byte(`{"jsonrpc":"2.0","method":"notifications/`+name+`/list_changed"}`), b.o.Credential)
+			if err == nil {
+				b.serverNotification(m, gen, b.reqCtx.Done()) // with its credential check
+			}
 		}
 	}
 }

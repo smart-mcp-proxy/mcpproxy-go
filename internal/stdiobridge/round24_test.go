@@ -85,7 +85,7 @@ func TestHandleGETAnswer_Oversized404EndsGeneration(t *testing.T) {
 	done := b.handleGETAnswer(oversized404(), 1, sessionHeaders{instance: "inst-1"}, true, func() {
 		opened = true
 		genAtOpen = b.currentGen()
-	})
+	}, nil)
 	assert.True(t, done)
 	assert.True(t, opened)
 	assert.Equal(t, uint64(2), genAtOpen, "the generation ended before the barrier opened")

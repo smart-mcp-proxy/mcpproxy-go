@@ -2,7 +2,9 @@ package stdiobridge
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -26,7 +28,8 @@ type idleCore struct {
 	streams    map[string]context.CancelFunc
 	streamCtx  map[string]context.Context
 	refuseInit bool
-	expireNew  bool // a session expires as soon as its GET stream opened
+	replaceBy  *string // the instance id of the core that takes over
+	onReplay   func()  // runs before a second initialize is answered
 }
 
 func newIdleCore(t *testing.T, instance string, noStream bool) *idleCore {
@@ -45,9 +48,14 @@ func (c *idleCore) wrapHandler(next http.Handler) http.Handler {
 		if id != "" && !gone {
 			c.live[id] = true
 		}
+		onReplay := c.onReplay
 		c.mu.Unlock()
+		if onReplay != nil && id == "" && r.Method == http.MethodPost && len(c.inits()) > 1 {
+			onReplay()
+		}
 		if gone {
 			http.Error(w, "Session not found", http.StatusNotFound)
+			c.takeOver()
 			return
 		}
 		if r.Method == http.MethodGet {
@@ -59,15 +67,21 @@ func (c *idleCore) wrapHandler(next http.Handler) http.Handler {
 			defer cancel()
 			c.mu.Lock()
 			c.streams[id], c.streamCtx[id] = cancel, r.Context()
-			expireNew := c.expireNew
 			c.mu.Unlock()
-			if expireNew {
-				time.AfterFunc(100*time.Millisecond, c.expire)
-			}
 			r = r.WithContext(ctx)
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (c *idleCore) takeOver() {
+	c.mu.Lock()
+	next := c.replaceBy
+	c.replaceBy = nil
+	c.mu.Unlock()
+	if next != nil {
+		c.setInstance(*next)
+	}
 }
 
 // expire ends every session seen so far.
@@ -81,6 +95,15 @@ func (c *idleCore) expire() {
 		}
 	}
 	c.live, c.streams = map[string]bool{}, map[string]context.CancelFunc{}
+}
+
+// replaceAfter404 makes another core run answer from the next expired-session
+// 404 on: its instance guard refuses the old id before anything else, and it
+// knows no session.
+func (c *idleCore) replaceAfter404(instance string) {
+	c.mu.Lock()
+	c.replaceBy = &instance
+	c.mu.Unlock()
 }
 
 func (c *idleCore) setRefuseInit() {
@@ -119,6 +142,27 @@ func (c *idleCore) openSession(h *harness) {
 	waitFor(h.t, "the GET stream", func() bool { return len(c.sent(http.MethodGet, "")) > 0 })
 }
 
+// waitExpired waits until the bridge knows its session expired and holds the
+// re-open for the next client message.
+func (h *harness) waitExpired() {
+	h.t.Helper()
+	waitFor(h.t, "the bridge to see the session gone", func() bool {
+		h.b.mu.Lock()
+		defer h.b.mu.Unlock()
+		return h.b.awaitReopen
+	})
+}
+
+// waitReopened waits until a new session is ready.
+func (h *harness) waitReopened() {
+	h.t.Helper()
+	waitFor(h.t, "the re-opened session", func() bool {
+		h.b.mu.Lock()
+		defer h.b.mu.Unlock()
+		return h.b.gen > 1 && h.b.gateOpen
+	})
+}
+
 func requireLostExit(t *testing.T, h *harness) {
 	t.Helper()
 	var ee *ExitError
@@ -147,7 +191,8 @@ func TestIdleExpiry_TrustedStreamReopensAtOnce(t *testing.T) {
 	inits := c.inits()
 	require.Len(t, inits, 2)
 	assert.Equal(t, inits[0].body, inits[1].body, "the client's own initialize is replayed")
-	for _, name := range []string{headerSession, headerInstance, headerProtocol} {
+	assert.Equal(t, "inst-1", inits[1].header.Get(headerInstance), "only the same core may answer")
+	for _, name := range []string{headerSession, headerProtocol} {
 		assert.Empty(t, inits[1].header.Get(name), "the replay names no old session: %s", name)
 	}
 	ready := c.sent(http.MethodPost, "notifications/initialized")
@@ -173,8 +218,7 @@ func TestIdleExpiry_ExplicitStreamReopensAtNextMessage(t *testing.T) {
 	h := startBridge(t, defaultOptions(c.explicit()))
 	c.openSession(h)
 	c.expire()
-	waitFor(t, "the GET that finds the session gone", func() bool { return len(c.sent(http.MethodGet, "")) > 1 })
-	time.Sleep(200 * time.Millisecond)
+	h.waitExpired()
 	require.Len(t, c.inits(), 1, "nothing is sent before the client speaks")
 
 	h.send(echoCall("2", "after"))
@@ -258,8 +302,7 @@ func TestIdleExpiry_ReopenFindsNoCore(t *testing.T) {
 	h := startBridge(t, o)
 	c.openSession(h)
 	c.expire()
-	waitFor(t, "the GET that finds the session gone", func() bool { return len(c.sent(http.MethodGet, "")) > 1 })
-	time.Sleep(200 * time.Millisecond)
+	h.waitExpired()
 	c.close()
 	h.send(echoCall("2", "x"))
 	assert.Equal(t, msgNotDelivered, errorMessage(t, h.recvID(2)))
@@ -276,9 +319,7 @@ func TestIdleExpiry_ReopenRefusedExits(t *testing.T) {
 	c.setRefuseInit()
 	h.send(echoCall("2", "x"))
 	assert.Equal(t, msgNotDelivered, errorMessage(t, h.recvID(2)))
-	var ee *ExitError
-	require.ErrorAs(t, h.wait(), &ee)
-	assert.Equal(t, 1, ee.Code)
+	requireLostExit(t, h)
 	assert.Len(t, c.inits(), 2)
 	assert.Equal(t, 1, strings.Count(h.output(), `"id":1,`), "no second answer to initialize")
 }
@@ -289,9 +330,8 @@ func TestIdleExpiry_NoReopenLoop(t *testing.T) {
 	c := newIdleCore(t, "inst-1", false)
 	h := startBridge(t, defaultOptions(c.ipcCandidate("/mcp")))
 	c.openSession(h)
-	c.mu.Lock()
-	c.expireNew = true
-	c.mu.Unlock()
+	c.expire()
+	h.waitReopened()
 	c.expire()
 	requireLostExit(t, h)
 	assert.Len(t, c.inits(), 2)
@@ -414,38 +454,209 @@ func TestChangesState(t *testing.T) {
 	}
 }
 
-// A request that had not written a byte at the cutover is held for the next
-// session, once; a cancelled one is not. A late loss report of the old
-// generation does not end the new one.
-func TestSessionExpired_UnwrittenRequestIsHeldOnce(t *testing.T) {
+// sending registers p as dispatched but not written, as the dispatcher does.
+func (b *Bridge) sending(p *pending) *pending {
+	b.trackLocked(p)
+	if p.request {
+		b.pending[p.msg.idKey] = p
+	}
+	b.live[p.ex] = struct{}{}
+	return p
+}
+
+// expirable is a bridge whose session can expire without a re-open starting.
+func expirable() *Bridge {
 	b := New(defaultOptions())
 	b.gateOpen = true
-	send := func(p *pending) {
-		p.sent, p.gen, p.ex = true, b.gen, &exchange{}
-		b.pending[p.msg.idKey] = p
-		b.live[p.ex] = struct{}{}
-	}
-	kept := &pending{msg: parsed(t, echoCall("2", "x")), request: true}
-	dropped := &pending{msg: parsed(t, echoCall("3", "x")), request: true, cancelled: true}
-	send(kept)
-	send(dropped)
-	b.inflight.closeAndWait() // no re-open is started
-	old := b.gen
-	b.sessionExpired(old, false, nil)
-	require.False(t, b.lost)
-	assert.True(t, kept.ex.isFenced())
-	assert.False(t, b.requeue(dropped))
-	require.True(t, b.requeue(kept))
-	require.Len(t, b.queue, 1)
+	b.inflight.closeAndWait()
+	return b
+}
 
+func queued(b *Bridge) []string {
+	var ids []string
+	for _, p := range b.queue {
+		ids = append(ids, string(p.msg.id))
+	}
+	return ids
+}
+
+// Undelivered messages go back in stdin order, ahead of later ones, in the
+// same step that ends the generation: the gate cannot open before that.
+func TestSessionExpired_UndeliveredGoFirstInOrder(t *testing.T) {
+	b := expirable()
+	req := func(id string) *pending { return &pending{msg: parsed(t, echoCall(id, "x")), request: true} }
+	found := b.sending(req("2")) // its own answer was the trusted 404
+	require.NoError(t, found.ex.commit(nil))
+	delete(b.live, found.ex)
+	unwritten := b.sending(req("3"))
+	cancelled := b.sending(req("4"))
+	cancelled.cancelled = true
+	b.enqueueOrdinary(req("5"))
+	old := b.gen
+
+	b.sessionExpired(old, true, found)
+	require.False(t, b.lost)
+	assert.Equal(t, []string{"2", "3", "5"}, queued(b))
+	assert.True(t, unwritten.ex.isFenced())
+	assert.True(t, found.requeued)
+	assert.False(t, cancelled.requeued)
+	assert.Same(t, b.queue[0], b.pending[found.msg.idKey])
+
+	// A late loss report of the old generation does not end the new one.
 	b.sessionLost(old, true)
 	b.sessionExpired(old, true, nil)
 	assert.False(t, b.lost)
-	assert.False(t, b.sessionGone)
 
-	again := b.queue[0]
-	assert.Same(t, again, b.pending[again.msg.idKey])
-	again.gen = b.gen
-	b.gen++
-	assert.False(t, b.requeue(again), "two sends in total")
+	// Two sends in total.
+	again := b.sending(b.queue[0])
+	b.queue, b.gateOpen, b.o.ReopenInterval = nil, true, 0
+	b.sessionExpired(b.gen, true, again)
+	assert.Empty(t, b.queue)
+}
+
+func TestSessionExpired_RequeueKeepsTheHeldLimits(t *testing.T) {
+	for name, fill := range map[string]func(*Bridge){
+		"messages": func(b *Bridge) { b.queue = make([]*pending, maxHeldMessages) },
+		"bytes":    func(b *Bridge) { b.queueBytes = maxHeldBytes },
+	} {
+		b := expirable()
+		p := b.sending(&pending{msg: parsed(t, echoCall("2", "x")), request: true})
+		fill(b)
+		held, size := len(b.queue), b.queueBytes
+		b.sessionExpired(b.gen, false, nil)
+		assert.False(t, p.requeued, name)
+		assert.Len(t, b.queue, held, name)
+		assert.Equal(t, size, b.queueBytes, name)
+	}
+}
+
+// Another core answers when the session is re-opened: that is a restart, not
+// an idle expiry, and the new core gets nothing of the client's.
+func TestIdleExpiry_ReplacedCoreExits(t *testing.T) {
+	for _, tc := range []struct {
+		name, credential, next string
+		explicit               bool
+	}{
+		{name: "ipc keyless", next: "inst-2"},
+		{name: "ipc scoped", next: "inst-2", credential: "mcp_agt_abcdefghijklmnop"},
+		{name: "ipc without an id", next: ""},
+		{name: "explicit", next: "inst-2", explicit: true},
+		{name: "explicit without an id", next: "", explicit: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newIdleCore(t, "inst-1", true)
+			cand := c.explicit()
+			if !tc.explicit {
+				cand = c.ipcCandidate("/mcp")
+			}
+			o := defaultOptions(cand)
+			o.Credential = tc.credential
+			h := startBridge(t, o)
+			c.openSession(h)
+			c.expire()
+			c.replaceAfter404(tc.next)
+			h.send(echoCall("2", "first"))
+			h.recvID(2)
+			if tc.explicit { // re-opened at the next message
+				h.send(echoCall("3", "second"))
+				assert.Equal(t, msgNotDelivered, errorMessage(t, h.recvID(3)))
+			}
+			requireLostExit(t, h)
+			assert.Len(t, c.sent(http.MethodPost, "notifications/initialized"), 1)
+			assert.Empty(t, c.sent(http.MethodPost, `"second"`))
+			assert.LessOrEqual(t, len(c.sent(http.MethodPost, `"first"`)), 1)
+			if !tc.explicit {
+				assert.Len(t, c.inits(), 1, "refused on the connection, before the initialize")
+			}
+		})
+	}
+}
+
+// The interval counts from when the new session was ready: a slow re-open does
+// not use it up.
+func TestIdleExpiry_IntervalStartsWhenReady(t *testing.T) {
+	skipUnixIPCOnWindows(t)
+	c := newIdleCore(t, "inst-1", false)
+	o := defaultOptions(c.ipcCandidate("/mcp"))
+	o.ReopenInterval = 2 * time.Second
+	c.onReplay = func() { time.Sleep(2100 * time.Millisecond) }
+	h := startBridge(t, o)
+	c.openSession(h)
+	c.expire()
+	h.waitReopened()
+	c.expire()
+	requireLostExit(t, h)
+	assert.Len(t, c.inits(), 2)
+}
+
+// The bridge's own list-change notifications pass the credential check.
+func TestIdleExpiry_ListChangedWithCredentialIsWithheld(t *testing.T) {
+	c := newIdleCore(t, "", true)
+	o := defaultOptions(c.explicit())
+	o.Credential = "list_changed"
+	h := startBridge(t, o)
+	c.openSession(h)
+	c.expire()
+	h.send(echoCall("2", "x"))
+	assert.Equal(t, msgUncertain, errorMessage(t, h.recvID(2)))
+	h.send(echoCall("3", "y"))
+	assert.Equal(t, "y", resultText(t, h.recvID(3)))
+	require.NoError(t, h.in.Close())
+	assert.NoError(t, h.wait())
+	assert.NotContains(t, h.output(), "list_changed")
+}
+
+// EOF during the re-open is a clean end.
+func TestIdleExpiry_EOFDuringReopen(t *testing.T) {
+	skipUnixIPCOnWindows(t)
+	c := newIdleCore(t, "inst-1", false)
+	replaying, release := make(chan struct{}), make(chan struct{})
+	c.onReplay = func() { close(replaying); <-release }
+	defer close(release)
+	h := startBridge(t, defaultOptions(c.ipcCandidate("/mcp")))
+	c.openSession(h)
+	c.expire()
+	<-replaying
+	require.NoError(t, h.in.Close())
+	assert.NoError(t, h.wait())
+	assert.Len(t, c.inits(), 2)
+}
+
+// The reader of an expired session's stream ends at the cutover also while it
+// waits for room on stdout.
+func TestIdleExpiry_OldStreamReaderLeavesStdout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/x\"}\n\n"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	b := New(defaultOptions())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b.reqCtx, b.gateOpen = ctx, true
+	pr, pw := io.Pipe() // never read: stdout is stalled
+	defer pr.Close()
+	b.w = newWriter(pw, b.currentGen, time.Hour)
+	require.True(t, b.w.enqueue(outFrame{data: make([]byte, stdoutQueueLimit)}, nil))
+	var err error
+	b.target, err = newTarget(Candidate{Kind: KindExplicit, URL: srv.URL}, transportOptions{
+		sessionInstance: b.sessionInstance, dialTimeout: time.Second,
+	})
+	require.NoError(t, err)
+
+	done := make(chan struct{})
+	go func() { b.getStream(b.currentGen(), func() {}, time.Time{}); close(done) }()
+	waitFor(t, "the reader to wait for stdout", func() bool {
+		b.w.mu.Lock()
+		defer b.w.mu.Unlock()
+		return b.w.nextTicket > b.w.serving
+	})
+	b.sessionExpired(1, false, nil)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old reader still waits for stdout")
+	}
 }
