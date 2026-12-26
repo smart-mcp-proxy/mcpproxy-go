@@ -575,7 +575,7 @@ In every routing mode, an MCP session over HTTP ends 30 minutes after its last r
 
 - A running tool call keeps its session open, however long it takes.
 - An open `GET` stream does not keep a session open. It is closed when the session ends.
-- A request that names a session ended this way gets HTTP `404`, and the client initializes again, as the MCP specification asks. `mcpproxy stdio` does this by itself.
+- A request that names a session ended this way gets HTTP `404`, and the client initializes again, as the MCP specification asks. `mcpproxy stdio` does this by itself, [with a few exceptions](../cli/stdio-command.md#output-shutdown-and-restarts).
 
 Anything tied to the session, such as a profile chosen with `set_profile`, ends with it. The record of the session in the activity log stays.
 
