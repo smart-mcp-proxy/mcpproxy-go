@@ -1329,10 +1329,10 @@ func (r *Runtime) commitForgetRefreshState(tx *CommitTx, purged map[string]stora
 			oauth.DefaultRefreshCoordinator().ForgetServer(configured)
 		}
 		// The old instance registered its state under its resolved URL, which
-		// differs when the configured one holds a reference (issue #2292).
+		// differs when the configured one holds a reference (issues #2292, #2461).
 		if r.upstreamManager != nil {
-			if client, ok := r.upstreamManager.GetClient(name); ok && client != nil {
-				if key := client.OAuthServerKey(); key != "" && key != configured {
+			if prev := baseEntry(tx.base.Config, name); prev != nil && prev.URL != "" {
+				if key := r.upstreamManager.OAuthServerKeyForURL(name, prev.URL); key != "" && key != configured {
 					oauth.DefaultRefreshCoordinator().ForgetServer(key)
 				}
 			}

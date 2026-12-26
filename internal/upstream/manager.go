@@ -106,9 +106,18 @@ func getDockerRetryInterval(attempt int) time.Duration {
 	}
 }
 
+// rememberedOAuthKey caches the resolved OAuth storage key for a server's
+// configured URL so status lookups for disabled servers (which have no live
+// client) still find stored tokens without re-resolving secret references.
+type rememberedOAuthKey struct {
+	configuredURL string
+	serverKey     string
+}
+
 // Manager manages connections to multiple upstream MCP servers
 type Manager struct {
-	clients map[string]*managed.Client
+	clients   map[string]*managed.Client
+	oauthKeys map[string]rememberedOAuthKey
 	// Protected by mu. Manual logins run on transient clients sharing the
 	// registered instance's gate. Count overlapping logins per instance.
 	manualLogins map[managed.InstanceID]int
@@ -337,6 +346,7 @@ func NewManager(logger *zap.Logger, globalConfig *config.Config, boltStorage *st
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 	manager := &Manager{
 		clients:           make(map[string]*managed.Client),
+		oauthKeys:         make(map[string]rememberedOAuthKey),
 		desired:           make(map[string]desiredGen),
 		logger:            logger,
 		storage:           boltStorage,
@@ -1232,6 +1242,51 @@ func (m *Manager) GetClient(id string) (*managed.Client, bool) {
 	defer m.mu.RUnlock()
 	client, exists := m.clients[id]
 	return client, exists
+}
+
+// recordOAuthKeyLocked remembers the resolved OAuth server key for client's
+// configured URL. Caller holds m.mu for writing.
+func (m *Manager) recordOAuthKeyLocked(name string, client *managed.Client) {
+	if client == nil {
+		return
+	}
+	cfg := client.GetConfig()
+	if cfg == nil || cfg.URL == "" {
+		return
+	}
+	k := client.OAuthServerKey()
+	if k == "" {
+		return
+	}
+	if m.oauthKeys == nil {
+		m.oauthKeys = make(map[string]rememberedOAuthKey)
+	}
+	m.oauthKeys[name] = rememberedOAuthKey{
+		configuredURL: cfg.URL,
+		serverKey:     k,
+	}
+}
+
+// OAuthServerKeyForURL returns the OAuth storage key for name and configuredURL.
+// When a live client is registered for the exact same configuredURL, its
+// resolved-URL key is returned. When no live client is registered (such as a
+// disabled server) and the manager previously built a client for configuredURL,
+// that remembered resolved key is returned without re-resolving secret
+// references. Otherwise it falls back to oauth.GenerateServerKey(name, configuredURL).
+func (m *Manager) OAuthServerKeyForURL(name, configuredURL string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if client, ok := m.clients[name]; ok && client != nil {
+		if cfg := client.GetConfig(); cfg != nil && cfg.URL == configuredURL {
+			if k := client.OAuthServerKey(); k != "" {
+				return k
+			}
+		}
+	}
+	if remembered, ok := m.oauthKeys[name]; ok && remembered.configuredURL == configuredURL && remembered.serverKey != "" {
+		return remembered.serverKey
+	}
+	return oauth.GenerateServerKey(name, configuredURL)
 }
 
 // WithCurrentClientOnEpoch runs fn only while id still names expected and that
