@@ -88,15 +88,18 @@ func (r *Resolver) ExpandSecretRefs(ctx context.Context, input string) (string, 
 	return b.String(), nil
 }
 
-// MaskSecretValue masks a secret value for safe display
+// MaskSecretValue masks a secret value for safe display. Length and the
+// kept prefix and suffix are counted in characters, not bytes, so a
+// multi-byte value is not cut in the middle of a character.
 func MaskSecretValue(value string) string {
-	if len(value) <= 4 {
+	runes := []rune(value)
+	if len(runes) <= 4 {
 		return "****"
 	}
-	if len(value) <= 8 {
-		return value[:2] + "****"
+	if len(runes) <= 8 {
+		return string(runes[:2]) + "****"
 	}
-	return value[:3] + "****" + value[len(value)-2:]
+	return string(runes[:3]) + "****" + string(runes[len(runes)-2:])
 }
 
 // DetectPotentialSecret analyzes a string to determine if it might be a secret
