@@ -343,6 +343,7 @@ func (m *Manager) unregisterLocked(name string) *managed.Client {
 	old, ok := m.clients[name]
 	statsName := name
 	if ok {
+		m.recordOAuthKeyLocked(name, old)
 		delete(m.clients, name)
 		if old != nil {
 			if cfg := old.GetConfig(); cfg != nil && cfg.Name != "" {
@@ -393,6 +394,7 @@ func SetRetireObserverForTest(fn func(server string, d time.Duration)) (restore 
 // captureMu W + mu W.
 func (m *Manager) installLocked(name string, client *managed.Client) {
 	m.clients[name] = client
+	m.recordOAuthKeyLocked(name, client)
 }
 
 // newWiredClientLocked builds an instance for cfg stamped with gen and wires
