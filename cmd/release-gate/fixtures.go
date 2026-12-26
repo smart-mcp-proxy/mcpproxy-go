@@ -230,11 +230,13 @@ func completeOAuthFlow(ctx context.Context, authURL string) error {
 	resp, err := client.Do(req)
 	if err != nil {
 		// A failed redirect names the callback URL, which carries the code.
+		// Even url.Error.Err can quote a raw malformed Location header, so
+		// strip any query string before returning it (issue #2413).
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return fmt.Errorf("submit authorization form: %w", err)
+		return fmt.Errorf("submit authorization form: %s", stripQueryFromError(err.Error()))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
@@ -247,4 +249,28 @@ func completeOAuthFlow(ctx context.Context, authURL string) error {
 		return fmt.Errorf("authorization error: %s (%s)", q.Get("error"), q.Get("error_description"))
 	}
 	return nil
+}
+
+// stripQueryFromError removes query strings (such as "?code=...") from error
+// text produced by net/url when parsing a malformed redirect Location header.
+func stripQueryFromError(msg string) string {
+	var b strings.Builder
+	b.Grow(len(msg))
+	for i := 0; i < len(msg); {
+		q := strings.IndexByte(msg[i:], '?')
+		if q < 0 {
+			b.WriteString(msg[i:])
+			break
+		}
+		b.WriteString(msg[i : i+q])
+		rest := msg[i+q:]
+		end := strings.IndexByte(rest, '"')
+		if end < 0 {
+			b.WriteString("?<redacted>")
+			break
+		}
+		b.WriteString("?<redacted>")
+		i += q + end
+	}
+	return b.String()
 }

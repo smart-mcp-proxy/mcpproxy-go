@@ -198,3 +198,26 @@ func TestRedactSubmittedCode_HTMLEscapedJSON(t *testing.T) {
 	assert.NotContains(t, got.Error(), "echoed")
 	assert.Contains(t, got.Error(), redactedMarker)
 }
+
+// Issue #2413: a very short submitted code (e.g., "id") must not corrupt fixed
+// identifiers or keywords such as "oauth.client_id" or "invalid_grant", while
+// still redacting standalone occurrences of the code.
+func TestRedactSubmittedCode_ShortCodeRespectsTokenBoundaries(t *testing.T) {
+	err := errors.New("invalid_grant: bad code id (check oauth.client_id and code=id)")
+	got := RedactSubmittedCode(err, "id")
+	assert.Equal(t,
+		"invalid_grant: bad code "+redactedMarker+" (check oauth.client_id and code="+redactedMarker+")",
+		got.Error(),
+	)
+}
+
+// Issue #2413: when a callback query has invalid percent-encoding in another
+// parameter, a percent-encoded "code" key (e.g., "%63ode=...") must still be
+// masked.
+func TestLogSafeCallbackQuery_MalformedQueryWithPercentEncodedCodeKey(t *testing.T) {
+	const code = "AUTHCODEqq81mVzZlPd0"
+	got := LogSafeCallbackQuery("%63ode=" + code + "&bad=%ZZ&scope=read")
+	assertNoRun(t, got, code, 6)
+	assert.Contains(t, got, "code="+bulletMarker)
+	assert.Contains(t, got, "scope=read")
+}
