@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -59,17 +61,41 @@ func TestFixtureAlive_TrueUntilKilled(t *testing.T) {
 
 func TestCompleteOAuthFlow_ErrorsDoNotCarryTheCode(t *testing.T) {
 	const code = "echoed-authorization-code"
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
+
+	// Keep the unreachable-callback listener bound for the lifetime of the test
+	// and immediately drop accepted connections so another server cannot reuse
+	// the port and divert this subtest onto the HTTP status branch (issue #2413).
+	dropLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = dropLn.Close() })
+	go func() {
+		for {
+			conn, err := dropLn.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+
 	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "refused", http.StatusBadRequest)
 	}))
 	defer failing.Close()
 
-	for name, callback := range map[string]string{"callback refuses": failing.URL, "callback unreachable": closed.URL} {
+	cases := map[string]string{
+		"callback refuses":     failing.URL + "/oauth/callback?code=" + code,
+		"callback unreachable": "http://" + dropLn.Addr().String() + "/oauth/callback?code=" + code,
+		"malformed location":   "http://127.0.0.1:1/oauth/callback?code=" + code + "\x7f",
+	}
+
+	for name, location := range cases {
 		t.Run(name, func(t *testing.T) {
 			idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				http.Redirect(w, r, callback+"/oauth/callback?code="+code, http.StatusFound)
+				w.Header().Set("Location", location)
+				w.WriteHeader(http.StatusFound)
 			}))
 			defer idp.Close()
 
@@ -81,5 +107,20 @@ func TestCompleteOAuthFlow_ErrorsDoNotCarryTheCode(t *testing.T) {
 				t.Errorf("the error carries the authorization code: %v", err)
 			}
 		})
+	}
+}
+
+func TestCompleteOAuthFlow_PreservesContextCanceledUnwrap(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := completeOAuthFlow(ctx, "http://127.0.0.1:1/authorize?code=SECRET_CODE_999")
+	if err == nil {
+		t.Fatal("expected error for canceled context")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected errors.Is(err, context.Canceled), got %v", err)
+	}
+	if strings.Contains(err.Error(), "SECRET_CODE_999") {
+		t.Fatalf("expected query secret to be stripped from error, got %q", err.Error())
 	}
 }
