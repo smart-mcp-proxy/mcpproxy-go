@@ -107,6 +107,21 @@ func TestDetectFormat(t *testing.T) {
 			wantConfidence: "low",
 		},
 		{
+			name: "gemini_http_with_dynamic_oauth",
+			content: `{
+				"mcpServers": {
+					"a": {
+						"type": "http",
+						"url": "https://example.com/mcp",
+						"oauth": {"enabled": true, "scopes": ["read"]}
+					},
+					"b": {"url": "https://example.com/events"}
+				}
+			}`,
+			wantFormat:     FormatGemini,
+			wantConfidence: "medium",
+		},
+		{
 			name: "gemini_http_with_oauth",
 			content: `{
 				"mcpServers": {

@@ -65,6 +65,33 @@ func TestImport_GeminiOAuthUnusableEndpointIsWarnedAbout(t *testing.T) {
 	assert.NotContains(t, warnings["remote"], "hunter2")
 }
 
+// A Gemini block can turn OAuth on without a client ID. The provider then
+// registers the client. Auto-detection used to read that file as Claude Code,
+// drop the oauth block, and import a bare url in the same file as HTTP.
+func TestImport_GeminiDynamicOAuthKeepsScopesAndSiblingTransport(t *testing.T) {
+	content := []byte(`{"mcpServers":{
+		"a": {"type": "http", "url": "https://example.com/mcp", "oauth": {"enabled": true, "scopes": ["read"], "redirectUri": "http://localhost:7777/oauth2callback"}},
+		"b": {"url": "https://example.com/events"}
+	}}`)
+	result, err := Import(content, nil)
+	require.NoError(t, err)
+	require.Equal(t, FormatGemini, result.Format)
+	require.Len(t, result.Imported, 2, "failed: %v", result.Failed)
+
+	byName := map[string]*ImportedServer{}
+	for _, s := range result.Imported {
+		byName[s.Server.Name] = s
+	}
+	require.NotNil(t, byName["a"])
+	require.NotNil(t, byName["b"])
+	assert.Equal(t, "http", byName["a"].Server.Protocol)
+	require.NotNil(t, byName["a"].Server.OAuth, "dynamic OAuth block was dropped")
+	assert.Equal(t, "", byName["a"].Server.OAuth.ClientID)
+	assert.Equal(t, []string{"read"}, byName["a"].Server.OAuth.Scopes)
+	assert.Equal(t, "http://localhost:7777/oauth2callback", byName["a"].Server.OAuth.RedirectURI)
+	assert.Equal(t, "sse", byName["b"].Server.Protocol)
+}
+
 // Gemini ignores a block without "enabled": true, so such a file keeps the
 // client ID by staying with the Claude Code parser.
 func TestImport_HTTPOAuthNotEnabledKeepsClientID(t *testing.T) {
