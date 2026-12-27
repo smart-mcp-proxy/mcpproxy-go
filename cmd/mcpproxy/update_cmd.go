@@ -547,7 +547,7 @@ func (r *updateRunner) verifySignature(workDir, checksumsPath, bundleURL string,
 	}
 	if !available() {
 		return fmt.Errorf("cosign is required to verify the release signature but was not found on PATH.\n" +
-			"Install it (https://docs.sigstore.dev/cosign/installation/) and re-run, or accept " +
+			"Install it (https://docs.sigstore.dev/cosign/system_config/installation/) and re-run, or accept " +
 			"checksum-only verification with --allow-unverified-signature")
 	}
 
