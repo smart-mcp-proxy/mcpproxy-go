@@ -221,3 +221,41 @@ func TestAddJSONIdleSleepTimeout(t *testing.T) {
 		})
 	}
 }
+
+// TestAddJSONIdleSleepTimeoutBounds: the offline add-json door applies the
+// same {0} ∪ [1m, 24h] bound as every other write door. A 30s value must be
+// refused before it reaches the config file, while 0s and 1m persist.
+func TestAddJSONIdleSleepTimeoutBounds(t *testing.T) {
+	for _, bad := range []string{"30s", "25h"} {
+		t.Run("reject "+bad, func(t *testing.T) {
+			req, _, err := parseAddJSON("sleeper", `{"command":"echo","idle_sleep_timeout":"`+bad+`"}`)
+			require.NoError(t, err)
+			cfg := config.DefaultConfig()
+			cfg.DataDir = t.TempDir()
+			added, err := runUpstreamAddConfigMode(req, cfg)
+			require.Error(t, err)
+			assert.False(t, added)
+			assert.Contains(t, err.Error(), "idle_sleep_timeout")
+			assert.Empty(t, cfg.Servers, "a rejected timeout must not be persisted")
+		})
+	}
+	for _, value := range []string{"0s", "1m"} {
+		t.Run("accept "+value, func(t *testing.T) {
+			req, _, err := parseAddJSON("sleeper", `{"command":"echo","idle_sleep_timeout":"`+value+`"}`)
+			require.NoError(t, err)
+			cfg := config.DefaultConfig()
+			cfg.DataDir = t.TempDir()
+			added, err := runUpstreamAddConfigMode(req, cfg)
+			require.NoError(t, err)
+			require.True(t, added)
+			require.Len(t, cfg.Servers, 1)
+			raw, err := os.ReadFile(config.GetConfigPath(cfg.DataDir))
+			require.NoError(t, err)
+			saved := persistedIdleSleep(t, raw)
+			require.NotNil(t, saved)
+			want, err := time.ParseDuration(value)
+			require.NoError(t, err)
+			assert.Equal(t, want, saved.Duration())
+		})
+	}
+}

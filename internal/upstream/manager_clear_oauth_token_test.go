@@ -1,7 +1,6 @@
 package upstream
 
 import (
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,12 +26,11 @@ func clearTokenManager(t *testing.T, sc *config.ServerConfig) (*Manager, *storag
 	}))
 	m := &Manager{
 		clients:        make(map[string]*managed.Client),
-		loggerPtr:      atomic.Pointer[zap.Logger]{},
+		logger:         zap.NewNop(),
 		storage:        sm.GetBoltDB(),
 		storageMgr:     sm,
 		secretResolver: secret.NewResolver(),
 	}
-	m.loggerPtr.Store(zap.NewNop())
 	c, err := managed.NewClient(sc.Name, sc, zap.NewNop(), nil, &config.Config{}, sm.GetBoltDB(), secret.NewResolver())
 	require.NoError(t, err)
 	m.clients[sc.Name] = c

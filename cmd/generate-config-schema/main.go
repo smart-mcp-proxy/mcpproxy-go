@@ -57,6 +57,12 @@ func generate(root string) ([]byte, error) {
 				Type:        "string",
 				Description: `A duration such as "30s", "5m" or "1h30m".`,
 			},
+			// A Duration that also accepts a bare numeric 0; the schema keeps
+			// the documented "30s"/"15m" string spelling.
+			reflect.TypeFor[config.IdleSleepDuration](): {
+				Type:        "string",
+				Description: `A duration such as "30s", "5m" or "1h30m".`,
+			},
 			// Opaque in the personal edition: the block is kept as written.
 			reflect.TypeFor[config.AuthBrokerConfig]():    {Type: "object"},
 			reflect.TypeFor[config.ServerEditionConfig](): {Type: "object"},

@@ -100,3 +100,39 @@ func TestUpstreamServers_IdleSleepTimeout(t *testing.T) {
 	require.False(t, res.IsError, fwdResultText(t, res))
 	assert.Nil(t, stored(t), "null clears the override")
 }
+
+// TestUpstreamServers_AddIdleSleepTimeoutBounds is the MCP add door of the
+// same bound every write door applies: {0} ∪ [1m, 24h]. A 30s value is
+// refused, while 0s (explicit off) and 1m persist.
+func TestUpstreamServers_AddIdleSleepTimeoutBounds(t *testing.T) {
+	p := createTestMCPProxyServer(t)
+	ctx := context.Background()
+
+	for _, bad := range []string{"30s", "25h"} {
+		res, err := p.handleAddUpstream(ctx, fwdRequest(map[string]interface{}{
+			"name": "bad-" + bad, "command": "uvx", "idle_sleep_timeout": bad,
+		}))
+		require.NoError(t, err)
+		require.True(t, res.IsError, "add must reject %s: %s", bad, fwdResultText(t, res))
+		assert.Contains(t, fwdResultText(t, res), "idle_sleep_timeout")
+	}
+
+	for _, tc := range []struct {
+		value string
+		want  time.Duration
+	}{
+		{"0s", 0},
+		{"1m", time.Minute},
+	} {
+		name := "ok-" + tc.value
+		res, err := p.handleAddUpstream(ctx, fwdRequest(map[string]interface{}{
+			"name": name, "command": "uvx", "idle_sleep_timeout": tc.value,
+		}))
+		require.NoError(t, err)
+		require.False(t, res.IsError, fwdResultText(t, res))
+		sc, err := p.storage.GetUpstreamServer(name)
+		require.NoError(t, err)
+		require.NotNil(t, sc.IdleSleepTimeout, "add must persist %s", tc.value)
+		assert.Equal(t, tc.want, sc.IdleSleepTimeout.Duration())
+	}
+}

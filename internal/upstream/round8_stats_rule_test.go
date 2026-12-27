@@ -3,7 +3,6 @@ package upstream
 import (
 	"errors"
 	"fmt"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -38,11 +37,10 @@ func newStatsManager(t *testing.T, serverConfig *config.ServerConfig, global *co
 
 	manager := &Manager{
 		clients:        make(map[string]*managed.Client),
-		loggerPtr:      atomic.Pointer[zap.Logger]{},
+		logger:         logger,
 		storage:        db,
 		secretResolver: secret2Resolver(),
 	}
-	manager.loggerPtr.Store(logger)
 	manager.globalConfig.Store(global)
 	client, err := managed.NewClient(serverConfig.Name, serverConfig, logger, nil, &config.Config{}, db, secret2Resolver())
 	require.NoError(t, err)

@@ -6812,7 +6812,8 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 	// Spec 144: optional per-server idle-sleep override on add. A JSON null
 	// has nothing to clear on create, so only a duration string creates the
 	// key; an omitted key stays unset (never the built-in default, FR-034).
-	var idleSleepTimeout *config.Duration
+	// The bound is the same {0} ∪ [1m, 24h] every other write door applies.
+	var idleSleepTimeout *config.IdleSleepDuration
 	if rawArgs := request.GetArguments(); rawArgs != nil {
 		if raw, ok := rawArgs["idle_sleep_timeout"]; ok && raw != nil {
 			str, ok := raw.(string)
@@ -6823,7 +6824,10 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 			if perr != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("Invalid idle_sleep_timeout %q: %v (expected a duration like '15m' or '0s')", str, perr)), nil
 			}
-			v := config.Duration(d)
+			v := config.IdleSleepDuration(d)
+			if e := config.ValidateIdleSleepTimeout(&v); e != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("Invalid idle_sleep_timeout %q: %s", str, e.Message)), nil
+			}
 			idleSleepTimeout = &v
 		}
 	}
@@ -6843,7 +6847,7 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 		Isolation:             isolation,
 		OAuth:                 oauth,
 		InitTimeout:           initTimeout,
-		IdleSleepTimeout:      (*config.IdleSleepDuration)(idleSleepTimeout),
+		IdleSleepTimeout:      idleSleepTimeout,
 		TrustMode:             trustMode, // spec 086: carry the per-server trust_mode through on create
 		ToolArgumentErrorMode: argumentErrorMode,
 	}

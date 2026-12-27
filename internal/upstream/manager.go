@@ -133,7 +133,7 @@ type Manager struct {
 	// limiterPubMu → limiter.Registry.mu (leaf). Nothing that holds it takes
 	// captureMu or mu, connects, disconnects or calls back into the runtime.
 	limiterPubMu sync.Mutex
-	loggerPtr    atomic.Pointer[zap.Logger]
+	logger       *zap.Logger
 	logConfig    *config.LogConfig
 	// globalConfig holds the proxy-wide config as an atomic pointer so a config
 	// hot-reload (SetGlobalConfig) can swap it lock-free while the construction
@@ -340,11 +340,6 @@ func (m *Manager) currentSecretResolver() *secret.Resolver {
 	return m.secretResolver
 }
 
-// logger returns the current logger (lock-free, for concurrent access from background goroutines)
-func (m *Manager) logger() *zap.Logger {
-	return m.loggerPtr.Load()
-}
-
 // NewManager creates a new upstream manager
 func NewManager(logger *zap.Logger, globalConfig *config.Config, boltStorage *storage.BoltDB, secretResolver *secret.Resolver, storageMgr *storage.Manager) *Manager {
 	// Scope this process's Docker container-ownership instance ID to its data
@@ -363,6 +358,7 @@ func NewManager(logger *zap.Logger, globalConfig *config.Config, boltStorage *st
 	manager := &Manager{
 		clients:           make(map[string]*managed.Client),
 		desired:           make(map[string]desiredGen),
+		logger:            logger,
 		storage:           boltStorage,
 		notificationMgr:   NewNotificationManager(),
 		secretResolver:    secretResolver,
@@ -375,7 +371,6 @@ func NewManager(logger *zap.Logger, globalConfig *config.Config, boltStorage *st
 		storageMgr:        storageMgr,
 		limiters:          limiter.NewRegistry(),
 	}
-	manager.loggerPtr.Store(logger)
 	manager.globalConfig.Store(globalConfig)
 	// Spec 093: publish the initial limit generation. With no limits configured
 	// this allocates nothing and every admission is a passthrough (FR-006).
@@ -402,7 +397,7 @@ func NewManager(logger *zap.Logger, globalConfig *config.Config, boltStorage *st
 		manager.shutdownWg.Add(1)
 		go manager.startDockerRecoveryMonitor(shutdownCtx)
 	} else if storageMgr != nil {
-		manager.logger().Info("Docker recovery monitor disabled (docker isolation off or recovery disabled in config)")
+		manager.logger.Info("Docker recovery monitor disabled (docker isolation off or recovery disabled in config)")
 	}
 
 	// Reconnect servers that failed on the network as soon as it is back,
@@ -415,7 +410,7 @@ func NewManager(logger *zap.Logger, globalConfig *config.Config, boltStorage *st
 			manager.networkRecovery.run(shutdownCtx, manager.networkRecoveryTargets)
 		}()
 	} else {
-		manager.logger().Info("Network recovery watcher disabled", zap.String("env", networkRecoveryEnv))
+		manager.logger.Info("Network recovery watcher disabled", zap.String("env", networkRecoveryEnv))
 	}
 
 	return manager
@@ -561,12 +556,6 @@ func (m *Manager) SetLogConfig(logConfig *config.LogConfig) {
 	m.logConfig = logConfig
 }
 
-// SetLoggerForTest replaces the logger for testing purposes.
-// This is only intended for tests that need to capture log output.
-func (m *Manager) SetLoggerForTest(logger *zap.Logger) {
-	m.loggerPtr.Store(logger)
-}
-
 // SetGlobalConfig swaps the proxy-wide config the manager uses for newly created
 // clients and Docker-recovery decisions, and propagates it to every existing
 // managed client so their background health-check loops re-resolve the new
@@ -644,7 +633,7 @@ func (m *Manager) SetToolDiscoveryCallback(callback func(ctx context.Context, se
 			client.SetToolDiscoveryCallback(callback)
 		}
 	}
-	m.logger().Debug("Tool discovery callback set on manager",
+	m.logger.Debug("Tool discovery callback set on manager",
 		zap.Int("existing_clients", len(m.clients)))
 }
 
@@ -729,7 +718,7 @@ func (m *Manager) SetPromptsChangedCallback(callback func(serverName string)) {
 			client.SetPromptsChangedCallback(callback)
 		}
 	}
-	m.logger().Debug("Prompts-changed callback set on manager",
+	m.logger.Debug("Prompts-changed callback set on manager",
 		zap.Int("existing_clients", len(m.clients)))
 }
 
@@ -767,7 +756,7 @@ func (m *Manager) NotifyClientRootsChanged(sessionID string) {
 // ShutdownAll disconnects all clients and ensures all Docker containers are stopped
 // This should be called during application shutdown to ensure clean exit
 func (m *Manager) ShutdownAll(ctx context.Context) error {
-	m.logger().Info("Shutting down all upstream servers")
+	m.logger.Info("Shutting down all upstream servers")
 
 	// Cancel shutdown context to stop background goroutines (OAuth monitor, Docker recovery)
 	if m.shutdownCancel != nil {
@@ -784,11 +773,11 @@ func (m *Manager) ShutdownAll(ctx context.Context) error {
 
 	select {
 	case <-waitDone:
-		m.logger().Info("All background goroutines exited cleanly")
+		m.logger.Info("All background goroutines exited cleanly")
 	case <-time.After(3 * time.Second):
-		m.logger().Warn("Background goroutines did not exit within 3 seconds, proceeding with shutdown")
+		m.logger.Warn("Background goroutines did not exit within 3 seconds, proceeding with shutdown")
 	case <-ctx.Done():
-		m.logger().Warn("Shutdown context cancelled while waiting for goroutines", zap.Error(ctx.Err()))
+		m.logger.Warn("Shutdown context cancelled while waiting for goroutines", zap.Error(ctx.Err()))
 	}
 
 	// Set shutdown flag to prevent any reconnection attempts
@@ -801,11 +790,11 @@ func (m *Manager) ShutdownAll(ctx context.Context) error {
 	m.mu.Unlock()
 
 	if len(clientMap) == 0 {
-		m.logger().Debug("No upstream servers to shutdown")
+		m.logger.Debug("No upstream servers to shutdown")
 		return nil
 	}
 
-	m.logger().Info("Disconnecting all upstream servers (in parallel)",
+	m.logger.Info("Disconnecting all upstream servers (in parallel)",
 		zap.Int("count", len(clientMap)))
 
 	// Disconnect all clients in parallel using goroutines
@@ -830,17 +819,17 @@ func (m *Manager) ShutdownAll(ctx context.Context) error {
 				serverName = cfg.Name
 			}
 
-			m.logger().Debug("Disconnecting server",
+			m.logger.Debug("Disconnecting server",
 				zap.String("id", clientID),
 				zap.String("server", serverName))
 
 			if err := c.Disconnect(); err != nil {
-				m.logger().Warn("Error disconnecting server",
+				m.logger.Warn("Error disconnecting server",
 					zap.String("id", clientID),
 					zap.String("server", serverName),
 					zap.Error(err))
 			} else {
-				m.logger().Debug("Successfully disconnected server",
+				m.logger.Debug("Successfully disconnected server",
 					zap.String("id", clientID),
 					zap.String("server", serverName))
 			}
@@ -864,13 +853,13 @@ func (m *Manager) ShutdownAll(ctx context.Context) error {
 
 	select {
 	case <-done:
-		m.logger().Info("All upstream servers disconnected successfully")
+		m.logger.Info("All upstream servers disconnected successfully")
 	case <-disconnectTimer.C:
-		m.logger().Warn("Disconnect phase timed out, forcing cleanup", zap.Duration("timeout", disconnectTimeout))
-		m.logger().Warn("Some servers may not have disconnected cleanly (likely stuck in Connecting state)")
+		m.logger.Warn("Disconnect phase timed out, forcing cleanup", zap.Duration("timeout", disconnectTimeout))
+		m.logger.Warn("Some servers may not have disconnected cleanly (likely stuck in Connecting state)")
 		// Don't wait for stuck goroutines - proceed with container cleanup anyway
 	case <-ctx.Done():
-		m.logger().Warn("Shutdown context cancelled, forcing cleanup",
+		m.logger.Warn("Shutdown context cancelled, forcing cleanup",
 			zap.Error(ctx.Err()))
 		// Don't wait for stuck goroutines - proceed with container cleanup anyway
 	}
@@ -878,10 +867,10 @@ func (m *Manager) ShutdownAll(ctx context.Context) error {
 	// Additional cleanup: Find and stop ALL mcpproxy-managed containers
 	// This catches any orphaned containers from previous crashes AND any containers
 	// from servers that were stuck in "Connecting" state and couldn't disconnect
-	m.logger().Info("Starting Docker container cleanup phase")
+	m.logger.Info("Starting Docker container cleanup phase")
 	m.cleanupAllManagedContainers(ctx)
 
-	m.logger().Info("All upstream servers shut down successfully")
+	m.logger.Info("All upstream servers shut down successfully")
 	return nil
 }
 
@@ -968,7 +957,7 @@ func (m *Manager) readManagedContainers(ctx context.Context, includeStopped bool
 		}
 		parts := strings.Split(line, "\t")
 		if len(parts) != 4 {
-			m.logger().Warn("Discarding managed-container listing: a docker ps row did not parse to the expected field count")
+			m.logger.Warn("Discarding managed-container listing: a docker ps row did not parse to the expected field count")
 			return nil, nil
 		}
 		rows = append(rows, managedContainer{ID: parts[0], Name: parts[1], Owner: parts[2], Instance: parts[3]})
@@ -1012,8 +1001,8 @@ func (m *Manager) listOwnedManagedContainers(ctx context.Context, includeStopped
 // in owned, each carrying that owner and how many rows it accounts for —
 // never a single aggregate. A sweep can select containers belonging to more
 // than one configured server, so one bare count cannot be bound to a
-// subject (Spec 105 D8, codex round 10 finding 2); level is m.logger().Info or
-// m.logger().Warn, matching the call site's own level for the record it
+// subject (Spec 105 D8, codex round 10 finding 2); level is m.logger.Info or
+// m.logger.Warn, matching the call site's own level for the record it
 // replaces.
 func (m *Manager) logOwnerGroupedCounts(msg string, level func(msg string, fields ...zap.Field), owned []managedContainer) {
 	counts := make(map[string]int, len(owned))
@@ -1048,12 +1037,12 @@ func (m *Manager) mutateOwnedManagedContainer(ctx context.Context, selected mana
 	switch {
 	case res.Verified:
 	case res.Err != nil:
-		m.logger().Warn("Could not re-verify ownership of a selected container - leaving it alone",
+		m.logger.Warn("Could not re-verify ownership of a selected container - leaving it alone",
 			zap.String("server", selected.Owner),
 			zap.String("operation", string(op)),
 			zap.Error(res.Err))
 	default:
-		m.logger().Warn("Selected container is no longer canonically owned by a configured server - leaving it alone",
+		m.logger.Warn("Selected container is no longer canonically owned by a configured server - leaving it alone",
 			zap.String("server", selected.Owner),
 			zap.String("operation", string(op)))
 	}
@@ -1070,21 +1059,21 @@ func (m *Manager) mutateOwnedManagedContainer(ctx context.Context, selected mana
 // exactly as foreign as one with no label at all, and this shutdown path
 // must never stop or remove a container it does not own.
 func (m *Manager) cleanupAllManagedContainers(ctx context.Context) {
-	m.logger().Info("Cleaning up all mcpproxy-managed Docker containers")
+	m.logger.Info("Cleaning up all mcpproxy-managed Docker containers")
 
 	// Find all containers with our management label
 	owned, err := m.listOwnedManagedContainers(ctx, true, "label=com.mcpproxy.managed=true")
 	if err != nil {
-		m.logger().Debug("No Docker containers found or Docker unavailable", zap.Error(err))
+		m.logger.Debug("No Docker containers found or Docker unavailable", zap.Error(err))
 		return
 	}
 
 	if len(owned) == 0 {
-		m.logger().Debug("No mcpproxy-managed containers found")
+		m.logger.Debug("No mcpproxy-managed containers found")
 		return
 	}
 
-	m.logOwnerGroupedCounts("Found mcpproxy-managed containers to cleanup", m.logger().Info, owned)
+	m.logOwnerGroupedCounts("Found mcpproxy-managed containers to cleanup", m.logger.Info, owned)
 
 	// Grace period for graceful shutdown
 	graceCtx, graceCancel := context.WithTimeout(ctx, shutdown.Sweep)
@@ -1098,7 +1087,7 @@ func (m *Manager) cleanupAllManagedContainers(ctx context.Context) {
 	for _, selected := range owned {
 		// Try graceful stop first
 		res := m.mutateOwnedManagedContainer(graceCtx, selected, core.ContainerStop, func(container core.ContainerRow) {
-			m.logger().Info("Stopping container",
+			m.logger.Info("Stopping container",
 				zap.String("container_id", container.ID),
 				zap.String("container_name", container.Name),
 				zap.String("server", container.Owner),
@@ -1108,19 +1097,19 @@ func (m *Manager) cleanupAllManagedContainers(ctx context.Context) {
 			continue
 		}
 		if res.Err != nil {
-			m.logger().Warn("Graceful stop failed, will force kill",
+			m.logger.Warn("Graceful stop failed, will force kill",
 				zap.String("container_id", res.Container.ID),
 				zap.String("container_owner", res.Container.Owner),
 				zap.Error(res.Err))
 		} else {
-			m.logger().Info("Container stopped gracefully",
+			m.logger.Info("Container stopped gracefully",
 				zap.String("container_id", res.Container.ID),
 				zap.String("container_owner", res.Container.Owner))
 		}
 	}
 
 	// Force kill any remaining containers after grace period
-	m.logger().Info("Force killing any remaining containers")
+	m.logger.Info("Force killing any remaining containers")
 
 	killCtx, killCancel := context.WithTimeout(ctx, shutdown.SweepKill)
 	defer killCancel()
@@ -1131,7 +1120,7 @@ func (m *Manager) cleanupAllManagedContainers(ctx context.Context) {
 		if output, err := psCmd.Output(); err == nil && len(strings.TrimSpace(string(output))) > 0 {
 			// Still running, force kill
 			res := m.mutateOwnedManagedContainer(killCtx, selected, core.ContainerKill, func(container core.ContainerRow) {
-				m.logger().Info("Force killing container",
+				m.logger.Info("Force killing container",
 					zap.String("container_id", container.ID),
 					zap.String("container_owner", container.Owner))
 			})
@@ -1139,19 +1128,19 @@ func (m *Manager) cleanupAllManagedContainers(ctx context.Context) {
 				continue
 			}
 			if res.Err != nil {
-				m.logger().Error("Failed to force kill container",
+				m.logger.Error("Failed to force kill container",
 					zap.String("container_id", res.Container.ID),
 					zap.String("container_owner", res.Container.Owner),
 					zap.Error(res.Err))
 			} else {
-				m.logger().Info("Container force killed",
+				m.logger.Info("Container force killed",
 					zap.String("container_id", res.Container.ID),
 					zap.String("container_owner", res.Container.Owner))
 			}
 		}
 	}
 
-	m.logger().Info("Container cleanup completed")
+	m.logger.Info("Container cleanup completed")
 }
 
 // ForceCleanupAllContainers is a public wrapper for emergency container cleanup
@@ -1159,7 +1148,7 @@ func (m *Manager) cleanupAllManagedContainers(ctx context.Context) {
 // Only removes containers owned by THIS instance (matching instance ID) AND
 // canonically owned by a configured server (listOwnedManagedContainers).
 func (m *Manager) ForceCleanupAllContainers() {
-	m.logger().Warn("Force cleanup requested - removing all managed containers for this instance")
+	m.logger.Warn("Force cleanup requested - removing all managed containers for this instance")
 
 	// Create a short-lived context for force cleanup (30 seconds max)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1171,16 +1160,16 @@ func (m *Manager) ForceCleanupAllContainers() {
 		"label=com.mcpproxy.managed=true",
 		fmt.Sprintf("label=com.mcpproxy.instance=%s", instanceID))
 	if err != nil {
-		m.logger().Warn("Failed to list managed containers for force cleanup", zap.Error(err))
+		m.logger.Warn("Failed to list managed containers for force cleanup", zap.Error(err))
 		return
 	}
 
 	if len(owned) == 0 {
-		m.logger().Info("No managed containers found during force cleanup")
+		m.logger.Info("No managed containers found during force cleanup")
 		return
 	}
 
-	m.logOwnerGroupedCounts("Force removing managed containers", m.logger().Warn, owned)
+	m.logOwnerGroupedCounts("Force removing managed containers", m.logger.Warn, owned)
 
 	// Force remove each container (skip graceful stop), re-establishing
 	// ownership right before the rm (D9 moment-of-mutation rule). Use docker
@@ -1188,7 +1177,7 @@ func (m *Manager) ForceCleanupAllContainers() {
 	// records carry the owner read at mutation time (D8/D9).
 	for _, selected := range owned {
 		res := m.mutateOwnedManagedContainer(ctx, selected, core.ContainerRemove, func(container core.ContainerRow) {
-			m.logger().Warn("Force removing container",
+			m.logger.Warn("Force removing container",
 				zap.String("id", shortContainerID(container.ID)),
 				zap.String("name", container.Name),
 				zap.String("container_owner", container.Owner))
@@ -1197,20 +1186,20 @@ func (m *Manager) ForceCleanupAllContainers() {
 			continue
 		}
 		if res.Err != nil {
-			m.logger().Error("Failed to force remove container",
+			m.logger.Error("Failed to force remove container",
 				zap.String("id", shortContainerID(res.Container.ID)),
 				zap.String("name", res.Container.Name),
 				zap.String("container_owner", res.Container.Owner),
 				zap.Error(res.Err))
 		} else {
-			m.logger().Info("Container force removed successfully",
+			m.logger.Info("Container force removed successfully",
 				zap.String("id", shortContainerID(res.Container.ID)),
 				zap.String("name", res.Container.Name),
 				zap.String("container_owner", res.Container.Owner))
 		}
 	}
 
-	m.logger().Info("Force cleanup completed")
+	m.logger.Info("Force cleanup completed")
 }
 
 // shortContainerID renders the 12-character short form of a container id.
@@ -1242,12 +1231,12 @@ type forceCleanupTarget interface {
 func (m *Manager) forceCleanupClient(client forceCleanupTarget) {
 	containerID := client.GetContainerID()
 	if containerID == "" {
-		m.logger().Debug("No container ID for force cleanup",
+		m.logger.Debug("No container ID for force cleanup",
 			zap.String("server", client.GetConfig().Name))
 		return
 	}
 
-	m.logger().Warn("Force cleaning up container for client",
+	m.logger.Warn("Force cleaning up container for client",
 		zap.String("server", client.GetConfig().Name))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1256,20 +1245,20 @@ func (m *Manager) forceCleanupClient(client forceCleanupTarget) {
 	owner, owned, err := client.ForceRemoveTrackedContainerIfOwned(ctx, containerID)
 	switch {
 	case err != nil && owned:
-		m.logger().Error("Failed to force remove container",
+		m.logger.Error("Failed to force remove container",
 			zap.String("server", client.GetConfig().Name),
 			zap.String("container_id", shortContainerID(containerID)),
 			zap.String("container_owner", owner),
 			zap.Error(err))
 	case err != nil:
-		m.logger().Error("Could not verify ownership of the tracked container - left alone",
+		m.logger.Error("Could not verify ownership of the tracked container - left alone",
 			zap.String("server", client.GetConfig().Name),
 			zap.Error(err))
 	case !owned:
-		m.logger().Info("Tracked container not canonically owned by the client - left alone",
+		m.logger.Info("Tracked container not canonically owned by the client - left alone",
 			zap.String("server", client.GetConfig().Name))
 	default:
-		m.logger().Info("Container force removed successfully",
+		m.logger.Info("Container force removed successfully",
 			zap.String("server", client.GetConfig().Name),
 			zap.String("container_id", shortContainerID(containerID)),
 			zap.String("container_owner", owner))
@@ -1586,14 +1575,14 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 
 		// Security: Skip quarantined servers to prevent TPA exposure
 		if snapshot.quarantined {
-			m.logger().Debug("Skipping quarantined client for tool discovery",
+			m.logger.Debug("Skipping quarantined client for tool discovery",
 				zap.String("id", snapshot.id),
 				zap.String("server", snapshot.name))
 			continue
 		}
 
 		if !client.IsConnected() {
-			m.logger().Debug("Skipping disconnected client",
+			m.logger.Debug("Skipping disconnected client",
 				zap.String("id", snapshot.id),
 				zap.String("server", snapshot.name),
 				zap.String("state", client.GetState().String()))
@@ -1606,7 +1595,7 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 			interval := gc.ResolveToolDiscoveryInterval(snapshot.cfg)
 			last, hasSwept := m.lastSweptFor(snapshot.name)
 			if !shouldSweepServer(interval, last, hasSwept, now) {
-				m.logger().Debug("Skipping client not due for periodic tool sweep",
+				m.logger.Debug("Skipping client not due for periodic tool sweep",
 					zap.String("id", snapshot.id),
 					zap.String("server", snapshot.name),
 					zap.Duration("interval", interval))
@@ -1647,7 +1636,7 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 			// to retry is not an error — and on a healthy install with several
 			// stdio servers this fired ~1x/min each, forever, which is what
 			// made main.log rotate every couple of hours.
-			m.logger().Warn("Failed to list tools from client",
+			m.logger.Warn("Failed to list tools from client",
 				zap.String("id", snapshot.id),
 				zap.String("server", snapshot.name),
 				zap.Error(res.err))
@@ -1670,7 +1659,7 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 	// Keep the per-server sweep-time map bounded as servers come and go.
 	m.pruneSweptState(known)
 
-	m.logger().Info("Discovered tools from upstream servers",
+	m.logger.Info("Discovered tools from upstream servers",
 		zap.Int("total_tools", len(allTools)),
 		zap.Int("connected_servers", connectedCount),
 		zap.Bool("due_only", dueOnly),
@@ -1737,7 +1726,7 @@ func wakeContext(ctx context.Context) (context.Context, context.CancelFunc) {
 func (m *Manager) wakeClient(ctx context.Context, client *managed.Client, serverName, target, reason string) (int64, error) {
 	client.NoteActivity()
 
-	m.logger().Info("wake: attempting synchronous reconnect",
+	m.logger.Info("wake: attempting synchronous reconnect",
 		zap.String("server", serverName),
 		zap.String("target", target),
 		zap.String("reason", reason),
@@ -1755,7 +1744,7 @@ func (m *Manager) wakeClient(ctx context.Context, client *managed.Client, server
 		if errors.As(reconnectErr, &wait) {
 			return 0, &WakeWaitingForServiceError{Server: serverName, Wait: wait}
 		}
-		m.logger().Warn("wake: reconnect failed",
+		m.logger.Warn("wake: reconnect failed",
 			zap.String("server", serverName),
 			zap.String("reason", reason),
 			zap.Error(reconnectErr))
@@ -1764,11 +1753,11 @@ func (m *Manager) wakeClient(ctx context.Context, client *managed.Client, server
 	if !client.IsConnected() {
 		return 0, fmt.Errorf("server '%s' did not connect", serverName)
 	}
-	m.logger().Info("wake: reconnect succeeded",
+	m.logger.Info("wake: reconnect succeeded",
 		zap.String("server", serverName),
 		zap.String("target", target),
 		zap.String("reason", reason))
-	m.logger().Info("server woken on use",
+	m.logger.Info("server woken on use",
 		zap.String("server", serverName),
 		zap.String("reason", reason))
 	return epoch, nil
@@ -2014,7 +2003,7 @@ func (m *Manager) CallToolOnEpoch(ctx context.Context, toolName string, args map
 // callTool is the shared body of CallTool and CallToolOnEpoch; expectedEpoch
 // nil means unpinned (reconnect_on_use applies).
 func (m *Manager) callTool(ctx context.Context, toolName string, args map[string]interface{}, expectedEpoch *int64) (interface{}, error) {
-	m.logger().Debug("CallTool: starting",
+	m.logger.Debug("CallTool: starting",
 		zap.String("tool_name", toolName),
 		zap.Any("args", args))
 
@@ -2027,7 +2016,7 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 	serverName := parts[0]
 	actualToolName := parts[1]
 
-	m.logger().Debug("CallTool: parsed tool name",
+	m.logger.Debug("CallTool: parsed tool name",
 		zap.String("server_name", serverName),
 		zap.String("actual_tool_name", actualToolName))
 
@@ -2049,17 +2038,17 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 	}
 	m.mu.RUnlock()
 
-	m.logger().Debug("CallTool: resolved client under read lock",
+	m.logger.Debug("CallTool: resolved client under read lock",
 		zap.String("server_name", serverName),
 		zap.Int("total_clients", clientCount))
 
 	if targetClient == nil {
-		m.logger().Error("CallTool: no client found",
+		m.logger.Error("CallTool: no client found",
 			zap.String("server_name", serverName))
 		return nil, fmt.Errorf("no client found for server: %s", serverName)
 	}
 
-	m.logger().Debug("CallTool: client found",
+	m.logger.Debug("CallTool: client found",
 		zap.String("server_name", serverName),
 		zap.Bool("enabled", targetClient.GetConfig().Enabled),
 		zap.Bool("connected", targetClient.IsConnected()),
@@ -2131,7 +2120,7 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 		}
 	}
 
-	m.logger().Debug("CallTool: calling client.CallTool",
+	m.logger.Debug("CallTool: calling client.CallTool",
 		zap.String("server_name", serverName),
 		zap.String("actual_tool_name", actualToolName))
 
@@ -2148,7 +2137,7 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 	// enrichment below. Pre-dispatch refusals above never reach this line.
 	m.RecordClientCallOutcome(ctx, targetClient, result, err)
 
-	m.logger().Debug("CallTool: client.CallTool returned",
+	m.logger.Debug("CallTool: client.CallTool returned",
 		zap.String("server_name", serverName),
 		zap.String("actual_tool_name", actualToolName),
 		zap.Error(err),
@@ -2283,7 +2272,7 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 	m.mu.RLock()
 	if m.shuttingDown {
 		m.mu.RUnlock()
-		m.logger().Debug("Skipping ConnectAll - manager is shutting down")
+		m.logger.Debug("Skipping ConnectAll - manager is shutting down")
 		return nil
 	}
 	clients := make(map[string]*managed.Client)
@@ -2298,7 +2287,7 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 	}
 	m.mu.RUnlock()
 
-	m.logger().Debug("ConnectAll starting",
+	m.logger.Debug("ConnectAll starting",
 		zap.Int("total_clients", len(clients)))
 
 	// A sleeping server stays disconnected until a front-door call
@@ -2308,7 +2297,7 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 
 	var wg sync.WaitGroup
 	for id, client := range clients {
-		m.logger().Debug("Evaluating client for connection",
+		m.logger.Debug("Evaluating client for connection",
 			zap.String("id", id),
 			zap.String("name", client.GetConfig().Name),
 			zap.Bool("enabled", client.GetConfig().Enabled),
@@ -2318,26 +2307,26 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 			zap.Bool("quarantined", client.GetConfig().Quarantined))
 
 		if !client.GetConfig().Enabled {
-			m.logger().Debug("Skipping disabled client",
+			m.logger.Debug("Skipping disabled client",
 				zap.String("id", id),
 				zap.String("name", client.GetConfig().Name))
 
 			if client.IsConnected() {
-				m.logger().Info("Disconnecting disabled client", zap.String("id", id), zap.String("name", client.GetConfig().Name))
+				m.logger.Info("Disconnecting disabled client", zap.String("id", id), zap.String("name", client.GetConfig().Name))
 				_ = client.Disconnect()
 			}
 			continue
 		}
 
 		if client.GetConfig().Quarantined {
-			m.logger().Info("Skipping quarantined client",
+			m.logger.Info("Skipping quarantined client",
 				zap.String("id", id),
 				zap.String("name", client.GetConfig().Name))
 			continue
 		}
 
 		if isSleeping != nil && isSleeping(client.GetConfig().Name) {
-			m.logger().Debug("Skipping sleeping client",
+			m.logger.Debug("Skipping sleeping client",
 				zap.String("id", id),
 				zap.String("name", client.GetConfig().Name))
 			continue
@@ -2345,7 +2334,7 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 
 		// Skip clients where user explicitly logged out (waiting for manual re-login)
 		if client.IsUserLoggedOut() {
-			m.logger().Debug("Skipping client - user explicitly logged out, waiting for manual login",
+			m.logger.Debug("Skipping client - user explicitly logged out, waiting for manual login",
 				zap.String("id", id),
 				zap.String("name", client.GetConfig().Name))
 			continue
@@ -2353,14 +2342,14 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 
 		// Check connection eligibility with detailed logging
 		if client.IsConnected() {
-			m.logger().Debug("Client already connected, skipping",
+			m.logger.Debug("Client already connected, skipping",
 				zap.String("id", id),
 				zap.String("name", client.GetConfig().Name))
 			continue
 		}
 
 		if client.IsConnecting() {
-			m.logger().Debug("Client already connecting, skipping",
+			m.logger.Debug("Client already connecting, skipping",
 				zap.String("id", id),
 				zap.String("name", client.GetConfig().Name))
 			continue
@@ -2375,7 +2364,7 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 		// (#1013). A user-driven config change for THIS server still reconnects
 		// it — the supervisor plans ActionReconnect, which bypasses the gate.
 		if info := client.GetConnectionInfo(); !info.ShouldAutoReconnect(time.Now()) {
-			m.logger().Debug("Client backoff active, skipping connect attempt",
+			m.logger.Debug("Client backoff active, skipping connect attempt",
 				zap.String("id", id),
 				zap.String("name", client.GetConfig().Name),
 				zap.String("state", info.State.String()),
@@ -2389,7 +2378,7 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 		// on every connect attempt, so the raw form would be written to
 		// main.log on a loop. Redacted through the same helper the core client
 		// and the HTTP transport use.
-		m.logger().Info("Attempting to connect client",
+		m.logger.Info("Attempting to connect client",
 			zap.String("id", id),
 			zap.String("name", client.GetConfig().Name),
 			zap.String("url", oauth.LiveRedaction.URLValue(client.GetConfig().URL)),
@@ -2411,19 +2400,19 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 
 			var wait *types.ServiceWait
 			if err := c.Connect(connectCtx); errors.Is(err, managed.ErrInstanceUnregistered) || errors.Is(err, managed.ErrConnectAborted) {
-				m.logger().Debug("Connect skipped: the instance was superseded while ConnectAll ran",
+				m.logger.Debug("Connect skipped: the instance was superseded while ConnectAll ran",
 					zap.String("id", id), zap.Error(err))
 			} else if errors.As(err, &wait) {
-				m.logger().Debug("Connect deferred until a service is ready",
+				m.logger.Debug("Connect deferred until a service is ready",
 					zap.String("id", id), zap.Error(err))
 			} else if err != nil {
-				m.logger().Error("Failed to connect to upstream server",
+				m.logger.Error("Failed to connect to upstream server",
 					zap.String("id", id),
 					zap.String("name", c.GetConfig().Name),
 					zap.String("state", c.GetState().String()),
 					zap.Error(err))
 			} else {
-				m.logger().Info("Successfully initiated connection to upstream server",
+				m.logger.Info("Successfully initiated connection to upstream server",
 					zap.String("id", id),
 					zap.String("name", c.GetConfig().Name))
 			}
@@ -2452,11 +2441,11 @@ func (m *Manager) DisconnectAll() error {
 	m.mu.RUnlock()
 
 	if len(clients) == 0 {
-		m.logger().Debug("No clients to disconnect")
+		m.logger.Debug("No clients to disconnect")
 		return nil
 	}
 
-	m.logger().Info("Disconnecting all clients in parallel", zap.Int("count", len(clients)))
+	m.logger.Info("Disconnecting all clients in parallel", zap.Int("count", len(clients)))
 
 	// NEW: Disconnect all clients in PARALLEL for faster shutdown
 	var wg sync.WaitGroup
@@ -2472,7 +2461,7 @@ func (m *Manager) DisconnectAll() error {
 			defer wg.Done()
 
 			serverName := c.GetConfig().Name
-			m.logger().Debug("Disconnecting client", zap.String("server", serverName))
+			m.logger.Debug("Disconnecting client", zap.String("server", serverName))
 
 			// NEW: Create per-client timeout context (10 seconds max per client)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -2487,16 +2476,16 @@ func (m *Manager) DisconnectAll() error {
 			select {
 			case err := <-done:
 				if err != nil {
-					m.logger().Warn("Client disconnect failed",
+					m.logger.Warn("Client disconnect failed",
 						zap.String("server", serverName),
 						zap.Error(err))
 					errChan <- fmt.Errorf("disconnect %s: %w", serverName, err)
 				} else {
-					m.logger().Debug("Client disconnected successfully",
+					m.logger.Debug("Client disconnected successfully",
 						zap.String("server", serverName))
 				}
 			case <-ctx.Done():
-				m.logger().Error("Client disconnect timeout - forcing cleanup",
+				m.logger.Error("Client disconnect timeout - forcing cleanup",
 					zap.String("server", serverName))
 				// Force cleanup for this client if it has a container
 				if c.IsDockerCommand() {
@@ -2517,7 +2506,7 @@ func (m *Manager) DisconnectAll() error {
 		errs = append(errs, err)
 	}
 
-	m.logger().Info("All clients disconnected",
+	m.logger.Info("All clients disconnected",
 		zap.Int("total", len(clients)),
 		zap.Int("errors", len(errs)))
 
@@ -2765,20 +2754,20 @@ func (m *Manager) recordOAuthFailure(serverName string, cause error) {
 	client, exists := m.clients[serverName]
 	m.mu.RUnlock()
 	if !exists {
-		m.logger().Warn("OAuth failure reported for unknown server",
+		m.logger.Warn("OAuth failure reported for unknown server",
 			zap.String("server", serverName),
 			zap.Error(cause))
 		return
 	}
 
 	if client.StateManager.IsReady() {
-		m.logger().Warn("Ignoring OAuth failure for a server that is already connected",
+		m.logger.Warn("Ignoring OAuth failure for a server that is already connected",
 			zap.String("server", serverName),
 			zap.Error(cause))
 		return
 	}
 
-	m.logger().Warn("Recording OAuth failure on server status",
+	m.logger.Warn("Recording OAuth failure on server status",
 		zap.String("server", serverName),
 		zap.Error(cause))
 	client.StateManager.SetOAuthError(cause)
@@ -2806,10 +2795,10 @@ var afterOAuthCompletionBindingCheckHook atomic.Pointer[func(serverName string)]
 // same-name re-add landing after the check cannot redirect the old
 // instance's completion onto the replacement.
 func (m *Manager) onOAuthCompleted(serverName string, binding commitview.CredentialBinding) {
-	m.logger().Info("OAuth completion callback triggered, attempting connection retry",
+	m.logger.Info("OAuth completion callback triggered, attempting connection retry",
 		zap.String("server", serverName))
 	if err := m.retryConnection(serverName, binding, !binding.IsZero()); err != nil {
-		m.logger().Warn("Failed to trigger connection retry after OAuth completion",
+		m.logger.Warn("Failed to trigger connection retry after OAuth completion",
 			zap.String("server", serverName),
 			zap.Error(err))
 	}
@@ -2832,14 +2821,14 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 	// Check if we're shutting down - prevent reconnections during shutdown
 	if m.shuttingDown {
 		m.mu.RUnlock()
-		m.logger().Debug("Skipping RetryConnection - manager is shutting down",
+		m.logger.Debug("Skipping RetryConnection - manager is shutting down",
 			zap.String("server", serverName))
 		return nil
 	}
 	client, exists := m.clients[serverName]
 	if exists && client != nil && checkBinding && client.CredentialBinding() != want {
 		m.mu.RUnlock()
-		m.logger().Debug("Ignoring the OAuth completion of a superseded server instance",
+		m.logger.Debug("Ignoring the OAuth completion of a superseded server instance",
 			zap.String("server", serverName),
 			zap.String("binding", want.String()))
 		return nil
@@ -2848,7 +2837,7 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 
 	if !exists || client == nil {
 		if checkBinding {
-			m.logger().Debug("Ignoring the OAuth completion of a removed server instance",
+			m.logger.Debug("Ignoring the OAuth completion of a removed server instance",
 				zap.String("server", serverName),
 				zap.String("binding", want.String()))
 			return nil
@@ -2863,7 +2852,7 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 	// launches, is never connected from here: that would start its command.
 	// The supervisor connects a quarantined server exempted for inspection.
 	if cfg := client.GetConfig(); cfg == nil || !cfg.Enabled || (cfg.Quarantined && launchesLocally(cfg)) {
-		m.logger().Info("Skipping retry: server is disabled or a quarantined launched server",
+		m.logger.Info("Skipping retry: server is disabled or a quarantined launched server",
 			zap.String("server", serverName))
 		return nil
 	}
@@ -2872,13 +2861,13 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 	// reconnect. This prevents Ready→Disconnected flapping when duplicate
 	// OAuth completion events arrive.
 	if client.IsConnected() {
-		m.logger().Info("Skipping retry: client already connected",
+		m.logger.Info("Skipping retry: client already connected",
 			zap.String("server", serverName),
 			zap.String("state", client.GetState().String()))
 		return nil
 	}
 	if client.IsConnecting() {
-		m.logger().Info("Skipping retry: client already connecting",
+		m.logger.Info("Skipping retry: client already connecting",
 			zap.String("server", serverName),
 			zap.String("state", client.GetState().String()))
 		return nil
@@ -2902,7 +2891,7 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 		}
 	}
 
-	m.logger().Info("Triggering connection retry after OAuth completion",
+	m.logger.Info("Triggering connection retry after OAuth completion",
 		zap.String("server", serverName),
 		zap.String("state", state),
 		zap.Bool("is_connected", isConnected),
@@ -2931,7 +2920,7 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 		// delay, not an abandoned retry: the health loop and the periodic
 		// backgroundConnections sweep both retry this same client later.
 		if client.GuardReconnectAgainstInFlightCall() {
-			m.logger().Info("Connection retry deferred: a tool call is still in flight",
+			m.logger.Info("Connection retry deferred: a tool call is still in flight",
 				zap.String("server", serverName))
 			return
 		}
@@ -2942,7 +2931,7 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 		// teardown below, which would erase the sleep marker. A front-door
 		// call or a manual door wakes the server instead.
 		if m.serverIsSleeping(serverName) {
-			m.logger().Info("Connection retry skipped: server is sleeping",
+			m.logger.Info("Connection retry skipped: server is sleeping",
 				zap.String("server", serverName))
 			return
 		}
@@ -2950,17 +2939,17 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 		// Important: Ensure a clean reconnect only if not already connected.
 		// Managed state guards above should make this idempotent.
 		if derr := client.DisconnectForReconnect(); derr != nil {
-			m.logger().Debug("Disconnect before retry returned",
+			m.logger.Debug("Disconnect before retry returned",
 				zap.String("server", serverName),
 				zap.Error(derr))
 		}
 
 		if err := client.Connect(ctx); err != nil {
-			m.logger().Warn("Connection retry after OAuth failed",
+			m.logger.Warn("Connection retry after OAuth failed",
 				zap.String("server", serverName),
 				zap.Error(err))
 		} else {
-			m.logger().Info("Connection retry after OAuth succeeded",
+			m.logger.Info("Connection retry after OAuth succeeded",
 				zap.String("server", serverName))
 		}
 	}()
@@ -3021,13 +3010,13 @@ func (m *Manager) verifyDockerContainerHealthy(ctx context.Context, docker core.
 	}
 	row, ok, err := mutator.Verify(ctx, containerID)
 	if err != nil {
-		m.logger().Warn("Could not verify container ownership before health check - treating as unhealthy",
+		m.logger.Warn("Could not verify container ownership before health check - treating as unhealthy",
 			zap.String("server", serverName),
 			zap.Error(err))
 		return false, fmt.Errorf("could not verify container ownership: %w", err)
 	}
 	if !ok {
-		m.logger().Warn("Tracked container is no longer canonically owned by this server - treating as lost",
+		m.logger.Warn("Tracked container is no longer canonically owned by this server - treating as lost",
 			zap.String("server", serverName))
 		return false, fmt.Errorf("tracked container is no longer canonically owned by this server")
 	}
@@ -3041,7 +3030,7 @@ func (m *Manager) verifyDockerContainerHealthy(ctx context.Context, docker core.
 		return false, fmt.Errorf("container not running (status: %s)", status)
 	}
 
-	m.logger().Debug("Container health check passed",
+	m.logger.Debug("Container health check passed",
 		zap.String("server", serverName),
 		zap.String("container_id", row.ID),
 		zap.String("container_owner", row.Owner),
@@ -3078,11 +3067,11 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 	result.TotalServers = len(clientMap)
 
 	if len(clientMap) == 0 {
-		m.logger().Debug("ForceReconnectAll: no managed clients registered")
+		m.logger.Debug("ForceReconnectAll: no managed clients registered")
 		return result
 	}
 
-	m.logger().Info("ForceReconnectAll: processing managed clients",
+	m.logger.Info("ForceReconnectAll: processing managed clients",
 		zap.Int("client_count", len(clientMap)),
 		zap.String("reason", reason))
 
@@ -3098,7 +3087,7 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 		// verify, and rebuilding it would undo the sleep.
 		if m.serverIsSleeping(id) {
 			result.SkippedServers[id] = "sleeping"
-			m.logger().Debug("Skipping reconnect - server sleeping",
+			m.logger.Debug("Skipping reconnect - server sleeping",
 				zap.String("server", id),
 				zap.String("reason", reason))
 			continue
@@ -3110,20 +3099,20 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 			if client.IsDockerCommand() {
 				healthy, err := m.verifyContainerHealthy(client)
 				if !healthy {
-					m.logger().Warn("Container unhealthy despite active connection - forcing reconnect",
+					m.logger.Warn("Container unhealthy despite active connection - forcing reconnect",
 						zap.String("server", id),
 						zap.Error(err))
 					// Fall through to reconnect logic
 				} else {
 					result.SkippedServers[id] = "container healthy"
-					m.logger().Debug("Skipping reconnect - container healthy",
+					m.logger.Debug("Skipping reconnect - container healthy",
 						zap.String("server", id))
 					continue
 				}
 			} else {
 				// Non-Docker server, connection state is sufficient
 				result.SkippedServers[id] = "already connected"
-				m.logger().Debug("Skipping reconnect - already connected",
+				m.logger.Debug("Skipping reconnect - already connected",
 					zap.String("server", id))
 				continue
 			}
@@ -3132,7 +3121,7 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 		// Filter: Only reconnect Docker-based servers (skip HTTP/SSE/non-Docker stdio)
 		if !client.IsDockerCommand() {
 			result.SkippedServers[id] = "not a Docker server"
-			m.logger().Debug("Skipping reconnect - not a Docker server",
+			m.logger.Debug("Skipping reconnect - not a Docker server",
 				zap.String("server", id),
 				zap.String("reason", reason))
 			continue
@@ -3151,14 +3140,14 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 
 		if !cfg.Enabled {
 			result.SkippedServers[id] = "server disabled"
-			m.logger().Debug("Skipping reconnect - server disabled",
+			m.logger.Debug("Skipping reconnect - server disabled",
 				zap.String("server", id))
 			continue
 		}
 
 		result.AttemptedServers++
 
-		m.logger().Info("ForceReconnectAll: rebuilding Docker client",
+		m.logger.Info("ForceReconnectAll: rebuilding Docker client",
 			zap.String("server", cfg.Name),
 			zap.String("id", id),
 			zap.String("reason", reason))
@@ -3191,7 +3180,7 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 		if errors.Is(err, ErrStaleGeneration) || cfg == nil || !cfg.Enabled {
 			result.AttemptedServers--
 			result.SkippedServers[id] = "replaced or removed since the reconnect started"
-			m.logger().Debug("ForceReconnectAll: skipping a server a newer commit or replacement superseded",
+			m.logger.Debug("ForceReconnectAll: skipping a server a newer commit or replacement superseded",
 				zap.String("server", id))
 			continue
 		}
@@ -3204,19 +3193,19 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 		}
 		if err != nil {
 			result.FailedServers[id] = err
-			m.logger().Error("ForceReconnectAll: failed to rebuild client",
+			m.logger.Error("ForceReconnectAll: failed to rebuild client",
 				zap.String("server", cfg.Name),
 				zap.String("id", id),
 				zap.Error(err))
 		} else {
 			result.SuccessfulServers = append(result.SuccessfulServers, id)
-			m.logger().Info("ForceReconnectAll: successfully rebuilt client",
+			m.logger.Info("ForceReconnectAll: successfully rebuilt client",
 				zap.String("server", cfg.Name),
 				zap.String("id", id))
 		}
 	}
 
-	m.logger().Info("ForceReconnectAll completed",
+	m.logger.Info("ForceReconnectAll completed",
 		zap.Int("total", result.TotalServers),
 		zap.Int("attempted", result.AttemptedServers),
 		zap.Int("successful", len(result.SuccessfulServers)),
@@ -3229,7 +3218,7 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 // startOAuthEventMonitor monitors the database for OAuth completion events from CLI processes
 func (m *Manager) startOAuthEventMonitor(ctx context.Context) {
 	defer m.shutdownWg.Done()
-	m.logger().Info("Starting OAuth event monitor for cross-process notifications")
+	m.logger.Info("Starting OAuth event monitor for cross-process notifications")
 
 	ticker := time.NewTicker(5 * time.Second) // Check every 5 seconds
 	defer ticker.Stop()
@@ -3237,7 +3226,7 @@ func (m *Manager) startOAuthEventMonitor(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			m.logger().Info("OAuth event monitor stopped due to context cancellation")
+			m.logger.Info("OAuth event monitor stopped due to context cancellation")
 			return
 		case <-ticker.C:
 			// Check if context was cancelled before processing
@@ -3248,7 +3237,7 @@ func (m *Manager) startOAuthEventMonitor(ctx context.Context) {
 			}
 
 			if err := m.processOAuthEvents(); err != nil {
-				m.logger().Warn("Failed to process OAuth events", zap.Error(err))
+				m.logger.Warn("Failed to process OAuth events", zap.Error(err))
 			}
 
 			// Also scan for newly available tokens to handle cases where the CLI
@@ -3262,26 +3251,26 @@ func (m *Manager) startOAuthEventMonitor(ctx context.Context) {
 // processOAuthEvents checks for and processes unprocessed OAuth completion events
 func (m *Manager) processOAuthEvents() error {
 	if m.storage == nil {
-		m.logger().Debug("processOAuthEvents: no storage available, skipping")
+		m.logger.Debug("processOAuthEvents: no storage available, skipping")
 		return nil
 	}
 
-	m.logger().Debug("processOAuthEvents: checking for OAuth completion events...")
+	m.logger.Debug("processOAuthEvents: checking for OAuth completion events...")
 	events, err := m.storage.GetUnprocessedOAuthCompletionEvents()
 	if err != nil {
-		m.logger().Error("processOAuthEvents: failed to get events", zap.Error(err))
+		m.logger.Error("processOAuthEvents: failed to get events", zap.Error(err))
 		return fmt.Errorf("failed to get OAuth completion events: %w", err)
 	}
 
 	if len(events) == 0 {
-		m.logger().Debug("processOAuthEvents: no unprocessed events found")
+		m.logger.Debug("processOAuthEvents: no unprocessed events found")
 		return nil
 	}
 
-	m.logger().Info("processOAuthEvents: found unprocessed OAuth completion events", zap.Int("count", len(events)))
+	m.logger.Info("processOAuthEvents: found unprocessed OAuth completion events", zap.Int("count", len(events)))
 
 	for _, event := range events {
-		m.logger().Info("Processing OAuth completion event from database",
+		m.logger.Info("Processing OAuth completion event from database",
 			zap.String("server", event.ServerName),
 			zap.Time("completed_at", event.CompletedAt))
 
@@ -3296,34 +3285,34 @@ func (m *Manager) processOAuthEvents() error {
 		stale := exists && c != nil && (event.Incarnation != 0 || event.OAuthEpoch != 0) &&
 			(commitview.CredentialBinding{Incarnation: event.Incarnation, OAuthEpoch: event.OAuthEpoch}) != c.CredentialBinding()
 		if stale {
-			m.logger().Debug("Dropping an OAuth completion event of a superseded server instance",
+			m.logger.Debug("Dropping an OAuth completion event of a superseded server instance",
 				zap.String("server", event.ServerName))
 		} else if exists && (c.IsConnected() || c.IsConnecting()) {
-			m.logger().Info("Skipping retry for OAuth event: client already connected/connecting",
+			m.logger.Info("Skipping retry for OAuth event: client already connected/connecting",
 				zap.String("server", event.ServerName),
 				zap.String("state", c.GetState().String()))
 		} else {
 			// Trigger connection retry
 			if err := m.RetryConnection(event.ServerName); err != nil {
-				m.logger().Warn("Failed to retry connection for OAuth completion event",
+				m.logger.Warn("Failed to retry connection for OAuth completion event",
 					zap.String("server", event.ServerName),
 					zap.Error(err))
 			} else {
-				m.logger().Info("Successfully triggered connection retry for OAuth completion event",
+				m.logger.Info("Successfully triggered connection retry for OAuth completion event",
 					zap.String("server", event.ServerName))
 			}
 		}
 
 		// Mark event as processed
 		if err := m.storage.MarkOAuthCompletionEventProcessed(event.ServerName, event.CompletedAt); err != nil {
-			m.logger().Error("Failed to mark OAuth completion event as processed",
+			m.logger.Error("Failed to mark OAuth completion event as processed",
 				zap.String("server", event.ServerName),
 				zap.Error(err))
 		}
 
 		// Clean up old events periodically (when processing events)
 		if err := m.storage.CleanupOldOAuthCompletionEvents(); err != nil {
-			m.logger().Warn("Failed to cleanup old OAuth completion events", zap.Error(err))
+			m.logger.Warn("Failed to cleanup old OAuth completion events", zap.Error(err))
 		}
 	}
 
@@ -3396,7 +3385,7 @@ func (m *Manager) scanForNewTokens() {
 			continue
 		}
 
-		m.logger().Info("Detected new persisted OAuth token; triggering reconnect",
+		m.logger.Info("Detected new persisted OAuth token; triggering reconnect",
 			zap.String("server", cfg.Name),
 			zap.Time("token_expires_at", tok.ExpiresAt))
 
@@ -3459,7 +3448,7 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 	}
 
 	cfg := client.GetConfig()
-	m.logger().Info("Starting in-process manual OAuth",
+	m.logger.Info("Starting in-process manual OAuth",
 		zap.String("server", cfg.Name),
 		zap.Bool("force", force))
 
@@ -3467,12 +3456,12 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 	// OAuth flow and return an informative error (tray will show it).
 	// Attempt a short no-auth initialize to confirm.
 	if !oauth.ManualLoginApplicable(cfg) && !force {
-		m.logger().Info("OAuth not applicable based on config", zap.String("server", cfg.Name))
+		m.logger.Info("OAuth not applicable based on config", zap.String("server", cfg.Name))
 		return fmt.Errorf("OAuth is not supported or not required for server '%s'", cfg.Name)
 	}
 
 	// Create a transient core client that uses the daemon's storage
-	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger(), m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
+	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
 	if err == nil {
 		// Spec 116 PR4 (FR-024): the login runs behind the registered
 		// instance's gate, so retiring the instance (removal, replacement,
@@ -3515,8 +3504,8 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 			// Try HTTP/SSE path with no OAuth
 			noAuthTransport := transport.DetermineTransportType(&cpy)
 			if noAuthTransport == "http" || noAuthTransport == "streamable-http" || noAuthTransport == "sse" {
-				m.logger().Info("Running preflight no-auth initialize to check OAuth requirement", zap.String("server", cfg.Name))
-				testClient, err2 := core.NewClientWithOptions(cfg.Name, &cpy, m.logger(), m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
+				m.logger.Info("Running preflight no-auth initialize to check OAuth requirement", zap.String("server", cfg.Name))
+				testClient, err2 := core.NewClientWithOptions(cfg.Name, &cpy, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
 				if err2 == nil {
 					testClient.SetGate(client.Gate())
 					testClient.SetCredentialBinding(client.CredentialBinding())
@@ -3524,25 +3513,25 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 					_ = testClient.Connect(tctx)
 					tcancel()
 					if testClient.GetServerInfo() != nil {
-						m.logger().Info("Preflight succeeded without OAuth; skipping OAuth flow", zap.String("server", cfg.Name))
+						m.logger.Info("Preflight succeeded without OAuth; skipping OAuth flow", zap.String("server", cfg.Name))
 						return
 					}
 				}
 			}
 		}
 
-		m.logger().Info("Triggering OAuth flow (in-process)", zap.String("server", cfg.Name))
+		m.logger.Info("Triggering OAuth flow (in-process)", zap.String("server", cfg.Name))
 		if err := coreClient.ForceOAuthFlow(ctx); err != nil {
-			m.logger().Warn("In-process OAuth flow failed",
+			m.logger.Warn("In-process OAuth flow failed",
 				zap.String("server", cfg.Name),
 				zap.Error(err))
 			return
 		}
-		m.logger().Info("In-process OAuth flow completed successfully",
+		m.logger.Info("In-process OAuth flow completed successfully",
 			zap.String("server", cfg.Name))
 		// Immediately attempt reconnect with new tokens
 		if err := m.RetryConnection(cfg.Name); err != nil {
-			m.logger().Warn("Failed to trigger reconnect after in-process OAuth",
+			m.logger.Warn("Failed to trigger reconnect after in-process OAuth",
 				zap.String("server", cfg.Name),
 				zap.Error(err))
 		}
@@ -3575,7 +3564,7 @@ func (m *Manager) OpenURLSignInWithOptions(serverName, confirmedURL string, opts
 	if err != nil {
 		return nil, err
 	}
-	m.logger().Info("Started the sign-in the server asked for",
+	m.logger.Info("Started the sign-in the server asked for",
 		zap.String("server", serverName),
 		zap.Bool("browser_opened", result.BrowserOpened))
 	return result, nil
@@ -3610,17 +3599,17 @@ func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.
 		return nil, fmt.Errorf("%w: %s asks you to sign in at %s", core.ErrSignInNotConfirmed, cfg.Name, url)
 	}
 
-	m.logger().Info("Starting quick OAuth flow (returns browser status immediately)",
+	m.logger.Info("Starting quick OAuth flow (returns browser status immediately)",
 		zap.String("server", cfg.Name))
 
 	// Preflight: if server does not appear to require OAuth, return error
 	if !oauth.ManualLoginApplicable(cfg) {
-		m.logger().Info("OAuth not applicable based on config", zap.String("server", cfg.Name))
+		m.logger.Info("OAuth not applicable based on config", zap.String("server", cfg.Name))
 		return nil, fmt.Errorf("OAuth is not supported or not required for server '%s'", cfg.Name)
 	}
 
 	// Create a transient core client that uses the daemon's storage
-	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger(), m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
+	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
 	if err != nil {
 		return nil, fmt.Errorf("failed to create core client for OAuth: %w", err)
 	}
@@ -3687,13 +3676,13 @@ func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.
 		case <-m.shutdownCtx.Done():
 			return
 		}
-		m.logger().Info("OAuth token obtained, triggering reconnect",
+		m.logger.Info("OAuth token obtained, triggering reconnect",
 			zap.String("server", cfg.Name))
 		// Reconnect only the instance this login ran for: a same-name
 		// replacement registered meanwhile is not this login's.
 		binding := client.CredentialBinding()
 		if err := m.retryConnection(cfg.Name, binding, !binding.IsZero()); err != nil {
-			m.logger().Warn("Failed to trigger reconnect after OAuth",
+			m.logger.Warn("Failed to trigger reconnect after OAuth",
 				zap.String("server", cfg.Name),
 				zap.Error(err))
 		}
@@ -3714,18 +3703,18 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 	}
 
 	cfg := client.GetConfig()
-	m.logger().Info("Starting in-process manual OAuth with info tracking",
+	m.logger.Info("Starting in-process manual OAuth with info tracking",
 		zap.String("server", cfg.Name),
 		zap.Bool("force", force))
 
 	// Preflight: if server does not appear to require OAuth, avoid starting
 	if !oauth.ManualLoginApplicable(cfg) && !force {
-		m.logger().Info("OAuth not applicable based on config", zap.String("server", cfg.Name))
+		m.logger.Info("OAuth not applicable based on config", zap.String("server", cfg.Name))
 		return nil, fmt.Errorf("OAuth is not supported or not required for server '%s'", cfg.Name)
 	}
 
 	// Create a transient core client that uses the daemon's storage
-	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger(), m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
+	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
 	if err == nil {
 		// Spec 116 PR4 (FR-024): the login runs behind the registered
 		// instance's gate, so retiring the instance (removal, replacement,
@@ -3761,8 +3750,8 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 		cpy.Command = "" // probe the running server; never launch a second copy
 		noAuthTransport := transport.DetermineTransportType(&cpy)
 		if noAuthTransport == "http" || noAuthTransport == "streamable-http" || noAuthTransport == "sse" {
-			m.logger().Info("Running preflight no-auth initialize to check OAuth requirement", zap.String("server", cfg.Name))
-			testClient, err2 := core.NewClientWithOptions(cfg.Name, &cpy, m.logger(), m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
+			m.logger.Info("Running preflight no-auth initialize to check OAuth requirement", zap.String("server", cfg.Name))
+			testClient, err2 := core.NewClientWithOptions(cfg.Name, &cpy, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
 			if err2 == nil {
 				testClient.SetGate(client.Gate())
 				testClient.SetCredentialBinding(client.CredentialBinding())
@@ -3770,7 +3759,7 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 				_ = testClient.Connect(tctx)
 				tcancel()
 				if testClient.GetServerInfo() != nil {
-					m.logger().Info("Preflight succeeded without OAuth; skipping OAuth flow", zap.String("server", cfg.Name))
+					m.logger.Info("Preflight succeeded without OAuth; skipping OAuth flow", zap.String("server", cfg.Name))
 					cancel()
 					return &core.OAuthStartResult{
 						BrowserOpened: false,
@@ -3781,7 +3770,7 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 		}
 	}
 
-	m.logger().Info("Triggering OAuth flow with result tracking (in-process)", zap.String("server", cfg.Name))
+	m.logger.Info("Triggering OAuth flow with result tracking (in-process)", zap.String("server", cfg.Name))
 
 	// Run the OAuth flow synchronously to get the result
 	result, err := coreClient.ForceOAuthFlowWithResult(ctx)
@@ -3793,19 +3782,19 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 		return nil, fmt.Errorf("server not found: %s", serverName)
 	}
 	if err != nil {
-		m.logger().Warn("In-process OAuth flow failed",
+		m.logger.Warn("In-process OAuth flow failed",
 			zap.String("server", cfg.Name),
 			zap.Error(err))
 		return result, err
 	}
 
-	m.logger().Info("In-process OAuth flow completed successfully",
+	m.logger.Info("In-process OAuth flow completed successfully",
 		zap.String("server", cfg.Name),
 		zap.String("correlation_id", result.CorrelationID))
 
 	// Immediately attempt reconnect with new tokens
 	if reconnErr := m.RetryConnection(cfg.Name); reconnErr != nil {
-		m.logger().Warn("Failed to trigger reconnect after in-process OAuth",
+		m.logger.Warn("Failed to trigger reconnect after in-process OAuth",
 			zap.String("server", cfg.Name),
 			zap.Error(reconnErr))
 	}
@@ -3823,7 +3812,7 @@ func (m *Manager) InvalidateAllToolCountCaches() {
 		client.InvalidateToolCountCache()
 	}
 
-	m.logger().Debug("Invalidated tool count caches for all clients",
+	m.logger.Debug("Invalidated tool count caches for all clients",
 		zap.Int("client_count", len(m.clients)))
 }
 
@@ -3832,7 +3821,7 @@ func (m *Manager) InvalidateAllToolCountCaches() {
 // startDockerRecoveryMonitor monitors Docker availability and triggers recovery when needed
 func (m *Manager) startDockerRecoveryMonitor(ctx context.Context) {
 	defer m.shutdownWg.Done()
-	m.logger().Info("Starting Docker recovery monitor")
+	m.logger.Info("Starting Docker recovery monitor")
 
 	// Load existing recovery state (always persist for reliability) but reset
 	// per-process retry counters. The persisted FailureCount belongs to the
@@ -3848,7 +3837,7 @@ func (m *Manager) startDockerRecoveryMonitor(ctx context.Context) {
 			m.dockerRecoveryMu.Lock()
 			m.dockerRecoveryState = state
 			m.dockerRecoveryMu.Unlock()
-			m.logger().Info("Loaded existing Docker recovery state",
+			m.logger.Info("Loaded existing Docker recovery state",
 				zap.Int("previous_failure_count", previousFailureCount),
 				zap.Int("failure_count", state.FailureCount),
 				zap.Bool("docker_available", state.DockerAvailable),
@@ -3863,7 +3852,7 @@ func (m *Manager) startDockerRecoveryMonitor(ctx context.Context) {
 			return
 		}
 
-		m.logger().Warn("Docker unavailable on startup, starting recovery", zap.Error(err))
+		m.logger.Warn("Docker unavailable on startup, starting recovery", zap.Error(err))
 		go m.handleDockerUnavailable(ctx)
 		return
 	}
@@ -3875,7 +3864,7 @@ func (m *Manager) startDockerRecoveryMonitor(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			m.logger().Info("Docker recovery monitor shutting down")
+			m.logger.Info("Docker recovery monitor shutting down")
 			return
 		case <-ticker.C:
 			if err := m.checkDockerAvailability(ctx); err != nil {
@@ -3884,7 +3873,7 @@ func (m *Manager) startDockerRecoveryMonitor(ctx context.Context) {
 					return
 				}
 
-				m.logger().Warn("Docker became unavailable, starting recovery", zap.Error(err))
+				m.logger.Warn("Docker became unavailable, starting recovery", zap.Error(err))
 				go m.handleDockerUnavailable(ctx)
 				return // Exit monitor, handleDockerUnavailable will restart it
 			}
@@ -3904,7 +3893,7 @@ func (m *Manager) checkDockerAvailability(ctx context.Context) error {
 	checkCtx, cancel := context.WithTimeout(ctx, dockerHealthCheckTimeout)
 	defer cancel()
 
-	dockerBin, resolveErr := dockerResolverFn(m.logger())
+	dockerBin, resolveErr := dockerResolverFn(m.logger)
 	if resolveErr != nil || dockerBin == "" {
 		// Fall back to bare "docker" — exec will surface the same lookup error
 		// the previous code path would have produced, preserving error behaviour
@@ -3951,7 +3940,7 @@ func (m *Manager) handleDockerUnavailable(ctx context.Context) {
 	attempt := m.dockerRecoveryState.FailureCount
 	m.dockerRecoveryMu.RUnlock()
 
-	m.logger().Info("Docker recovery started",
+	m.logger.Info("Docker recovery started",
 		zap.Int("resumed_from_attempt", attempt),
 		zap.Int("max_retries", maxRetries))
 
@@ -3967,7 +3956,7 @@ func (m *Manager) handleDockerUnavailable(ctx context.Context) {
 	for {
 		// Check if max retries exceeded
 		if maxRetries > 0 && attempt >= maxRetries {
-			m.logger().Error("Docker recovery max retries exceeded",
+			m.logger.Error("Docker recovery max retries exceeded",
 				zap.Int("attempts", attempt),
 				zap.Int("max_retries", maxRetries))
 			m.saveDockerRecoveryState(&storage.DockerRecoveryState{
@@ -4005,7 +3994,7 @@ func (m *Manager) handleDockerUnavailable(ctx context.Context) {
 
 				// Docker is back!
 				elapsed := time.Since(startTime)
-				m.logger().Info("Docker recovery successful",
+				m.logger.Info("Docker recovery successful",
 					zap.Int("total_attempts", attempt),
 					zap.Duration("total_duration", elapsed))
 
@@ -4033,10 +4022,10 @@ func (m *Manager) handleDockerUnavailable(ctx context.Context) {
 					}
 
 					if len(result.FailedServers) > 0 {
-						m.logger().Warn("Some servers failed to reconnect after Docker recovery",
+						m.logger.Warn("Some servers failed to reconnect after Docker recovery",
 							zap.Int("error_count", len(result.FailedServers)))
 					} else {
-						m.logger().Info("Successfully reconnected servers after Docker recovery",
+						m.logger.Info("Successfully reconnected servers after Docker recovery",
 							zap.Int("reconnected", len(result.SuccessfulServers)))
 					}
 				}()
@@ -4053,7 +4042,7 @@ func (m *Manager) handleDockerUnavailable(ctx context.Context) {
 			}
 
 			// Still unavailable, save state
-			m.logger().Info("Docker recovery retry",
+			m.logger.Info("Docker recovery retry",
 				zap.Int("attempt", attempt),
 				zap.Duration("elapsed", time.Since(startTime)),
 				zap.Duration("next_retry_in", getDockerRetryInterval(attempt)),
@@ -4080,7 +4069,7 @@ func (m *Manager) saveDockerRecoveryState(state *storage.DockerRecoveryState) {
 
 	if m.storageMgr != nil {
 		if err := m.storageMgr.SaveDockerRecoveryState(state); err != nil {
-			m.logger().Warn("Failed to save Docker recovery state", zap.Error(err))
+			m.logger.Warn("Failed to save Docker recovery state", zap.Error(err))
 		}
 	}
 }
@@ -4182,7 +4171,7 @@ func (m *Manager) ClearOAuthTokenForLogoutOf(serverName string, instance *manage
 		var err error
 		taken, err = m.storageMgr.ClearOAuthStateForLogout(serverName, serverKey)
 		if err != nil {
-			m.logger().Warn("Failed to clear OAuth state from storage",
+			m.logger.Warn("Failed to clear OAuth state from storage",
 				zap.String("server", serverName),
 				zap.Bool("has_explicit_oauth", hasExplicitOAuth),
 				zap.Error(err))
@@ -4206,7 +4195,7 @@ func (m *Manager) ClearOAuthTokenForLogoutOf(serverName string, instance *manage
 	// because the managed client will pick up the cleared state from storage
 	// on the next connection attempt via DisconnectServer + reconnection flow.
 
-	m.logger().Info("OAuth token cleared",
+	m.logger.Info("OAuth token cleared",
 		zap.String("server", serverName),
 		zap.Bool("has_explicit_oauth", hasExplicitOAuth))
 
@@ -4261,13 +4250,13 @@ func (m *Manager) DisconnectServer(serverName string) error {
 
 	// Disconnect the client
 	if err := client.Disconnect(); err != nil {
-		m.logger().Warn("Error during server disconnect",
+		m.logger.Warn("Error during server disconnect",
 			zap.String("server", serverName),
 			zap.Error(err))
 		// Continue - we want to mark as disconnected regardless
 	}
 
-	m.logger().Info("Server disconnected",
+	m.logger.Info("Server disconnected",
 		zap.String("server", serverName))
 
 	return nil
@@ -4286,7 +4275,7 @@ func (m *Manager) SetUserLoggedOut(serverName string, loggedOut bool) error {
 
 	client.SetUserLoggedOut(loggedOut)
 
-	m.logger().Info("Server user logged out state changed",
+	m.logger.Info("Server user logged out state changed",
 		zap.String("server", serverName),
 		zap.Bool("logged_out", loggedOut))
 
@@ -4320,7 +4309,7 @@ func (m *Manager) RefreshOAuthToken(serverName string) error {
 	// fallback, and the next wake resolves the launch (secrets and tokens)
 	// afresh anyway.
 	if m.serverIsSleeping(serverName) {
-		m.logger().Debug("OAuth token refresh skipped: server is sleeping",
+		m.logger.Debug("OAuth token refresh skipped: server is sleeping",
 			zap.String("server", serverName))
 		return nil
 	}
@@ -4347,7 +4336,7 @@ func (m *Manager) RefreshOAuthToken(serverName string) error {
 		}
 		if err == nil && token != nil && token.RefreshToken != "" {
 			hasStoredTokens = true
-			m.logger().Debug("Found OAuth token in database for dynamic OAuth server",
+			m.logger.Debug("Found OAuth token in database for dynamic OAuth server",
 				zap.String("server", serverName),
 				zap.String("server_key", serverKey),
 				zap.Bool("has_refresh_token", token.RefreshToken != ""))
@@ -4374,7 +4363,7 @@ func (m *Manager) RefreshOAuthToken(serverName string) error {
 		return fmt.Errorf("server not found: %s", serverName)
 	}
 	if err != nil {
-		m.logger().Warn("Direct OAuth refresh failed, falling back to reconnect",
+		m.logger.Warn("Direct OAuth refresh failed, falling back to reconnect",
 			zap.String("server", serverName),
 			zap.Error(err))
 		// Fall back to reconnect for cases where direct refresh isn't available
@@ -4383,7 +4372,7 @@ func (m *Manager) RefreshOAuthToken(serverName string) error {
 		return err
 	}
 
-	m.logger().Info("OAuth token refresh completed successfully",
+	m.logger.Info("OAuth token refresh completed successfully",
 		zap.String("server", serverName),
 		zap.Bool("has_static_oauth", hasStaticOAuth),
 		zap.Bool("has_stored_tokens", hasStoredTokens))

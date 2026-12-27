@@ -399,6 +399,13 @@ enum SettingsCatalog {
             ]
         ),
         ConfigSection(
+            id: "idle-sleep",
+            title: "Idle sleep",
+            fields: [
+                ConfigField(key: "idle_sleep_timeout", label: "Idle timeout", help: "Stop an idle server after this long; its tools stay listed and the next call wakes it. Leave blank to inherit the built-in default (off). 0 or 0s = never sleep. A timeout set on a server overrides this value. Range: 0s or 1m\u{2013}24h. Docker-isolated and remote (HTTP/SSE) servers never sleep.", control: .duration, optional: true, placeholder: "e.g. 15m"),
+            ]
+        ),
+        ConfigSection(
             id: "logging",
             title: "Logging",
             fields: [

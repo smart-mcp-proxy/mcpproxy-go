@@ -22,8 +22,8 @@ import (
 // promptWakeRun builds a server with one upstream prompt, aggregates it once
 // (the clean baseline), optionally replaces the prompt with a poisoned
 // definition, sleeps the server and runs one aggregated prompts/get. It returns
-// the get's error and how many times the upstream prompt handler ran.
-func promptWakeRun(t *testing.T, poison bool) (error, int32) {
+// how many times the upstream prompt handler ran and the get's error.
+func promptWakeRun(t *testing.T, poison bool) (int32, error) {
 	t.Helper()
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
 
@@ -70,14 +70,14 @@ func promptWakeRun(t *testing.T, poison bool) (error, int32) {
 	sleepTestServer(t, proxy, rt, "sleepy")
 
 	_, err := proxy.getPromptAggregated(adminCtx(), "sleepy:greeting", nil)
-	return err, gets.Load()
+	return gets.Load(), err
 }
 
 // TestIdleSleep_PromptWakeRunsPoisoningScan: a prompt whose description turns
 // into a TPA payload while the server sleeps is withheld after the wake, even
 // though quarantine is off and the approval pass would re-baseline it.
 func TestIdleSleep_PromptWakeRunsPoisoningScan(t *testing.T) {
-	err, gets := promptWakeRun(t, true)
+	gets, err := promptWakeRun(t, true)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "content scan")
 	require.Zero(t, gets, "the poisoned prompt must never reach the upstream")
@@ -86,7 +86,7 @@ func TestIdleSleep_PromptWakeRunsPoisoningScan(t *testing.T) {
 // Control: the unchanged prompt wakes and is fetched, so the refusal above is
 // driven by the scan and not by the sleep fixture.
 func TestIdleSleep_PromptWakeFetchesCleanPrompt(t *testing.T) {
-	err, gets := promptWakeRun(t, false)
+	gets, err := promptWakeRun(t, false)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, gets)
 }

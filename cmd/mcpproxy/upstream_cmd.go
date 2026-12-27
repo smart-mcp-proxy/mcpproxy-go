@@ -1888,6 +1888,12 @@ func printReviewSteps(w io.Writer, name string, daemonRunning bool) {
 
 // runUpstreamAddConfigMode returns (added, err) — see runUpstreamAddDaemonMode.
 func runUpstreamAddConfigMode(req *cliclient.AddServerRequest, globalConfig *config.Config) (bool, error) {
+	// The idle-sleep bound is the same on every write door: a value the next
+	// config validation would refuse is never persisted (Spec 144).
+	if e := config.ValidateIdleSleepTimeout(req.IdleSleepTimeout); e != nil {
+		return false, fmt.Errorf("invalid idle_sleep_timeout: %s", e.Message)
+	}
+
 	// Check if server already exists
 	for _, srv := range globalConfig.Servers {
 		if srv.Name == req.Name {

@@ -169,6 +169,10 @@ func TestIdleSleep_EligibilityGatesSleep(t *testing.T) {
 			g.DockerIsolation = &config.DockerIsolationConfig{Enabled: true}
 		}, func(s *config.ServerConfig) { s.Command = "npx" }, ActionNone},
 		{"container CLI command", nil, func(s *config.ServerConfig) { s.Command = "docker" }, ActionNone},
+		{"podman command", nil, func(s *config.ServerConfig) { s.Command = "podman" }, ActionNone},
+		{"nerdctl command", nil, func(s *config.ServerConfig) { s.Command = "nerdctl" }, ActionNone},
+		{"finch command", nil, func(s *config.ServerConfig) { s.Command = "finch" }, ActionNone},
+		{"podman full path, uppercase", nil, func(s *config.ServerConfig) { s.Command = "/usr/bin/Podman" }, ActionNone},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -197,6 +201,32 @@ func TestIdleSleep_EligibilityGatesSleep(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestIdleSleep_QuarantinedNeverSleepsDespiteInspectionExemption: an active
+// inspection exemption lets a quarantined server run while it is reviewed, but
+// a quarantined server is still never sleep-eligible (Spec 144 FR-005).
+func TestIdleSleep_QuarantinedNeverSleepsDespiteInspectionExemption(t *testing.T) {
+	old := time.Now().Add(-16 * time.Minute)
+	srv := &config.ServerConfig{
+		Name: "s", Enabled: true, ReconnectOnUse: true, Command: "npx",
+		Quarantined: true, IdleSleepTimeout: sleepDuration(15 * time.Minute),
+	}
+	retained := retainedConnected(true, old, old.Add(-time.Hour))
+	stampDiscovery(retained)
+	sup, up, snap := idleSleepFixture(t, &config.Config{}, srv, retained)
+	sup.inspectionExemptions["s"] = time.Now().Add(time.Hour)
+	require.True(t, sup.IsInspectionExempted("s"), "fixture must grant an active exemption")
+
+	require.NoError(t, up.ConnectServer(context.Background(), "s"))
+	stampActual(t, up, func(state *ServerState) {
+		state.LastActivity = old
+		state.ConnectedAt = old.Add(-time.Hour)
+	})
+
+	plan := sup.computeReconcilePlan(snap, up.GetAllStates(), map[string]bool{})
+	require.Equal(t, ActionNone, plan.Actions["s"], "quarantine excludes sleep even when inspection is exempted")
+	require.Empty(t, plan.SleepReasons)
 }
 
 // TestIdleSleep_DisableClearsSleepingMarker: disabling (or quarantining) a

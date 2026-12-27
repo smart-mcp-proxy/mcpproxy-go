@@ -3,7 +3,6 @@ package upstream
 import (
 	"context"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,12 +30,11 @@ func newGenTestManager(t *testing.T) *Manager {
 	m := &Manager{
 		clients:        make(map[string]*managed.Client),
 		desired:        make(map[string]desiredGen),
-		loggerPtr:      atomic.Pointer[zap.Logger]{},
+		logger:         zap.NewNop(),
 		storage:        db,
 		secretResolver: secret.NewTestWildcardResolver(),
 		callStats:      callstats.NewRegistry(),
 	}
-	m.loggerPtr.Store(zap.NewNop())
 	m.globalConfig.Store(&config.Config{})
 	return m
 }

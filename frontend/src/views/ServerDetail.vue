@@ -901,7 +901,7 @@
                 </div>
                 <p class="text-sm text-base-content/60 mt-1">
                   A sleeping server stays enabled with its tools listed; the first tool or prompt call wakes it.
-                  Reconnect on use must be on for a server to be eligible for sleep.
+                  Sleep and wake are independent of Reconnect on use. Docker-isolated and HTTP/SSE servers never sleep.
                 </p>
 
                 <dl v-if="!editingIdleSleep" class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm">
@@ -919,7 +919,7 @@
                   @keyup.escape="cancelEditIdleSleep"
                 >
                   <label class="form-control w-full max-w-xl">
-                    <span class="label-text font-semibold mb-1">Reconnect on use (required for sleep)</span>
+                    <span class="label-text font-semibold mb-1">Reconnect on use</span>
                     <select
                       v-model="idleDraft.reconnectOnUse"
                       class="select select-bordered select-sm w-full"
@@ -930,7 +930,7 @@
                       <option value="off">Off</option>
                     </select>
                     <span class="label-text-alt mt-1 text-base-content/60">
-                      A sleeping server can only wake when a call reconnects it. Keep this on to allow sleep.
+                      Independent of idle sleep: a sleeping server wakes on the first call whatever this is set to.
                     </span>
                   </label>
 

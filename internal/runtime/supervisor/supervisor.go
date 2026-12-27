@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -703,9 +704,11 @@ func (s *Supervisor) idleSleepInput(global *config.Config, desired *config.Serve
 	}
 
 	in := idlesleep.Input{
-		Now:           now,
-		Enabled:       desired.Enabled,
-		Quarantined:   desired.Quarantined && !s.IsInspectionExempted(desired.Name),
+		Now:     now,
+		Enabled: desired.Enabled,
+		// A quarantine inspection exemption lets a held server run while it is
+		// inspected; it never makes that server eligible to sleep.
+		Quarantined:   desired.Quarantined,
 		UserLoggedOut: loggedOut,
 		IdleTimeout:   global.ResolveIdleSleepTimeout(desired),
 	}
@@ -767,7 +770,7 @@ func idleSleepEligible(global *config.Config, srv *config.ServerConfig) bool {
 	}
 	// The command itself launches a container: MCPProxy cannot prove it owns
 	// that container, and killing the local CLI does not stop a remote one.
-	if config.IsDockerCommand(srv.Command) {
+	if config.IsDockerCommand(srv.Command) || isContainerRuntimeCLI(srv.Command) {
 		return false
 	}
 	// Docker isolation is out of scope for v1 (a container-identity design is
@@ -776,6 +779,20 @@ func idleSleepEligible(global *config.Config, srv *config.ServerConfig) bool {
 		return false
 	}
 	return true
+}
+
+// isContainerRuntimeCLI reports whether the command is a container CLI
+// (docker, podman, nerdctl, finch): its process serves a container, not the
+// stdio server MCPProxy can stop, so the server is never sleep-eligible
+// (Spec 144 FR-005/FR-006). Matches the basename, so full paths such as
+// /usr/bin/podman are caught too.
+func isContainerRuntimeCLI(command string) bool {
+	switch strings.ToLower(filepath.Base(strings.TrimSpace(command))) {
+	case "docker", "podman", "nerdctl", "finch":
+		return true
+	default:
+		return false
+	}
 }
 
 // sleepTimings fills the log/event detail fields for a planned sleep action.
