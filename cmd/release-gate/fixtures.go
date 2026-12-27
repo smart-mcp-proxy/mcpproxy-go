@@ -255,7 +255,11 @@ func completeOAuthFlow(ctx context.Context, authURL string) error {
 }
 
 // stripQueryFromError removes query strings (such as "?code=...") from error
-// text produced by net/url when parsing a malformed redirect Location header.
+// text produced by net/url or net/http when parsing a malformed redirect
+// Location header. When the URL is %q-quoted (as net/url formats it), escaped
+// quotes (\") do not terminate the query string; when the URL is unquoted (as
+// net/http's MIME header error formats it), the query extends until whitespace
+// or the end of the message.
 func stripQueryFromError(msg string) string {
 	var b strings.Builder
 	b.Grow(len(msg))
@@ -265,15 +269,41 @@ func stripQueryFromError(msg string) string {
 			b.WriteString(msg[i:])
 			break
 		}
-		b.WriteString(msg[i : i+q])
-		rest := msg[i+q:]
-		end := strings.IndexByte(rest, '"')
-		if end < 0 {
-			b.WriteString("?<redacted>")
-			break
+		qIdx := i + q
+		b.WriteString(msg[i:qIdx])
+
+		// Determine whether the URL containing '?' is %q-quoted by checking
+		// if the token preceding '?' starts with '"'.
+		tokStart := qIdx
+		for tokStart > i && msg[tokStart-1] != ' ' && msg[tokStart-1] != '\t' && msg[tokStart-1] != '\r' && msg[tokStart-1] != '\n' {
+			tokStart--
+		}
+		quoted := tokStart < qIdx && msg[tokStart] == '"'
+
+		rest := msg[qIdx:]
+		end := -1
+		for j := 1; j < len(rest); j++ {
+			if quoted {
+				if rest[j] == '\\' && j+1 < len(rest) {
+					j++
+					continue
+				}
+				if rest[j] == '"' {
+					end = j
+					break
+				}
+			} else {
+				if rest[j] == ' ' || rest[j] == '\t' || rest[j] == '\r' || rest[j] == '\n' {
+					end = j
+					break
+				}
+			}
 		}
 		b.WriteString("?<redacted>")
-		i += q + end
+		if end < 0 {
+			break
+		}
+		i = qIdx + end
 	}
 	return b.String()
 }
