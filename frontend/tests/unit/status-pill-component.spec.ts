@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
-import StatusPill from '../StatusPill.vue'
+import StatusPill from '@/components/StatusPill.vue'
 
 describe('StatusPill', () => {
   it('renders a sleeping server from its health status, not as an outage', () => {
