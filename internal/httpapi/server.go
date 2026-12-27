@@ -5984,16 +5984,22 @@ func (s *Server) handleGetToolCalls(w http.ResponseWriter, r *http.Request) {
 
 	limit := 50 // default
 	if limitStr != "" {
-		if parsed, err := strconv.Atoi(limitStr); err == nil && parsed > 0 && parsed <= 100 {
-			limit = parsed
+		parsed, err := strconv.Atoi(limitStr)
+		if err != nil || parsed < 1 || parsed > 100 {
+			s.writeError(w, r, http.StatusBadRequest, "Invalid limit. Use a number from 1 to 100")
+			return
 		}
+		limit = parsed
 	}
 
 	offset := 0
 	if offsetStr != "" {
-		if parsed, err := strconv.Atoi(offsetStr); err == nil && parsed >= 0 {
-			offset = parsed
+		parsed, err := strconv.Atoi(offsetStr)
+		if err != nil || parsed < 0 {
+			s.writeError(w, r, http.StatusBadRequest, "Invalid offset")
+			return
 		}
+		offset = parsed
 	}
 
 	var toolCalls []*contracts.ToolCallRecord
@@ -6119,9 +6125,12 @@ func (s *Server) handleGetServerToolCalls(w http.ResponseWriter, r *http.Request
 	limitStr := r.URL.Query().Get("limit")
 	limit := 50 // default
 	if limitStr != "" {
-		if parsed, err := strconv.Atoi(limitStr); err == nil && parsed > 0 && parsed <= 100 {
-			limit = parsed
+		parsed, err := strconv.Atoi(limitStr)
+		if err != nil || parsed < 1 || parsed > 100 {
+			s.writeError(w, r, http.StatusBadRequest, "Invalid limit. Use a number from 1 to 100")
+			return
 		}
+		limit = parsed
 	}
 
 	// Get server tool calls
