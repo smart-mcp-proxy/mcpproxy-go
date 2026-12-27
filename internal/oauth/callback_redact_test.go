@@ -253,6 +253,11 @@ func TestLogSafeCallbackQuery_MalformedNeverMasksLessThanMain(t *testing.T) {
 			rawQuery: "%63ode=sample&bad=%ZZ",
 			leaked:   []string{"sample"},
 		},
+		{
+			name:     "percent-encoded sig key alongside bad escape",
+			rawQuery: "%73ig=my%2Dsecret&bad=%ZZ",
+			leaked:   []string{"my-secret", "my%2Dsecret"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -299,6 +304,19 @@ func TestRedactSubmittedCode_ShortCodeInsideUnknownTokens(t *testing.T) {
 			msg:        "invalid_grant: client_id rejected code id",
 			code:       "id",
 			wantKeep:   []string{"invalid_grant", "client_id", "***REDACTED***"},
+		},
+		{
+			name:       "long repeated short code token masked linearly",
+			msg:        "rejected " + strings.Repeat("z9", 5000),
+			code:       "z9",
+			wantAbsent: "z9",
+			wantKeep:   []string{"rejected ***REDACTED***"},
+		},
+		{
+			name:     "match crossing cached token boundary is not skipped",
+			msg:      "rejected code_verİfierİ",
+			code:     "rİ",
+			wantKeep: []string{"code_verİfie***REDACTED***"},
 		},
 	}
 

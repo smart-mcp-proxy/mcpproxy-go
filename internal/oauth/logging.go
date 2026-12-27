@@ -1411,6 +1411,16 @@ var shortCodeProtectedWords = map[string]bool{
 	"unsupported_grant_type":  true,
 }
 
+var maxShortCodeProtectedWordLen = func() int {
+	m := 0
+	for w := range shortCodeProtectedWords {
+		if len(w) > m {
+			m = len(w)
+		}
+	}
+	return m
+}()
+
 func isCodeTokenChar(b byte) bool {
 	return (b >= 'a' && b <= 'z') ||
 		(b >= 'A' && b <= 'Z') ||
@@ -1425,6 +1435,8 @@ func replaceOutsideProtectedWords(s, target, repl string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	i := 0
+	lastTokEnd := -1
+	lastProtected := false
 	for {
 		idx := strings.Index(s[i:], target)
 		if idx < 0 {
@@ -1433,16 +1445,26 @@ func replaceOutsideProtectedWords(s, target, repl string) string {
 		}
 		start := i + idx
 		end := start + len(target)
-		tokStart := start
-		for tokStart > 0 && isCodeTokenChar(s[tokStart-1]) {
-			tokStart--
+		var protected bool
+		if end <= lastTokEnd {
+			protected = lastProtected
+		} else {
+			tokStart := start
+			for tokStart > 0 && isCodeTokenChar(s[tokStart-1]) {
+				tokStart--
+			}
+			tokEnd := end
+			for tokEnd < len(s) && isCodeTokenChar(s[tokEnd]) {
+				tokEnd++
+			}
+			tokLen := tokEnd - tokStart
+			protected = tokLen > len(target) &&
+				tokLen <= maxShortCodeProtectedWordLen &&
+				shortCodeProtectedWords[strings.ToLower(s[tokStart:tokEnd])]
+			lastTokEnd = tokEnd
+			lastProtected = protected
 		}
-		tokEnd := end
-		for tokEnd < len(s) && isCodeTokenChar(s[tokEnd]) {
-			tokEnd++
-		}
-		enclosing := strings.ToLower(s[tokStart:tokEnd])
-		if len(enclosing) > len(target) && shortCodeProtectedWords[enclosing] {
+		if protected {
 			b.WriteString(s[i:end])
 		} else {
 			b.WriteString(s[i:start])
@@ -1456,6 +1478,11 @@ func replaceOutsideProtectedWords(s, target, repl string) string {
 // from the text of an exchange error. Providers can echo it in their error
 // description or body, where neither a parameter name nor a known secret format
 // identifies it (issue #2410).
+//
+// For codes shorter than minUnboundedCodeRedactLen, a code that appears as a
+// strict substring of an entry in shortCodeProtectedWords (for example, code
+// "auth" inside "oauth") is left intact by design so standard OAuth diagnostic
+// identifiers remain legible.
 func RedactSubmittedCode(err error, code string) error {
 	if err == nil || code == "" {
 		return err
@@ -1523,6 +1550,12 @@ func callbackParamField(name, value string) string {
 		// and providers do echo request parameters back into it.
 		return ScrubUpstreamText(value)
 	default:
+		if isSensitiveQueryParam(name) {
+			if value == "" {
+				return ""
+			}
+			return bulletMarker
+		}
 		return AuditRedaction.Leaf(name, value)
 	}
 }
