@@ -696,7 +696,6 @@ func TestIdleExpiry_OldStreamReaderLeavesStdout(t *testing.T) {
 	}
 }
 
-
 func newTestBridgeForUnit(t *testing.T) *Bridge {
 	t.Helper()
 	b := New(Options{})
@@ -857,8 +856,11 @@ func TestReopen_SkipsDeleteWhenReinitializedWithSameSessionID(t *testing.T) {
 	waitFor(t, "replayed initialize", func() bool {
 		return len(c.inits()) >= 2
 	})
-	// Wait briefly to ensure any erroneous DELETE from reopen would have arrived.
-	time.Sleep(50 * time.Millisecond)
+	waitFor(t, "bridge in-flight work to finish", func() bool {
+		h.b.inflight.mu.Lock()
+		defer h.b.inflight.mu.Unlock()
+		return h.b.inflight.n == 0
+	})
 	mu.Lock()
 	gotDeletes := deleteCount
 	mu.Unlock()
