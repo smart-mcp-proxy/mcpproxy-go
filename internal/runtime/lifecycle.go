@@ -3001,7 +3001,7 @@ func (r *Runtime) HandleUpstreamServerChange(ctx context.Context) {
 }
 
 func (r *Runtime) cleanupOrphanedIndexEntries() {
-	if r.indexManager == nil || r.upstreamManager == nil || r.testHooks.disableOrphanCleanup.Load() {
+	if r.indexManager == nil || r.upstreamManager == nil || r.disableOrphanCleanup.Load() {
 		return
 	}
 
@@ -3025,7 +3025,7 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 		// cannot have its fresh index entries wiped (issue #2427).
 		lock := r.captureSnapLock(indexedServer)
 		lock.Lock()
-		if r.testHooks.disableOrphanCleanup.Load() || r.isIndexOwnerServer(indexedServer) {
+		if r.disableOrphanCleanup.Load() || r.isIndexOwnerServer(indexedServer) {
 			lock.Unlock()
 			continue
 		}
