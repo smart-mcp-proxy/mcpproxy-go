@@ -695,3 +695,172 @@ func TestIdleExpiry_OldStreamReaderLeavesStdout(t *testing.T) {
 		t.Fatal("the old reader still waits for stdout")
 	}
 }
+
+
+func newTestBridgeForUnit(t *testing.T) *Bridge {
+	t.Helper()
+	b := New(Options{})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	b.reqCtx = ctx
+	b.reqCancel = cancel
+	b.w = newWriterAfterEnd(io.Discard, b.currentGen, b.o.StdoutStall, func() bool { return false })
+	return b
+}
+
+func TestSameContract_ExactNumberComparison(t *testing.T) {
+	t.Run("distinguishes integers above 2^53", func(t *testing.T) {
+		first := []byte(`{"protocolVersion":"2025-06-18","capabilities":{"experimental":{"limit":9007199254740992}}}`)
+		again := []byte(`{"protocolVersion":"2025-06-18","capabilities":{"experimental":{"limit":9007199254740993}}}`)
+		assert.False(t, sameContract(first, again))
+	})
+
+	t.Run("accepts equal numbers beyond float64 range", func(t *testing.T) {
+		first := []byte(`{"protocolVersion":"2025-06-18","capabilities":{"experimental":{"big":1e400}}}`)
+		again := []byte(`{"protocolVersion":"2025-06-18","capabilities":{"experimental":{"big":1e400}}}`)
+		assert.True(t, sameContract(first, again))
+	})
+
+	t.Run("treats equivalent numeric spellings as equal", func(t *testing.T) {
+		first := []byte(`{"protocolVersion":"2025-06-18","capabilities":{"experimental":{"n":1}}}`)
+		again := []byte(`{"protocolVersion":"2025-06-18","capabilities":{"experimental":{"n":1.0}}}`)
+		assert.True(t, sameContract(first, again))
+	})
+}
+
+func TestSessionLost_StaleGenerationDoesNotSuppressDelete(t *testing.T) {
+	b := newTestBridgeForUnit(t)
+	b.gen = 2
+	// Generation 2 is lost with gone=false (DELETE should still be sent).
+	b.sessionLost(2, false)
+	assert.True(t, b.lost)
+	assert.False(t, b.sessionGone)
+
+	// A late loss report from older generation 1 with gone=true must not
+	// mark generation 2's session as gone.
+	b.sessionLost(1, true)
+	assert.False(t, b.sessionGone)
+
+	// A loss report for the actually-lost generation 2 with gone=true does mark it gone.
+	b.sessionLost(2, true)
+	assert.True(t, b.sessionGone)
+}
+
+func TestServerRequest_PendingRejectionScopedToGeneration(t *testing.T) {
+	b := newTestBridgeForUnit(t)
+	b.gen = 2
+	// Simulate an in-flight rejection from older generation 1 for original id "1".
+	b.srvRejecting[srvRejectKey{gen: 1, idKey: "n:1"}] = struct{}{}
+
+	m, err := parseFrame([]byte(`{"jsonrpc":"2.0","id":1,"method":"roots/list"}`), "")
+	require.NoError(t, err)
+	b.serverRequest(m, 2, b.reqCtx.Done())
+
+	b.mu.Lock()
+	_, tracked := b.srvByOrig[m.idKey]
+	b.mu.Unlock()
+	assert.True(t, tracked, "new generation server request must not be dropped by older generation's pending rejection")
+}
+
+func TestReopen_DeletesOldSessionAfterExplicitTarget404(t *testing.T) {
+	c := newIdleCore(t, "inst-1", true)
+	o := defaultOptions(c.explicit())
+	h := startBridge(t, o)
+	c.openSession(h)
+	ready := c.sent(http.MethodPost, "notifications/initialized")
+	require.NotEmpty(t, ready)
+	firstSess := ready[0].header.Get(headerSession)
+	require.NotEmpty(t, firstSess)
+
+	// A 404 on an explicit --url target does not prove the backend session is
+	// gone; once the replayed initialize succeeds on the same instance with a
+	// new session id, the bridge should send DELETE for the old session id.
+	c.expire()
+	h.send(echoCall("2", "first"))
+	h.recvID(2)
+	h.send(echoCall("3", "after-reopen"))
+	h.recvID(3)
+
+	waitFor(t, "DELETE for old session after reopen", func() bool {
+		for _, rec := range c.sent(http.MethodDelete, "") {
+			if rec.header.Get(headerSession) == firstSess {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestReopen_SkipsDeleteWhenReinitializedWithSameSessionID(t *testing.T) {
+	const fixedSessionID = "same-session-id"
+	c := newIdleCore(t, "inst-1", true)
+
+	var mu sync.Mutex
+	var currentBackendSess string
+	var deleteCount int
+
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			mu.Lock()
+			deleteCount++
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		req, err := http.NewRequestWithContext(r.Context(), r.Method, c.explicit().URL+r.URL.RequestURI(), strings.NewReader(string(body)))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		req.Header = r.Header.Clone()
+		if req.Header.Get(headerSession) == fixedSessionID {
+			mu.Lock()
+			realID := currentBackendSess
+			mu.Unlock()
+			if realID != "" {
+				req.Header.Set(headerSession, realID)
+			}
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, vals := range resp.Header {
+			for _, v := range vals {
+				w.Header().Add(k, v)
+			}
+		}
+		if realID := resp.Header.Get(headerSession); realID != "" {
+			mu.Lock()
+			currentBackendSess = realID
+			mu.Unlock()
+			w.Header().Set(headerSession, fixedSessionID)
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer proxy.Close()
+
+	o := defaultOptions(Candidate{Kind: KindExplicit, URL: proxy.URL})
+	h := startBridge(t, o)
+	c.openSession(h)
+
+	c.expire()
+	h.send(echoCall("2", "first"))
+	h.recvID(2)
+	h.send(echoCall("3", "after-reopen"))
+	h.recvID(3)
+
+	waitFor(t, "replayed initialize", func() bool {
+		return len(c.inits()) >= 2
+	})
+	// Wait briefly to ensure any erroneous DELETE from reopen would have arrived.
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	gotDeletes := deleteCount
+	mu.Unlock()
+	assert.Zero(t, gotDeletes, "reopen must not DELETE the session when re-initialize returns the same session ID")
+}

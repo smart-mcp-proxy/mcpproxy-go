@@ -1,10 +1,11 @@
 package stdiobridge
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
-	"reflect"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -122,6 +123,14 @@ func (b *Bridge) startReopenLocked() {
 		return
 	}
 	b.awaitReopen = false
+	// Capture the old session headers when the core did not prove the session
+	// gone (for example a gateway in front of --url returned 404 while the
+	// backend still holds the session). DELETE is sent only after the replayed
+	// initialize confirms the same instance is still behind t (GH #2466).
+	var oldSess sessionHeaders
+	if !b.sessionGone && b.sess.id != "" {
+		oldSess = b.sess
+	}
 	// The instance stays pinned: the idle case is the same core. A connection
 	// or an answer of another one ends the bridge (tryInitialize).
 	b.sess, b.sessionGone = sessionHeaders{instance: b.sess.instance}, false
@@ -130,14 +139,14 @@ func (b *Bridge) startReopenLocked() {
 	p := &pending{msg: b.initReq.msg, request: true, done: true, replay: true, msgInitialized: b.initializedMsg}
 	go func() {
 		defer b.inflight.Done()
-		b.reopen(p, t)
+		b.reopen(p, t, oldSess)
 	}()
 }
 
 // reopen replays the handshake on t, the target the session was made on: the
 // transport kinds grant different authority, so it never moves to another one.
 // It retries within --wait only while nothing was delivered.
-func (b *Bridge) reopen(p *pending, t *target) {
+func (b *Bridge) reopen(p *pending, t *target, oldSess sessionHeaders) {
 	deadline := time.Now().Add(b.o.Wait)
 	backoff := sweepBackoffMin
 	for !b.stopping() {
@@ -156,6 +165,12 @@ func (b *Bridge) reopen(p *pending, t *target) {
 			cancel()
 		}
 		if left := time.Until(attemptEnd); ready && left > 0 && b.tryInitialize(p, t, left) {
+			b.mu.Lock()
+			currentID := b.sess.id
+			b.mu.Unlock()
+			if oldSess.id != "" && oldSess.id != currentID && !b.stopping() {
+				b.deleteSessionTarget(t, oldSess)
+			}
 			return
 		}
 		remaining := time.Until(deadline)
@@ -183,11 +198,68 @@ func sameContract(first, again []byte) bool {
 		ProtocolVersion string `json:"protocolVersion"`
 		Capabilities    any    `json:"capabilities"`
 	}
+	decode := func(raw []byte, dst *contract) bool {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		return dec.Decode(dst) == nil
+	}
 	var a, c contract
-	if json.Unmarshal(first, &a) != nil || json.Unmarshal(again, &c) != nil {
+	if !decode(first, &a) || !decode(again, &c) {
 		return false
 	}
-	return reflect.DeepEqual(a, c)
+	if a.ProtocolVersion != c.ProtocolVersion {
+		return false
+	}
+	return jsonValuesEqual(a.Capabilities, c.Capabilities)
+}
+
+func jsonValuesEqual(a, b any) bool {
+	switch av := a.(type) {
+	case nil:
+		return b == nil
+	case bool:
+		bv, ok := b.(bool)
+		return ok && av == bv
+	case string:
+		bv, ok := b.(string)
+		return ok && av == bv
+	case json.Number:
+		bv, ok := b.(json.Number)
+		if !ok {
+			return false
+		}
+		ra, oka := new(big.Rat).SetString(string(av))
+		rb, okb := new(big.Rat).SetString(string(bv))
+		if oka && okb {
+			return ra.Cmp(rb) == 0
+		}
+		return av == bv
+	case []any:
+		bv, ok := b.([]any)
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for i := range av {
+			if !jsonValuesEqual(av[i], bv[i]) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		bv, ok := b.(map[string]any)
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for k, val := range av {
+			bval, exists := bv[k]
+			if !exists || !jsonValuesEqual(val, bval) {
+				return false
+			}
+		}
+		return true
+	default:
+		return a == b
+	}
 }
 
 // announceLists tells the client to list again after a re-open: changes made

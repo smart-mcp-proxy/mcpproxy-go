@@ -125,12 +125,13 @@ type Bridge struct {
 	reservedFIFO  [][32]byte
 	srvByBridge   map[string]*srvReq
 	srvByOrig     map[string]*srvReq
-	srvRejecting  map[string]struct{} // original ids whose synthesised rejection is still being posted
+	srvRejecting  map[srvRejectKey]struct{} // (gen, original id) whose synthesised rejection is still being posted
 	srvTokens     map[string]*srvReq
 	nextSrv       uint64
 	nextTok       uint64
-	lost          bool // the generation ended; nothing more is sent
-	sessionGone   bool // the core proved the session gone: no DELETE
+	lost          bool   // the generation ended; nothing more is sent
+	lostGen       uint64 // the generation whose loss ended the bridge
+	sessionGone   bool   // the core proved the session gone: no DELETE
 	live          map[*exchange]struct{}
 
 	// Re-opening an expired idle session (reopen.go).
@@ -181,6 +182,11 @@ func (p *pending) closeWrote() {
 
 // srvReq maps a server→client request's bridge id to the core's original id
 // and progress token (FR-001).
+type srvRejectKey struct {
+	gen   uint64
+	idKey string
+}
+
 type srvReq struct {
 	bridgeID  string
 	origID    []byte
@@ -227,7 +233,7 @@ func New(o Options) *Bridge {
 		reserved:     map[[32]byte]struct{}{},
 		srvByBridge:  map[string]*srvReq{},
 		srvByOrig:    map[string]*srvReq{},
-		srvRejecting: map[string]struct{}{},
+		srvRejecting: map[srvRejectKey]struct{}{},
 		srvTokens:    map[string]*srvReq{},
 		live:         map[*exchange]struct{}{},
 		dispatched:   map[*pending]struct{}{},
@@ -499,7 +505,14 @@ func (b *Bridge) deleteSession() {
 	b.mu.Lock()
 	t, sh, gone := b.target, b.sess, b.sessionGone
 	b.mu.Unlock()
-	if t == nil || sh.id == "" || gone {
+	if gone {
+		return
+	}
+	b.deleteSessionTarget(t, sh)
+}
+
+func (b *Bridge) deleteSessionTarget(t *target, sh sessionHeaders) {
+	if t == nil || sh.id == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deleteTimeout)
@@ -1502,7 +1515,7 @@ func (b *Bridge) readPostStream(body io.Reader, gen uint64, matchKey string, ini
 // duplicate cannot reach the client meanwhile. It runs with b.mu held and
 // releases it.
 func (b *Bridge) rejectServerRequestLocked(gen uint64, m *message, code int, msg string) {
-	key := m.idKey
+	key := srvRejectKey{gen: gen, idKey: m.idKey}
 	b.srvRejecting[key] = struct{}{}
 	b.mu.Unlock()
 	released := false
@@ -1557,7 +1570,7 @@ func (b *Bridge) serverRequest(m *message, gen uint64, stop <-chan struct{}) {
 		b.mu.Unlock()
 		return
 	}
-	if _, rejecting := b.srvRejecting[m.idKey]; rejecting || b.srvByOrig[m.idKey] != nil {
+	if _, rejecting := b.srvRejecting[srvRejectKey{gen: gen, idKey: m.idKey}]; rejecting || b.srvByOrig[m.idKey] != nil {
 		b.mu.Unlock()
 		b.log.Debug("dropping a server request whose id is still outstanding")
 		return
@@ -1675,7 +1688,7 @@ func (b *Bridge) sessionLost(gen uint64, gone bool) {
 	defer b.mu.Unlock()
 	if b.gen == gen {
 		b.sessionLostLocked(gone)
-	} else if b.lost && gone {
+	} else if b.lost && gone && gen == b.lostGen {
 		b.sessionGone = true
 	}
 }
@@ -1688,6 +1701,7 @@ func (b *Bridge) sessionLostLocked(gone bool) {
 		return
 	}
 	b.lost = true
+	b.lostGen = b.gen
 	// The terminal cause is recorded before the new generation is visible,
 	// so a worker that observes the change cannot record its own first.
 	b.terminate(&ExitError{Code: 1, Line: msgLostLine})
