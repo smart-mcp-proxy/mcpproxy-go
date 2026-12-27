@@ -1446,7 +1446,7 @@ func replaceOutsideProtectedWords(s, target, repl string) string {
 		start := i + idx
 		end := start + len(target)
 		var protected bool
-		if start < lastTokEnd {
+		if end <= lastTokEnd {
 			protected = lastProtected
 		} else {
 			tokStart := start

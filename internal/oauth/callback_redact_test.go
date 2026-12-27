@@ -312,6 +312,12 @@ func TestRedactSubmittedCode_ShortCodeInsideUnknownTokens(t *testing.T) {
 			wantAbsent: "z9",
 			wantKeep:   []string{"rejected ***REDACTED***"},
 		},
+		{
+			name:     "match crossing cached token boundary is not skipped",
+			msg:      "rejected code_verİfierİ",
+			code:     "rİ",
+			wantKeep: []string{"code_verİfie***REDACTED***"},
+		},
 	}
 
 	for _, tc := range cases {

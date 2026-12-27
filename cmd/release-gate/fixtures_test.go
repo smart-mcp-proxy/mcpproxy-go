@@ -136,3 +136,25 @@ func TestStripQueryFromError_EscapedQuoteInQuotedURL(t *testing.T) {
 		t.Fatalf("stripQueryFromError lost trailing context: %q", got)
 	}
 }
+
+func TestStripQueryFromError_UnquotedQueryWithSpaces(t *testing.T) {
+	msg := "malformed Location http://127.0.0.1:1/oauth/callback?note=hello world&code=FAKE_CODE"
+	got := stripQueryFromError(msg)
+	if strings.Contains(got, "FAKE_CODE") {
+		t.Fatalf("stripQueryFromError leaked code after space in unquoted URL: %q", got)
+	}
+	if got != "malformed Location http://127.0.0.1:1/oauth/callback?<redacted>" {
+		t.Fatalf("unexpected redacted output: %q", got)
+	}
+}
+
+func TestStripQueryFromError_QuotedURLWithSpaceBeforeQuery(t *testing.T) {
+	msg := `parse "/bad%ZZ path?note=hello world&state=FAKE_STATE": invalid URL escape "%ZZ"`
+	got := stripQueryFromError(msg)
+	if strings.Contains(got, "FAKE_STATE") {
+		t.Fatalf("stripQueryFromError leaked state in quoted URL with space in path: %q", got)
+	}
+	if !strings.HasSuffix(got, `": invalid URL escape "%ZZ"`) {
+		t.Fatalf("stripQueryFromError lost trailing context: %q", got)
+	}
+}
