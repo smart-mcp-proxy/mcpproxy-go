@@ -98,6 +98,13 @@ type commitTestHooks struct {
 	// after they read the server data they display (review round 1: the
 	// displayed config and the incarnation come from one snapshot).
 	serverViewAfterRead func()
+	// beforeOrphanDeleteLock runs in cleanupOrphanedIndexEntries after
+	// findOrphanedIndexServers identifies an orphan and before acquiring
+	// captureSnapLock to re-check ownership and delete its tools (issue #2427).
+	beforeOrphanDeleteLock func(serverName string)
+	// disableOrphanCleanup suppresses background cleanupOrphanedIndexEntries
+	// in tests that verify explicit quarantine purge doors in isolation.
+	disableOrphanCleanup atomic.Bool
 }
 
 // workerActHooks are the Spec 116 PR3 worker seams (plan.md §Test seams).
@@ -210,6 +217,13 @@ func (r *Runtime) ApprovalLockWaitersForTest(serverName string) int {
 // the runtime.
 func (r *Runtime) SetApprovalAfterCaptureHookForTest(fn func(serverName string, incarnation int64)) {
 	r.testHooks.approvalAfterCapture = fn
+}
+
+// SetDisableOrphanCleanupForTest suppresses background orphan index cleanup.
+// Test-only: used by server-level quarantine purge tests so background cleanup
+// cannot race with seeded residual index entries.
+func (r *Runtime) SetDisableOrphanCleanupForTest(disable bool) {
+	r.testHooks.disableOrphanCleanup.Store(disable)
 }
 
 // MarkToolReviewDirtyForTest marks serverName review-dirty at seq, as a

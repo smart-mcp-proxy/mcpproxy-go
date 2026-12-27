@@ -200,8 +200,10 @@ func TestCleanupOrphanedIndexEntries_PrunesQuarantinedServerWithRegisteredClient
 }
 
 // Issue #2427 (window 2): cleanupOrphanedIndexEntries must serialize its
-// ownership re-check and delete under captureSnapLock so a server re-added and
-// indexed while cleanup is waiting for the lock keeps its freshly indexed tools.
+// ownership re-check and delete under captureSnapLock so a server re-enabled,
+// given a registered client, and indexed after findOrphanedIndexServers runs
+// keeps its freshly indexed tools. Removing the re-check under captureSnapLock
+// causes this test to fail deterministically.
 func TestCleanupOrphanedIndexEntries_ReChecksOwnershipUnderCaptureLock(t *testing.T) {
 	const name = "readded-mid-cleanup"
 	rt, _ := newSpec116Runtime(t, nil,
@@ -209,10 +211,15 @@ func TestCleanupOrphanedIndexEntries_ReChecksOwnershipUnderCaptureLock(t *testin
 	)
 	indexTwoTools(t, rt, name)
 
-	// Hold captureSnapLock so cleanup finds "readded-mid-cleanup" as an orphan
-	// (currently disabled) and then blocks before deleting its tools.
-	lock := rt.captureSnapLock(name)
-	lock.Lock()
+	foundOrphan := make(chan struct{})
+	proceedDelete := make(chan struct{})
+	rt.testHooks.beforeOrphanDeleteLock = func(serverName string) {
+		if serverName == name {
+			close(foundOrphan)
+			<-proceedDelete
+		}
+	}
+	t.Cleanup(func() { rt.testHooks.beforeOrphanDeleteLock = nil })
 
 	done := make(chan struct{})
 	go func() {
@@ -220,16 +227,24 @@ func TestCleanupOrphanedIndexEntries_ReChecksOwnershipUnderCaptureLock(t *testin
 		rt.cleanupOrphanedIndexEntries()
 	}()
 
-	// Give cleanup time to finish findOrphanedIndexServers and block on captureSnapLock.
-	time.Sleep(30 * time.Millisecond)
+	// Wait until cleanup has already classified name as an orphan and is about
+	// to acquire captureSnapLock to delete its tools.
+	<-foundOrphan
 
-	// Re-enable the server in config before releasing the lock.
+	// Re-enable the server, wait for its client to be installed, and index its
+	// fresh tools while cleanup is paused before the lock/re-check.
 	_, err := rt.Commit("test", func(tx *CommitTx) error {
 		return tx.SetEnabled(name, true)
 	})
 	require.NoError(t, err)
-	lock.Unlock()
+	require.Eventually(t, func() bool {
+		_, ok := rt.upstreamManager.GetClient(name)
+		return ok
+	}, 10*time.Second, 5*time.Millisecond, "connect worker installs the re-enabled server's client")
+	indexTwoTools(t, rt, name)
 
+	// Resume cleanup; the re-check under captureSnapLock must skip deletion.
+	close(proceedDelete)
 	<-done
 
 	tools, err := rt.indexManager.GetToolsByServer(name)

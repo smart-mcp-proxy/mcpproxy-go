@@ -470,18 +470,18 @@ func (r *Runtime) discoverAndIndexTools(ctx context.Context, dueOnly bool) error
 		return nil
 	}
 
-	// Snapshot the set of currently-known servers (registered clients plus
-	// configured servers whose client may be unregistered during reconnect) so
-	// we only prune entries for servers removed from config (issue #2427).
+	// Snapshot registered clients for the fallback pass below.
 	knownServers := r.upstreamManager.GetAllServerNames()
-	knownServerSet := r.knownServerNamesForLastGoodPrune()
 
-	// Prune entries for servers removed from config. Fresh snapshots are NOT
-	// published here: each server's snapshot, capture stamp and approval
-	// records are committed together under captureSnapLock by
-	// commitDiscoveredTools, so a concurrent review never reads one
+	// Prune entries for servers removed from config. Build knownServerSet while
+	// holding lastGoodToolsMu so a server added and published concurrently
+	// cannot lose its newly published snapshot/capture stamp (issue #2427).
+	// Fresh snapshots are NOT published here: each server's snapshot, capture
+	// stamp and approval records are committed together under captureSnapLock
+	// by commitDiscoveredTools, so a concurrent review never reads one
 	// generation's records with another's stamp.
 	r.lastGoodToolsMu.Lock()
+	knownServerSet := r.knownServerNamesForLastGoodPrune()
 	for serverName := range r.lastGoodTools {
 		if _, ok := knownServerSet[serverName]; !ok {
 			delete(r.lastGoodTools, serverName)
@@ -3001,7 +3001,7 @@ func (r *Runtime) HandleUpstreamServerChange(ctx context.Context) {
 }
 
 func (r *Runtime) cleanupOrphanedIndexEntries() {
-	if r.indexManager == nil || r.upstreamManager == nil {
+	if r.indexManager == nil || r.upstreamManager == nil || r.testHooks.disableOrphanCleanup.Load() {
 		return
 	}
 
@@ -3016,13 +3016,16 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 
 	var removedCount int
 	for _, indexedServer := range orphans {
+		if h := r.testHooks.beforeOrphanDeleteLock; h != nil {
+			h(indexedServer)
+		}
 		// Serialize the re-check and delete against commitDiscoveredTools
 		// (which holds captureSnapLock while indexing) so a corrective commit
 		// that installed a client and indexed tools after findOrphanedIndexServers
 		// cannot have its fresh index entries wiped (issue #2427).
 		lock := r.captureSnapLock(indexedServer)
 		lock.Lock()
-		if r.isIndexOwnerServer(indexedServer) {
+		if r.testHooks.disableOrphanCleanup.Load() || r.isIndexOwnerServer(indexedServer) {
 			lock.Unlock()
 			continue
 		}
