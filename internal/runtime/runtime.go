@@ -3229,15 +3229,12 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 
 				// Generate server key matching PersistentTokenStore format.
 				// The token is stored under the URL with references resolved, so
-				// prefer the instance's key over one built from the configured
-				// text (issue #2445).
+				// prefer the manager's URL-matched resolved key (live or
+				// remembered for disabled servers) over one built from the
+				// configured text (issues #2445, #2461).
 				serverKey := oauth.GenerateServerKey(serverStatus.Name, url)
 				if r.upstreamManager != nil {
-					if client, ok := r.upstreamManager.GetClient(serverStatus.Name); ok && client != nil {
-						if k := client.OAuthServerKey(); k != "" {
-							serverKey = k
-						}
-					}
+					serverKey = r.upstreamManager.OAuthServerKeyForURL(serverStatus.Name, url)
 				}
 
 				r.logger.Debug("Generated OAuth token lookup key",
@@ -4102,13 +4099,13 @@ func (r *Runtime) HealthRefreshState(name string, cfg *config.ServerConfig) *oau
 	// not "sign in again".
 	if cfg != nil && cfg.URL != "" {
 		var binding commitview.CredentialBinding
-		// The instance's key: its URL with references resolved (issue #2292).
+		// The instance's key: its URL with references resolved (issues #2292, #2461).
 		key := oauth.GenerateServerKey(name, cfg.URL)
 		if r.upstreamManager != nil {
+			key = r.upstreamManager.OAuthServerKeyForURL(name, cfg.URL)
 			if client, ok := r.upstreamManager.GetClient(name); ok && client != nil {
-				binding = client.CredentialBinding()
-				if k := client.OAuthServerKey(); k != "" {
-					key = k
+				if clientCfg := client.GetConfig(); clientCfg != nil && clientCfg.URL == cfg.URL {
+					binding = client.CredentialBinding()
 				}
 			}
 		}

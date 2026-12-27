@@ -136,6 +136,10 @@ func (m *Manager) AdvanceGenerations(changes []GenerationChange) AdvanceResult {
 			if old := m.unregisterLocked(ch.Name); old != nil {
 				res.Unregistered = append(res.Unregistered, old)
 			}
+			// Permanent removal (or the old-name side of a rename): drop any
+			// remembered OAuth key so the map stays bounded and a purged
+			// server's key cannot outlive its removal (issue #2461).
+			delete(m.oauthKeys, ch.Name)
 			limiterRetire = append(limiterRetire, ch.Name)
 			continue
 		}
@@ -148,6 +152,9 @@ func (m *Manager) AdvanceGenerations(changes []GenerationChange) AdvanceResult {
 			buildFailed: had && prev.present && prev.buildFailed && !pending})
 		client, registered := m.clients[ch.Name]
 		if !registered || client == nil {
+			if ch.Replaced || (moved && ch.Reconnect) {
+				delete(m.oauthKeys, ch.Name)
+			}
 			continue
 		}
 		switch {
@@ -157,8 +164,27 @@ func (m *Manager) AdvanceGenerations(changes []GenerationChange) AdvanceResult {
 			// built for; a binding move (remove and re-add, OAuth config
 			// change) always replaces it.
 			!ch.Binding.IsZero() && client.CredentialBinding() != ch.Binding:
-			if old := m.unregisterLocked(ch.Name); old != nil {
+			old := m.unregisterLocked(ch.Name)
+			if old != nil {
 				res.Unregistered = append(res.Unregistered, old)
+			}
+			// Keep the remembered OAuth key only when the server is being
+			// disabled with the same connection config (ignoring Enabled, since
+			// ConnectionEquivalent compares Enabled) and binding. Any
+			// replacement, reconnect, connection edit, or binding move clears
+			// it so a rotated reference or re-applied config cannot report a
+			// stale token as authenticated (issue #2461).
+			keepRemembered := false
+			if old != nil && !ch.Replaced && ch.Config != nil && !ch.Config.Enabled &&
+				(ch.Binding.IsZero() || old.CredentialBinding() == ch.Binding) {
+				if oldCfg := old.GetConfig(); oldCfg != nil {
+					cmpCfg := *ch.Config
+					cmpCfg.Enabled = oldCfg.Enabled
+					keepRemembered = config.ConnectionEquivalent(oldCfg, &cmpCfg)
+				}
+			}
+			if !keepRemembered {
+				delete(m.oauthKeys, ch.Name)
 			}
 			if ch.Config != nil {
 				limiterApply = append(limiterApply, ch.Config)
@@ -343,6 +369,7 @@ func (m *Manager) unregisterLocked(name string) *managed.Client {
 	old, ok := m.clients[name]
 	statsName := name
 	if ok {
+		m.recordOAuthKeyLocked(name, old)
 		delete(m.clients, name)
 		if old != nil {
 			if cfg := old.GetConfig(); cfg != nil && cfg.Name != "" {
@@ -393,6 +420,7 @@ func SetRetireObserverForTest(fn func(server string, d time.Duration)) (restore 
 // captureMu W + mu W.
 func (m *Manager) installLocked(name string, client *managed.Client) {
 	m.clients[name] = client
+	m.recordOAuthKeyLocked(name, client)
 }
 
 // newWiredClientLocked builds an instance for cfg stamped with gen and wires
