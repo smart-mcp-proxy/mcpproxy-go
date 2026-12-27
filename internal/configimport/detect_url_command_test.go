@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -173,6 +174,30 @@ func TestCommandParser_PreviewNeverExecutes(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("preview must never execute the pasted command")
+	}
+}
+
+// A quoted word such as "GITHUB_TOKEN=ghp_..." is the command, and that
+// command used to become the server name. The name then carried the secret
+// into the preview, the rename warning, and the saved config.
+func TestSuggestNameFromCommand_SkipsCredentialShapedCommand(t *testing.T) {
+	const secret = "ghp_1234567890abcdefghijABCDEFGHIJ123456"
+	name := SuggestNameFromCommand([]string{"GITHUB_TOKEN=" + secret, "npx", "demo"})
+	if strings.Contains(name, secret) {
+		t.Fatalf("suggested name %q contains the command secret", name)
+	}
+	if name != "demo" {
+		t.Fatalf("suggested name = %q, want demo", name)
+	}
+
+	alone := SuggestNameFromCommand([]string{"GITHUB_TOKEN=" + secret})
+	if strings.Contains(alone, secret) || alone == "" {
+		t.Fatalf("suggested name for a lone secret command = %q", alone)
+	}
+
+	runner := SuggestNameFromCommand([]string{"npx", "-y", secret})
+	if strings.Contains(runner, secret) {
+		t.Fatalf("suggested name %q contains the package secret", runner)
 	}
 }
 

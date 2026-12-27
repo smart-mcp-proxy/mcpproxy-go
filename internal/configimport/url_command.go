@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwords"
 )
 
@@ -131,6 +132,12 @@ func SuggestNameFromCommand(parts []string) string {
 	if len(parts) == 0 {
 		return "pasted-server"
 	}
+	// A quoted assignment such as "GITHUB_TOKEN=ghp_..." is the command, and
+	// using it as the name would put the secret in the preview and the saved
+	// server name. Name the server from the rest of the line instead.
+	if oauth.LiveRedaction.Leaf("command", parts[0]) != parts[0] {
+		return SuggestNameFromCommand(parts[1:])
+	}
 	base := parts[0]
 	if idx := strings.LastIndexByte(base, '/'); idx >= 0 && idx+1 < len(base) {
 		base = base[idx+1:]
@@ -147,6 +154,9 @@ func SuggestNameFromCommand(parts []string) string {
 			}
 			if idx := strings.IndexByte(pkg, '@'); idx > 0 {
 				pkg = pkg[:idx]
+			}
+			if oauth.LiveRedaction.Leaf("command", pkg) != pkg {
+				continue
 			}
 			return pkg
 		}
