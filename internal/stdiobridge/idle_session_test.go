@@ -762,7 +762,7 @@ func TestServerRequest_PendingRejectionScopedToGeneration(t *testing.T) {
 	assert.True(t, tracked, "new generation server request must not be dropped by older generation's pending rejection")
 }
 
-func TestReopen_DeletesOldSessionAfterGateway404(t *testing.T) {
+func TestReopen_DeletesOldSessionAfterExplicitTarget404(t *testing.T) {
 	c := newIdleCore(t, "inst-1", true)
 	o := defaultOptions(c.explicit())
 	h := startBridge(t, o)
@@ -772,9 +772,9 @@ func TestReopen_DeletesOldSessionAfterGateway404(t *testing.T) {
 	firstSess := ready[0].header.Get(headerSession)
 	require.NotEmpty(t, firstSess)
 
-	// Gateway 404 on an explicit --url target does not prove the backend
-	// session is gone; once the replayed initialize succeeds on the same
-	// instance, the bridge should send DELETE for the old session id.
+	// A 404 on an explicit --url target does not prove the backend session is
+	// gone; once the replayed initialize succeeds on the same instance with a
+	// new session id, the bridge should send DELETE for the old session id.
 	c.expire()
 	h.send(echoCall("2", "first"))
 	h.recvID(2)
@@ -789,4 +789,78 @@ func TestReopen_DeletesOldSessionAfterGateway404(t *testing.T) {
 		}
 		return false
 	})
+}
+
+func TestReopen_SkipsDeleteWhenReinitializedWithSameSessionID(t *testing.T) {
+	const fixedSessionID = "same-session-id"
+	c := newIdleCore(t, "inst-1", true)
+
+	var mu sync.Mutex
+	var currentBackendSess string
+	var deleteCount int
+
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			mu.Lock()
+			deleteCount++
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		req, err := http.NewRequestWithContext(r.Context(), r.Method, c.explicit().URL+r.URL.RequestURI(), strings.NewReader(string(body)))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		req.Header = r.Header.Clone()
+		if req.Header.Get(headerSession) == fixedSessionID {
+			mu.Lock()
+			realID := currentBackendSess
+			mu.Unlock()
+			if realID != "" {
+				req.Header.Set(headerSession, realID)
+			}
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, vals := range resp.Header {
+			for _, v := range vals {
+				w.Header().Add(k, v)
+			}
+		}
+		if realID := resp.Header.Get(headerSession); realID != "" {
+			mu.Lock()
+			currentBackendSess = realID
+			mu.Unlock()
+			w.Header().Set(headerSession, fixedSessionID)
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer proxy.Close()
+
+	o := defaultOptions(Candidate{Kind: KindExplicit, URL: proxy.URL})
+	h := startBridge(t, o)
+	c.openSession(h)
+
+	c.expire()
+	h.send(echoCall("2", "first"))
+	h.recvID(2)
+	h.send(echoCall("3", "after-reopen"))
+	h.recvID(3)
+
+	waitFor(t, "replayed initialize", func() bool {
+		return len(c.inits()) >= 2
+	})
+	// Wait briefly to ensure any erroneous DELETE from reopen would have arrived.
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	gotDeletes := deleteCount
+	mu.Unlock()
+	assert.Zero(t, gotDeletes, "reopen must not DELETE the session when re-initialize returns the same session ID")
 }
