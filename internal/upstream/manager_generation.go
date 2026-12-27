@@ -169,15 +169,20 @@ func (m *Manager) AdvanceGenerations(changes []GenerationChange) AdvanceResult {
 				res.Unregistered = append(res.Unregistered, old)
 			}
 			// Keep the remembered OAuth key only when the server is being
-			// disabled with the same connection config and binding. Any
+			// disabled with the same connection config (ignoring Enabled, since
+			// ConnectionEquivalent compares Enabled) and binding. Any
 			// replacement, reconnect, connection edit, or binding move clears
 			// it so a rotated reference or re-applied config cannot report a
 			// stale token as authenticated (issue #2461).
-			keepRemembered := old != nil &&
-				!ch.Replaced &&
-				ch.Config != nil && !ch.Config.Enabled &&
-				config.ConnectionEquivalent(old.GetConfig(), ch.Config) &&
-				(ch.Binding.IsZero() || old.CredentialBinding() == ch.Binding)
+			keepRemembered := false
+			if old != nil && !ch.Replaced && ch.Config != nil && !ch.Config.Enabled &&
+				(ch.Binding.IsZero() || old.CredentialBinding() == ch.Binding) {
+				if oldCfg := old.GetConfig(); oldCfg != nil {
+					cmpCfg := *ch.Config
+					cmpCfg.Enabled = oldCfg.Enabled
+					keepRemembered = config.ConnectionEquivalent(oldCfg, &cmpCfg)
+				}
+			}
 			if !keepRemembered {
 				delete(m.oauthKeys, ch.Name)
 			}

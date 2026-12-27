@@ -259,3 +259,74 @@ func TestHealthRefreshStateAndCommitForget_DisabledReferenceURL(t *testing.T) {
 	assert.Nil(t, rt.HealthRefreshState("status-refresh-ref", &cfg),
 		"commitForgetRefreshState should have forgotten refresh state under remembered resolved key")
 }
+
+// Issue #2461: disabling a signed-in server through AdvanceGenerations (the
+// real Web UI / CLI / REST disable path) must retain the remembered key so
+// GetAllServers still reports authenticated: true, while changing the URL in
+// the same commit must drop the remembered key.
+func TestAdvanceGenerations_DisableReferenceURL(t *testing.T) {
+	t.Run("normal disable keeps remembered key and authenticated status", func(t *testing.T) {
+		rt := newStaleTokenRuntime(t)
+		resolvedKey, _ := referenceURLServer(t, rt, "status-disable-ag-ref")
+		clientObj, ok := rt.upstreamManager.GetClient("status-disable-ag-ref")
+		require.True(t, ok)
+
+		disabledCfg := *clientObj.GetConfig()
+		disabledCfg.Enabled = false
+		require.NoError(t, rt.storageManager.SaveUpstreamServer(&disabledCfg))
+		rt.upstreamManager.AdvanceGenerations([]upstream.GenerationChange{
+			{
+				Name:    "status-disable-ag-ref",
+				Present: true,
+				Gen:     clientObj.Generation() + 1,
+				Config:  &disabledCfg,
+				Binding: clientObj.CredentialBinding(),
+			},
+		})
+
+		assert.Equal(t, resolvedKey, rt.upstreamManager.OAuthServerKeyForURL("status-disable-ag-ref", disabledCfg.URL))
+
+		rt.Supervisor().StateView().UpdateServer(disabledCfg.Name, func(s *stateview.ServerStatus) {
+			s.Name = disabledCfg.Name
+			s.Config = &disabledCfg
+			s.Enabled = false
+			s.Connected = false
+			s.State = "disabled"
+		})
+		servers, err := rt.GetAllServers()
+		require.NoError(t, err)
+		found := false
+		for _, s := range servers {
+			if s["name"] == "status-disable-ag-ref" {
+				found = true
+				assert.Equal(t, true, s["authenticated"])
+			}
+		}
+		require.True(t, found)
+	})
+
+	t.Run("disable with URL change drops remembered key", func(t *testing.T) {
+		rt := newStaleTokenRuntime(t)
+		resolvedKey, _ := referenceURLServer(t, rt, "status-disable-urlchange-ref")
+		clientObj, ok := rt.upstreamManager.GetClient("status-disable-urlchange-ref")
+		require.True(t, ok)
+		origURL := clientObj.GetConfig().URL
+
+		editedCfg := *clientObj.GetConfig()
+		editedCfg.Enabled = false
+		editedCfg.URL = "https://${env:OTHER_TENANT}.example.com/mcp"
+		rt.upstreamManager.AdvanceGenerations([]upstream.GenerationChange{
+			{
+				Name:    "status-disable-urlchange-ref",
+				Present: true,
+				Gen:     clientObj.Generation() + 1,
+				Config:  &editedCfg,
+				Binding: clientObj.CredentialBinding(),
+			},
+		})
+
+		fallback := oauth.GenerateServerKey("status-disable-urlchange-ref", origURL)
+		assert.Equal(t, fallback, rt.upstreamManager.OAuthServerKeyForURL("status-disable-urlchange-ref", origURL))
+		assert.NotEqual(t, resolvedKey, fallback)
+	})
+}
