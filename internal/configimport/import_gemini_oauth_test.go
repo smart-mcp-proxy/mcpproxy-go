@@ -131,3 +131,72 @@ func TestImport_HTTPOAuthMixedFile(t *testing.T) {
 		})
 	}
 }
+
+func TestImport_GeminiDroppedRedirectURIWarningRedactsUserinfoAndQuery(t *testing.T) {
+	_, oauth, warnings := importHTTPOAuth(t, map[string]string{"remote": `{
+		"enabled": true,
+		"redirectUri": "https://user:supersecret@auth.example.com:8443/cb?token=tok123#frag"
+	}`})
+
+	require.NotNil(t, oauth["remote"])
+	assert.Empty(t, oauth["remote"].RedirectURI)
+	assert.Contains(t, warnings["remote"], "auth.example.com:8443")
+	assert.Contains(t, warnings["remote"], "dropped")
+	assert.NotContains(t, warnings["remote"], "supersecret")
+	assert.NotContains(t, warnings["remote"], "user:")
+	assert.NotContains(t, warnings["remote"], "tok123")
+	assert.NotContains(t, warnings["remote"], "frag")
+}
+
+func TestImport_GeminiMalformedSiblingOAuthSkipsWithWarning(t *testing.T) {
+	content := []byte(`{"mcpServers":{
+		"good": {"type": "http", "url": "https://example.com/good", "oauth": {"enabled": true, "scopes": ["read"]}},
+		"bad":  {"type": "http", "url": "https://example.com/bad", "oauth": "not-an-object"}
+	}}`)
+	result, err := Import(content, nil)
+	require.NoError(t, err)
+	require.Equal(t, FormatGemini, result.Format)
+	require.Len(t, result.Imported, 2, "failed: %v", result.Failed)
+
+	byName := map[string]*ImportedServer{}
+	for _, s := range result.Imported {
+		byName[s.Server.Name] = s
+	}
+	require.NotNil(t, byName["good"])
+	require.NotNil(t, byName["good"].Server.OAuth)
+	assert.Equal(t, []string{"read"}, byName["good"].Server.OAuth.Scopes)
+
+	require.NotNil(t, byName["bad"])
+	assert.Nil(t, byName["bad"].Server.OAuth)
+	assert.Contains(t, strings.Join(byName["bad"].Warnings, "\n"), "oauth field is malformed")
+}
+
+func TestImport_GeminiDynamicOAuthDropsUnusedClientSecret(t *testing.T) {
+	_, oauth, warnings := importHTTPOAuth(t, map[string]string{"remote": `{
+		"enabled": true,
+		"clientSecret": "${env:MISSING_SECRET}",
+		"scopes": ["read"]
+	}`})
+
+	require.NotNil(t, oauth["remote"])
+	assert.Empty(t, oauth["remote"].ClientID)
+	assert.Empty(t, oauth["remote"].ClientSecret)
+	assert.Equal(t, []string{"read"}, oauth["remote"].Scopes)
+	assert.Contains(t, warnings["remote"], "oauth.clientSecret was dropped")
+	assert.NotContains(t, warnings["remote"], "MISSING_SECRET")
+}
+
+func TestImport_GeminiStandaloneSSEWithDynamicOAuth(t *testing.T) {
+	content := []byte(`{"mcpServers":{
+		"sse-only": {"type": "sse", "url": "https://example.com/sse", "oauth": {"enabled": true, "scopes": ["read"]}}
+	}}`)
+	result, err := Import(content, nil)
+	require.NoError(t, err)
+	require.Equal(t, FormatGemini, result.Format)
+	require.Len(t, result.Imported, 1, "failed: %v", result.Failed)
+
+	s := result.Imported[0].Server
+	assert.Equal(t, "sse", s.Protocol)
+	require.NotNil(t, s.OAuth)
+	assert.Equal(t, []string{"read"}, s.OAuth.Scopes)
+}

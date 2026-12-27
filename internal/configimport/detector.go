@@ -253,13 +253,14 @@ func tryDetectJSON(content []byte) *DetectionResult {
 		}
 	}
 
-	// "gemini mcp add --transport http" writes url plus type "http" too, and
-	// Claude Code's parser would drop most of its oauth block.
-	if hasGeminiHTTPOAuth(serversMap) {
+	// "gemini mcp add" writes an oauth block with enabled: true (for http, sse,
+	// or bare-url entries). Claude Code and Cursor parsers would drop most or
+	// all of that oauth block.
+	if hasGeminiOAuth(serversMap) {
 		return &DetectionResult{
 			Format:     FormatGemini,
 			Confidence: "medium",
-			Indicators: []string{"json_format", "mcpServers_key", "type_http", "gemini_oauth_object"},
+			Indicators: []string{"json_format", "mcpServers_key", "gemini_oauth_object"},
 		}
 	}
 
@@ -360,11 +361,11 @@ func tryDetectJSON(content []byte) *DetectionResult {
 	}
 }
 
-// hasGeminiHTTPOAuth reports whether a server of type "http" has an oauth block
-// that imports as Gemini's. The format counts for the whole file, so it is false
-// when another block would lose something as Gemini's: one with a key that only
-// Claude Code has, or with a client ID that Gemini's mapping leaves out.
-func hasGeminiHTTPOAuth(servers map[string]interface{}) bool {
+// hasGeminiOAuth reports whether any server has an oauth block that imports as
+// Gemini's. The format counts for the whole file, so it is false when another
+// block would lose something as Gemini's: one with a key that only Claude Code
+// has, or with a client ID that Gemini's mapping leaves out.
+func hasGeminiOAuth(servers map[string]interface{}) bool {
 	found := false
 	for _, server := range servers {
 		serverMap, _ := server.(map[string]interface{})
@@ -379,7 +380,7 @@ func hasGeminiHTTPOAuth(servers map[string]interface{}) bool {
 			return false
 		}
 		if importsAsGeminiOAuth(oauth) {
-			found = found || serverMap["type"] == "http"
+			found = found || serverMap["type"] == "http" || serverMap["type"] == "sse"
 		} else if clientID, _ := oauth["clientId"].(string); clientID != "" {
 			return false
 		}
