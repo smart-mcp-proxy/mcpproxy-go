@@ -190,9 +190,56 @@ func TestStripQueryFromError_UnquotedURLWithQuoteAndBareCR(t *testing.T) {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	})
+
+	t.Run("quote after whitespace inside unquoted URL redacts to end of line", func(t *testing.T) {
+		msg := "Location: http://localhost/cb\"x \"y?a=b\"&code=FAKE\x7f"
+		got := stripQueryFromError(msg)
+		want := `Location: http://localhost/cb"x "y?<redacted>`
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("newline resets mid-token quote state for following quoted URL", func(t *testing.T) {
+		msg := "Location: http://localhost/cb\"x \"y?a=b\"&code=FAKE\x7f\nparse \"http://127.0.0.1:1/ok?k=SECRET\": err"
+		got := stripQueryFromError(msg)
+		want := "Location: http://localhost/cb\"x \"y?<redacted>\nparse \"http://127.0.0.1:1/ok?<redacted>\": err"
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
 }
 
-func TestStripQueryFromError_ManyQuotedURLsLinear(t *testing.T) {
+func TestStripQueryFromError_BackslashBeforeQueryInQuotedURL(t *testing.T) {
+	t.Run("single backslash before query", func(t *testing.T) {
+		msg := "Location: \"http://localhost/cb\\?code=FAKE\x7f\""
+		got := stripQueryFromError(msg)
+		want := `Location: "http://localhost/cb\?<redacted>"`
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("escaped backslash before query", func(t *testing.T) {
+		msg := "Location: \"http://localhost/cb\\\\?code=FAKE\x7f\""
+		got := stripQueryFromError(msg)
+		want := `Location: "http://localhost/cb\\?<redacted>"`
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("escaped quote and trailing escaped backslash inside query", func(t *testing.T) {
+		msg := "parse \"http://localhost/cb?a=\\\"&code=FAKE\\\\\": trailing"
+		got := stripQueryFromError(msg)
+		want := `parse "http://localhost/cb?<redacted>": trailing`
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+}
+
+func TestStripQueryFromError_ManyQuotedURLsOutput(t *testing.T) {
 	const count = 20000
 	var sb strings.Builder
 	for i := 0; i < count; i++ {

@@ -257,11 +257,13 @@ func completeOAuthFlow(ctx context.Context, authURL string) error {
 // stripQueryFromError removes query strings (such as "?code=...") from error
 // text produced by net/url or net/http when parsing a malformed redirect
 // Location header in a single O(n) pass. When a URL is %q-quoted (opened by
-// '"' at a token boundary, as net/url formats it), escaped quotes (\") do not
-// terminate the query string; when the URL is unquoted (as net/http's MIME
-// header error formats it), literal '"' characters inside the URL do not open a
-// quoted string and the query extends until a line break (\n or \r\n) or the
-// end of the message so spaces or bare \r cannot leak trailing parameters.
+// '"' at a token boundary, as net/url formats it), only escaped quotes (\") and
+// escaped backslashes (\\) are consumed as pairs so other backslash sequences
+// such as \? still expose the query delimiter. When a URL is unquoted (as
+// net/http's MIME header error formats it), a literal '"' inside a token marks
+// the rest of the line as unquoted so later quotes at token boundaries cannot
+// open quoted mode mid-value; the query extends until a line break (\n or \r\n)
+// or the end of the message so spaces or bare \r cannot leak trailing params.
 func stripQueryFromError(msg string) string {
 	if strings.IndexByte(msg, '?') < 0 {
 		return msg
@@ -270,10 +272,11 @@ func stripQueryFromError(msg string) string {
 	b.Grow(len(msg))
 	quoted := false
 	inToken := false
+	sawMidTokenQuote := false
 	for i := 0; i < len(msg); {
 		ch := msg[i]
 		if quoted {
-			if ch == '\\' && i+1 < len(msg) {
+			if ch == '\\' && i+1 < len(msg) && (msg[i+1] == '"' || msg[i+1] == '\\') {
 				b.WriteString(msg[i : i+2])
 				i += 2
 				continue
@@ -289,7 +292,7 @@ func stripQueryFromError(msg string) string {
 				b.WriteString("?<redacted>")
 				i++
 				for i < len(msg) {
-					if msg[i] == '\\' && i+1 < len(msg) {
+					if msg[i] == '\\' && i+1 < len(msg) && (msg[i+1] == '"' || msg[i+1] == '\\') {
 						i += 2
 						continue
 					}
@@ -318,14 +321,23 @@ func stripQueryFromError(msg string) string {
 			continue
 		}
 
-		if ch == '"' && !inToken {
-			quoted = true
+		if ch == '"' {
+			if !inToken && !sawMidTokenQuote {
+				quoted = true
+			} else if inToken {
+				sawMidTokenQuote = true
+			}
 			b.WriteByte(ch)
 			i++
 			continue
 		}
 
-		inToken = ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r'
+		if ch == '\n' {
+			inToken = false
+			sawMidTokenQuote = false
+		} else {
+			inToken = ch != ' ' && ch != '\t' && ch != '\r'
+		}
 		b.WriteByte(ch)
 		i++
 	}

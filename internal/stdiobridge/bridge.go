@@ -135,14 +135,15 @@ type Bridge struct {
 	live          map[*exchange]struct{}
 
 	// Re-opening an expired idle session (reopen.go).
-	initializedMsg *message              // the client's notifications/initialized
-	initResult     []byte                // the first session's initialize result
-	dispatched     map[*pending]struct{} // ordinary messages whose worker runs
-	nextSeq        uint64
-	awaitReopen    bool               // the session expired; the re-open has not started
-	reopenedAt     time.Time          // when the last re-opened session was ready
-	hasState       bool               // the client set per-session state in the core
-	streamCancel   context.CancelFunc // ends the current standalone stream
+	initializedMsg     *message              // the client's notifications/initialized
+	initResult         []byte                // the first session's initialize result
+	dispatched         map[*pending]struct{} // ordinary messages whose worker runs
+	nextSeq            uint64
+	awaitReopen        bool               // the session expired; the re-open has not started
+	reopenedAt         time.Time          // when the last re-opened session was ready
+	hasState           bool               // the client set per-session state in the core
+	streamCancel       context.CancelFunc // ends the current standalone stream
+	beforeReopenDelete func()             // test hook: runs after tryInitialize returns, before the cleanup DELETE check
 }
 
 type phase int
