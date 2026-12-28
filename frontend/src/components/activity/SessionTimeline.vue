@@ -261,6 +261,9 @@
                             data-test="timeline-tool"
                           ><template v-for="(part, i) in softBreakSegments(toolLabel(row))" :key="i"><wbr v-if="i > 0" />{{ part }}</template></code>
                           <span v-if="kindLabel(row)" class="text-xs text-base-content/70">{{ kindLabel(row) }}</span>
+                          <!-- FR-062a: which policy rule let the call through or
+                               refused it; the rule itself is in the details. -->
+                          <StateTag v-if="callPolicyChip(row.activity)" :tone="callPolicyChip(row.activity)!.tone" class="timeline-policy" data-test="timeline-policy">{{ callPolicyChip(row.activity)!.text }}</StateTag>
                         </div>
                         <!-- An error on a row that is not the counted failure (the
                              built-in wrapper of the call above it) repeats that
@@ -323,6 +326,12 @@
                       <p v-if="variantError(row)" class="text-sm break-words mb-2" :data-test="`timeline-variant-error-${row.index}`">
                         <span class="text-base-content/70">{{ (bodyState(row)?.callTool ?? row.call_tool)?.tool_name }} answered:</span> {{ variantError(row) }}
                       </p>
+
+                      <!-- FR-062a: the rule that decided the call, read when the row is opened. -->
+                      <div v-if="row.activity && callPolicyChip(row.activity)" class="mb-3" :data-test="`timeline-policy-detail-${row.index}`">
+                        <div class="text-xs font-semibold mb-1">Policy</div>
+                        <CallPolicy :activity="row.activity" />
+                      </div>
 
                       <div :data-test="`timeline-bodies-${row.index}`">
                         <p v-if="row.kind === 'upstream_event'" class="text-sm text-base-content/70">
@@ -430,6 +439,7 @@ import { profileSourceLabel } from '@/utils/profiles'
 import { activityDurationMs, formatDuration, formatType, statusPresentation } from '@/utils/activity'
 import { formatDateTimeMillis, formatTimeMillis } from '@/utils/datetime'
 import type { StatusTone } from '@/utils/healthTone'
+import { callPolicyChip } from '@/utils/policyActivity'
 import {
   TIMELINE_AT_DEFAULT,
   TIMELINE_CONTEXT_DEFAULT,
@@ -451,6 +461,7 @@ import {
   timelineCliCommand,
   upstreamEventLabel,
 } from '@/utils/workSessions'
+import CallPolicy from '@/components/policy/CallPolicy.vue'
 import StateTag from '@/components/StateTag.vue'
 import UiIcon from '@/components/UiIcon.vue'
 
@@ -1125,5 +1136,7 @@ void load()
 .timeline-row-event.timeline-row-recovery > td:first-child { box-shadow: inset 3px 0 0 var(--tl-ok); }
 .timeline-row-boundary > td { background: var(--color-base-200); border-top: 1px solid var(--ds-border, var(--color-base-300)); border-bottom: 1px solid var(--ds-border, var(--color-base-300)); }
 .timeline-row-position { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+/* A rule id is one long word: it wraps inside the chip instead of widening the row. */
+.timeline-policy { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .timeline-row-detail > td { background: var(--color-base-200); }
 </style>

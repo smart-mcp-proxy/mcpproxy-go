@@ -61,7 +61,18 @@ const ASK_ROW = {
   policy_rule: { profile: 'dev', rule_id: 'merge-needs-a-human', effect: 'ask', step: 'ask', reason: 'approval_requested', revision: 4, args_complete: false, door: 'call_tool' },
 }
 const APPROVED_ROW = { ...ASK_ROW, id: 'act_ok', status: 'approved', tool_name: 'close_issue', timestamp: '2026-12-16T10:06:00Z', policy_rule: { ...ASK_ROW.policy_rule, reason: 'approved' } }
-const ALL = [RULE_ROW, HIDDEN_ROW, CHANGE_APPLIED, CHANGE_PROPOSED, CHANGE_REJECTED, ASK_ROW, APPROVED_ROW]
+// Spec 149 FR-045a: a call the policy let through.
+const ALLOWED_ROW = {
+  id: 'act_allowed',
+  type: 'tool_call',
+  status: 'success',
+  timestamp: '2026-12-16T10:07:00Z',
+  server_name: 'github',
+  tool_name: 'list_issues',
+  profile: 'dev',
+  policy_admission: { profile: 'dev', rule_id: 'read-issues', effect: 'allow', step: 'admission', reason: 'allowed_by_rule', revision: 4, tier: 'read', max_tier: 'write' },
+}
+const ALL = [ALLOWED_ROW, RULE_ROW, HIDDEN_ROW, CHANGE_APPLIED, CHANGE_PROPOSED, CHANGE_REJECTED, ASK_ROW, APPROVED_ROW]
 
 vi.mock('@/services/api', () => {
   const ok = (data: unknown) => Promise.resolve({ success: true, data })
@@ -117,6 +128,17 @@ describe('Activity: policy rule refusals and policy changes (Spec 149 US7)', () 
     expect(ref.get('[data-test="rule-ref-link"]').attributes('href')).toBe('/profiles/dev?rule=issues-in-one-repo&revision=4')
     expect(ref.find('[data-test="rule-ref-differs"]').exists()).toBe(true)
     expect(ref.find('[data-test="rule-ref-fix"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('an allowed call shows the rule that let it through, its link and no Fix this', async () => {
+    const w = await mountActivity()
+    await open(w, 'list_issues')
+    const section = w.get('[data-test="activity-call-policy"]')
+    expect(section.get('[data-test="rule-ref-id"]').text()).toBe('read-issues')
+    expect(section.get('[data-test="rule-ref-link"]').attributes('href')).toBe('/profiles/dev?rule=read-issues&revision=4')
+    expect(w.find('[data-test="rule-ref-fix"]').exists()).toBe(false)
+    expect(w.find('[data-test="activity-policy-decision"]').exists()).toBe(false)
     w.unmount()
   })
 

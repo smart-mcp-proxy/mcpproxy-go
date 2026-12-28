@@ -437,10 +437,10 @@ func TestDisabledServiceHoldsItsServers(t *testing.T) {
 	if st, _ := s.Status("backend"); st.State != StateDisabled {
 		t.Fatalf("state = %s, want disabled", st.State)
 	}
-	if w := s.WaitFor([]string{"backend"}); w == nil || !w.Problem {
+	if w := s.WaitFor([]string{"backend"}); w == nil || !w.Problem || !w.NeedsConfigChange {
 		t.Fatalf("WaitFor = %+v, want a problem wait", w)
 	}
-	if w := s.WaitFor([]string{"", "bakend"}); w == nil || !w.Problem || w.Service != "bakend" {
+	if w := s.WaitFor([]string{"", "bakend"}); w == nil || !w.Problem || !w.NeedsConfigChange || w.Service != "bakend" {
 		t.Fatalf("WaitFor of a server naming no service = %+v, want a problem wait", w)
 	}
 	if err := s.Restart("backend"); err == nil {
@@ -554,6 +554,9 @@ func TestSlowReadinessIsReportedAsAProblem(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		if w := s.WaitFor([]string{"slow"}); w != nil && w.Problem && strings.Contains(w.Detail, "(for ") {
+			if w.NeedsConfigChange {
+				t.Fatalf("a slow start can still end on its own: %+v", w)
+			}
 			break
 		}
 		if time.Now().After(deadline) {

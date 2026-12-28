@@ -161,11 +161,23 @@ func (f *fixture) handler() http.Handler {
 		f.mu.Lock()
 		f.requests = append(f.requests, recordedRequest{method: r.Method, path: r.URL.Path, header: r.Header.Clone(), body: body})
 		f.mu.Unlock()
-		if f.instance != "" && (r.URL.Path == "/ready" || strings.HasPrefix(r.URL.Path, "/mcp")) {
-			w.Header().Set(headerInstance, f.instance)
+		if f.instanceID() != "" && (r.URL.Path == "/ready" || strings.HasPrefix(r.URL.Path, "/mcp")) {
+			w.Header().Set(headerInstance, f.instanceID())
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func (f *fixture) instanceID() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.instance
+}
+
+func (f *fixture) setInstance(id string) {
+	f.mu.Lock()
+	f.instance = id
+	f.mu.Unlock()
 }
 
 func (f *fixture) serveOn(t *testing.T, network, addr string) net.Listener {
@@ -210,6 +222,7 @@ type harness struct {
 	done   chan error
 	cancel context.CancelFunc
 	raw    *rawCapture
+	b      *Bridge
 }
 
 type rawCapture struct {
@@ -249,6 +262,7 @@ func startBridge(t *testing.T, o Options) *harness {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
 	b := New(o)
+	h.b = b
 	go func() {
 		err := b.Run(ctx, inR, io.MultiWriter(outW, h.raw))
 		_ = outW.Close()

@@ -74,6 +74,43 @@ func TestGeminiParser_Parse(t *testing.T) {
 		}
 	})
 
+	t.Run("url_with_type", func(t *testing.T) {
+		// "gemini mcp add --transport http|sse" writes url plus type.
+		for typ, want := range map[string]string{"http": "http", "sse": "sse"} {
+			content := []byte(`{"mcpServers": {"remote": {"url": "https://api.example.com/mcp", "type": "` + typ + `"}}}`)
+
+			servers, err := parser.Parse(content)
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+
+			if servers[0].Fields["protocol"] != want {
+				t.Errorf("protocol for type %q should be %s, got %s", typ, want, servers[0].Fields["protocol"])
+			}
+			if servers[0].Fields["url"] != "https://api.example.com/mcp" {
+				t.Errorf("url for type %q should be kept, got %s", typ, servers[0].Fields["url"])
+			}
+		}
+	})
+
+	t.Run("type_not_a_string", func(t *testing.T) {
+		servers, err := parser.Parse([]byte(`{"mcpServers": {
+			"odd": {"url": "https://api.example.com/sse", "type": 42},
+			"good": {"url": "https://api.example.com/mcp", "type": "http"}
+		}}`))
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+
+		protocols := make(map[string]string)
+		for _, s := range servers {
+			protocols[s.Name] = s.Fields["protocol"].(string)
+		}
+		if protocols["odd"] != "sse" || protocols["good"] != "http" {
+			t.Errorf("protocols = %v, want odd: sse, good: http", protocols)
+		}
+	})
+
 	t.Run("oauth_mapping", func(t *testing.T) {
 		content, _ := os.ReadFile("testdata/gemini.json")
 		servers, _ := parser.Parse(content)

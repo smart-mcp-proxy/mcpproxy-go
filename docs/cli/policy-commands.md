@@ -51,7 +51,7 @@ mcpproxy policy history
 mcpproxy policy rollback 11
 ```
 
-`--arg path=kind:value` adds an argument matcher to `rule add|set` (`kind` is a matcher name such as `prefix`, `one_of`, `max`; lists are comma-separated).
+`--arg path=kind:value` adds an argument matcher to `rule add|set` (`kind` is a matcher name such as `prefix`, `one_of`, `max`; lists are comma-separated). For `equals`, `not_equals`, `one_of`, `not_one_of` and `subset_of`, a value of `true`, `false`, `null` or a number is stored as that type; quote it to keep a string, for example `--arg 'flag=equals:"true"'`. A quoted list item may contain a comma, as in `--arg 'tag=one_of:"red,blue",green'`. A quote counts only at the start of an item, and text after a number or boolean keeps the whole value a string (`123]` is the string `123]`). `present` and `forbid` take only `true`.
 
 ## Proposals
 

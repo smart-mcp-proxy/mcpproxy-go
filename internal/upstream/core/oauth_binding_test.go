@@ -36,7 +36,7 @@ func newBindingCoreFixture(t *testing.T, name string) *bindingCoreFixture {
 	t.Helper()
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "")
 	t.Setenv("HEADLESS", "1")
-	srv := oauthserver.Start(t, oauthserver.Options{})
+	srv := startOAuthServer(t, oauthserver.Options{})
 	t.Cleanup(func() { _ = srv.Shutdown() })
 	m, err := storage.NewManager(t.TempDir(), zap.NewNop().Sugar())
 	require.NoError(t, err)

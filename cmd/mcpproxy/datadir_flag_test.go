@@ -36,7 +36,7 @@ func TestLoadersHonorGlobalDataDirFlag(t *testing.T) {
 		{"feedback", func(p string) { configFile = p }, loadFeedbackConfig},
 		{"registry", func(p string) { registryConfigPath = p }, loadRegistryConfig},
 		{"security", func(p string) { configFile = p }, loadSecurityConfig},
-		{"status", func(p string) { configFile = p }, loadStatusConfig},
+		{"status", func(p string) { configFile = p }, func() (*config.Config, error) { return loadCLIConfig(configFile) }},
 		{"telemetry", func(p string) { configFile = p }, loadTelemetryConfig},
 		{"trust-cert", func(p string) { configFile = p }, loadTrustCertConfig},
 		{"tui", func(p string) { configFile = p }, loadTUIConfig},

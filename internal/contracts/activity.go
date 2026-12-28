@@ -59,11 +59,16 @@ type ActivityRecord struct {
 	// FR-021): the row id is the refusal's decision_id. A scoped caller sees
 	// it only on its own rows under its own profile; on other rows it is
 	// absent and block_reason reads blocked_by_policy.
-	PolicyRule         *ActivityPolicyRule    `json:"policy_rule,omitempty"`
-	RequestID          string                 `json:"request_id,omitempty"`                    // Correlation id: for a call_tool_* dispatch the attempt id MCPProxy mints; some REST-written rows (skill access, config change) use the X-Request-Id here
-	TransportRequestID string                 `json:"transport_request_id,omitempty"`          // X-Request-Id of the REST request that caused the row (empty for /mcp); differs from request_id on call_tool_* rows
-	ParentID           string                 `json:"parent_id,omitempty"`                     // Correlation id of the parent call (the code_execution whose sandbox issued this sub-call)
-	Metadata           map[string]interface{} `json:"metadata,omitempty" swaggertype:"object"` // Additional context-specific data
+	PolicyRule *ActivityPolicyRule `json:"policy_rule,omitempty"`
+	// PolicyAdmission is set on a call the policy let through (Spec 149
+	// FR-021b): the rule or the tier cap that admitted it. A scoped caller
+	// sees it only on its own rows under its own profile. Absent when no
+	// profile was in effect and on rows stored before it was recorded.
+	PolicyAdmission    *ActivityPolicyAdmission `json:"policy_admission,omitempty"`
+	RequestID          string                   `json:"request_id,omitempty"`                    // Correlation id: for a call_tool_* dispatch the attempt id MCPProxy mints; some REST-written rows (skill access, config change) use the X-Request-Id here
+	TransportRequestID string                   `json:"transport_request_id,omitempty"`          // X-Request-Id of the REST request that caused the row (empty for /mcp); differs from request_id on call_tool_* rows
+	ParentID           string                   `json:"parent_id,omitempty"`                     // Correlation id of the parent call (the code_execution whose sandbox issued this sub-call)
+	Metadata           map[string]interface{}   `json:"metadata,omitempty" swaggertype:"object"` // Additional context-specific data
 
 	// Caller identity (Spec 028), lifted out of the internal `_auth_*` argument
 	// keys that the REST boundary strips. Only these two filterable fields are
@@ -134,6 +139,27 @@ type ActivityPolicyRule struct {
 	// call (masked, capped or stripped of internal keys).
 	ArgsComplete bool   `json:"args_complete"`
 	Door         string `json:"door,omitempty"`
+}
+
+// ActivityPolicyAdmission says what let an admitted call through (Spec 149
+// FR-021b). Never an argument value.
+type ActivityPolicyAdmission struct {
+	Profile string `json:"profile"`
+	// RuleID and Effect name the rule (allow, or ask when a person
+	// approved); empty when the profile's tier cap decided.
+	RuleID string `json:"rule_id,omitempty"`
+	Effect string `json:"effect,omitempty"`
+	Step   string `json:"step"`
+	// Reason is allowed_by_rule, within_max_tier or approved.
+	Reason      string `json:"reason"`
+	Revision    uint64 `json:"revision"`
+	ArgPath     string `json:"arg_path,omitempty"`
+	MatcherKind string `json:"matcher_kind,omitempty"`
+	// Tier is the tool's tier under the profile; MaxTier the profile's cap
+	// (absent when it has none).
+	Tier    string `json:"tier,omitempty"`
+	MaxTier string `json:"max_tier,omitempty"`
+	Door    string `json:"door,omitempty"`
 }
 
 // ActivityListResponse is the response for GET /api/v1/activity

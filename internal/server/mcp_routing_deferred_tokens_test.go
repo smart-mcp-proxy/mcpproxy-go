@@ -139,7 +139,7 @@ func renderCorpusTokens(t *testing.T, mode string, tools []*config.ToolMetadata)
 // loadDeferredLargeCorpus reads the 527-tool LiveMCPBench snapshot. Its rows
 // use `inputSchema` where corpus_v2 uses `schema`, and carry no tool_id, so it
 // needs its own decoder rather than a shared one.
-func loadDeferredLargeCorpus(t *testing.T) []*config.ToolMetadata {
+func loadDeferredLargeCorpus(t testing.TB) []*config.ToolMetadata {
 	t.Helper()
 
 	raw, err := os.ReadFile(deferredLargeCorpusPath)

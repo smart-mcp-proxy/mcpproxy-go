@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,11 @@ const (
 	PolicyNextIDKey   = "policy_next_id"
 	PolicyPendingKey  = "policy_pending"
 	PolicyMigratedKey = "policy_migrated"
+
+	// policyNoticeKeyPrefix prefixes the meta keys of one-time notices.
+	policyNoticeKeyPrefix = "policy_notice:"
+	// PolicyNoticeMigration is the notice the first-start migration leaves.
+	PolicyNoticeMigration = "policy_migration"
 
 	// PolicyRevisionsKept is how many revisions are kept (newest first).
 	PolicyRevisionsKept = 50
@@ -610,6 +616,22 @@ func (m *Manager) PolicyMigrated() (bool, time.Time, error) {
 
 // SetPolicyMigrated records that the first-start migration ran.
 func (m *Manager) SetPolicyMigrated(at time.Time) error {
+	return m.RecordPolicyMigration(at, nil)
+}
+
+// PolicyNotice is a one-time notice for the administrator, kept in the meta
+// bucket until dismissed.
+type PolicyNotice struct {
+	ID        string    `json:"id"`
+	Revision  uint64    `json:"revision"`
+	Backup    string    `json:"backup,omitempty"`
+	At        time.Time `json:"at"`
+	Dismissed bool      `json:"dismissed"`
+}
+
+// RecordPolicyMigration records that the first-start migration ran and, in
+// the same transaction, the notice that says so (nil: none).
+func (m *Manager) RecordPolicyMigration(at time.Time, n *PolicyNotice) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.db.db.Update(func(tx *bbolt.Tx) error {
@@ -617,6 +639,78 @@ func (m *Manager) SetPolicyMigrated(at time.Time) error {
 		if err != nil {
 			return err
 		}
-		return meta.Put([]byte(PolicyMigratedKey), []byte(at.UTC().Format(time.RFC3339Nano)))
+		if err := meta.Put([]byte(PolicyMigratedKey), []byte(at.UTC().Format(time.RFC3339Nano))); err != nil {
+			return err
+		}
+		if n == nil {
+			return nil
+		}
+		rec := *n
+		rec.Dismissed = false
+		if rec.At.IsZero() {
+			rec.At = at
+		}
+		rec.At = rec.At.UTC()
+		data, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		return meta.Put([]byte(policyNoticeKeyPrefix+rec.ID), data)
 	})
+}
+
+// PolicyNotices returns every stored notice, dismissed or not, by id.
+func (m *Manager) PolicyNotices() ([]PolicyNotice, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []PolicyNotice
+	err := m.db.db.View(func(tx *bbolt.Tx) error {
+		meta := tx.Bucket([]byte(MetaBucket))
+		if meta == nil {
+			return nil
+		}
+		c := meta.Cursor()
+		prefix := []byte(policyNoticeKeyPrefix)
+		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
+			var n PolicyNotice
+			if json.Unmarshal(v, &n) == nil {
+				out = append(out, n)
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// DismissPolicyNotice marks a notice dismissed. It reports false for an id
+// that was never recorded; dismissing twice is not an error.
+func (m *Manager) DismissPolicyNotice(id string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	found := false
+	err := m.db.db.Update(func(tx *bbolt.Tx) error {
+		meta := tx.Bucket([]byte(MetaBucket))
+		if meta == nil {
+			return nil
+		}
+		raw := meta.Get([]byte(policyNoticeKeyPrefix + id))
+		if raw == nil {
+			return nil
+		}
+		found = true
+		var n PolicyNotice
+		if err := json.Unmarshal(raw, &n); err != nil {
+			return err
+		}
+		if n.Dismissed {
+			return nil
+		}
+		n.Dismissed = true
+		data, err := json.Marshal(n)
+		if err != nil {
+			return err
+		}
+		return meta.Put([]byte(policyNoticeKeyPrefix+id), data)
+	})
+	return found, err
 }

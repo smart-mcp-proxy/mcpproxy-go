@@ -25,6 +25,7 @@ type RoutingOverrides = Partial<{
   pending_routing_mode: string
   restart_required: boolean
   code_execution_enabled: boolean
+  auto_routing: Record<string, unknown>
 }>
 
 // Mirrors the /api/v1/routing payload, including the resolution the handler
@@ -84,6 +85,22 @@ describe('ModeSwitcher', () => {
     // Opening refetches: Settings, the tray or the config file may have moved
     // any of the three values since the last poll.
     expect(getRouting.mock.calls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  // An open panel would otherwise keep naming the old mode as serving, and the
+  // change as pending, after the restart that applied it.
+  it('refetches when the connection to the core comes back', async () => {
+    const wrapper = await mountOpen({ pending_routing_mode: 'direct', restart_required: true })
+    const store = useSystemStore()
+    store.connected = true
+    await flushPromises()
+    store.connected = false
+    await flushPromises()
+    backend.state = routingPayload({ routing_mode: 'direct' })
+    store.connected = true
+    await flushPromises()
+    expect(wrapper.find('[data-test="mode-switcher-active"]').text()).toBe('Direct')
+    expect(wrapper.find('[data-test="mode-switcher-pending-notice"]').exists()).toBe(false)
   })
 
   it('labels each routing mode with its trade-off, its endpoint and its restart cost', async () => {
@@ -394,5 +411,39 @@ describe('ModeSwitcher', () => {
     const store = useSystemStore()
     expect(store.toasts.at(-1)?.type).toBe('error')
     expect(wrapper.find('[data-test="mode-switcher-active"]').text()).toBe('Retrieve')
+  })
+
+  // Spec 104 FR-023.
+  it('shows what auto chose, and leaves the schema detail to it', async () => {
+    const wrapper = await mountOpen({
+      routing_mode: 'auto',
+      tool_response_mode: 'compact',
+      auto_routing: {
+        state: 'decided',
+        budget_tokens: 12000,
+        decision: {
+          rung: 'direct_full',
+          reason: 'fitted',
+          budget_tokens: 12000,
+          candidates: [{ rung: 'direct_full', tokens: 8214 }],
+        },
+      },
+    })
+    expect(wrapper.find('[data-test="mode-switcher-active"]').text()).toBe('Auto')
+    expect(wrapper.find('[data-test="mode-active-badge-auto"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="auto-routing-figures"]').text()).toBe('8,214 of 12,000 tokens')
+    expect(wrapper.find('[data-test="mode-switcher-serialization-badge"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="mode-tab-detail"]').text()).toContain('Chosen per session')
+    expect(wrapper.find('[data-test="serialization-note-tool-response"]').text()).toContain('Auto picks')
+  })
+
+  it('offers auto with a restart and no dedicated endpoint', async () => {
+    const wrapper = await mountOpen({ pending_routing_mode: 'auto', restart_required: true })
+    expect(wrapper.find('[data-test="auto-routing-decision"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="mode-option-auto"]').find('code').exists()).toBe(false)
+    const notice = wrapper.find('[data-test="mode-switcher-pending-notice"]')
+    expect(notice.text()).toMatch(/Auto after restart\./)
+    expect(notice.text()).not.toContain('serves it now')
+    expect(notice.attributes('title')).not.toContain('undefined')
   })
 })

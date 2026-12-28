@@ -1544,6 +1544,14 @@
               </div>
             </div>
 
+            <!-- Spec 149 FR-045a: what the policy decided for a call that is not a refusal. -->
+            <div v-if="selectedActivity.type === 'tool_call' && selectedActivity.status !== 'blocked'" data-test="activity-call-policy">
+              <h4 class="font-semibold mb-2">Policy</h4>
+              <div class="rounded-box border border-base-300 p-3">
+                <CallPolicy :activity="selectedActivity" />
+              </div>
+            </div>
+
             <!-- Spec 149 FR-046: one attempt to change the policy. -->
             <div v-if="selectedActivity.type === 'policy_change' && selectedActivity.policy_change" class="space-y-2" data-test="activity-policy-change">
               <h4 class="font-semibold">Policy change</h4>
@@ -1670,6 +1678,7 @@ import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useSystemStore } from '@/stores/system'
 import { useAuthStore } from '@/stores/auth'
+import CallPolicy from '@/components/policy/CallPolicy.vue'
 import RuleReference from '@/components/policy/RuleReference.vue'
 import { isPolicyRefusal, policyChangeLinks, policyChangeOutcomeText, policyChangeSummary, policyDecisionLabel } from '@/utils/policyActivity'
 import { LABEL_TEXT, summaryText as policyChangeSummaryRaw } from '@/utils/policySave'

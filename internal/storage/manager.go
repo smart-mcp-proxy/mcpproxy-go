@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 
@@ -1634,6 +1635,10 @@ type SessionRecord struct {
 	ClientID      string `json:"client_id,omitempty"`
 	Profile       string `json:"profile,omitempty"`
 	ProfileSource string `json:"profile_source,omitempty"`
+
+	// From is the latest address the session's requests came from (Spec 145
+	// FR-053). Personal data: local only, never in telemetry.
+	From *clientaddr.Info `json:"from,omitempty"`
 }
 
 // SessionFilter selects sessions for GetRecentSessionsFiltered. Empty string
@@ -1706,6 +1711,9 @@ func (m *Manager) CreateSession(session *SessionRecord) error {
 				existingSession.HasRoots = session.HasRoots
 				existingSession.HasSampling = session.HasSampling
 				existingSession.Experimental = session.Experimental
+				if session.From != nil {
+					existingSession.From = session.From
+				}
 				// A re-created session is live again (re-initialize on a
 				// soft-closed id must not leave the record closed).
 				existingSession.Status = "active"
@@ -2078,6 +2086,105 @@ func (m *Manager) SetSessionProfile(sessionID, profile, source string) error {
 		}
 		return nil
 	})
+}
+
+// SetSessionAddress writes the latest client address of a session to its row
+// (Spec 145 FR-053). A session without a row, or an unchanged value, is a
+// no-op.
+func (m *Manager) SetSessionAddress(sessionID string, from *clientaddr.Info) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.db.db.Update(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket([]byte(SessionsBucket))
+		if bucket == nil {
+			return nil
+		}
+		c := bucket.Cursor()
+		for k, v := c.First(); k != nil; k, v = c.Next() {
+			if !strings.HasSuffix(string(k), "_"+sessionID) {
+				continue
+			}
+			var session SessionRecord
+			if err := json.Unmarshal(v, &session); err != nil {
+				return fmt.Errorf("failed to unmarshal session: %w", err)
+			}
+			if clientaddr.Equal(session.From, from) {
+				return nil
+			}
+			session.From = from
+			data, err := json.Marshal(session)
+			if err != nil {
+				return fmt.Errorf("failed to marshal session: %w", err)
+			}
+			return bucket.Put(append([]byte(nil), k...), data)
+		}
+		return nil
+	})
+}
+
+// ExpireClientAddresses removes every stored client address last seen before
+// cutoff, from session rows and from the client presence record (Spec 145
+// FR-054). The rows themselves stay. It returns how many were removed.
+func (m *Manager) ExpireClientAddresses(cutoff time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	n := 0
+	err := m.db.db.Update(func(tx *bbolt.Tx) error {
+		n = 0
+		if bucket := tx.Bucket([]byte(SessionsBucket)); bucket != nil {
+			updates := map[string][]byte{}
+			c := bucket.Cursor()
+			for k, v := c.First(); k != nil; k, v = c.Next() {
+				var session SessionRecord
+				if json.Unmarshal(v, &session) != nil || session.From == nil || !session.LastActivity.Before(cutoff) {
+					continue
+				}
+				session.From = nil
+				data, err := json.Marshal(session)
+				if err != nil {
+					return err
+				}
+				updates[string(k)] = data
+			}
+			for k, data := range updates {
+				if err := bucket.Put([]byte(k), data); err != nil {
+					return err
+				}
+				n++
+			}
+		}
+		bucket := tx.Bucket([]byte(OnboardingBucket))
+		if bucket == nil {
+			return nil
+		}
+		raw := bucket.Get([]byte(OnboardingStateKey))
+		if raw == nil {
+			return nil
+		}
+		var state OnboardingState
+		if err := json.Unmarshal(raw, &state); err != nil {
+			return fmt.Errorf("failed to unmarshal the client presence record: %w", err)
+		}
+		expired := 0
+		for name, seen := range state.ClientLastFrom {
+			if seen.At.Before(cutoff) {
+				delete(state.ClientLastFrom, name)
+				expired++
+			}
+		}
+		if expired == 0 {
+			return nil
+		}
+		n += expired
+		data, err := json.Marshal(&state)
+		if err != nil {
+			return err
+		}
+		return bucket.Put([]byte(OnboardingStateKey), data)
+	})
+	return n, err
 }
 
 // workspaceDisplayName is the basename of a workspace root. Only the basename is

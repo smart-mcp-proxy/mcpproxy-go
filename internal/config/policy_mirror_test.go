@@ -44,6 +44,41 @@ func TestPolicyMirror_HandEditDetected(t *testing.T) {
 	assert.False(t, MirrorEdited(cfg, want, "narrow"))
 }
 
+func TestPolicyMirror_SetOrderIsNotAnEdit(t *testing.T) {
+	profile := func(servers, switchable, allow, deny []string) []ProfileConfig {
+		return []ProfileConfig{{Name: "p", Servers: servers, SwitchableTo: &switchable,
+			Tools: &ProfileToolRules{Allow: allow, Deny: deny}}}
+	}
+	want := profile([]string{"a", "b"}, []string{"x", "y"}, []string{"a:1", "a:2"}, []string{"b:1", "b:2"})
+	cfg := &Config{Profiles: profile([]string{"b", "a", "b"}, []string{"y", "x"}, []string{"a:2", "a:1"}, []string{"b:2", "b:1"})}
+	assert.False(t, MirrorEdited(cfg, want, ""))
+	assert.Equal(t, []string{"b", "a", "b"}, cfg.Profiles[0].Servers, "the compared config is not reordered")
+	assert.Equal(t, []string{"a:2", "a:1"}, cfg.Profiles[0].Tools.Allow)
+	assert.True(t, ProfilesChanged(cfg.Profiles, "", want, ""), "as written they differ")
+
+	for name, edited := range map[string][]ProfileConfig{
+		"server":        profile([]string{"a", "c"}, []string{"x", "y"}, []string{"a:1", "a:2"}, []string{"b:1", "b:2"}),
+		"switchable_to": profile([]string{"a", "b"}, []string{"x"}, []string{"a:1", "a:2"}, []string{"b:1", "b:2"}),
+		"allow":         profile([]string{"a", "b"}, []string{"x", "y"}, []string{"a:1", "a:2", "a:3"}, []string{"b:1", "b:2"}),
+		"deny":          profile([]string{"a", "b"}, []string{"x", "y"}, []string{"a:1", "a:2"}, []string{"b:1"}),
+		"allow to deny": profile([]string{"a", "b"}, []string{"x", "y"}, []string{"a:1"}, []string{"a:2", "b:1", "b:2"}),
+	} {
+		assert.True(t, MirrorEdited(&Config{Profiles: edited}, want, ""), name)
+	}
+}
+
+// ["*"] is every server, ["*","*"] is none (ProfileConfig.AllServers).
+func TestPolicyMirror_RepeatedStarIsAnEdit(t *testing.T) {
+	want := []ProfileConfig{{Name: "p", Servers: []string{"*"}}}
+	cfg := &Config{Profiles: []ProfileConfig{{Name: "p", Servers: []string{"*", "*"}}}}
+	assert.True(t, MirrorEdited(cfg, want, ""))
+
+	// Only servers gives "*" a meaning: elsewhere its repeats still collapse.
+	twice, once := []string{"*", "*"}, []string{"*"}
+	cfg = &Config{Profiles: []ProfileConfig{{Name: "p", SwitchableTo: &twice}}}
+	assert.False(t, MirrorEdited(cfg, []ProfileConfig{{Name: "p", SwitchableTo: &once}}, ""))
+}
+
 func TestPolicyFile_ResolveAndValidate(t *testing.T) {
 	abs := filepath.Join(t.TempDir(), "p.yaml") // absolute on every platform
 	cfg := &Config{PolicyFile: abs}

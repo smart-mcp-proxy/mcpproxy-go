@@ -58,6 +58,13 @@ describe('serialization-mode settings fields', () => {
     ])
   })
 
+  // Spec 104: absent means 12,000; a blank box would not say so.
+  it('offers auto together with its token budget', () => {
+    expect(field('routing_mode').options?.map((o) => o.value)).toContain('auto')
+    expect(field('context_budget_tokens').restart).toBeFalsy()
+    expect(normalizeFieldDefaults({}).context_budget_tokens).toBe(12000)
+  })
+
   it('links each field to a page that documents that axis', () => {
     expect(field('tool_response_mode').docs).toBe('/features/search-discovery#tool-response-mode')
     expect(field('direct_tool_response_mode').docs).toBe('/features/schema-deferred-direct-mode')

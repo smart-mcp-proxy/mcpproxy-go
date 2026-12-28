@@ -436,12 +436,15 @@ enum ServerStatusLinePresentation {
         return ServerStatusLine(label: "Disconnected", detail: nil, tooltip: tooltip, tone: .neutral)
     }
 
-    /// The rendered text: `label`, then ` · detail` when there is one. Row,
-    /// tray submenu and detail header all show exactly this.
+    /// Keep the count next to its freshness marker on all three surfaces.
+    static func disabledTools(for server: ServerStatus) -> String? {
+        guard let stats = server.quarantine, let count = stats.blockedCount, count > 0 else { return nil }
+        return "\(count) disabled" + (stats.blockedCountStale == true ? " (stale)" : "")
+    }
+
     static func text(for server: ServerStatus) -> String {
         let line = line(for: server)
-        guard let detail = line.detail else { return line.label }
-        return "\(line.label) · \(detail)"
+        return [line.label, disabledTools(for: server), line.detail].compactMap { $0 }.joined(separator: " · ")
     }
 
     private static func tooltip(for health: HealthStatus) -> String? {

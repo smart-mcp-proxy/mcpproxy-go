@@ -19,5 +19,9 @@ func TestFormatLogoutRevocation(t *testing.T) {
 	assert.Contains(t, failed, "Upstream revocation failed at as.example.com (refresh_token: timeout)")
 	assert.Contains(t, failed, "local logout is complete")
 	assert.Contains(t, formatLogoutRevocation(&contracts.TokenRevocation{Status: "skipped", Detail: "token_unreadable"}), "could not be read")
+	unresolved := formatLogoutRevocation(&contracts.TokenRevocation{Status: "skipped", Detail: "unresolved_secret"})
+	assert.Contains(t, unresolved, "could not be resolved")
+	assert.Contains(t, unresolved, "may stay valid")
+	assert.NotContains(t, unresolved, "no token to revoke")
 	assert.Contains(t, formatLogoutRevocation(&contracts.TokenRevocation{Status: "skipped", Detail: "no_token"}), "no token to revoke")
 }

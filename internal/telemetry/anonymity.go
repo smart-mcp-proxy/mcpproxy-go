@@ -111,6 +111,9 @@ type anonymityScanEnvelope struct {
 	UpstreamOutcomes json.RawMessage `json:"upstream_outcomes"`
 	DayTwo           json.RawMessage `json:"day_two"`
 
+	// Spec 104 (schema v18) closed object. Not a pointer, as above.
+	AutoRouting json.RawMessage `json:"auto_routing"`
+
 	// Schema v9 structural check: the trust-tier histogram must be keyed
 	// exclusively by the fixed auto|scan|manual enum with non-negative integer
 	// counts — a producer-side regression that let a server name in as a map
@@ -897,6 +900,12 @@ func ScanForPII(payloadJSON []byte) error {
 		return v
 	}
 	if v := scanWindowAgeOrigin(env.UpstreamOutcomes, env.DayTwo); v != nil {
+		return v
+	}
+
+	// Rule 10: schema-v18 auto_routing (Spec 104 FR-027) is a closed object of
+	// whole counts and closed enums.
+	if v := scanAutoRouting(env.AutoRouting); v != nil {
 		return v
 	}
 

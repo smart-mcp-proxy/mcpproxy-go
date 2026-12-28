@@ -23,16 +23,11 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 )
 
-// closedLocalURL returns an http URL on a loopback port nothing listens on, so
-// a dial fails with "connection refused" — a network failure.
-func closedLocalURL(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := ln.Addr().String()
-	require.NoError(t, ln.Close())
-	return "http://" + addr + "/mcp"
-}
+// closedLocalURL is an http URL on a loopback port nothing listens on, so a dial
+// fails with "connection refused" — a network failure. Port 1 is outside the
+// range the system gives out: the port of a closed listener could go to a test
+// server of another package, which then answers.
+const closedLocalURL = "http://127.0.0.1:1/mcp"
 
 func newNetworkRecoveryClient(t *testing.T, rawURL string, edit ...func(*config.ServerConfig)) *Client {
 	t.Helper()
@@ -51,7 +46,7 @@ func newNetworkRecoveryClient(t *testing.T, rawURL string, edit ...func(*config.
 // when connectivity returns.
 func TestConnect_RefusedDialIsRecordedAsANetworkFailure(t *testing.T) {
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
-	mc := newNetworkRecoveryClient(t, closedLocalURL(t))
+	mc := newNetworkRecoveryClient(t, closedLocalURL)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -123,7 +118,7 @@ func TestNetworkRecovery_ReconnectsAndResetsTheBackoffOnlyWhenAsked(t *testing.T
 	netErr := errors.New("dial tcp: lookup mcp.example: no such host")
 
 	for _, reset := range []bool{true, false} {
-		mc := newNetworkRecoveryClient(t, closedLocalURL(t)) // still down: the attempt fails again
+		mc := newNetworkRecoveryClient(t, closedLocalURL) // still down: the attempt fails again
 		for i := 0; i < types.MaxConnectionRetries+3; i++ {
 			mc.StateManager.SetNetworkError(netErr)
 		}
@@ -163,7 +158,7 @@ func TestReconnectAfterNetworkRecovery_HonoursShutdownAndDisconnect(t *testing.T
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
 	netErr := errors.New("dial tcp: connect: connection refused")
 
-	mc := newNetworkRecoveryClient(t, closedLocalURL(t))
+	mc := newNetworkRecoveryClient(t, closedLocalURL)
 	mc.StateManager.SetNetworkError(netErr)
 	require.True(t, mc.BeginNetworkRecovery(true, "test"))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -171,7 +166,7 @@ func TestReconnectAfterNetworkRecovery_HonoursShutdownAndDisconnect(t *testing.T
 	mc.ReconnectAfterNetworkRecovery(ctx)
 	assert.Equal(t, netErr, mc.GetConnectionInfo().LastError, "shut down: no attempt")
 
-	mc2 := newNetworkRecoveryClient(t, closedLocalURL(t))
+	mc2 := newNetworkRecoveryClient(t, closedLocalURL)
 	mc2.StateManager.SetNetworkError(netErr)
 	require.True(t, mc2.BeginNetworkRecovery(true, "test"))
 	require.NoError(t, mc2.Disconnect())

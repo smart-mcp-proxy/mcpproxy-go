@@ -1019,12 +1019,8 @@ func (s *Server) endRemoteSession(sessionID string) {
 		}
 		return
 	}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodDelete, "/", http.NoBody)
-	if err != nil {
-		return
-	}
-	req.Header.Set(mcpserver.HeaderKeySessionID, sessionID)
-	s.remoteStreamable.ServeHTTP(discardResponseWriter{h: http.Header{}}, req)
+	endTransportSession(s.remoteStreamable, sessionID)
+	s.idleSessions.terminated(sessionID, s.remoteStreamable)
 }
 
 // discardResponseWriter is the response writer of an internal request whose

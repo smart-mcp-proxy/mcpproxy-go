@@ -21,7 +21,7 @@ describe('resolveSecretFields', () => {
     const result = await resolveSecretFields('srv', [
       { kind: 'env', name: 'PORT', value: '8080', mode: 'value' },
     ])
-    expect(result).toEqual({ env: { PORT: '8080' }, headers: {}, writtenRefs: [] })
+    expect(result).toEqual({ env: { PORT: '8080' }, headers: {}, writtenRefs: [], envSecrets: [], headerSecrets: [] })
     expect(api.getSecretRefs).not.toHaveBeenCalled()
   })
 
@@ -56,5 +56,15 @@ describe('resolveSecretFields', () => {
     expect(api.setSecret).toHaveBeenCalledWith('github-env-token-2', 'sk-live-abc')
     expect(result.env.TOKEN).toBe('${keyring:github-env-token-2}')
     expect(result.writtenRefs).toEqual(['github-env-token-2'])
+  })
+
+  it('keeps a field named __proto__', async () => {
+    const result = await resolveSecretFields('srv', [
+      { kind: 'env', name: '__proto__', value: 'a', mode: 'value' },
+      { kind: 'header', name: '__proto__', value: '', mode: 'secret', keepIfBlank: true },
+    ])
+    expect(JSON.stringify(result.env)).toBe('{"__proto__":"a"}')
+    expect(result.headerSecrets).toEqual(['__proto__'])
+    expect(api.setSecret).not.toHaveBeenCalled()
   })
 })

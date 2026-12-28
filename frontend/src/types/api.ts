@@ -22,7 +22,7 @@ import type {
   APIResponse,
   CredentialState, HealthStatus, Tier, ProfileSource, ProfileBlockReason,
   ProfileView, ProfileList, ProfileWriteResult, ProfileUsedBy, ProfileToolCounts, ProfileToolRules,
-  EffectiveTool, EffectiveToolsResult, AccessExplanation, ClientWarning, ClientView,
+  EffectiveTool, EffectiveToolsResult, AccessExplanation, ClientWarning, ClientView, ClientAddress,
   ExplainStep, ExplainStepStatus, ExplainVerdict, FixAction, RotationState,
 } from './contracts'
 
@@ -32,7 +32,7 @@ import type {
 // handful of responses that only the Web UI consumes.
 export type {
   ProfileView, ProfileList, ProfileWriteResult, ProfileUsedBy, ProfileToolCounts, ProfileToolRules,
-  EffectiveTool, EffectiveToolsResult, AccessExplanation, ClientWarning, ClientView,
+  EffectiveTool, EffectiveToolsResult, AccessExplanation, ClientWarning, ClientView, ClientAddress,
   ExplainStep, ExplainStepStatus, ExplainVerdict, FixAction, RotationState, CredentialState,
   ProfileSource, ProfileBlockReason,
 }
@@ -42,6 +42,7 @@ export interface QuarantineStats {
   pending_count: number
   changed_count: number
   blocked_count: number
+  blocked_count_stale?: boolean
 }
 
 // Security scan summary (Spec 039)
@@ -505,6 +506,8 @@ export interface MCPSession {
   token_name?: string
   profile?: string
   profile_source?: ProfileSource
+  // Spec 145 FR-050: where the connection came from. Absent on older sessions.
+  from?: ClientAddress
 }
 
 // Tool types
@@ -625,6 +628,34 @@ export interface RoutingInfo {
    * work at all. Absent on daemons that predate the field.
    */
   code_execution_enabled?: boolean
+  /** Spec 104: present only while routing_mode is "auto". */
+  auto_routing?: AutoRoutingStatus
+}
+
+/** One tool list that `auto` measured. */
+export interface AutoRoutingCandidate {
+  rung: string
+  /** null when it was not measured. */
+  tokens: number | null
+}
+
+export interface AutoRoutingDecision {
+  rung: string
+  reason: string
+  candidates?: AutoRoutingCandidate[]
+  budget_tokens: number
+  scope?: { category: string; profile?: string }
+  historical?: boolean
+}
+
+/** `auto_routing` of GET /api/v1/routing. */
+export interface AutoRoutingStatus {
+  state: string
+  /** The budget in force now; a decision carries the one it was made with. */
+  budget_tokens: number
+  decision?: AutoRoutingDecision
+  other_scopes?: number
+  overridden_by_environment?: boolean
 }
 
 // Dashboard stats
@@ -671,9 +702,14 @@ export interface EnvVarStatus {
   is_set: boolean
 }
 
+export type KeyringSecretState = 'set' | 'missing' | 'unknown'
+
 export interface KeyringSecretStatus {
   secret_ref: SecretRef
+  // Wire compatibility: false covers both missing and unknown on old servers.
+  // New servers also send state so clients can distinguish the two.
   is_set: boolean
+  state?: KeyringSecretState
 }
 
 export interface ConfigSecretsResponse {
@@ -681,11 +717,13 @@ export interface ConfigSecretsResponse {
   environment_vars: EnvVarStatus[]
   total_secrets: number
   total_env_vars: number
-  // FR-065: whether the OS keyring provider is usable, and why not when it
-  // isn't — the Paste/Manual/Catalog secret toggle disables itself with this
-  // reason instead of failing silently on Add.
+  // FR-065: deterministic write-gate availability and reason for Add/Store
+  // surfaces (headless or macOS write opt-in).
   keyring_available: boolean
   keyring_reason?: string
+  // Prompt-free read availability used to explain unknown per-entry state.
+  keyring_read_available?: boolean
+  keyring_read_reason?: string
 }
 
 // Tool Call History types
@@ -999,6 +1037,8 @@ export interface ConfigApplyResult {
   restart_reason?: string
   validation_errors?: ValidationError[]
   changed_fields?: string[]
+  /** Saved fields the environment overrides, with the value still in effect. */
+  overridden_by_environment?: Record<string, number>
 }
 
 export interface GetConfigResponse {
@@ -1268,6 +1308,28 @@ export interface ActivityPolicyRule {
   door?: string
 }
 
+/**
+ * Spec 149 FR-021b: what let a call through (tool_call rows of calls that were
+ * sent). `rule_id` is absent when no allow rule decided and the tool's tier
+ * did. Absent as a whole when no profile applied, on older rows, and for a
+ * reader that may not see the rule.
+ */
+export interface ActivityPolicyAdmission {
+  profile: string
+  rule_id?: string
+  effect?: string
+  step: string
+  /** allowed_by_rule, within_max_tier or approved. */
+  reason: string
+  revision: number
+  arg_path?: string
+  matcher_kind?: string
+  /** The tool's tier under the profile, and the profile's cap when it has one. */
+  tier?: string
+  max_tier?: string
+  door?: string
+}
+
 export interface ActivityRecord {
   id: string
   type: ActivityType
@@ -1294,6 +1356,8 @@ export interface ActivityRecord {
   policy_change?: ActivityPolicyChange
   /** Spec 149: present on a refusal a policy rule decided, when the reader may see the rule. */
   policy_rule?: ActivityPolicyRule
+  /** Spec 149 FR-021b: what let the call through, when the reader may see it. */
+  policy_admission?: ActivityPolicyAdmission
   /**
    * Correlation id of the parent `code_execution` call this record was
    * dispatched from — equal to the parent record's `request_id`. Present only on
@@ -1486,6 +1550,7 @@ export interface ImportEnvFieldPreview {
 
 export interface ImportHeaderFieldPreview {
   name: string
+  value_present: boolean
   secret_like: boolean
   empty_or_placeholder: boolean
 }
@@ -1532,7 +1597,7 @@ export interface ImportResponse {
 // API returns a flat array of ClientStatus objects in the data field
 export type ConnectStatusResponse = ClientStatus[]
 
-export interface ClientSessionPresence { id: string; work_session_id?: string; started_at: string; last_activity: string }
+export interface ClientSessionPresence { id: string; work_session_id?: string; started_at: string; last_activity: string; from?: ClientAddress }
 // Spec 108-f: a Clients row is Spec 109's presence fields plus the credential
 // and binding fields. The 108 fields are optional here so code written against
 // the 109 shape (and its fixtures) keeps compiling.

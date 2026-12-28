@@ -493,7 +493,7 @@
               <template v-else>
                 <span class="opacity-50"><UiIcon name="signal" class="w-4 h-4" /></span>
                 <span class="opacity-70">
-                  <span class="font-semibold">Cannot tell from here whether a tool has run</span> — the status could not be read or does not say (older core, or direct or code-execution routing). Check Recent activity below.
+                  <span class="font-semibold">Cannot tell from here whether a tool has run</span> — the status could not be read or does not say (older core, or a routing mode other than Retrieve). Check Recent activity below.
                 </span>
               </template>
             </div>

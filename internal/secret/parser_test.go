@@ -198,6 +198,21 @@ func TestMaskSecretValue(t *testing.T) {
 			input: "",
 			want:  "****",
 		},
+		{
+			name:  "short multi-byte value stays fully masked",
+			input: "паро",
+			want:  "****",
+		},
+		{
+			name:  "medium multi-byte value keeps two characters",
+			input: "пароль",
+			want:  "па****",
+		},
+		{
+			name:  "long multi-byte value keeps ends on character boundaries",
+			input: "🔑secret-value",
+			want:  "🔑se****ue",
+		},
 	}
 
 	for _, tt := range tests {
@@ -268,5 +283,22 @@ func TestDetectPotentialSecret(t *testing.T) {
 				assert.GreaterOrEqual(t, confidence, tt.minConf)
 			}
 		})
+	}
+}
+
+func TestIsWholeSecretRef(t *testing.T) {
+	for input, want := range map[string]bool{
+		"${keyring:name}":          true,
+		"${env:NAME}":              true,
+		"":                         false,
+		"plain":                    false,
+		"${NAME}":                  false,
+		"Bearer ${env:NAME}":       false,
+		"${env:NAME}-suffix":       false,
+		"${env:FIRST}${env:OTHER}": false,
+	} {
+		if got := IsWholeSecretRef(input); got != want {
+			t.Errorf("IsWholeSecretRef(%q) = %v, want %v", input, got, want)
+		}
 	}
 }

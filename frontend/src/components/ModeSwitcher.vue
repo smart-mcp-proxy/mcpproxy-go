@@ -69,8 +69,8 @@
           {{ unmetPrerequisite(pendingMeta) }}
         </span>
         <span v-else>
-          <strong class="text-warning">{{ pendingMeta.label }}</strong> after restart —
-          <code class="font-mono">{{ pendingMeta.endpoint }}</code> serves it now.
+          <strong class="text-warning">{{ pendingMeta.label }}</strong> after restart<template v-if="pendingMeta.endpoint"> —
+          <code class="font-mono">{{ pendingMeta.endpoint }}</code> serves it now</template>.
         </span>
         <button
           type="button"
@@ -137,6 +137,8 @@
           >Docs ↗</a>
         </div>
 
+        <AutoRoutingDecision v-if="isAuto" :status="systemStore.autoRouting" />
+
         <div class="px-2 pb-1">
           <button
             v-for="m in ROUTING_MODE_LIST"
@@ -180,7 +182,7 @@
                 :data-test="`mode-option-${m.mode}-prereq`"
               >{{ unmetPrerequisite(m) }}</span>
             </span>
-            <code class="text-xs font-mono text-base-content/60 shrink-0">{{ m.endpoint }}</code>
+            <code v-if="m.endpoint" class="text-xs font-mono text-base-content/60 shrink-0">{{ m.endpoint }}</code>
           </button>
         </div>
 
@@ -210,8 +212,8 @@
         title="Search results"
         :surface="toolResponseSurface(systemStore.routingMode)"
         :doc-href="TOOL_RESPONSE_DOC"
-        :note="codeExecNote"
-        :note-hint="TOOL_RESPONSE_CODE_EXEC_HINT"
+        :note="detailNote?.text"
+        :note-hint="detailNote?.hint"
         :options="TOOL_RESPONSE_MODES"
         :selected="systemStore.toolResponseMode"
         :busy="busy"
@@ -252,6 +254,7 @@ import { ref, computed, onBeforeUnmount, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useSystemStore } from '@/stores/system'
 import { useAuthStore } from '@/stores/auth'
+import AutoRoutingDecision from './AutoRoutingDecision.vue'
 import SerializationAxis from './SerializationAxis.vue'
 import type { RoutingModeMeta } from '@/utils/routingMode'
 import {
@@ -263,6 +266,8 @@ import {
   serializationModeMeta,
   toolResponseSurface,
   directToolResponseSurface,
+  AUTO_DETAIL_NOTE,
+  AUTO_DETAIL_HINT,
   TOOL_RESPONSE_CODE_EXEC_NOTE,
   TOOL_RESPONSE_CODE_EXEC_HINT,
   ROUTING_RESTART_HINT,
@@ -280,6 +285,7 @@ const tab = ref<'surface' | 'detail'>('surface')
 
 /** The mode /mcp is serving right now. */
 const activeMeta = computed(() => routingModeMeta(systemStore.routingMode))
+const isAuto = computed(() => systemStore.routingMode === 'auto')
 /** The mode a restart would adopt; falls back to the active one when nothing is pending. */
 const pendingMeta = computed(() =>
   routingModeMeta(systemStore.pendingRoutingMode || systemStore.routingMode)
@@ -299,8 +305,8 @@ const showPendingNotice = computed(
 const serializationBadge = computed(() => {
   // Code execution PINS its /mcp surface to full schemas (Spec 085 FR-011), so
   // a "compact" badge there would advertise a serialization the surface does
-  // not use. Say nothing rather than something false.
-  if (systemStore.routingMode === 'code_execution') return ''
+  // not use. Say nothing rather than something false. Auto ignores both axes.
+  if (systemStore.routingMode === 'code_execution' || isAuto.value) return ''
   const isDirect = systemStore.routingMode === 'direct'
   const value = isDirect ? systemStore.directToolResponseMode : systemStore.toolResponseMode
   if (!value || value === 'full') return ''
@@ -318,7 +324,7 @@ const pendingHint = computed(() => {
   if (prereq) {
     return `/mcp is still serving ${activeMeta.value.label}. ${pendingMeta.value.label} is saved and applies the next time mcpproxy starts, but that surface can only call tools once code execution is enabled in Settings.`
   }
-  return `/mcp is still serving ${activeMeta.value.label}. ${pendingMeta.value.label} is saved and applies the next time mcpproxy starts; until then ${pendingMeta.value.endpoint} already serves it.`
+  return `/mcp is still serving ${activeMeta.value.label}. ${pendingMeta.value.label} is saved and applies the next time mcpproxy starts${pendingMeta.value.endpoint ? `; until then ${pendingMeta.value.endpoint} already serves it` : ''}.`
 })
 
 /**
@@ -328,6 +334,7 @@ const pendingHint = computed(() => {
  */
 const detailTabValue = computed(() => {
   if (systemStore.routingMode === 'code_execution') return 'Full schemas'
+  if (isAuto.value) return 'Chosen per session'
   const isDirect = systemStore.routingMode === 'direct'
   const value = isDirect ? systemStore.directToolResponseMode : systemStore.toolResponseMode
   return serializationModeMeta(
@@ -336,10 +343,14 @@ const detailTabValue = computed(() => {
   ).label
 })
 
-/** Code execution pins the retrieve surface to full schemas — say so, there. */
-const codeExecNote = computed(() =>
-  systemStore.routingMode === 'code_execution' ? TOOL_RESPONSE_CODE_EXEC_NOTE : undefined
-)
+/** Code execution and auto fix the schema detail on /mcp — say so, there. */
+const detailNote = computed(() => {
+  if (isAuto.value) return { text: AUTO_DETAIL_NOTE, hint: AUTO_DETAIL_HINT }
+  if (systemStore.routingMode === 'code_execution') {
+    return { text: TOOL_RESPONSE_CODE_EXEC_NOTE, hint: TOOL_RESPONSE_CODE_EXEC_HINT }
+  }
+  return undefined
+})
 
 /**
  * The prerequisite text for a mode whose prerequisite is NOT met, else "".
@@ -370,6 +381,14 @@ watch(open, (isOpen) => {
   else document.removeEventListener('keydown', onKeydown)
 })
 onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+
+// A core that comes back may serve another mode and has forgotten its decisions.
+watch(
+  () => systemStore.connected,
+  (isConnected) => {
+    if (isConnected && authStore.principalKind !== 'tenant') void systemStore.fetchRouting()
+  }
+)
 
 function toggle() {
   open.value = !open.value

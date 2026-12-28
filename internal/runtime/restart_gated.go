@@ -70,6 +70,10 @@ func pinRestartGated(live, desired *config.Config) *config.Config {
 	pinned.OAuthTokenEncryptionKey = live.OAuthTokenEncryptionKey
 	// Spec 124: the work-session window is set once at startup.
 	pinned.SessionRetentionDays = live.SessionRetentionDays
+	// Spec 104 FR-004: the management tools are registered once, when the MCP
+	// servers are built.
+	pinned.ReadOnlyMode = live.ReadOnlyMode
+	pinned.DisableManagement = live.DisableManagement
 	// server_edition's restart-pinned subset (enabled, oauth.*, public_url,
 	// session_cookie_secure, session_ttl, bearer_token_ttl,
 	// credential_encryption_key — Spec 107 FR-039 part 2) is bound at login

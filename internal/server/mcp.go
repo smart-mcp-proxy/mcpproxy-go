@@ -20,8 +20,10 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cache"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/callerr"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/diagnostics"
@@ -166,6 +168,9 @@ type MCPProxyServer struct {
 	sanitisationDetector *security.Detector          // Spec 054 Track B: secret detector for redact/block (nil when neither used)
 	logger               *zap.Logger
 	mainServer           *Server // Reference to main server for config persistence
+	// autoRouting measures and records the Spec 104 verdict; nil unless
+	// routing_mode is "auto".
+	autoRouting *autoRouter
 	// instructionsSource replaces Runtime.ApprovedInstructions (Spec 146);
 	// tests only.
 	instructionsSource func(server string) (text, hash string, ok bool)
@@ -331,8 +336,11 @@ type MCPProxyServer struct {
 	// together under it, and a retirement detaches all three under it. It is
 	// never held across serving a request or shutting a transport down.
 	singleServerOpts []mcpserver.ServerOption
-	singleServersMu  sync.Mutex
-	singleServers    map[string]*singleServerSurface
+	// routingBaseOpts are the options every routing-mode server starts from
+	// (Spec 104 builds its instances from them).
+	routingBaseOpts []mcpserver.ServerOption
+	singleServersMu sync.Mutex
+	singleServers   map[string]*singleServerSurface
 	// singleServerGens is each endpoint's generation. It only grows within a
 	// process; a retirement advances it, so the session ids it issued earlier
 	// are refused.
@@ -747,7 +755,7 @@ func NewMCPProxyServer(
 		if name, version := requestClientInfo(ctx); name != "" && modernClients.firstSightingWithin(name, version, time.Minute) {
 			if mainServer != nil && mainServer.runtime != nil {
 				mainServer.runtime.RecordMCPClientForActivation(name)
-				mainServer.runtime.RecordClientSeen(name)
+				mainServer.runtime.RecordClientSeen(name, clientaddr.FromContext(ctx))
 			}
 			logger.Info("MCP client identified from request metadata",
 				zap.String("client_name", name),
@@ -761,6 +769,7 @@ func NewMCPProxyServer(
 			return
 		}
 		sessionStore.UpdateActivity(session.SessionID())
+		sessionStore.UpdateSessionAddress(session.SessionID(), clientaddr.FromContext(ctx))
 
 		// Spec 082: ask the client which project it is working in — once, lazily,
 		// on the first real request after the handshake.
@@ -842,6 +851,7 @@ func NewMCPProxyServer(
 		if result != nil && result.ProtocolVersion != "" {
 			negotiated = result.ProtocolVersion
 		}
+		sessionStore.UpdateSessionAddress(sessionID, clientaddr.FromContext(ctx))
 		sessionStore.SetSessionElicitation(sessionID, formElicitation(&capabilities), negotiated)
 
 		// Spec 108 FR-028 (plan D23): record which credential authenticated
@@ -873,7 +883,7 @@ func NewMCPProxyServer(
 		// MCP layer stays unaware of BBolt details. nil-safe all the way down.
 		if mainServer != nil && mainServer.runtime != nil {
 			mainServer.runtime.RecordMCPClientForActivation(clientName)
-			mainServer.runtime.RecordClientSeen(clientName)
+			mainServer.runtime.RecordClientSeen(clientName, clientaddr.FromContext(ctx))
 		}
 
 		logger.Info("MCP client initialized with capabilities",
@@ -2452,6 +2462,9 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 	// buildToolEntry below, after the query/rank/filter pipeline completed.
 	detailParam := request.GetString("detail", "")
 	responseMode := p.effectiveToolResponseMode(detailParam)
+	if p.autoRungOf(mcpserver.ServerFromContext(ctx)) == autoroute.RetrieveCompact && detailParam != responseMode {
+		responseMode = config.ToolResponseModeCompact // Spec 104 FR-015: only the call itself can ask for more
+	}
 	if routingMode == config.RoutingModeCodeExecution {
 		// FR-011 / spec §Out-of-scope: describe_tool is not exposed on the
 		// code-execution surface in v1, so a compact response would point the
@@ -3625,6 +3638,7 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		return callDecision.toolResult(), nil
 	}
 	defer callDecision.Release()
+	ctx = withCallPolicyResult(ctx, callDecision) // Spec 149 FR-021b: the call's row names what admitted it
 	if scopedCaller {
 		// Check the caller-selected variant permission after the profile gate,
 		// so a profile denial has the same precedence for every credential

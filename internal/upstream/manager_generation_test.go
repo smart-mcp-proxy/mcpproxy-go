@@ -305,3 +305,33 @@ func TestManagerGenerations_UnregisteredInstanceIsSilent(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 }
+
+// A failed build is remembered until a commit schedules a new instance: a
+// commit that leaves the server's connection alone must not make it look as if
+// a replacement were on the way.
+func TestClientBuildFailed_ClearedOnlyByAPendingReplacement(t *testing.T) {
+	m := newGenTestManager(t)
+	bad := genCfg("s", "http://127.0.0.1:9/mcp")
+	bad.Env = map[string]string{"K": "${env:MCPPROXY_API_KEY}"}
+
+	change := present("s", 1, bad)
+	change.Reconnect = true
+	m.AdvanceGenerations([]GenerationChange{change})
+	assert.False(t, m.ClientBuildFailed("s"), "not built yet")
+
+	require.Error(t, m.AddServerConfigAt("s", bad, 1))
+	assert.True(t, m.ClientBuildFailed("s"))
+
+	m.AdvanceGenerations([]GenerationChange{present("s", 1, bad)})
+	assert.True(t, m.ClientBuildFailed("s"), "unchanged server")
+	m.AdvanceGenerations([]GenerationChange{present("s", 2, bad)})
+	assert.True(t, m.ClientBuildFailed("s"), "changed without a reconnect")
+
+	good := genCfg("s", "http://127.0.0.1:9/mcp")
+	change = present("s", 3, good)
+	change.Reconnect = true
+	m.AdvanceGenerations([]GenerationChange{change})
+	assert.False(t, m.ClientBuildFailed("s"), "a replacement is pending")
+	require.NoError(t, m.AddServerConfigAt("s", good, 3))
+	assert.False(t, m.ClientBuildFailed("s"))
+}

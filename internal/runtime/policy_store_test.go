@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,16 +28,38 @@ type policyRig struct {
 	dir     string
 	cfgPath string
 	rt      *Runtime
+	stopped bool
+	home    string // set: dir is the default data directory of this home
+}
+
+// useHome makes the rig's machine the one the process runs on.
+func (g *policyRig) useHome() {
+	if g.home != "" {
+		g.t.Setenv("HOME", g.home)
+		g.t.Setenv("USERPROFILE", g.home)
+	}
 }
 
 func newPolicyRig(t *testing.T, mutate func(cfg *config.Config)) *policyRig {
 	t.Helper()
+	return newPolicyRigAt(t, false, mutate)
+}
+
+// newPolicyRigAt is newPolicyRig; with ownHome the data directory is the
+// default one of a home of its own, so the config file does not name it.
+func newPolicyRigAt(t *testing.T, ownHome bool, mutate func(cfg *config.Config)) *policyRig {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "policy-store-*")
 	require.NoError(t, err)
+	root, home := dir, ""
 	t.Cleanup(func() {
 		time.Sleep(100 * time.Millisecond)
-		_ = os.RemoveAll(dir)
+		_ = os.RemoveAll(root)
 	})
+	if ownHome {
+		home, dir = root, filepath.Join(root, config.DefaultDataDir)
+		require.NoError(t, os.Mkdir(dir, 0o700))
+	}
 	cfg := config.DefaultConfig()
 	cfg.DataDir = dir
 	cfg.Listen = "127.0.0.1:9000"
@@ -48,27 +71,37 @@ func newPolicyRig(t *testing.T, mutate func(cfg *config.Config)) *policyRig {
 	if mutate != nil {
 		mutate(cfg)
 	}
-	rig := &policyRig{t: t, dir: dir, cfgPath: filepath.Join(dir, "mcp_config.json")}
+	rig := &policyRig{t: t, dir: dir, home: home, cfgPath: filepath.Join(dir, "mcp_config.json")}
+	rig.useHome()
 	require.NoError(t, config.SaveConfig(cfg, rig.cfgPath))
 	rig.start()
-	t.Cleanup(func() { _ = rig.rt.Close() })
+	t.Cleanup(rig.stop)
 	return rig
 }
 
 // start (re)starts the runtime from the config file on disk.
 func (g *policyRig) start() {
 	g.t.Helper()
+	g.useHome()
 	cfg, err := config.LoadFromFile(g.cfgPath)
 	require.NoError(g.t, err)
 	rt, err := New(cfg, g.cfgPath, zap.NewNop())
 	require.NoError(g.t, err)
 	rt.SetBindingGuard(stubGuard{})
-	g.rt = rt
+	g.rt, g.stopped = rt, false
+}
+
+// stop closes the runtime once (Close is not repeatable).
+func (g *policyRig) stop() {
+	if !g.stopped {
+		g.stopped = true
+		require.NoError(g.t, g.rt.Close())
+	}
 }
 
 func (g *policyRig) restart() {
 	g.t.Helper()
-	require.NoError(g.t, g.rt.Close())
+	g.stop()
 	g.start()
 }
 
@@ -112,6 +145,122 @@ func TestPolicyMigration_ConvertsProfilesOnce(t *testing.T) {
 	assert.Equal(t, snap.Hash, g.rt.PolicySnapshot().Hash)
 }
 
+// #2388: a "*" servers entry matched nothing before the all-servers scope, so
+// the migration drops it. That difference is the migration's own, not a hand
+// edit of the generated copy.
+func TestPolicyMigration_DroppedStarIsNotAHandEdit(t *testing.T) {
+	g := newPolicyRig(t, func(cfg *config.Config) {
+		cfg.Profiles = append(cfg.Profiles, config.ProfileConfig{Name: "star", Servers: []string{"*"}})
+	})
+	require.Len(t, g.revisions(), 1)
+	assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State, "a first migration reports no hand edit")
+
+	g.rt.policyAfterBoot()
+	cfg, err := config.LoadFromFile(g.cfgPath)
+	require.NoError(t, err)
+	require.NotNil(t, cfg.PolicyMirror, "the generated copy is still written")
+	found := false
+	for _, p := range cfg.Profiles {
+		if p.Name == "star" {
+			found = true
+			assert.Empty(t, p.Servers, "the copy carries the migrated profile")
+		}
+	}
+	assert.True(t, found, "the migrated profile stays in the copy")
+	assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State, "writing the copy reports no hand edit")
+
+	// The next start reads the generated copy: still no hand edit.
+	g.restart()
+	assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State)
+}
+
+// A write publishes the document as written; a restart reads the stored head
+// in its canonical (sorted) form. List order has no meaning, so the generated
+// copy written before the restart is not a hand edit after it.
+func TestPolicyMirror_ListOrderIsNotAHandEdit(t *testing.T) {
+	unsorted := func(doc *policy.Document) {
+		p := doc.Profiles["ro"]
+		p.Servers = []string{"b", "a", "b"}
+		p.SwitchableTo = &[]string{"mid", "full"}
+		p.Rules = &[]policy.Rule{
+			{ID: "z-allow", Effect: policy.EffectAllow, Tools: []string{"b:y", "a:x"}},
+			{ID: "a-allow", Effect: policy.EffectAllow, Tools: []string{"b:z"}},
+			{ID: "z-deny", Effect: policy.EffectDeny, Tools: []string{"b:w"}},
+			{ID: "a-deny", Effect: policy.EffectDeny, Tools: []string{"b:v"}},
+		}
+		doc.Profiles["ro"] = p
+	}
+	writes := map[string]func(t *testing.T, g *policyRig){
+		"api write": func(t *testing.T, g *policyRig) {
+			doc, err := cloneDocument(g.rt.PolicySnapshot().Document)
+			require.NoError(t, err)
+			unsorted(doc)
+			out, err := g.rt.SubmitPolicy(context.Background(), PolicySubmission{Caller: adminCaller(), Door: PolicySourceREST, Base: headRev(g), Document: doc})
+			require.NoError(t, err)
+			require.Nil(t, out.Proposal)
+		},
+		"hand edit of the policy file": func(t *testing.T, g *policyRig) {
+			editPolicyFile(t, g.rt, unsorted)
+		},
+	}
+	for name, write := range writes {
+		t.Run(name, func(t *testing.T) {
+			g := newPolicyRig(t, func(cfg *config.Config) {
+				cfg.Profiles = append(cfg.Profiles, config.ProfileConfig{Name: "mid", Servers: []string{"a"}})
+			})
+			write(t, g)
+			copyOf := func() []config.ProfileConfig {
+				cfg, err := config.LoadFromFile(g.cfgPath)
+				require.NoError(t, err)
+				return cfg.Profiles
+			}
+			written := copyOf()
+
+			g.restart()
+			g.rt.policyAfterBoot()
+			assert.Equal(t, PolicyStateOK, g.rt.PolicyHealth().State)
+			assert.Equal(t, written, copyOf(), "the copy is not rewritten")
+
+			// A real edit of the copy is still reported.
+			cfg, err := config.LoadFromFile(g.cfgPath)
+			require.NoError(t, err)
+			for i := range cfg.Profiles {
+				if cfg.Profiles[i].Name == "ro" {
+					cfg.Profiles[i].Servers = []string{"a"}
+				}
+			}
+			require.NoError(t, config.SaveConfig(cfg, g.cfgPath))
+			g.restart()
+			assert.Equal(t, PolicyStateMirrorEdited, g.rt.PolicyHealth().State)
+		})
+	}
+}
+
+// A conditional deny is wider in the running projection than in the generated
+// copy, so a reordering of the projection pasted into the file is an edit.
+func TestPolicyMirror_ReorderedProjectionIsStillReported(t *testing.T) {
+	g := newPolicyRig(t, nil)
+	editPolicyFile(t, g.rt, func(doc *policy.Document) {
+		doc.Requires = append(doc.Requires, policy.FeatureArgs)
+		p := doc.Profiles["full"]
+		p.Rules = &[]policy.Rule{{ID: "d", Effect: policy.EffectDeny, Tools: []string{"b:x"},
+			Args: map[string]policy.Matcher{"repo": {Glob: strPtr("acme/*")}}}}
+		doc.Profiles["full"] = p
+	})
+
+	cfg, err := config.LoadFromFile(g.cfgPath)
+	require.NoError(t, err)
+	cfg.Profiles = cloneProfileList(g.rt.PolicySnapshot().Profiles)
+	for i := range cfg.Profiles {
+		slices.Reverse(cfg.Profiles[i].Servers)
+	}
+	cfg.AnonymousProfile = g.rt.PolicySnapshot().AnonymousProfile
+	require.NoError(t, config.SaveConfig(cfg, g.cfgPath))
+	require.NoError(t, g.rt.ReloadConfiguration())
+
+	assert.Equal(t, PolicyStateMirrorEdited, g.rt.PolicyHealth().State)
+}
+
 func TestPolicyMigration_NothingToMigrateWritesNoFile(t *testing.T) {
 	g := newPolicyRig(t, func(cfg *config.Config) { cfg.Profiles = nil })
 	_, err := os.Stat(g.policyPath())
@@ -139,7 +288,7 @@ func TestPolicyMigration_MirrorMarkerInConfig(t *testing.T) {
 	cfg, err := config.LoadFromFile(g.cfgPath)
 	require.NoError(t, err)
 	require.NotNil(t, cfg.PolicyMirror, "the config file carries the mirror marker")
-	assert.Equal(t, g.rt.PolicySnapshot().Revision, cfg.PolicyMirror.Revision)
+	assert.Equal(t, config.NewPolicyMirror(), cfg.PolicyMirror, "nothing counted per database (Spec 152 FR-003)")
 	assert.Len(t, cfg.Profiles, 2, "the mirror keeps the Spec 108 keys for older binaries")
 }
 
@@ -390,4 +539,35 @@ func TestPolicyBindings_MintedPinIsSyncedIntoTheDocument(t *testing.T) {
 // resolves deny-all as a dangling pin does (Spec 108 FR-020).
 func TestPolicyPendingPinIsNeverAProfileName(t *testing.T) {
 	assert.False(t, config.IsValidProfileSlug(storage.PolicyPendingPin))
+}
+
+func TestPolicyMigration_RecordsNoticeOnce(t *testing.T) {
+	g := newPolicyRig(t, nil)
+
+	notices := g.rt.PolicyHealth().Notices
+	require.Len(t, notices, 1)
+	n := notices[0]
+	assert.Equal(t, "policy_migration", n.ID)
+	assert.Equal(t, g.revisions()[0].ID, n.Revision)
+	backups, _ := filepath.Glob(g.cfgPath + policyBackupSuffix + "*.bak")
+	require.Len(t, backups, 1)
+	assert.Equal(t, backups[0], n.Backup)
+	assert.False(t, n.At.IsZero())
+
+	// A restart does not invent a second one; dismissal sticks.
+	found, err := g.rt.DismissPolicyNotice("policy_migration")
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Empty(t, g.rt.PolicyHealth().Notices, "dismissed notices are not reported")
+	g.restart()
+	assert.Empty(t, g.rt.PolicyHealth().Notices)
+
+	found, err = g.rt.DismissPolicyNotice("nope")
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
+func TestPolicyMigration_NothingMigratedNoNotice(t *testing.T) {
+	g := newPolicyRig(t, func(cfg *config.Config) { cfg.Profiles = nil })
+	assert.Empty(t, g.rt.PolicyHealth().Notices)
 }

@@ -428,10 +428,15 @@ struct OAuthStatus: Codable, Equatable {
 struct QuarantineStats: Codable, Equatable {
     let pendingCount: Int
     let changedCount: Int
+    // Older cores may omit either field. Do not add disabled counts to the review queue.
+    let blockedCount: Int?
+    let blockedCountStale: Bool?
 
     enum CodingKeys: String, CodingKey {
         case pendingCount = "pending_count"
         case changedCount = "changed_count"
+        case blockedCount = "blocked_count"
+        case blockedCountStale = "blocked_count_stale"
     }
 
     var totalPending: Int {
@@ -1423,9 +1428,11 @@ struct RoutingInfo: Codable, Equatable {
     let pendingRoutingMode: String?
     let restartRequired: Bool?
     let codeExecutionEnabled: Bool?
+    let autoRouting: AutoRoutingStatus?
 
     enum CodingKeys: String, CodingKey {
         case description, endpoints
+        case autoRouting = "auto_routing"
         case routingMode = "routing_mode"
         case availableModes = "available_modes"
         case pendingRoutingMode = "pending_routing_mode"
@@ -1440,6 +1447,7 @@ struct RoutingInfo: Codable, Equatable {
         case "retrieve_tools": return "Retrieve tools"
         case "direct": return "Direct"
         case "code_execution": return "Code execution"
+        case "auto": return "Auto"
         default: return mode.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }
@@ -1465,6 +1473,9 @@ struct StatusResponse: Codable {
     /// Spec 109 FR-044a: the effective telemetry state (env opt-out vs config
     /// vs default). Omitted for scoped callers and by a core that predates it.
     let telemetry: TelemetryStateDTO?
+    /// Spec 149: the policy block. `notices` lists the undismissed one-time
+    /// notices (administrators only; omitted otherwise and by an older core).
+    let policy: StatusPolicy?
 
     enum CodingKeys: String, CodingKey {
         case running
@@ -1476,6 +1487,7 @@ struct StatusResponse: Codable {
         case defaultInstructions = "default_instructions"
         case features
         case telemetry
+        case policy
     }
 
     /// Whether the core accepts the Spec 108 `profile`/`client`/`token`
@@ -1483,6 +1495,24 @@ struct StatusResponse: Codable {
     var scopeFiltersAvailable: Bool {
         !(features?.scopeFilters ?? []).isEmpty
     }
+}
+
+/// `GET /api/v1/status` → `policy`.
+struct StatusPolicy: Codable, Equatable {
+    let state: String?
+    let revision: Int?
+    let notices: [StatusPolicyNotice]?
+
+    /// The first-start migration notice, while it is undismissed.
+    var migrationNotice: StatusPolicyNotice? {
+        notices?.first { $0.id == "policy_migration" }
+    }
+}
+
+struct StatusPolicyNotice: Codable, Equatable {
+    let id: String
+    let revision: Int
+    let backup: String?
 }
 
 /// `GET /api/v1/status` → `features`.

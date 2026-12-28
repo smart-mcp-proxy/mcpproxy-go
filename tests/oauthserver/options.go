@@ -24,12 +24,16 @@ const (
 // ErrorMode configures error injection for testing error handling.
 type ErrorMode struct {
 	// Token endpoint errors
-	TokenInvalidClient    bool          // Return `invalid_client` on token requests
-	TokenInvalidGrant     bool          // Return `invalid_grant` on token requests
-	TokenInvalidScope     bool          // Return `invalid_scope` on token requests
-	TokenServerError      bool          // Return HTTP 500 on token requests
-	TokenSlowResponse     time.Duration // Delay before token response
-	TokenUnsupportedGrant bool          // Return `unsupported_grant_type`
+	TokenInvalidClient bool // Return `invalid_client` on token requests
+	TokenInvalidGrant  bool // Return `invalid_grant` on token requests
+	TokenInvalidScope  bool // Return `invalid_scope` on token requests
+	// TokenRefreshAccessDenied answers only the refresh_token grant with HTTP
+	// 403 and error=access_denied. Some providers reject a revoked refresh
+	// this way instead of invalid_grant.
+	TokenRefreshAccessDenied bool
+	TokenServerError         bool          // Return HTTP 500 on token requests
+	TokenSlowResponse        time.Duration // Delay before token response
+	TokenUnsupportedGrant    bool          // Return `unsupported_grant_type`
 
 	// Authorization endpoint errors
 	AuthAccessDenied   bool // Return `error=access_denied` on authorize

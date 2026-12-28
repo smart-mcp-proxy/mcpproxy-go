@@ -1,11 +1,13 @@
-// Spec 149 US7 (FR-045 / FR-046): what the Activity page says about a call a
-// policy rule refused, and where a policy_change row links to.
+// Spec 149 US7 (FR-045, FR-045a, FR-046): what the Activity page says about a
+// call a policy rule refused or let through, and where a policy_change row links to.
 
 import type { RouteLocationRaw } from 'vue-router'
-import type { ActivityPolicyChange, ActivityPolicyRule } from '@/types/api'
+import type { ActivityPolicyAdmission, ActivityPolicyChange, ActivityPolicyRule, ActivityRecord } from '@/types/api'
+import type { StatusTone } from '@/utils/healthTone'
 
-// The refusal reasons of FR-020, in words.
+// The refusal reasons of FR-020 and the admission reasons of FR-021b, in words.
 const REASONS: Record<string, string> = {
+  allowed_by_rule: 'An allow rule matched the call, so it was allowed.',
   denied_by_rule: 'A deny rule matched the call, so it was denied.',
   requirement_failed: 'A requirement of a require rule did not hold for the call.',
   allow_conditions_failed: 'The tool is admitted only by allow rules with conditions, and none of them held for the call.',
@@ -40,7 +42,38 @@ export function isPolicyRefusal(status: string | undefined): boolean {
   return status === 'blocked'
 }
 
-/** The profile editor opened at the rule, as it was at the refusal's revision. */
+/** What let a call through when no allow rule decided it (reason within_max_tier). */
+export function tierAdmissionText(a: Pick<ActivityPolicyAdmission, 'tier' | 'max_tier'>): string {
+  const tool = a.tier ? `The tool is ${a.tier} tier, and the profile` : 'The profile'
+  return `No allow rule decided this call. ${tool} ${a.max_tier ? `allows up to ${a.max_tier}` : 'sets no tier limit'}.`
+}
+
+/** The rule that decided a call, refused or let through, for RuleReference; null when none is recorded. */
+export function callPolicyRef(a: Pick<ActivityRecord, 'policy_rule' | 'policy_admission'> | null | undefined): ActivityPolicyRule | null {
+  if (a?.policy_rule) return a.policy_rule
+  const admission = a?.policy_admission
+  if (!admission?.rule_id) return null
+  return { ...admission, rule_id: admission.rule_id, effect: admission.effect ?? '', args_complete: true }
+}
+
+/**
+ * The one compact chip of a call's policy decision (Spec 124 FR-062a). Colour
+ * is for the refusal only; null when the row carries no decision.
+ */
+export function callPolicyChip(a: (Pick<ActivityRecord, 'policy_rule' | 'policy_admission'> & { status?: string }) | null | undefined): { text: string; tone: StatusTone } | null {
+  const rule = callPolicyRef(a)
+  if (a?.policy_rule && rule) {
+    if (a.status === 'approval_requested') return { text: `approval asked by ${rule.rule_id}`, tone: 'off' }
+    if (a.status === 'approved') return { text: `approved, asked by ${rule.rule_id}`, tone: 'off' }
+    return { text: `refused by ${rule.rule_id}`, tone: 'review' }
+  }
+  const admission = a?.policy_admission
+  if (!admission) return null
+  if (!rule) return { text: admission.tier ? `allowed by tier: ${admission.tier}` : 'allowed by tier', tone: 'off' }
+  return { text: admission.reason === 'approved' ? `approved, asked by ${rule.rule_id}` : `allowed by ${rule.rule_id}`, tone: 'off' }
+}
+
+/** The profile editor opened at the rule, as it was at the decision's revision. */
 export function ruleLinkFor(ref: Pick<ActivityPolicyRule, 'profile' | 'rule_id' | 'revision'>): RouteLocationRaw {
   return { name: 'profile-editor', params: { name: ref.profile }, query: { rule: ref.rule_id, revision: String(ref.revision) } }
 }

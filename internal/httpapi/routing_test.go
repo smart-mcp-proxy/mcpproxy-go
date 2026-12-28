@@ -1,12 +1,18 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -377,4 +383,112 @@ func TestHandleGetRouting_CodeExecutionEnabled(t *testing.T) {
 		data := getRouting(t, &mockRoutingController{apiKey: "test-key", codeExecutionEnabled: true})
 		assert.Equal(t, true, data["code_execution_enabled"])
 	})
+}
+
+// autoRoutingController adds the Spec 104 verdicts to the routing mock. What
+// each caller is shown is decided behind it (internal/server).
+type autoRoutingController struct {
+	mockRoutingController
+	status func(context.Context) *autoroute.Status
+}
+
+func (m *autoRoutingController) AutoRouting(ctx context.Context) *autoroute.Status {
+	return m.status(ctx)
+}
+
+func (m *autoRoutingController) SessionRouting(id string) *contracts.SessionRouting {
+	if id != "live" {
+		return nil
+	}
+	return &contracts.SessionRouting{Rung: "direct_full", Reason: "fitted", Revision: "r1"}
+}
+
+func (m *autoRoutingController) GetRecentSessions(storage.SessionFilter) ([]*contracts.MCPSession, int, error) {
+	return []*contracts.MCPSession{{ID: "live", Status: "active"}, {ID: "old", Status: "closed"}}, 2, nil
+}
+
+func (m *autoRoutingController) GetSessionByID(id string) (*contracts.MCPSession, error) {
+	return &contracts.MCPSession{ID: id}, nil
+}
+
+// Spec 104 FR-021: auto is reported as itself on every read door, with what
+// the caller may see; the fixed modes gain no key.
+func TestAutoRoutingOnTheReadDoors(t *testing.T) {
+	agent := &auth.AuthContext{Type: auth.AuthTypeAgent, AllowedServers: []string{"*"}}
+	record := autoroute.Record{Rung: autoroute.DirectFull, Reason: autoroute.Fitted}
+	status := func(ctx context.Context) *autoroute.Status {
+		s := &autoroute.Status{Applied: true, BudgetTokens: 12000}
+		s.State, s.Decision = autoroute.StateDecided, &autoroute.Decision{Record: record}
+		if !auth.IsScopedCaller(ctx) {
+			s.AdminView = &autoroute.AdminView{Snapshot: autoroute.Snapshot{Latest: []autoroute.Record{record}, Recent: []autoroute.Record{}}}
+		}
+		return s
+	}
+	newServer := func(mode string, status func(context.Context) *autoroute.Status) *Server {
+		return NewServer(&autoRoutingController{
+			mockRoutingController: mockRoutingController{apiKey: "test-key", routingMode: mode, servedMode: mode},
+			status:                status,
+		}, zap.NewNop().Sugar(), nil)
+	}
+	get := func(t *testing.T, srv *Server, handler http.HandlerFunc, ac *auth.AuthContext) map[string]interface{} {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		w := httptest.NewRecorder()
+		handler(w, req.WithContext(auth.WithAuthContext(req.Context(), ac)))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var resp struct {
+			Data map[string]interface{} `json:"data"`
+		}
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+		return resp.Data
+	}
+	srv := newServer(config.RoutingModeAuto, status)
+
+	t.Run("routing", func(t *testing.T) {
+		admin := get(t, srv, srv.handleGetRouting, auth.AdminContext())
+		assert.Equal(t, "auto", admin["routing_mode"])
+		assert.Contains(t, admin["description"], "context_budget_tokens")
+		assert.Equal(t, []interface{}{"retrieve_tools", "direct", "code_execution", "auto"}, admin["available_modes"])
+		ar := admin["auto_routing"].(map[string]interface{})
+		assert.Equal(t, true, ar["applied"])
+		assert.Equal(t, "decided", ar["state"])
+		assert.Equal(t, "direct_full", ar["latest"].([]interface{})[0].(map[string]interface{})["rung"])
+		assert.Equal(t, []interface{}{}, ar["recent"])
+
+		scoped := get(t, srv, srv.handleGetRouting, agent)["auto_routing"].(map[string]interface{})
+		assert.Equal(t, "direct_full", scoped["decision"].(map[string]interface{})["rung"])
+		assert.NotContains(t, scoped, "latest")
+	})
+	t.Run("status", func(t *testing.T) {
+		want := map[string]interface{}{"state": "decided", "rung": "direct_full", "reason": "fitted"}
+		for _, ac := range []*auth.AuthContext{auth.AdminContext(), agent} {
+			data := get(t, srv, srv.handleGetStatus, ac)
+			assert.Equal(t, "auto", data["routing_mode"])
+			assert.Equal(t, want, data["auto_routing"])
+		}
+	})
+	t.Run("sessions", func(t *testing.T) {
+		rows := get(t, srv, srv.handleGetSessions, auth.AdminContext())["sessions"].([]interface{})
+		assert.Equal(t, map[string]interface{}{"rung": "direct_full", "reason": "fitted", "revision": "r1"},
+			rows[0].(map[string]interface{})["auto_routing"])
+		assert.NotContains(t, rows[1], "auto_routing")
+	})
+	t.Run("fixed mode", func(t *testing.T) {
+		fixed := newServer(config.RoutingModeDirect, func(context.Context) *autoroute.Status { return nil })
+		for _, handler := range []http.HandlerFunc{fixed.handleGetRouting, fixed.handleGetStatus} {
+			assert.NotContains(t, get(t, fixed, handler, auth.AdminContext()), "auto_routing")
+		}
+	})
+}
+
+// Spec 104 FR-002: an edit the environment overrides is saved and says so.
+func TestConfigApplyResponse_OverriddenByEnvironment(t *testing.T) {
+	t.Cleanup(config.ResetProcessOverrides)
+	budgetEdit := &internalRuntime.ConfigApplyResult{Success: true, ChangedFields: []string{"context_budget_tokens"}}
+	assert.Nil(t, configApplyResponse(budgetEdit).OverriddenByEnvironment)
+
+	t.Setenv("MCPPROXY_CONTEXT_BUDGET_TOKENS", "777")
+	config.ApplyEnvOverrides(config.DefaultConfig())
+	assert.Equal(t, map[string]int{"context_budget_tokens": 777}, configApplyResponse(budgetEdit).OverriddenByEnvironment)
+	assert.Nil(t, configApplyResponse(&internalRuntime.ConfigApplyResult{ChangedFields: []string{"listen"}}).OverriddenByEnvironment)
 }

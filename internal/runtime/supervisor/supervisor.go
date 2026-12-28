@@ -911,10 +911,13 @@ func (s *Supervisor) updateStateView(name string, state *ServerState) {
 		status.Quarantined = state.Quarantined
 		status.Connected = state.Connected
 		status.ToolCount = state.ToolCount
-		status.Incarnation = state.Incarnation
 
 		// Phase 7.1: Convert ToolMetadata to ToolInfo and cache in StateView
 		status.Tools = toolInfosFromMetadata(state.Tools)
+		if !state.ToolsDiscovered || status.DiscoveryEpoch != state.DiscoveryEpoch || status.Incarnation != state.Incarnation {
+			status.RetainedAfterEmptyList = false
+		}
+		status.Incarnation = state.Incarnation
 		status.ToolsDiscovered = state.ToolsDiscovered
 		status.DiscoveryEpoch = state.DiscoveryEpoch
 
@@ -1374,6 +1377,8 @@ func (s *Supervisor) RefreshServerToolsFromDiscovery(serverName string, tools []
 // thereby "discovered, nothing served": every name on it resolves as absent
 // (refused) rather than lingering in the connect→discovery window.
 //
+// For a set already certified on this connection, remember the empty
+// observation for counts without changing routing or the discovery stamp.
 // A server that still HOLDS a tool set is deliberately NOT stamped (astra r1
 // I1): the disconnect clears the marker but keeps the retained Tools (MCP-2094,
 // restored on reconnect for counts and listings), so an unstamped server with
@@ -1415,8 +1420,8 @@ func (s *Supervisor) MarkServersToolsDiscovered(serverNames []string, gens map[s
 				skipped = append(skipped, name)
 				continue
 			}
-			if len(state.Tools) > 0 {
-				// Retained set from a previous connection: see the doc comment.
+			if len(state.Tools) > 0 && (!state.ToolsDiscovered || state.DiscoveryEpoch != gens[name].Epoch) {
+				// A retained set from a previous connection must stay uncertified.
 				skipped = append(skipped, name)
 				continue
 			}
@@ -1426,9 +1431,18 @@ func (s *Supervisor) MarkServersToolsDiscovered(serverNames []string, gens map[s
 				snapshotChanged = true
 			}
 		}
-		if status, ok := view.Servers[name]; ok && status != nil && len(status.Tools) == 0 &&
-			(!status.ToolsDiscovered || status.DiscoveryEpoch != gens[name].Epoch) {
+		status := view.Servers[name]
+		if status == nil {
+			continue
+		}
+		gen, supplied := gens[name]
+		sameDiscovery := status.ToolsDiscovered && status.DiscoveryEpoch == gen.Epoch
+		switch {
+		case len(status.Tools) == 0 && !sameDiscovery:
 			stampView = append(stampView, name)
+		case len(status.Tools) > 0 && supplied && sameDiscovery && !status.RetainedAfterEmptyList:
+			// Retain the index for routing, but count the latest list (#2391).
+			s.stateView.UpdateServer(name, func(st *stateview.ServerStatus) { st.RetainedAfterEmptyList = true })
 		}
 	}
 	if snapshotChanged {
@@ -1442,6 +1456,7 @@ func (s *Supervisor) MarkServersToolsDiscovered(serverNames []string, gens map[s
 	for _, name := range stampView {
 		epoch := gens[name].Epoch
 		s.stateView.UpdateServer(name, func(status *stateview.ServerStatus) {
+			status.RetainedAfterEmptyList = false
 			status.ToolsDiscovered = true
 			status.DiscoveryEpoch = epoch
 		})
@@ -1530,6 +1545,7 @@ func (s *Supervisor) publishDiscoveredTools(toolsByServer map[string][]*config.T
 			// protect against empty/stale discoveries anyway (MCP-2094).
 			status.ToolCount = len(serverTools)
 			status.Tools = toolInfosFromMetadata(serverTools)
+			status.RetainedAfterEmptyList = false
 			status.ToolsDiscovered = true
 			status.DiscoveryEpoch = epoch
 		})
@@ -1664,6 +1680,7 @@ func (s *Supervisor) updateSnapshotFromEvent(event Event) {
 					// leaves the previous stamp and tools in place; astra r1
 					// I4). The retained tools stay for counts and listings;
 					// only the marker is dropped.
+					status.RetainedAfterEmptyList = false
 					status.ToolsDiscovered = false
 					status.DiscoveryEpoch = 0
 					// Repopulate the per-server tool set from the retained
@@ -1706,6 +1723,7 @@ func (s *Supervisor) updateSnapshotFromEvent(event Event) {
 					status.DisconnectedAt = &t
 					status.Tools = nil // Clear tools on disconnect
 					status.ToolCount = 0
+					status.RetainedAfterEmptyList = false
 					status.ToolsDiscovered = false // the next connection needs its own discovery pass
 					status.DiscoveryEpoch = 0
 				}

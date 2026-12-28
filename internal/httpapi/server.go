@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/connect"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
@@ -378,6 +380,10 @@ type Server struct {
 	// another tab) would otherwise both merge from the same snapshot and the
 	// later apply would silently drop the earlier one's change.
 	patchConfigMu sync.Mutex
+
+	// importSecretsMu serializes choosing a free keyring name and storing under
+	// it, see storeImportedSecrets.
+	importSecretsMu sync.Mutex
 
 	// telemetryRegistry is the Tier 2 counter aggregator (Spec 042). May be
 	// nil before SetTelemetryRegistry is called; middlewares use the nil-safe
@@ -1604,6 +1610,7 @@ func (s *Server) writeSuccess(w http.ResponseWriter, data interface{}) {
 // handleGetStatus godoc
 // @Summary Get server status
 // @Description Get comprehensive server status including running state, listen address, upstream statistics, and timestamp. For a scoped caller (an agent token; for a profile-pinned token, its allowed_servers intersected with the pin) upstream_stats lists only the servers it may enumerate and every counter is recomputed over them.
+// @Description auto_routing (only while routing_mode is auto): state, rung and reason of the latest decision, for an agent token of its own scope only; an administrator also gets the full scoped decision while no unscoped session connected
 // @Description telemetry (admin only): effective telemetry state {enabled, source: env|config|default, disabled_by}
 // @Tags status
 // @Produce json
@@ -1658,6 +1665,9 @@ func (s *Server) handleGetStatus(w http.ResponseWriter, r *http.Request) {
 		// never drifts from the backend's resolveInstructions("") value. Always
 		// the built-in default, never the user's current custom value.
 		"default_instructions": s.controller.DefaultInstructions(),
+	}
+	if status := s.autoRouting(r.Context()); status != nil {
+		response["auto_routing"] = status.Summary()
 	}
 	// Spec 149: the policy block. The file path and error text are local
 	// administration detail: scoped callers get the state and revision only.
@@ -1733,19 +1743,32 @@ func (s *Server) handleGetStatus(w http.ResponseWriter, r *http.Request) {
 	s.writeSuccess(w, response)
 }
 
+// availableRoutingModes are the values an operator may choose, in display order.
+var availableRoutingModes = []string{
+	config.RoutingModeRetrieveTools,
+	config.RoutingModeDirect,
+	config.RoutingModeCodeExecution,
+	config.RoutingModeAuto,
+}
+
+const autoRoutingDescription = "Serves each session the largest tool surface that fits context_budget_tokens"
+
 // handleGetRouting godoc
 // @Summary Get routing mode information
 // @Description Get the current routing mode and available MCP endpoints.
 // @Description routing_mode is what /mcp is actually serving; pending_routing_mode carries a
 // @Description restart-pending value persisted on disk (empty when there is none).
 // @Description tool_response_mode and direct_tool_response_mode report the two serialization axes, resolved.
+// @Description auto_routing (only while routing_mode is auto) carries the measured verdicts: administrators get the
+// @Description unscoped decision (the latest scoped one while no unscoped session connected), the latest one of every scope and the recent ones; an agent token gets the
+// @Description decision for its own current authorization, or the state no_current_authorized_verdict.
 // @Tags status
 // @Produce json
 // @Security ApiKeyAuth
 // @Security ApiKeyQuery
 // @Success 200 {object} contracts.SuccessResponse "Routing mode information"
 // @Router /api/v1/routing [get]
-func (s *Server) handleGetRouting(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleGetRouting(w http.ResponseWriter, r *http.Request) {
 	routingMode := config.RoutingModeRetrieveTools
 	if cfg, err := s.controller.GetConfig(); err == nil && cfg != nil && cfg.RoutingMode != "" {
 		routingMode = cfg.RoutingMode
@@ -1759,6 +1782,8 @@ func (s *Server) handleGetRouting(w http.ResponseWriter, _ *http.Request) {
 		description = "All upstream tools exposed directly via serverName__toolName naming"
 	case config.RoutingModeCodeExecution:
 		description = "JavaScript orchestration via code_execution tool with tool catalog"
+	case config.RoutingModeAuto:
+		description = autoRoutingDescription
 	default:
 		description = "BM25 search via retrieve_tools + call_tool variants (default)"
 	}
@@ -1802,19 +1827,38 @@ func (s *Server) handleGetRouting(w http.ResponseWriter, _ *http.Request) {
 			"code_execution": "/mcp/code",
 			"retrieve_tools": "/mcp/call",
 		},
-		"available_modes": []string{
-			config.RoutingModeRetrieveTools,
-			config.RoutingModeDirect,
-			config.RoutingModeCodeExecution,
-		},
+		"available_modes":           availableRoutingModes,
 		"code_execution_enabled":    codeExecutionEnabled,
 		"tool_response_mode":        toolResponseMode,
 		"direct_tool_response_mode": directToolResponseMode,
 		"pending_routing_mode":      pendingRoutingMode,
 		"restart_required":          restartRequired,
 	}
+	if status := s.autoRouting(r.Context()); status != nil {
+		response["auto_routing"] = status
+	}
 
 	s.writeSuccess(w, response)
+}
+
+// autoRouting returns what the caller on ctx may see of the Spec 104 verdicts,
+// nil when auto is not served.
+func (s *Server) autoRouting(ctx context.Context) *autoroute.Status {
+	if src, ok := s.controller.(interface {
+		AutoRouting(context.Context) *autoroute.Status
+	}); ok {
+		return src.AutoRouting(ctx)
+	}
+	return nil
+}
+
+// addSessionRouting fills in the Spec 104 binding of a live session.
+func (s *Server) addSessionRouting(session *contracts.MCPSession) {
+	if src, ok := s.controller.(interface {
+		SessionRouting(sessionID string) *contracts.SessionRouting
+	}); ok {
+		session.AutoRouting = src.SessionRouting(session.ID)
+	}
 }
 
 // servedRoutingMode returns the routing mode /mcp ACTUALLY bound at startup,
@@ -2279,6 +2323,7 @@ func redactServerSecretFields(server *contracts.Server) {
 // enrichServersWithQuarantineStats adds quarantine metrics (pending/changed tool counts)
 // to each server in the list. This enables the frontend to show quarantine badges.
 func (s *Server) enrichServersWithQuarantineStats(servers []contracts.Server) {
+	provider, _ := s.controller.(internalRuntime.DiscoveredToolProvider)
 	for i := range servers {
 		records, err := s.controller.ListToolApprovals(servers[i].Name)
 		if err != nil {
@@ -2287,26 +2332,7 @@ func (s *Server) enrichServersWithQuarantineStats(servers []contracts.Server) {
 			continue
 		}
 
-		var pending, changed, blocked int
-		for _, rec := range records {
-			if rec.Disabled {
-				blocked++
-			}
-			switch rec.Status {
-			case storage.ToolApprovalStatusPending:
-				pending++
-			case storage.ToolApprovalStatusChanged:
-				changed++
-			}
-		}
-
-		if pending > 0 || changed > 0 || blocked > 0 {
-			servers[i].Quarantine = &contracts.QuarantineStats{
-				PendingCount: pending,
-				ChangedCount: changed,
-				BlockedCount: blocked,
-			}
-		}
+		servers[i].Quarantine = internalRuntime.ServerQuarantineStats(&servers[i], records, provider)
 	}
 }
 
@@ -5473,11 +5499,12 @@ func (s *Server) handleGetConfigSecrets(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// FR-065: report whether the OS keyring is usable so the Paste/Manual/
-	// Catalog secret toggle can disable itself with the reason instead of
-	// failing silently on Add.
-	configSecrets.KeyringAvailable, configSecrets.KeyringReason = resolver.KeyringAvailability()
-
+	// The read snapshot above is prompt-free. The Add/Store controls use the
+	// context-aware write gate: it shares the non-interactive Linux bus
+	// presence probe, while headless/macOS-opt-in refusals remain deterministic
+	// and an idle-but-activatable desktop keyring stays offered for explicit
+	// writes.
+	configSecrets.KeyringAvailable, configSecrets.KeyringReason = resolver.KeyringWriteGateContext(ctx)
 	s.writeSuccess(w, configSecrets)
 }
 
@@ -5957,16 +5984,22 @@ func (s *Server) handleGetToolCalls(w http.ResponseWriter, r *http.Request) {
 
 	limit := 50 // default
 	if limitStr != "" {
-		if parsed, err := strconv.Atoi(limitStr); err == nil && parsed > 0 && parsed <= 100 {
-			limit = parsed
+		parsed, err := strconv.Atoi(limitStr)
+		if err != nil || parsed < 1 || parsed > 100 {
+			s.writeError(w, r, http.StatusBadRequest, "Invalid limit. Use a number from 1 to 100")
+			return
 		}
+		limit = parsed
 	}
 
 	offset := 0
 	if offsetStr != "" {
-		if parsed, err := strconv.Atoi(offsetStr); err == nil && parsed >= 0 {
-			offset = parsed
+		parsed, err := strconv.Atoi(offsetStr)
+		if err != nil || parsed < 0 {
+			s.writeError(w, r, http.StatusBadRequest, "Invalid offset")
+			return
 		}
+		offset = parsed
 	}
 
 	var toolCalls []*contracts.ToolCallRecord
@@ -6092,9 +6125,12 @@ func (s *Server) handleGetServerToolCalls(w http.ResponseWriter, r *http.Request
 	limitStr := r.URL.Query().Get("limit")
 	limit := 50 // default
 	if limitStr != "" {
-		if parsed, err := strconv.Atoi(limitStr); err == nil && parsed > 0 && parsed <= 100 {
-			limit = parsed
+		parsed, err := strconv.Atoi(limitStr)
+		if err != nil || parsed < 1 || parsed > 100 {
+			s.writeError(w, r, http.StatusBadRequest, "Invalid limit. Use a number from 1 to 100")
+			return
 		}
+		limit = parsed
 	}
 
 	// Get server tool calls
@@ -6486,7 +6522,12 @@ func (s *Server) handleApplyConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Convert result to contracts type directly here to avoid import cycles
+	response := configApplyResponse(result)
+	s.writeSuccess(w, response)
+}
+
+// configApplyResponse is the answer of every config write.
+func configApplyResponse(result *internalRuntime.ConfigApplyResult) *contracts.ConfigApplyResult {
 	response := &contracts.ConfigApplyResult{
 		Success:            result.Success,
 		AppliedImmediately: result.AppliedImmediately,
@@ -6495,8 +6536,10 @@ func (s *Server) handleApplyConfig(w http.ResponseWriter, r *http.Request) {
 		ChangedFields:      result.ChangedFields,
 		ValidationErrors:   contracts.ConvertValidationErrors(result.ValidationErrors),
 	}
-
-	s.writeSuccess(w, response)
+	if budget, ok := config.ContextBudgetFromEnvironment(); ok && slices.Contains(result.ChangedFields, "context_budget_tokens") {
+		response.OverriddenByEnvironment = map[string]int{"context_budget_tokens": budget}
+	}
+	return response
 }
 
 // handlePatchDockerIsolation godoc
@@ -6547,14 +6590,7 @@ func (s *Server) handlePatchDockerIsolation(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	response := &contracts.ConfigApplyResult{
-		Success:            result.Success,
-		AppliedImmediately: result.AppliedImmediately,
-		RequiresRestart:    result.RequiresRestart,
-		RestartReason:      result.RestartReason,
-		ChangedFields:      result.ChangedFields,
-		ValidationErrors:   contracts.ConvertValidationErrors(result.ValidationErrors),
-	}
+	response := configApplyResponse(result)
 	s.writeSuccess(w, response)
 }
 
@@ -6625,14 +6661,7 @@ func (s *Server) handlePatchConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response := &contracts.ConfigApplyResult{
-		Success:            result.Success,
-		AppliedImmediately: result.AppliedImmediately,
-		RequiresRestart:    result.RequiresRestart,
-		RestartReason:      result.RestartReason,
-		ChangedFields:      result.ChangedFields,
-		ValidationErrors:   contracts.ConvertValidationErrors(result.ValidationErrors),
-	}
+	response := configApplyResponse(result)
 	s.writeSuccess(w, response)
 }
 
@@ -7477,16 +7506,22 @@ func (s *Server) handleGetSessions(w http.ResponseWriter, r *http.Request) {
 
 	limit := 10 // default for sessions
 	if limitStr != "" {
-		if parsed, err := strconv.Atoi(limitStr); err == nil && parsed > 0 && parsed <= 100 {
-			limit = parsed
+		parsed, err := strconv.Atoi(limitStr)
+		if err != nil || parsed < 1 || parsed > 100 {
+			s.writeError(w, r, http.StatusBadRequest, "Invalid limit. Use a number from 1 to 100")
+			return
 		}
+		limit = parsed
 	}
 
 	offset := 0
 	if offsetStr != "" {
-		if parsed, err := strconv.Atoi(offsetStr); err == nil && parsed >= 0 {
-			offset = parsed
+		parsed, err := strconv.Atoi(offsetStr)
+		if err != nil || parsed < 0 {
+			s.writeError(w, r, http.StatusBadRequest, "Invalid offset")
+			return
 		}
+		offset = parsed
 	}
 
 	// Status filter. The domain is closed ("active" / "closed"), so an unknown
@@ -7517,6 +7552,7 @@ func (s *Server) handleGetSessions(w http.ResponseWriter, r *http.Request) {
 	sessionList := make([]contracts.MCPSession, 0, len(sessions))
 	for _, session := range sessions {
 		if session != nil {
+			s.addSessionRouting(session)
 			sessionList = append(sessionList, *session)
 		}
 	}
@@ -7569,6 +7605,8 @@ func (s *Server) handleGetSessionDetail(w http.ResponseWriter, r *http.Request) 
 		s.writeError(w, r, http.StatusNotFound, "Session not found")
 		return
 	}
+
+	s.addSessionRouting(session)
 
 	response := contracts.GetSessionDetailResponse{
 		Session: *session,

@@ -157,6 +157,11 @@ page disagree):
   confirm button), the server's validation message shown as is, `args` and `when` rules kept as loaded on save, a revision
   conflict, a widening proposal approved from the Profiles page, rollback from
   the history, and Check one tool.
+- `policy-migration-notice.spec.ts`: the one-time notice after the Spec 149
+  migration on the Profiles page and the dashboard: its text, the backup path,
+  "View policy file", the revision link and Dismiss (the core's answer is given
+  the notice, since a throwaway instance migrates nothing).
+- `call-policy-decision.spec.ts`: Spec 149 FR-045a / Spec 124 FR-062a: which policy rule let a call through or refused it, in the Activity drawer and in the session timeline, at 1440 px, 390 px and in the dark theme.
 - `policy-activity-5b.spec.ts`: Spec 149 slice 5b: a call refused by a policy
   rule names the rule, its revision and source in Activity and links into the
   profile editor at that rule; after the rule changes the row says the current

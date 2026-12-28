@@ -41,7 +41,7 @@ func TestStaticHeadersRejected_ParksAwaitingSignIn_ManualLoginStarts(t *testing.
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "")
 	t.Setenv("HEADLESS", "1") // never open a browser from a test
 
-	srv := oauthserver.Start(t, oauthserver.Options{})
+	srv := startOAuthServer(t, oauthserver.Options{})
 	t.Cleanup(func() { _ = srv.Shutdown() })
 	db, err := storage.NewBoltDB(t.TempDir(), zap.NewNop().Sugar())
 	require.NoError(t, err)
@@ -82,7 +82,7 @@ func TestStaticHeadersRejected_NoClientRegistration_ErrorNamesCredentialRepair(t
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "")
 	t.Setenv("HEADLESS", "1")
 
-	srv := oauthserver.Start(t, oauthserver.Options{
+	srv := startOAuthServer(t, oauthserver.Options{
 		EnableAuthCode: true, // enable something so the defaults do not turn DCR back on
 		EnableDCR:      false,
 	})

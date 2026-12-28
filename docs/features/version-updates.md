@@ -312,7 +312,7 @@ mcpproxy update --version v0.54.0 --force   # deliberate downgrade (both flags r
   `checksums.txt`, and `checksums.txt` itself is verified against its cosign
   signature bundle with the signing identity pinned to this repository's
   release workflow. Verification currently shells out to a locally installed
-  [cosign](https://docs.sigstore.dev/cosign/installation/); if cosign is not on
+  [cosign](https://docs.sigstore.dev/cosign/system_config/installation/); if cosign is not on
   `PATH` the update **aborts** — `--allow-unverified-signature` is the explicit
   (and loudly warned) opt-out that falls back to checksum-only verification.
 - The swap is a rename inside the target directory, the file mode is

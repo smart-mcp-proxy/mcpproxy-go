@@ -300,6 +300,26 @@ func TestExchangeCode_ErrorResponse(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid_grant")
 }
 
+func TestExchangeCode_ErrorResponseEchoingTheCode(t *testing.T) {
+	const code = "4/0AeanS0echoed-code"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.NoError(t, r.ParseForm())
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"bad code ` + r.Form.Get("code") + `"}`))
+	}))
+	defer server.Close()
+
+	origClient := httpClient
+	httpClient = server.Client()
+	defer func() { httpClient = origClient }()
+
+	p := &OAuthProvider{Name: "google", TokenURL: server.URL}
+	_, err := p.ExchangeCode(context.Background(), code, "http://localhost/cb", "client", "", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid_grant")
+	assert.NotContains(t, err.Error(), code)
+}
+
 func TestFetchUserInfo_Google_MockServer(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer google-access-token", r.Header.Get("Authorization"))

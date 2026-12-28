@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -228,11 +229,23 @@ func completeOAuthFlow(ctx context.Context, authURL string) error {
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("submit authorization form: %w", err)
+		// A failed redirect names the callback URL, which carries the code.
+		// Even url.Error.Err can quote a raw malformed Location header, so
+		// strip any query string before returning it (issue #2413).
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return fmt.Errorf("submit authorization form: %w", &scrubbedError{
+			msg: stripQueryFromError(err.Error()),
+			err: err,
+		})
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("authorization flow ended with status %d at %s", resp.StatusCode, resp.Request.URL)
+		at := *resp.Request.URL
+		at.RawQuery = "" // the callback query carries the code
+		return fmt.Errorf("authorization flow ended with status %d at %s", resp.StatusCode, at.String())
 	}
 	// The final URL must be the loopback callback, not an IdP error page.
 	if q := resp.Request.URL.Query(); q.Get("error") != "" {
@@ -240,3 +253,73 @@ func completeOAuthFlow(ctx context.Context, authURL string) error {
 	}
 	return nil
 }
+
+// stripQueryFromError removes query strings (such as "?code=...") from error
+// text produced by net/url or net/http when parsing a malformed redirect
+// Location header. When the URL is %q-quoted (as net/url formats it), escaped
+// quotes (\") do not terminate the query string; when the URL is unquoted (as
+// net/http's MIME header error formats it), the query extends until a line
+// break (\r or \n) or the end of the message so spaces in a malformed Location
+// cannot leak trailing query parameters.
+func stripQueryFromError(msg string) string {
+	var b strings.Builder
+	b.Grow(len(msg))
+	for i := 0; i < len(msg); {
+		q := strings.IndexByte(msg[i:], '?')
+		if q < 0 {
+			b.WriteString(msg[i:])
+			break
+		}
+		qIdx := i + q
+		b.WriteString(msg[i:qIdx])
+
+		// Determine whether '?' lies inside an open %q-quoted string by
+		// counting unescaped '"' from the start of msg so quoted URLs whose
+		// path contains spaces (e.g. `"/bad%ZZ path?..."`) are recognized as
+		// quoted.
+		quoted := false
+		for k := 0; k < qIdx; k++ {
+			if quoted && msg[k] == '\\' && k+1 < qIdx {
+				k++
+				continue
+			}
+			if msg[k] == '"' {
+				quoted = !quoted
+			}
+		}
+
+		rest := msg[qIdx:]
+		end := -1
+		for j := 1; j < len(rest); j++ {
+			if quoted {
+				if rest[j] == '\\' && j+1 < len(rest) {
+					j++
+					continue
+				}
+				if rest[j] == '"' {
+					end = j
+					break
+				}
+			} else {
+				if rest[j] == '\r' || rest[j] == '\n' {
+					end = j
+					break
+				}
+			}
+		}
+		b.WriteString("?<redacted>")
+		if end < 0 {
+			break
+		}
+		i = qIdx + end
+	}
+	return b.String()
+}
+
+type scrubbedError struct {
+	msg string
+	err error
+}
+
+func (e *scrubbedError) Error() string { return e.msg }
+func (e *scrubbedError) Unwrap() error { return e.err }

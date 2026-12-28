@@ -1496,3 +1496,19 @@ func TestDetectConfigChanges_TLSCertSettingsRequireRestart(t *testing.T) {
 		assert.False(t, res.RequiresRestart)
 	})
 }
+
+// Spec 104: a lone budget edit must reach config.reloaded, and spelling out the
+// default is not a change.
+func TestDetectConfigChanges_ContextBudgetTokens(t *testing.T) {
+	mk := func(budget *int) *config.Config {
+		return &config.Config{Listen: "127.0.0.1:8080", DataDir: "/d", TLS: &config.TLSConfig{}, ContextBudgetTokens: budget}
+	}
+	n := func(v int) *int { return &v }
+
+	moved := DetectConfigChanges(mk(nil), mk(n(5000)))
+	assert.Contains(t, moved.ChangedFields, "context_budget_tokens")
+	assert.False(t, moved.RequiresRestart)
+
+	same := DetectConfigChanges(mk(nil), mk(n(12000)))
+	assert.NotContains(t, same.ChangedFields, "context_budget_tokens")
+}

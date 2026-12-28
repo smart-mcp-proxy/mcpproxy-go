@@ -26,6 +26,22 @@ const payloadKeyPersisted = "_persisted"
 // payloadKeyPolicyRule carries the rule reference on a policy_decision event.
 const payloadKeyPolicyRule = "policy_rule"
 
+// payloadKeyPolicyAdmission carries what admitted a call on a
+// tool_call.completed or tool_call.rejected event (Spec 149 FR-021b), as a
+// *storage.PolicyAdmissionRef that nobody modifies.
+const payloadKeyPolicyAdmission = "policy_admission"
+
+func (a ActivityAttribution) putPolicyAdmission(payload map[string]any) {
+	if a.PolicyAdmission != nil {
+		payload[payloadKeyPolicyAdmission] = a.PolicyAdmission
+	}
+}
+
+func policyAdmissionFromPayload(payload map[string]any) *storage.PolicyAdmissionRef {
+	ref, _ := payload[payloadKeyPolicyAdmission].(*storage.PolicyAdmissionRef)
+	return ref
+}
+
 // PolicyRuleRefusal is one refusal by a policy rule.
 type PolicyRuleRefusal struct {
 	ServerName, ToolName string

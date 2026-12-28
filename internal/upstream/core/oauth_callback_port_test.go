@@ -125,7 +125,7 @@ func loginCycle(t *testing.T, serverConfig *config.ServerConfig, db *storage.Bol
 // to change on every login, so providers that require an exact callback URL
 // (GitHub OAuth Apps reject wildcards) could never be made to work.
 func TestOAuthCallbackPort_StableAcrossLogins_StaticClient(t *testing.T) {
-	provider := oauthserver.Start(t, oauthserver.Options{
+	provider := startOAuthServer(t, oauthserver.Options{
 		Clients: []oauthserver.ClientConfig{{
 			ClientID:     "static-client",
 			ClientName:   "Static Client",
@@ -168,7 +168,7 @@ func TestOAuthCallbackPort_StableAcrossLogins_StaticClient(t *testing.T) {
 // an operator who pins oauth.redirect_uri gets exactly that port and URI, on
 // every login, with no reliance on stored state at all.
 func TestOAuthCallbackPort_PinnedRedirectURI_StableAcrossLogins(t *testing.T) {
-	provider := oauthserver.Start(t, oauthserver.Options{
+	provider := startOAuthServer(t, oauthserver.Options{
 		Clients: []oauthserver.ClientConfig{{
 			ClientID:     "pinned-client",
 			ClientName:   "Pinned Client",

@@ -1,9 +1,15 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -50,5 +56,105 @@ func TestFixtureAlive_TrueUntilKilled(t *testing.T) {
 	}
 	if _, err := os.Stat(logPath); err != nil {
 		t.Errorf("fixture log missing after run: %v", err)
+	}
+}
+
+func TestCompleteOAuthFlow_ErrorsDoNotCarryTheCode(t *testing.T) {
+	const code = "echoed-authorization-code"
+
+	// Keep the unreachable-callback listener bound for the lifetime of the test
+	// and immediately drop accepted connections so another server cannot reuse
+	// the port and divert this subtest onto the HTTP status branch (issue #2413).
+	dropLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = dropLn.Close() })
+	go func() {
+		for {
+			conn, err := dropLn.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "refused", http.StatusBadRequest)
+	}))
+	defer failing.Close()
+
+	cases := map[string]string{
+		"callback refuses":              failing.URL + "/oauth/callback?code=" + code,
+		"callback unreachable":          "http://" + dropLn.Addr().String() + "/oauth/callback?code=" + code,
+		"malformed location":            "http://127.0.0.1:1/oauth/callback?code=" + code + "\x7f",
+		"malformed location with quote": "http://127.0.0.1:1/oauth/callback?a=\"&code=" + code + "\x7f",
+	}
+
+	for name, location := range cases {
+		t.Run(name, func(t *testing.T) {
+			idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Location", location)
+				w.WriteHeader(http.StatusFound)
+			}))
+			defer idp.Close()
+
+			err := completeOAuthFlow(context.Background(), idp.URL+"/authorize?response_type=code")
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if strings.Contains(err.Error(), code) {
+				t.Errorf("the error carries the authorization code: %v", err)
+			}
+		})
+	}
+}
+
+func TestCompleteOAuthFlow_PreservesContextCanceledUnwrap(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := completeOAuthFlow(ctx, "http://127.0.0.1:1/authorize?code=SECRET_CODE_999")
+	if err == nil {
+		t.Fatal("expected error for canceled context")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected errors.Is(err, context.Canceled), got %v", err)
+	}
+	if strings.Contains(err.Error(), "SECRET_CODE_999") {
+		t.Fatalf("expected query secret to be stripped from error, got %q", err.Error())
+	}
+}
+
+func TestStripQueryFromError_EscapedQuoteInQuotedURL(t *testing.T) {
+	msg := `parse "http://127.0.0.1:1/oauth/callback?a=\"&code=SECRET_CODE_999\x7f": net/url: invalid control character in URL`
+	got := stripQueryFromError(msg)
+	if strings.Contains(got, "SECRET_CODE_999") {
+		t.Fatalf("stripQueryFromError leaked code after escaped quote: %q", got)
+	}
+	if !strings.HasSuffix(got, `": net/url: invalid control character in URL`) {
+		t.Fatalf("stripQueryFromError lost trailing context: %q", got)
+	}
+}
+
+func TestStripQueryFromError_UnquotedQueryWithSpaces(t *testing.T) {
+	msg := "malformed Location http://127.0.0.1:1/oauth/callback?note=hello world&code=FAKE_CODE"
+	got := stripQueryFromError(msg)
+	if strings.Contains(got, "FAKE_CODE") {
+		t.Fatalf("stripQueryFromError leaked code after space in unquoted URL: %q", got)
+	}
+	if got != "malformed Location http://127.0.0.1:1/oauth/callback?<redacted>" {
+		t.Fatalf("unexpected redacted output: %q", got)
+	}
+}
+
+func TestStripQueryFromError_QuotedURLWithSpaceBeforeQuery(t *testing.T) {
+	msg := `parse "/bad%ZZ path?note=hello world&state=FAKE_STATE": invalid URL escape "%ZZ"`
+	got := stripQueryFromError(msg)
+	if strings.Contains(got, "FAKE_STATE") {
+		t.Fatalf("stripQueryFromError leaked state in quoted URL with space in path: %q", got)
+	}
+	if !strings.HasSuffix(got, `": invalid URL escape "%ZZ"`) {
+		t.Fatalf("stripQueryFromError lost trailing context: %q", got)
 	}
 }

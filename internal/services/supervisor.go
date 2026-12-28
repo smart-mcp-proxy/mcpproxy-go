@@ -557,14 +557,14 @@ func (s *Supervisor) waitLocked(name string) *types.ServiceWait {
 func (s *Supervisor) waitDepthLocked(name string, depth int) *types.ServiceWait {
 	svc := s.cfg.FindService(name)
 	if svc == nil {
-		return &types.ServiceWait{Service: name, Detail: "no service has this name; add it or remove it from depends_on", Problem: true}
+		return &types.ServiceWait{Service: name, Detail: "no service has this name; add it or remove it from depends_on", Problem: true, NeedsConfigChange: true}
 	}
 	st := s.statusLocked(svc.Name)
 	switch st.State {
 	case StateRunning:
 		return nil
 	case StateDisabled:
-		return &types.ServiceWait{Service: svc.Name, Detail: "the service is disabled", Problem: true}
+		return &types.ServiceWait{Service: svc.Name, Detail: "the service is disabled", Problem: true, NeedsConfigChange: true}
 	case StateRestarting:
 		detail := "the service stopped"
 		if st.LastError != "" {
@@ -579,7 +579,7 @@ func (s *Supervisor) waitDepthLocked(name string, depth int) *types.ServiceWait 
 			// It has not started: say what it waits for, and why.
 			if depth > 0 {
 				if w := s.waitDepthLocked(st.WaitingFor, depth-1); w != nil {
-					return &types.ServiceWait{Service: svc.Name, Detail: "waiting for the service " + w.Service + ": " + w.Detail, Problem: w.Problem}
+					return &types.ServiceWait{Service: svc.Name, Detail: "waiting for the service " + w.Service + ": " + w.Detail, Problem: w.Problem, NeedsConfigChange: w.NeedsConfigChange}
 				}
 			}
 			return &types.ServiceWait{Service: svc.Name, Detail: "waiting for the service " + st.WaitingFor}

@@ -23,7 +23,7 @@ struct ConfigField: Identifiable {
     // Value an absent/blank key actually resolves to on the Go side. Only
     // needed for `omitempty` fields whose zero value is meaningful (the
     // serialization modes: "" means "full"). See normalizeDefaults below.
-    var defaultValue: String? = nil
+    var defaultValue: Any? = nil
     var min: Double? = nil
     var max: Double? = nil
     // Increment for a `.number` stepper. Mirrors `step` in fields.ts — without
@@ -132,8 +132,9 @@ enum SettingsCatalog {
         ConfigField(
             key: "read_only_mode",
             label: "Read-only mode",
-            help: "Blocks every write and destructive tool call across all servers — agents can only read. Useful for safe exploration.",
-            control: .toggle
+            help: "Blocks every write and destructive tool call across all servers — agents can only read. Useful for safe exploration. Takes effect after restart.",
+            control: .toggle,
+            restart: true
         ),
         ConfigField(
             key: "sensitive_data_detection.enabled",
@@ -179,12 +180,13 @@ enum SettingsCatalog {
         ConfigField(
             key: "routing_mode",
             label: "How agents find tools",
-            help: "Retrieve = agents search for tools first (best when you have many servers); Direct = every tool is listed to the agent; Code execution = agents call tools from JavaScript.",
+            help: "Retrieve = agents search for tools first (best when you have many servers); Direct = every tool is listed to the agent; Code execution = agents call tools from JavaScript; Auto = each session gets the most complete tool list that fits the token budget below.",
             control: .select,
             options: [
                 ConfigOption(value: "retrieve_tools", label: "Retrieve — search tools first (recommended)"),
                 ConfigOption(value: "direct", label: "Direct — list all tools"),
                 ConfigOption(value: "code_execution", label: "Code execution"),
+                ConfigOption(value: "auto", label: "Auto — fit a token budget"),
             ],
             // /mcp binds its routing mode once at startup and cannot rebind, so
             // this genuinely needs a restart. The tray reads requires_restart
@@ -223,6 +225,15 @@ enum SettingsCatalog {
             ],
             defaultValue: "full",
             docs: "/features/schema-deferred-direct-mode"
+        ),
+        ConfigField(
+            key: "context_budget_tokens",
+            label: "Token budget for Auto",
+            help: "Applies to Auto mode. The most tokens the tool list may cost a session when it connects. A larger budget lists more tools up front; a smaller one makes agents search. Applies to new sessions.",
+            control: .number,
+            defaultValue: 12000, // config.DefaultContextBudgetTokens
+            min: 1,
+            docs: "/features/routing-modes#auto"
         ),
         ConfigField(
             key: "tools_limit",
@@ -426,7 +437,7 @@ enum SettingsCatalog {
             fields: [
                 ConfigField(key: "max_result_size_chars", label: "Max inline response to the client (characters)", help: "Hard ceiling on a single response sent inline. 0 = no ceiling.", control: .number, min: 0),
                 ConfigField(key: "oauth_expiry_warning_hours", label: "Warn before OAuth token expires (hours)", help: "How early a server is shown as \u{201C}degraded\u{201D} before its OAuth token expires.", control: .number, min: 0, step: 0.5),
-                ConfigField(key: "disable_management", label: "Block agents from managing servers", help: "Prevents agents from using the upstream_servers management tool.", control: .toggle, dangerMessage: "This prevents agents from adding or removing servers via the management tool. Continue?", dangerConfirmValue: true),
+                ConfigField(key: "disable_management", label: "Block agents from managing servers", help: "Prevents agents from using the upstream_servers management tool.", control: .toggle, restart: true, dangerMessage: "This prevents agents from adding or removing servers via the management tool. Continue?", dangerConfirmValue: true),
                 ConfigField(key: "allow_server_add", label: "Let agents add servers", control: .toggle),
                 ConfigField(key: "allow_server_remove", label: "Let agents remove servers", control: .toggle),
                 ConfigField(key: "debug_search", label: "Verbose tool-search debugging", control: .toggle),

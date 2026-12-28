@@ -26,6 +26,9 @@ type ForwardedInfo struct {
 	// RemoteAddr host. An unparsable RemoteAddr (a socket peer) is returned
 	// raw, as before.
 	ClientIP string
+	// ClientIPHeader names the header ClientIP was read from, or is empty when
+	// ClientIP is the peer itself.
+	ClientIPHeader string
 }
 
 // TrustedProxiesProvider yields the LIVE trusted_proxies list; consumers
@@ -138,11 +141,13 @@ func ForwardedHeaders(r *http.Request, trusted []string) ForwardedInfo {
 		}
 		if chosen != "" {
 			info.ClientIP = chosen
+			info.ClientIPHeader = "X-Forwarded-For"
 			return info
 		}
 	}
 	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" && net.ParseIP(xri) != nil {
 		info.ClientIP = xri
+		info.ClientIPHeader = "X-Real-IP"
 	}
 	return info
 }

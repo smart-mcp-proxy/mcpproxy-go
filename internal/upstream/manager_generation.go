@@ -12,6 +12,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
@@ -62,6 +63,9 @@ type desiredGen struct {
 	gen     int64
 	present bool
 	binding commitview.CredentialBinding
+	// buildFailed is true when the last attempt to build an instance at gen
+	// failed, so the name is unregistered with no replacement on the way.
+	buildFailed bool
 }
 
 // GenerationChange is one server's state after a config commit, as commit
@@ -132,14 +136,25 @@ func (m *Manager) AdvanceGenerations(changes []GenerationChange) AdvanceResult {
 			if old := m.unregisterLocked(ch.Name); old != nil {
 				res.Unregistered = append(res.Unregistered, old)
 			}
+			// Permanent removal (or the old-name side of a rename): drop any
+			// remembered OAuth key so the map stays bounded and a purged
+			// server's key cannot outlive its removal (issue #2461).
+			delete(m.oauthKeys, ch.Name)
 			limiterRetire = append(limiterRetire, ch.Name)
 			continue
 		}
 		prev, had := m.desired[ch.Name]
 		moved := !had || !prev.present || prev.gen != ch.Gen
-		m.setDesiredLocked(ch.Name, desiredGen{gen: ch.Gen, present: true, binding: ch.Binding})
+		// A commit that schedules a new instance ends a recorded build
+		// failure; any other commit leaves the name as unserved as it was.
+		pending := ch.Replaced || (moved && ch.Reconnect)
+		m.setDesiredLocked(ch.Name, desiredGen{gen: ch.Gen, present: true, binding: ch.Binding,
+			buildFailed: had && prev.present && prev.buildFailed && !pending})
 		client, registered := m.clients[ch.Name]
 		if !registered || client == nil {
+			if ch.Replaced || (moved && ch.Reconnect) {
+				delete(m.oauthKeys, ch.Name)
+			}
 			continue
 		}
 		switch {
@@ -149,8 +164,27 @@ func (m *Manager) AdvanceGenerations(changes []GenerationChange) AdvanceResult {
 			// built for; a binding move (remove and re-add, OAuth config
 			// change) always replaces it.
 			!ch.Binding.IsZero() && client.CredentialBinding() != ch.Binding:
-			if old := m.unregisterLocked(ch.Name); old != nil {
+			old := m.unregisterLocked(ch.Name)
+			if old != nil {
 				res.Unregistered = append(res.Unregistered, old)
+			}
+			// Keep the remembered OAuth key only when the server is being
+			// disabled with the same connection config (ignoring Enabled, since
+			// ConnectionEquivalent compares Enabled) and binding. Any
+			// replacement, reconnect, connection edit, or binding move clears
+			// it so a rotated reference or re-applied config cannot report a
+			// stale token as authenticated (issue #2461).
+			keepRemembered := false
+			if old != nil && !ch.Replaced && ch.Config != nil && !ch.Config.Enabled &&
+				(ch.Binding.IsZero() || old.CredentialBinding() == ch.Binding) {
+				if oldCfg := old.GetConfig(); oldCfg != nil {
+					cmpCfg := *ch.Config
+					cmpCfg.Enabled = oldCfg.Enabled
+					keepRemembered = config.ConnectionEquivalent(oldCfg, &cmpCfg)
+				}
+			}
+			if !keepRemembered {
+				delete(m.oauthKeys, ch.Name)
 			}
 			if ch.Config != nil {
 				limiterApply = append(limiterApply, ch.Config)
@@ -196,6 +230,24 @@ func (m *Manager) setDesiredLocked(name string, d desiredGen) {
 		m.desired = make(map[string]desiredGen)
 	}
 	m.desired[name] = d
+}
+
+// noteBuildLocked records whether building name's instance failed. Caller holds
+// captureMu W + mu W.
+func (m *Manager) noteBuildLocked(name string, failed bool) {
+	if d, ok := m.desired[name]; ok && d.present && d.buildFailed != failed {
+		d.buildFailed = failed
+		m.desired[name] = d
+	}
+}
+
+// ClientBuildFailed reports whether name has no registered instance because
+// building it failed (for example a secret reference the policy refuses). It is
+// false while a commit's replacement is still pending.
+func (m *Manager) ClientBuildFailed(name string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.clients[name] == nil && m.desired[name].buildFailed
 }
 
 // checkDesiredLocked is the generation check of every bound action: name must
@@ -317,6 +369,7 @@ func (m *Manager) unregisterLocked(name string) *managed.Client {
 	old, ok := m.clients[name]
 	statsName := name
 	if ok {
+		m.recordOAuthKeyLocked(name, old)
 		delete(m.clients, name)
 		if old != nil {
 			if cfg := old.GetConfig(); cfg != nil && cfg.Name != "" {
@@ -367,13 +420,15 @@ func SetRetireObserverForTest(fn func(server string, d time.Duration)) (restore 
 // captureMu W + mu W.
 func (m *Manager) installLocked(name string, client *managed.Client) {
 	m.clients[name] = client
+	m.recordOAuthKeyLocked(name, client)
 }
 
 // newWiredClientLocked builds an instance for cfg stamped with gen and wires
 // the manager's callbacks and admission control into it before it becomes
-// reachable. Caller holds mu.
-func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen int64) (*managed.Client, error) {
-	client, err := managed.NewClientAt(id, cfg, gen, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, m.currentSecretResolver())
+// reachable. Caller holds captureMu W + mu W.
+func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen int64, resolver *secret.Resolver) (*managed.Client, error) {
+	client, err := managed.NewClientAt(id, cfg, gen, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, resolver)
+	m.noteBuildLocked(id, err != nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create client for server %s: %w", cfg.Name, err)
 	}
@@ -472,7 +527,7 @@ func (m *Manager) installAtLocked(id string, cfg *config.ServerConfig, gen int64
 			zap.Bool("is_connected", existing.IsConnected()))
 		unregistered = m.unregisterLocked(id)
 	}
-	client, err := m.newWiredClientLocked(id, cfg, gen)
+	client, err := m.newWiredClientLocked(id, cfg, gen, m.currentSecretResolver())
 	if err != nil {
 		return nil, unregistered, err
 	}
@@ -544,6 +599,42 @@ func (m *Manager) AddServerAt(id string, serverConfig *config.ServerConfig, gen 
 	return m.connectInstance(id, inst)
 }
 
+// The supervisor schedules many servers on the same tick. Bound concurrent
+// access to the user's Secret Service across clients, including the second
+// expansion when building a replacement. No slot is held during the dial.
+var keyringRecoverySlots = make(chan struct{}, 4)
+
+func (m *Manager) recoverSecretAt(ctx context.Context, name string, gen int64, client *managed.Client) (*managed.Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	release, ok := client.TryBeginSecretRecovery()
+	if !ok {
+		return nil, managed.ErrConnectAlreadyActive
+	}
+	defer release()
+
+	select {
+	case keyringRecoverySlots <- struct{}{}:
+		defer func() { <-keyringRecoverySlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if gen > 0 && client.Generation() != gen {
+		return nil, ErrStaleGeneration
+	}
+	// The supervisor planned this attempt before the slot wait. A failure
+	// or Retry-After since then may have moved the retry deadline.
+	if info := client.GetConnectionInfo(); !info.ShouldAutoReconnect(time.Now()) {
+		return nil, managed.ErrConnectAborted
+	}
+	ready, err := client.ProbeUnresolvedSecrets(ctx, m.currentSecretResolver().ForKeyringRecovery())
+	if err != nil || !ready {
+		return nil, err
+	}
+	return m.replaceInstanceAt(name, gen, client, nil, true)
+}
+
 // ConnectServerAt connects the instance serving name at generation gen.
 // ErrStaleGeneration when gen is not name's committed generation, or the
 // registered instance does not run it yet.
@@ -560,6 +651,25 @@ func (m *Manager) ConnectServerAt(ctx context.Context, name string, gen int64) e
 	}
 	if gen > 0 && client.Generation() != gen {
 		return ErrStaleGeneration
+	}
+	// Wire secrets are expanded at construction. An ordinary reconnect
+	// cannot clear the unresolved error. Replace only the failed instance
+	// at the observed generation after its dependency becomes available.
+	if client.HasRecoverableSecrets() {
+		fresh, err := m.recoverSecretAt(ctx, name, gen, client)
+		if errors.Is(err, managed.ErrConnectAlreadyActive) || errors.Is(err, managed.ErrConnectAborted) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if fresh != nil {
+			client = fresh
+			m.logger.Info("Recreating upstream after secret dependency recovered", zap.String("server", name))
+		}
+	}
+	if client.IsUserLoggedOut() {
+		return nil
 	}
 	// Only the supervisor connects through here, and only a server that is
 	// not quarantined or that it exempted for inspection.
@@ -637,6 +747,10 @@ func (m *Manager) RemoveServerAt(name string, gen int64) error {
 // The old instance is unregistered (it never connects again) and disconnected
 // before this returns; the new one is not connected.
 func (m *Manager) ReplaceInstanceAt(name string, gen int64, expected *managed.Client, cfg *config.ServerConfig) (*managed.Client, error) {
+	return m.replaceInstanceAt(name, gen, expected, cfg, false)
+}
+
+func (m *Manager) replaceInstanceAt(name string, gen int64, expected *managed.Client, cfg *config.ServerConfig, recoveringSecret bool) (*managed.Client, error) {
 	if expected == nil {
 		return nil, fmt.Errorf("replace %s: no instance to replace", name)
 	}
@@ -661,8 +775,29 @@ func (m *Manager) ReplaceInstanceAt(name string, gen int64, expected *managed.Cl
 		m.captureMu.Unlock()
 		return nil, ErrStaleGeneration
 	}
+	// A transient manual login uses this instance's gate until callback
+	// exchange completes. Never retire it underneath the user's sign-in.
+	if recoveringSecret && m.manualLogins[expected.InstanceID()] > 0 {
+		m.mu.Unlock()
+		m.captureMu.Unlock()
+		return nil, managed.ErrConnectAlreadyActive
+	}
+	// Automatic dependency recovery must not override an administrative
+	// logout or replace a connection that is already working.
+	if recoveringSecret && (m.shuttingDown || !cfg.Enabled || cfg.Quarantined ||
+		expected.IsUserLoggedOut() || expected.IsConnected() || expected.IsConnecting()) {
+		m.mu.Unlock()
+		m.captureMu.Unlock()
+		return nil, ErrStaleGeneration
+	}
 	old := m.unregisterLocked(name)
-	client, err := m.newWiredClientLocked(name, cfg, gen)
+	resolver := m.currentSecretResolver()
+	if recoveringSecret {
+		// Construction expands the configuration again. A keyring relocked
+		// since the probe must still never open an unlock dialog.
+		resolver = resolver.ForKeyringRecovery()
+	}
+	client, err := m.newWiredClientLocked(name, cfg, gen, resolver)
 	if err == nil {
 		m.installLocked(name, client)
 	}

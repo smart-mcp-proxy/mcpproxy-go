@@ -4,7 +4,9 @@ import (
 	"context"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
 
 // ProfileResolution is the per-request Spec 108-c resolution result
@@ -124,21 +126,48 @@ func (p *MCPProxyServer) ResolveProfileV3(ctx context.Context, idx *profileIndex
 // policyCapabilityOf reads capabilities.policy of a profile from the policy
 // document in force; "" when there is none.
 func (p *MCPProxyServer) policyCapabilityOf(name string) string {
-	if name == "" {
-		return ""
-	}
-	rt := p.runtimeForProfiles()
-	if rt == nil {
-		return ""
-	}
-	snap := rt.PolicySnapshot()
-	if snap == nil || !snap.Active || snap.Document == nil {
-		return ""
-	}
-	if pr, ok := snap.Document.Profiles[name]; ok && pr.Capabilities != nil {
+	if pr, ok := p.policyProfile(name); ok && pr.Capabilities != nil {
 		return pr.Capabilities.Policy
 	}
 	return ""
+}
+
+// policyProfile returns a profile of the policy document in force.
+func (p *MCPProxyServer) policyProfile(name string) (policydoc.Profile, bool) {
+	snap := p.policySnapshot()
+	if name == "" || snap == nil || !snap.Active || snap.Document == nil {
+		return policydoc.Profile{}, false
+	}
+	pr, ok := snap.Document.Profiles[name]
+	return pr, ok
+}
+
+func (p *MCPProxyServer) policySnapshot() *runtime.PolicySnapshot {
+	rt := p.runtimeForProfiles()
+	if rt == nil {
+		return nil
+	}
+	return rt.PolicySnapshot()
+}
+
+// samePolicy reports whether no policy was published between two snapshots.
+func samePolicy(a, b *runtime.PolicySnapshot) bool {
+	if a == b {
+		return true
+	}
+	return a != nil && b != nil && !a.Active && !b.Active && a.Refuse == b.Refuse
+}
+
+// policyProfileHash identifies what the policy document authorizes a profile
+// for, conditional rules included, which the compiled Spec 108 policy drops. ""
+// when no document is in force.
+func (p *MCPProxyServer) policyProfileHash(name string) string {
+	pr, ok := p.policyProfile(name)
+	if !ok {
+		return ""
+	}
+	pr.Title, pr.Description = "", ""
+	return hashJSON(pr)
 }
 
 // recordSessionResolution stores the latest effective profile and source on

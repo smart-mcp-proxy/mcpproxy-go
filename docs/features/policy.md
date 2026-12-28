@@ -158,6 +158,8 @@ In the Web UI, a refused row in Activity names its rule and offers **Fix this**:
 
 A refused call's row carries the rule (`policy_rule`: rule id, effect, step, reason, revision, argument path and matcher kind, never the value) and a block reason: `policy_deny`, `policy_require`, `policy_allow_conditions` or `policy_unevaluable`. Filter with `mcpproxy activity list --rule <id>` or `--policy-revision <n>`. A scoped caller sees the rule only on its own rows under its own profile; otherwise the row reads `blocked_by_policy`, and the rule filters never match it. See [Activity log](activity-log.md).
 
+The row of a call that ran says what let it through (`policy_admission`): the `allow` rule, the `ask` rule a person approved, or the profile's tier when no `allow` rule decided. The same filters and the same visibility apply. See [What let a call through](activity-log.md#what-let-a-call-through).
+
 The binding guard compares rules too: a profile reachable without a credential counts as wider than the bound one when the bound one has a conditional `deny` or `require` the anonymous side lacks, when the anonymous side has a conditional `allow` the bound one lacks, or when a rule reads `subject`.
 
 ### Rate limits (`limit` rules)
@@ -268,6 +270,19 @@ On the first start of this version, when your configuration has `profiles`, an `
 
 The conversion changes no access decision. Builds before the all-servers scope read `"*"` in a profile's `servers` as a server named `*`, which matched nothing, so the migration drops that entry (a profile with only `"*"` gets `servers: []`) and warns (`all_servers_not_migrated`); add `servers: ["*"]` and `requires: [all_servers]` to `policy.yaml` to opt in. It runs once: later starts load the file. A configuration with no profiles and no bindings writes no file; the first profile you create (through any door) creates it. If the migration fails, the existing configuration stays in force and keeps working as before (profiles are still read from `mcp_config.json`), and `mcpproxy doctor` reports why.
 
+### The notice you get
+
+The migration is automatic: there is no Migrate button and no step to run. When it writes a revision, MCPProxy leaves a one-time notice, until you dismiss it:
+
+> Your profiles now live in policy.yaml. Access is unchanged. A backup of the previous configuration is at `<path>`.
+
+- **Web UI**: an info block on **Profiles** and on the dashboard, with **View policy file**, **See the revision** (the revision history) and **Dismiss**.
+- **`mcpproxy doctor`**: the same text as an informational finding (`policy.notice.policy_migration`) until you dismiss it or it is 30 days old.
+- **macOS tray**: one notification on the first start after the migration.
+- **Dismiss from a terminal**: `mcpproxy policy notices dismiss policy_migration`.
+
+Nothing is shown when the migration wrote nothing (no profiles and no bindings), nor on an install that migrated before this notice existed. Only administrators see it; agent tokens never do. Until the notice is dismissed, hand edits to `profiles` in `mcp_config.json` are reverted (the copy there is generated from the policy file); edit `policy.yaml` instead.
+
 ## Editing the file by hand
 
 Edit `policy.yaml` with any editor. MCPProxy watches the file and loads a saved edit within a moment, as a new revision with the source `file`; sessions whose tools change are told so. Every load is checked first:
@@ -279,6 +294,17 @@ Edit `policy.yaml` with any editor. MCPProxy watches the file and loads a saved 
 
 MCPProxy writes the file without ever overwriting an edit it has not read. On macOS and Linux the new file is swapped in atomically; if an editor saved the file at that instant, the editor's file is kept as `policy.yaml.conflict-<UTC time>` and the health state is `conflict_file` until you have looked at it. Elsewhere MCPProxy moves the current file aside first and creates the new one only if nothing appeared meanwhile.
 
+### Keeping the file in a repository
+
+`policy.yaml` can be a link, for example into a dotfiles repository, next to a linked [`mcp_config.json`](../configuration/config-file.md). MCPProxy writes the file the link points to and leaves the link; an edit or a `git pull` of that file is loaded as fast as an edit of a regular file, and a conflict file is kept beside it.
+
+- **Only your own links are followed.** On Linux and macOS, when a link on the way belongs to another user, a write replaces the link with a regular file and leaves the other file alone. This is the rule of the main config file.
+- **A link to a file that does not exist yet**: the next policy write creates the file. When its directory is missing too (the repository is not cloned), the write is refused with a message that names the directory.
+- **Two machines on the same files** do not rewrite them in turn: what MCPProxy writes about the policy into `mcp_config.json` depends on the policy only. Revision numbers stay in each machine's `config.db`. A machine still on v0.78 or older writes its own revision number into the `policy_mirror` block.
+- **Pulling both files at once** is not reported as a hand edit of the copy in `mcp_config.json`. If the pulled `policy.yaml` is refused, that copy goes back to the policy in force.
+
+Bindings of clients and agent tokens are part of `policy.yaml`, so they are shared too. A binding for a credential that does not exist on a machine is kept and has no effect there.
+
 Each revision keeps the document, its source and author. The last 50 are kept in `config.db`.
 
 ## Changing the policy from the CLI, REST and agents
@@ -287,7 +313,7 @@ Every change is a new revision made against a **base** revision; a write whose b
 
 - **CLI**: `mcpproxy policy show | diff | apply | rule | history | rollback | proposals` ([Policy commands](../cli/policy-commands.md)).
 - **REST**: `/api/v1/policy…` ([REST API](../api/rest-api.md#policy)).
-- **MCP**: the `policy` tool (`read`, `schema`, `validate`, `diff`, `explain`, `submit`, `proposal_status`), listed for administrators and for agents whose profile has `capabilities.policy: propose`.
+- **MCP**: the `policy` tool (`read`, `schema`, `validate`, `diff`, `explain`, `suggest`, `submit`, `proposal_status`), listed for administrators and for agents whose profile has `capabilities.policy: propose`.
 
 Each change is labelled **narrowing** (it can only take access away) or **widening** (anything else, including description and title changes, a changed classification, a removed profile and a moved binding). A widening change from an agent does not take effect: it becomes a **proposal** that an administrator approves (`mcpproxy policy proposals approve <id>`), which applies it on the revision it was made against. This holds for an administrator credential on MCP too, and for the `profiles` tool: its widening writes answer with the proposal instead of changing anything.
 
@@ -298,11 +324,11 @@ profiles:
       policy: propose   # agents bound to "work" may propose rule changes for "work"
 ```
 
-A proposer sends per-rule operations on its own profile only, and sees only the effect of its own operations. Every write attempt, applied or not, is a `policy_change` [activity](activity-log.md) row visible to administrators only.
+A proposer sends per-rule operations on its own profile only, and sees only the effect of its own operations. For the whole flow with a setup agent and working agents, see [Let an agent set up access for other agents](../guides/agent-managed-access.md). Every write attempt, applied or not, is a `policy_change` [activity](activity-log.md) row visible to administrators only.
 
 ## What happens to mcp_config.json
 
-`profiles` and `anonymous_profile` stay in `mcp_config.json` as a generated copy, marked by a `policy_mirror` block, so that an older MCPProxy binary still enforces them after a downgrade. Do not edit them there: an edit is reported (`mirror_edited`) and rewritten from the policy file. Where the policy holds something the old format cannot express, the copy is narrower, never wider, than the policy.
+`profiles` and `anonymous_profile` stay in `mcp_config.json` as a generated copy, marked by a `policy_mirror` block (a note, no revision number), so that an older MCPProxy binary still enforces them after a downgrade. Do not edit them there: an edit is reported (`mirror_edited`) and rewritten from the policy file. Where the policy holds something the old format cannot express, the copy is narrower, never wider, than the policy.
 
 ## Credentials and bindings
 

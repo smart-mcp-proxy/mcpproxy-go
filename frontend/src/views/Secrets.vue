@@ -23,6 +23,8 @@
              when there are no rows. -->
         <button
           @click="showAddSecretModal()"
+          :disabled="!keyringAvailable"
+          :title="keyringAvailable ? undefined : keyringWriteReason"
           class="btn btn-primary"
           data-test="secrets-add-button"
         >
@@ -100,6 +102,13 @@
       </div>
     </div>
 
+    <div v-if="configSecrets && !keyringAvailable" class="alert alert-warning mb-4" role="alert">
+      <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+      </svg>
+      <span>{{ keyringWriteReason }}</span>
+    </div>
+
     <!-- Loading State -->
     <div v-if="loading" class="text-center py-12">
       <span class="loading loading-spinner loading-lg"></span>
@@ -139,6 +148,8 @@
         <button
           v-if="!searchQuery"
           @click="showAddSecretModal()"
+          :disabled="!keyringAvailable"
+          :title="keyringAvailable ? undefined : keyringWriteReason"
           class="btn btn-primary"
           data-test="secrets-empty-add-button"
         >
@@ -153,37 +164,58 @@
     <!-- Secrets List with Smooth Transitions -->
     <TransitionGroup v-else name="secret-list" tag="div" class="space-y-4">
       <!-- Keyring Secrets -->
-      <div v-for="secret in filteredSecrets" :key="`secret-${secret.secret_ref.name}`" class="card bg-base-100 shadow" :class="{ 'border-l-4 border-error': !secret.is_set }">
+      <div v-for="secret in filteredSecrets" :key="`secret-${secret.secret_ref.name}`" class="card bg-base-100 shadow" :class="{ 'border-l-4 border-error': secretState(secret) === 'missing', 'border-l-4 border-warning': secretState(secret) === 'unknown' }">
         <div class="card-body">
           <div class="flex justify-between items-start">
             <div class="flex-1">
               <h3 class="card-title text-lg">{{ secret.secret_ref.name }}</h3>
               <div class="flex items-center gap-2 mt-2">
                 <span class="badge badge-primary">Keyring</span>
-                <span v-if="secret.is_set" class="badge badge-success">✓ Set</span>
-                <span v-else class="badge badge-error">✗ Missing</span>
+                <span v-if="secretState(secret) === 'set'" class="badge badge-success">✓ Set</span>
+                <span v-else-if="secretState(secret) === 'missing'" class="badge badge-error">✗ Missing</span>
+                <span v-else class="badge badge-warning" :title="unknownKeyringReason">Cannot tell</span>
                 <code class="text-sm bg-base-200 px-2 py-1 rounded">{{ secret.secret_ref.original }}</code>
               </div>
+              <p v-if="secretState(secret) === 'unknown'" class="text-xs text-warning mt-2">{{ unknownKeyringReason }}</p>
             </div>
             <div class="flex gap-2">
-              <button v-if="!secret.is_set" @click="showAddSecretModal(secret.secret_ref.name)" class="btn btn-sm btn-primary">
+              <button
+                v-if="secretState(secret) === 'missing'"
+                :disabled="!keyringAvailable"
+                :title="keyringAvailable ? undefined : keyringWriteReason"
+                @click="showAddSecretModal(secret.secret_ref.name)"
+                class="btn btn-sm btn-primary"
+              >
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
                 </svg>
                 Add Value
               </button>
-              <button v-if="secret.is_set" @click="updateSecret(secret.secret_ref)" class="btn btn-sm btn-outline">
+              <button
+                v-if="secretState(secret) === 'set'"
+                :disabled="!keyringAvailable"
+                :title="keyringAvailable ? undefined : keyringWriteReason"
+                @click="updateSecret(secret.secret_ref)"
+                class="btn btn-sm btn-outline"
+              >
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                 </svg>
                 Update
               </button>
-              <button v-if="secret.is_set" @click="deleteSecret(secret.secret_ref)" class="btn btn-sm btn-error btn-outline">
+              <button
+                v-if="secretState(secret) === 'set'"
+                :disabled="!keyringAvailable"
+                :title="keyringAvailable ? undefined : keyringWriteReason"
+                @click="deleteSecret(secret.secret_ref)"
+                class="btn btn-sm btn-error btn-outline"
+              >
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                 </svg>
                 Remove
               </button>
+              <span v-if="secretState(secret) === 'unknown'" class="text-xs text-warning self-center" :title="unknownKeyringReason">Keyring state unknown</span>
             </div>
           </div>
         </div>
@@ -284,13 +316,38 @@ import CollapsibleHintsPanel from '@/components/CollapsibleHintsPanel.vue'
 import AddSecretModal from '@/components/AddSecretModal.vue'
 import { useSystemStore } from '@/stores/system'
 import type { Hint } from '@/components/CollapsibleHintsPanel.vue'
-import type { SecretRef, MigrationCandidate, ConfigSecretsResponse, EnvVarStatus, KeyringSecretStatus } from '@/types'
+import type { SecretRef, MigrationCandidate, ConfigSecretsResponse, EnvVarStatus, KeyringSecretStatus, KeyringSecretState } from '@/types'
 
 const systemStore = useSystemStore()
 
 const loading = ref(true)
 const error = ref<string | null>(null)
 const configSecrets = ref<ConfigSecretsResponse | null>(null)
+
+const keyringReason = computed(() => configSecrets.value?.keyring_reason || '')
+const keyringAvailable = computed(() => configSecrets.value?.keyring_available === true)
+const keyringWriteReason = computed(() =>
+  keyringReason.value || 'The OS keyring is unavailable for writes.',
+)
+const keyringReadReason = computed(() => configSecrets.value?.keyring_read_reason || '')
+const unknownKeyringReason = computed(() =>
+  keyringReadReason.value || 'The keyring state could not be determined without an interactive prompt.',
+)
+
+// New servers send state; old servers only have the compatible boolean, where
+// false means a definite missing entry. Unknown/malformed wire values must
+// fail closed rather than being treated as missing.
+const secretState = (secret: KeyringSecretStatus): KeyringSecretState => {
+  if (secret.state === 'set' || secret.state === 'missing' || secret.state === 'unknown') {
+    return secret.state
+  }
+  if (secret.state !== undefined && secret.state !== null && secret.state !== '') {
+    return 'unknown'
+  }
+  if (secret.is_set === true) return 'set'
+  if (secret.is_set === false) return 'missing'
+  return 'unknown'
+}
 const migrationCandidates = ref<MigrationCandidate[]>([])
 const analysisLoading = ref(false)
 const filter = ref<'all' | 'secrets' | 'envs' | 'missing'>('all')
@@ -303,7 +360,8 @@ const missingEnvVars = computed(() => {
 })
 
 const missingKeyringSecrets = computed(() => {
-  return configSecrets.value?.secrets?.filter(secret => !secret.is_set).length || 0
+  // Only a definite missing state counts; unknown must not be counted.
+  return configSecrets.value?.secrets?.filter(secret => secretState(secret) === 'missing').length || 0
 })
 
 const totalMissingSecrets = computed(() => {
@@ -321,7 +379,7 @@ const filteredSecrets = computed(() => {
 
   // Filter by missing status if needed
   if (filter.value === 'missing') {
-    secrets = secrets.filter(s => !s.is_set)
+    secrets = secrets.filter(s => secretState(s) === 'missing')
   }
 
   if (searchQuery.value) {

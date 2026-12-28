@@ -56,6 +56,10 @@
         <!-- 2. How it connects -->
         <section class="space-y-3" :data-test="`client-manage-connect-${client.id}`" :aria-labelledby="`${titleId}-connect`">
           <h3 :id="`${titleId}-connect`" class="text-base font-semibold">How it connects</h3>
+          <div class="space-y-1" :data-test="`client-manage-from-${client.id}`">
+            <div class="text-sm text-base-content/70">Last connected from</div>
+            <div class="text-sm"><ClientFrom :from="client.from" full /></div>
+          </div>
           <div v-if="configPath" class="space-y-1" data-test="client-config-path">
             <div class="text-sm text-base-content/70">Config path</div>
             <div class="flex items-start gap-2">
@@ -107,6 +111,7 @@ import StateTag from '@/components/StateTag.vue'
 import ProfileChip from '@/components/ProfileChip.vue'
 import GuardRefusal from '@/components/GuardRefusal.vue'
 import ClientBindingControls from '@/components/ClientBindingControls.vue'
+import ClientFrom from '@/components/clients/ClientFrom.vue'
 import ClientCredentials from '@/components/clients/ClientCredentials.vue'
 import CredentialLifecycle from '@/components/clients/CredentialLifecycle.vue'
 import { useClientBindingsStore } from '@/stores/clientBindings'

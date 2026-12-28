@@ -203,6 +203,9 @@ type Server struct {
 	// by ranging over it.
 	listenersDone chan struct{}
 
+	// idleSessions ends the live HTTP sessions nobody uses (Spec 104).
+	idleSessions *idleSessions
+
 	// serveErrCh delivers a fatal serve failure (startup bind error or
 	// serve-loop death) out of the async StartServer goroutine so the
 	// process can exit instead of lingering unreachable. Buffered (cap 1)
@@ -448,6 +451,7 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 		eventsCh:            rt.SubscribeEvents(),
 		serveErrCh:          make(chan error, 1),
 		listenersDone:       make(chan struct{}),
+		idleSessions:        newIdleSessions(time.Now),
 		observability:       obsManager,
 		admissionScanKicked: make(map[string]bool),
 
@@ -1070,6 +1074,9 @@ func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
 		switch evt.Type {
 		case runtime.EventTypeServersChanged, runtime.EventTypeConfigReloaded, runtime.EventTypeConfigSaved:
 			s.warmProfileIndex()
+			if s.mcpProxy != nil && s.mcpProxy.autoRouting != nil {
+				s.mcpProxy.autoRouting.observeConfig()
+			}
 		}
 		switch evt.Type {
 		case runtime.EventTypeOAuthTokenRefreshed:
@@ -1562,6 +1569,10 @@ func (s *Server) Start(ctx context.Context) error {
 		// watcher hot-reloads — and reporting it would name a surface /mcp is
 		// not serving.
 		s.runtime.SetServedRoutingMode(config.ResolveRoutingMode(routingMode))
+		if routingMode == config.RoutingModeAuto {
+			s.logger.Info("routing_mode \"auto\": /mcp serves each session the largest tool surface that fits context_budget_tokens (GET /api/v1/routing)",
+				zap.Int("context_budget_tokens", cfg.EffectiveContextBudgetTokens()))
+		}
 		streamableServer := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(routingMode),
 			clientFacingStreamableOptions(s.liveConfig)...)
 
@@ -3759,8 +3770,13 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// call slower than http.Server.WriteTimeout is not truncated (GH #965).
 	// Spec 107 T050: tag every MCP-mount request with {ClientIP, Mount: mcp}
 	// for the audit line (the mount is fixed here, never by a header).
-	tagMCP := httpapi.TagRequestMeta(reqcontext.MountMCP, s.trustedProxiesProvider())
-	mcpHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(streamableServer))))))
+	tagMeta := httpapi.TagRequestMeta(reqcontext.MountMCP, s.trustedProxiesProvider())
+	tagMCP := func(next http.Handler) http.Handler { return tagMeta(s.tagClientAddress(next)) }
+	sweepCtx, stopSweep := context.WithCancel(ctx)
+	defer stopSweep()
+	go s.idleSessions.run(sweepCtx)
+	mcpTransport := s.defaultMCPTransport(streamableServer)
+	mcpHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(mcpTransport))))))
 	routes.Handle("/mcp", mcpHandler)
 	routes.Handle("/mcp/", mcpHandler) // Handle trailing slash
 
@@ -3769,21 +3785,21 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// /mcp/all → direct mode (all tools with serverName__toolName naming)
 	directStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeDirect),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	directHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(directStreamable))))))
+	directHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(s.idleSessions.guard(directStreamable, directStreamable, nil)))))))
 	routes.Handle("/mcp/all", directHandler)
 	routes.Handle("/mcp/all/", directHandler)
 
 	// /mcp/code → code_execution mode (JS orchestration)
 	codeExecStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeCodeExecution),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	codeExecHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(codeExecStreamable))))))
+	codeExecHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(s.idleSessions.guard(codeExecStreamable, codeExecStreamable, nil)))))))
 	routes.Handle("/mcp/code", codeExecHandler)
 	routes.Handle("/mcp/code/", codeExecHandler)
 
 	// /mcp/call → retrieve_tools mode (focused: retrieve_tools + call_tool_read/write/destructive)
 	callToolStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeRetrieveTools),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	callToolHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(callToolStreamable))))))
+	callToolHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(s.idleSessions.guard(callToolStreamable, callToolStreamable, nil)))))))
 	routes.Handle("/mcp/call", callToolHandler)
 	routes.Handle("/mcp/call/", callToolHandler)
 
@@ -3792,7 +3808,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// so that agent-token scope can compose downstream with the profile scope.
 	profileStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeRetrieveTools),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	profileHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markOwnSetLevelGuard(s.mcpAuthMiddleware(s.profileMiddleware(setLevelSessionGuard(s.knownMCPSession, loggingHandler(clientFacingEraGuard(profileStreamable)))))))))
+	profileHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markOwnSetLevelGuard(s.mcpAuthMiddleware(s.profileMiddleware(setLevelSessionGuard(s.knownMCPSession, loggingHandler(clientFacingEraGuard(s.idleSessions.guard(profileStreamable, profileStreamable, nil))))))))))
 	routes.Handle("/mcp/p/", profileHandler)
 	routes.Handle("/mcp/p", profileHandler)
 
@@ -4105,7 +4121,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	routes.Handle("/", rootHandler)
 	// Spec 132: opt-in browser login. Behaves exactly like the handlers above
 	// until mcp_oauth_enabled is switched on (or the feature has been used).
-	oauthMCPHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.oauthResourceAuth(loggingHandler(clientFacingEraGuard(streamableServer))))))
+	oauthMCPHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.oauthResourceAuth(loggingHandler(clientFacingEraGuard(mcpTransport))))))
 	// Spec 145 PR-2: the remote MCP address has its own transport (its own
 	// session table: no local session id is valid remotely) on the
 	// retrieve_tools surface, or the direct surface when that is the routing
@@ -4120,7 +4136,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	remoteStreamable := server.NewStreamableHTTPServer(s.remoteMCPServer,
 		clientFacingStreamableOptions(s.liveConfig)...)
 	s.remoteStreamable = remoteStreamable
-	s.remoteMCPHandler = s.streamingNoDeadline(tagMCP(loggingHandler(clientFacingEraGuard(remoteStreamable))))
+	s.remoteMCPHandler = s.streamingNoDeadline(tagMCP(loggingHandler(clientFacingEraGuard(s.idleSessions.guard(remoteStreamable, remoteStreamable, s.remoteRuntimeState().unbindSession)))))
 	s.registerOAuthLoginRoutes(routes, mcpHandler, rootHandler, oauthMCPHandler)
 	s.logger.Info("Registered Web UI endpoints", zap.Strings("ui_endpoints", []string{"/ui/", "/"}))
 
@@ -4365,6 +4381,10 @@ func (rw *responseWriter) Flush() {
 	}
 }
 
+// Unwrap lets http.ResponseController reach the connection's deadlines, which
+// are what ends a write blocked on a client that stopped reading.
+func (rw *responseWriter) Unwrap() http.ResponseWriter { return rw.ResponseWriter }
+
 // logConnectionState logs HTTP connection state changes for debugging client issues
 func (s *Server) logConnectionState(conn net.Conn, state http.ConnState) {
 	// Handle cases where conn or RemoteAddr might be nil
@@ -4504,6 +4524,14 @@ func (s *Server) MutateConfig(
 // GetTokenSavings calculates and returns token savings statistics
 func (s *Server) GetTokenSavings() (*contracts.ServerTokenMetrics, error) {
 	return s.runtime.CalculateTokenSavings()
+}
+
+// DiscoveredToolNames provides the same catalog to REST as to servers.changed.
+func (s *Server) DiscoveredToolNames(name string) (map[string]bool, bool) {
+	if s.runtime == nil {
+		return nil, false
+	}
+	return s.runtime.DiscoveredToolNames(name)
 }
 
 // GetServerTools returns tools for a specific server
@@ -5043,6 +5071,7 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 		return nil, callDecision.blockedError()
 	}
 	defer callDecision.Release()
+	ctx = withCallPolicyResult(ctx, callDecision) // Spec 149 FR-021b: a shed replay's row names what admitted it
 
 	// Agent token authorization: replay dispatches a real call, so a scoped
 	// credential needs the TARGET tool's permission tier (fail closed to
@@ -6390,6 +6419,7 @@ func (s *Server) serveSingleServer(w http.ResponseWriter, r *http.Request) {
 	if ep.native {
 		next = s.mcpProxy.nativeSkillsInterceptor(ep, next)
 	}
+	next = s.idleSessions.guard(ep.transport, next, nil)
 	// The era guard runs after admission and the session check, so an
 	// unknown or out-of-scope server still answers 404 (Spec 135 R1a).
 	// GH #1968: setLevel's session check, after the endpoint's own.

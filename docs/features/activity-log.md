@@ -424,9 +424,23 @@ A call refused by a rule of the [policy file](policy.md) is a `policy_decision` 
 | `arg_path`, `matcher_kind` | The argument and matcher kind that decided; never the value |
 | `door` | Where the call came in |
 
-`block_reason` is `policy_deny`, `policy_require`, `policy_allow_conditions` or `policy_unevaluable`. Filters: `rule_id` and `policy_revision` (CLI `--rule`, `--policy-revision`); the CSV export adds `rule_id`, `rule_effect` and `decision_step`.
+`block_reason` is `policy_deny`, `policy_require`, `policy_allow_conditions` or `policy_unevaluable`. Filters: `rule_id` and `policy_revision` (CLI `--rule`, `--policy-revision`); the CSV export adds `rule_id`, `rule_effect`, `decision_step` and `decision_reason`.
 
 A non-administrator sees `policy_rule` only on its own rows decided under the profile in force for it (its pin, binding, URL or session profile). On every other row it can read, `policy_rule` is absent, `block_reason` and the reason metadata read `blocked_by_policy`, and the `rule_id` / `policy_revision` filters never match the row, so counts, export, CSV, SSE and the CLI reveal nothing about another profile's rules.
+
+### What let a call through
+
+The `tool_call` row of a call that ran under a [profile](profiles.md) carries `policy_admission`:
+
+| Field | Meaning |
+|-------|---------|
+| `reason` | `allowed_by_rule` (an `allow` rule matched), `within_max_tier` (no `allow` rule decided; the tool's tier is within what the profile allows) or `approved` (an `ask` rule matched and a person approved) |
+| `rule_id`, `effect` | The deciding rule; absent for `within_max_tier` |
+| `step`, `revision`, `door` | As in `policy_rule` |
+| `tier`, `max_tier` | The tool's tier, and the profile's limit when it has one |
+| `arg_path`, `matcher_kind` | The argument and matcher kind that decided; never the value |
+
+The field is absent when no profile applied, when the call was not sent to the server (also when a concurrency limit refused it or it was cancelled while waiting), and on rows written by an older version. The `rule_id` and `policy_revision` filters match allowed calls as well as refused ones, and the CSV columns `policy_revision`, `rule_id`, `rule_effect`, `decision_step` and `decision_reason` are filled for both; `tool_tier` and `max_tier` are filled for allowed calls. A non-administrator sees the field under the same conditions as `policy_rule`; on other rows only the field is missing. A REST replay writes no row of its own for a call that ran, so it records no decision.
 
 ### List Activity
 
@@ -444,8 +458,8 @@ GET /api/v1/activity
 | `session_id` | string | Filter by MCP session ID |
 | `request_id` | string | Filter by request ID: matches a row's `request_id` (for a `call_tool_*` dispatch, the attempt id) or its `transport_request_id` (the REST `X-Request-Id`). A non-administrator caller matches `transport_request_id` only on rows its own token wrote; the filter never widens the rows a caller may see |
 | `status` | string | Filter by status: `success`, `error`, `blocked` |
-| `start_time` | string | Filter after this time (RFC3339) |
-| `end_time` | string | Filter before this time (RFC3339) |
+| `start_time` | string | Filter after this time (RFC3339). A value that is not RFC3339 returns `400` |
+| `end_time` | string | Filter before this time (RFC3339). A value that is not RFC3339 returns `400` |
 | `limit` | integer | Max records (1-100, default: 50) |
 | `offset` | integer | Pagination offset (default: 0) |
 | `include_call_tool` | boolean | Include `call_tool_*` internal tool calls (default: false). Excluded by default because every dispatch has a paired `tool_call` (or rejection) record with the same `request_id`. |

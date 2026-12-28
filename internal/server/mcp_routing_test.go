@@ -729,13 +729,15 @@ func directToolNamesForTest(tools []mcp.Tool) []string {
 }
 
 func TestDirectModeHandler_NoAuthContext(t *testing.T) {
-	logger, _ := zap.NewDevelopment()
-	proxy := &MCPProxyServer{
-		logger: logger,
-		config: &config.Config{},
-	}
+	// A fully built proxy, so the handler runs to its end without a nil
+	// dereference. This test used to build a bare MCPProxyServer and recover
+	// the resulting nil-pointer panic as proof that the auth checks passed;
+	// recovering a hardware fault corrupts the heap on Windows (golang/go#81238)
+	// and crashed the whole internal/server test binary there.
+	proxy := createTestMCPProxyServer(t)
 
-	handler := proxy.makeDirectModeHandler(&directCatalogEntry{ServerName: "github", ToolName: "list_repos", DisplayName: FormatDirectToolName("github", "list_repos"), Annotations: nil})
+	entry := &directCatalogEntry{ServerName: "github", ToolName: "list_repos", DisplayName: FormatDirectToolName("github", "list_repos"), Annotations: nil}
+	handler := proxy.makeDirectModeHandler(entry)
 
 	// No auth context in context - should pass auth checks (backward compatible)
 	request := mcp.CallToolRequest{
@@ -744,14 +746,20 @@ func TestDirectModeHandler_NoAuthContext(t *testing.T) {
 		},
 	}
 
-	// Will panic due to nil upstreamManager, proving auth checks passed
-	func() {
-		defer func() {
-			r := recover()
-			assert.NotNil(t, r, "should panic at upstream call, proving auth checks passed")
-		}()
-		handler(context.Background(), request)
-	}()
+	result, err := handler(context.Background(), request)
+
+	// The proxy has no "github" server, so the call stops at the callability
+	// gate, which sits behind both agent-token checks. Reaching it is the proof
+	// that neither the token scope refusal (an error) nor the token permission
+	// refusal (a "Permission denied" result) fired.
+	require.NoError(t, err, "a caller with no auth context must not get the token scope refusal")
+	require.NotNil(t, result)
+	require.NotEmpty(t, result.Content)
+	text, ok := result.Content[0].(mcp.TextContent)
+	require.True(t, ok)
+	assert.NotContains(t, text.Text, "Permission denied",
+		"a caller with no auth context must not get the token permission refusal")
+	assert.Contains(t, text.Text, "TOOL_BLOCKED", "the call should reach the callability gate")
 }
 
 // TestRetrieveToolsInstructions_CodeExecutionMode verifies that handleRetrieveToolsWithMode

@@ -423,7 +423,7 @@ func (r *Runtime) discoverAndIndexTools(ctx context.Context, dueOnly bool) error
 	// (Spec 117 PR-3, FR-031), so every server's result is applied in
 	// capture order: a result older than one already applied for that server
 	// (a concurrent connect or tools/list_changed pass) writes nothing.
-	tools, listed, captures, err := r.upstreamManager.DiscoverToolsReportCaptured(ctx, dueOnly)
+	tools, listed, captures, report, err := r.upstreamManager.DiscoverToolsDetailedCaptured(ctx, dueOnly)
 	if err != nil {
 		return fmt.Errorf("failed to discover tools: %w", err)
 	}
@@ -445,25 +445,43 @@ func (r *Runtime) discoverAndIndexTools(ctx context.Context, dueOnly bool) error
 	staleEmpty := r.markZeroToolServersDiscovered(listed, toolsByServer, gens, instanceGens, captures)
 
 	if len(tools) == 0 {
-		r.logger.Warn("No tools discovered from upstream servers")
+		outcome := report.Outcome()
+		fields := []zap.Field{
+			zap.String("event", "discovery_sweep"),
+			zap.String("category", "discovery"),
+			zap.String("outcome", outcome),
+			zap.String("reason", report.Reason()),
+			zap.Int("eligible_servers", report.EligibleServers),
+			zap.Int("due_servers", report.DueServers),
+			zap.Int("listed_success", report.ListedSuccess),
+			zap.Int("empty_success", report.EmptySuccess),
+			zap.Int("failed_list", report.FailedList),
+			zap.Int("skipped_not_due", report.SkippedNotDue),
+			zap.Int("skipped_other", report.SkippedOther),
+		}
+
+		if outcome == upstream.DiscoveryOutcomeHealthyNoDue {
+			r.logger.Debug("No tools discovered from upstream servers", fields...)
+		} else {
+			r.logger.Warn("No tools discovered from upstream servers", fields...)
+		}
+
 		r.relistStaleSweepServers(ctx, staleEmpty)
 		return nil
 	}
 
-	// Snapshot the set of currently-known servers so we can prune entries for
-	// servers that have been removed from config and avoid an unbounded map.
+	// Snapshot registered clients for the fallback pass below.
 	knownServers := r.upstreamManager.GetAllServerNames()
-	knownServerSet := make(map[string]struct{}, len(knownServers))
-	for _, name := range knownServers {
-		knownServerSet[name] = struct{}{}
-	}
 
-	// Prune entries for servers removed from config. Fresh snapshots are NOT
-	// published here: each server's snapshot, capture stamp and approval
-	// records are committed together under captureSnapLock by
-	// commitDiscoveredTools, so a concurrent review never reads one
+	// Prune entries for servers removed from config. Build knownServerSet while
+	// holding lastGoodToolsMu so a server added and published concurrently
+	// cannot lose its newly published snapshot/capture stamp (issue #2427).
+	// Fresh snapshots are NOT published here: each server's snapshot, capture
+	// stamp and approval records are committed together under captureSnapLock
+	// by commitDiscoveredTools, so a concurrent review never reads one
 	// generation's records with another's stamp.
 	r.lastGoodToolsMu.Lock()
+	knownServerSet := r.knownServerNamesForLastGoodPrune()
 	for serverName := range r.lastGoodTools {
 		if _, ok := knownServerSet[serverName]; !ok {
 			delete(r.lastGoodTools, serverName)
@@ -2385,6 +2403,7 @@ func (r *Runtime) ReloadConfiguration() error {
 		if path == "" {
 			return fmt.Errorf("failed to reload config: no configuration file path set")
 		}
+		budgetBefore := oldCfg.ContextBudgetInFile()
 		loaded, loadErr := config.LoadFromFile(path)
 		if loadErr != nil {
 			return fmt.Errorf("failed to reload config: failed to load config from %s: %w", path, loadErr)
@@ -2394,6 +2413,10 @@ func (r *Runtime) ReloadConfiguration() error {
 		// once per successful reload, with the logger the reload path has.
 		config.LogLoadDiagnostics(loaded, r.logger)
 		fileCfg = loaded
+		if budget, ok := config.ContextBudgetFromEnvironment(); ok && loaded.ContextBudgetInFile() != budgetBefore {
+			r.logger.Warn("context_budget_tokens in the config file has no effect; the environment sets it",
+				zap.Int("effective_value", budget))
+		}
 
 		// A hand-edited restart-gated field cannot be adopted any more than an
 		// API-applied one can: /mcp stays bound to the mode it registered at
@@ -2978,14 +3001,14 @@ func (r *Runtime) HandleUpstreamServerChange(ctx context.Context) {
 }
 
 func (r *Runtime) cleanupOrphanedIndexEntries() {
-	if r.indexManager == nil || r.upstreamManager == nil {
+	if r.indexManager == nil || r.upstreamManager == nil || r.disableOrphanCleanup.Load() {
 		return
 	}
 
 	r.logger.Debug("Checking for orphaned index entries")
 
 	orphans, activeCount, indexedCount, err := findOrphanedIndexServers(
-		r.indexManager.GetAllIndexedServerNames, r.upstreamManager.GetAllServerNames)
+		r.indexManager.GetAllIndexedServerNames, r.indexOwnerServerNames)
 	if err != nil {
 		r.logger.Warn("Failed to retrieve indexed server names for orphan cleanup", zap.Error(err))
 		return
@@ -2993,9 +3016,24 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 
 	var removedCount int
 	for _, indexedServer := range orphans {
-		r.logger.Info("Removing orphaned index entries for server no longer in config",
+		if h := r.testHooks.beforeOrphanDeleteLock; h != nil {
+			h(indexedServer)
+		}
+		// Serialize the re-check and delete against commitDiscoveredTools
+		// (which holds captureSnapLock while indexing) so a corrective commit
+		// that installed a client and indexed tools after findOrphanedIndexServers
+		// cannot have its fresh index entries wiped (issue #2427).
+		lock := r.captureSnapLock(indexedServer)
+		lock.Lock()
+		if r.disableOrphanCleanup.Load() || r.isIndexOwnerServer(indexedServer) {
+			lock.Unlock()
+			continue
+		}
+		r.logger.Info("Removing orphaned index entries for server with no client",
 			zap.String("server", indexedServer))
-		if err := r.indexManager.DeleteServerTools(indexedServer); err != nil {
+		err := r.indexManager.DeleteServerTools(indexedServer)
+		lock.Unlock()
+		if err != nil {
 			r.logger.Warn("Failed to delete orphaned index entries",
 				zap.String("server", indexedServer),
 				zap.Error(err))
@@ -3015,18 +3053,104 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 	}
 }
 
+// knownServerNamesForLastGoodPrune returns the union of registered client names
+// and configured server names so DiscoverAndIndexTools only prunes lastGoodTools
+// for servers actually removed from config, not ones whose client is briefly
+// unregistered during a reconnect or edit (issue #2427).
+func (r *Runtime) knownServerNamesForLastGoodPrune() map[string]struct{} {
+	knownServers := r.upstreamManager.GetAllServerNames()
+	knownServerSet := make(map[string]struct{}, len(knownServers))
+	for _, name := range knownServers {
+		knownServerSet[name] = struct{}{}
+	}
+	if cfg := r.Config(); cfg != nil {
+		for _, sc := range cfg.Servers {
+			if sc != nil && sc.Name != "" {
+				knownServerSet[sc.Name] = struct{}{}
+			}
+		}
+	}
+	return knownServerSet
+}
+
+// isIndexOwnerServer reports whether serverName currently owns index entries
+// under the same rules as indexOwnerServerNames.
+func (r *Runtime) isIndexOwnerServer(serverName string) bool {
+	var configured *config.ServerConfig
+	if cfg := r.Config(); cfg != nil {
+		for _, sc := range cfg.Servers {
+			if sc != nil && sc.Name == serverName {
+				configured = sc
+				break
+			}
+		}
+	}
+	// A quarantined server's descriptions must never stay searchable, even if
+	// its client is already registered (issue #2427).
+	if configured != nil && configured.Quarantined {
+		return false
+	}
+	if _, ok := r.upstreamManager.GetClient(serverName); ok {
+		return true
+	}
+	return configured != nil && configured.Enabled && !configured.Quarantined &&
+		!r.upstreamManager.ClientBuildFailed(serverName)
+}
+
+// indexOwnerServerNames returns the servers whose index entries the orphan
+// cleanup keeps: every non-quarantined server with a registered client, plus
+// every server of the current config that is waiting for one. A commit that
+// changes connection settings unregisters the client at once and a later worker
+// installs the new one, so the name is briefly missing from the registry.
+//
+// Not kept:
+//   - a disabled server without a client;
+//   - a quarantined server, even if a client is registered, so its descriptions
+//     never stay searchable when commitIndexPurge failed (issue #2427);
+//   - a server whose client could not be built, which would otherwise advertise
+//     its cached tools for good.
+func (r *Runtime) indexOwnerServerNames() []string {
+	cfg := r.Config()
+	quarantined := make(map[string]bool)
+	if cfg != nil {
+		for _, sc := range cfg.Servers {
+			if sc != nil && sc.Quarantined {
+				quarantined[sc.Name] = true
+			}
+		}
+	}
+
+	registered := r.upstreamManager.GetAllServerNames()
+	names := make([]string, 0, len(registered))
+	seen := make(map[string]bool, len(registered))
+	for _, name := range registered {
+		if quarantined[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	if cfg != nil {
+		for _, sc := range cfg.Servers {
+			if sc != nil && sc.Enabled && !sc.Quarantined && !seen[sc.Name] &&
+				!r.upstreamManager.ClientBuildFailed(sc.Name) {
+				seen[sc.Name] = true
+				names = append(names, sc.Name)
+			}
+		}
+	}
+	return names
+}
+
 // findOrphanedIndexServers returns the indexed servers that are not active,
 // plus the sizes of both lists for logging.
 func findOrphanedIndexServers(
 	listIndexed func() ([]string, error),
 	listActive func() []string,
 ) (orphans []string, activeCount, indexedCount int, err error) {
-	// Indexed first: a server is registered before its tools are indexed, so a
-	// server added while this runs is either missing from the indexed list or
-	// already present in the active list read after it. This covers servers newly
-	// added during cleanup; index entries persisted from a previous run can still
-	// be pruned if their server's async re-registration has not finished yet, and
-	// are re-indexed once discovery runs for it.
+	// Indexed first: a server is configured and registered before its tools are
+	// indexed, so a server added while this runs is either missing from the
+	// indexed list or already present in the active list read after it.
 	indexedServers, err := listIndexed()
 	if err != nil {
 		return nil, 0, 0, err

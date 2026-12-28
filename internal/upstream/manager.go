@@ -106,9 +106,21 @@ func getDockerRetryInterval(attempt int) time.Duration {
 	}
 }
 
+// rememberedOAuthKey caches the resolved OAuth storage key for a server's
+// configured URL so status lookups for disabled servers (which have no live
+// client) still find stored tokens without re-resolving secret references.
+type rememberedOAuthKey struct {
+	configuredURL string
+	serverKey     string
+}
+
 // Manager manages connections to multiple upstream MCP servers
 type Manager struct {
-	clients map[string]*managed.Client
+	clients   map[string]*managed.Client
+	oauthKeys map[string]rememberedOAuthKey
+	// Protected by mu. Manual logins run on transient clients sharing the
+	// registered instance's gate. Count overlapping logins per instance.
+	manualLogins map[managed.InstanceID]int
 	// desired is the committed generation of every server name (Spec 116
 	// PR3): written by AdvanceGenerations (commit step 7) and the unbound
 	// legacy methods, under captureMu W + mu W; read under mu. A bound (*At)
@@ -334,6 +346,7 @@ func NewManager(logger *zap.Logger, globalConfig *config.Config, boltStorage *st
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 	manager := &Manager{
 		clients:           make(map[string]*managed.Client),
+		oauthKeys:         make(map[string]rememberedOAuthKey),
 		desired:           make(map[string]desiredGen),
 		logger:            logger,
 		storage:           boltStorage,
@@ -1231,6 +1244,51 @@ func (m *Manager) GetClient(id string) (*managed.Client, bool) {
 	return client, exists
 }
 
+// recordOAuthKeyLocked remembers the resolved OAuth server key for client's
+// configured URL. Caller holds m.mu for writing.
+func (m *Manager) recordOAuthKeyLocked(name string, client *managed.Client) {
+	if client == nil {
+		return
+	}
+	cfg := client.GetConfig()
+	if cfg == nil || cfg.URL == "" {
+		return
+	}
+	k := client.OAuthServerKey()
+	if k == "" {
+		return
+	}
+	if m.oauthKeys == nil {
+		m.oauthKeys = make(map[string]rememberedOAuthKey)
+	}
+	m.oauthKeys[name] = rememberedOAuthKey{
+		configuredURL: cfg.URL,
+		serverKey:     k,
+	}
+}
+
+// OAuthServerKeyForURL returns the OAuth storage key for name and configuredURL.
+// When a live client is registered for the exact same configuredURL, its
+// resolved-URL key is returned. When no live client is registered (such as a
+// disabled server) and the manager previously built a client for configuredURL,
+// that remembered resolved key is returned without re-resolving secret
+// references. Otherwise it falls back to oauth.GenerateServerKey(name, configuredURL).
+func (m *Manager) OAuthServerKeyForURL(name, configuredURL string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if client, ok := m.clients[name]; ok && client != nil {
+		if cfg := client.GetConfig(); cfg != nil && cfg.URL == configuredURL {
+			if k := client.OAuthServerKey(); k != "" {
+				return k
+			}
+		}
+	}
+	if remembered, ok := m.oauthKeys[name]; ok && remembered.configuredURL == configuredURL && remembered.serverKey != "" {
+		return remembered.serverKey
+	}
+	return oauth.GenerateServerKey(name, configuredURL)
+}
+
 // WithCurrentClientOnEpoch runs fn only while id still names expected and that
 // exact client remains on expectedEpoch. captureMu makes the pointer check and
 // fn one linearization region with AddServerConfig/RemoveServer (which need
@@ -1391,7 +1449,7 @@ func (m *Manager) pruneSweptState(known map[string]struct{}) {
 // Security: Tools from quarantined servers are NOT discovered to prevent
 // Tool Poisoning Attacks (TPA) from exposing potentially malicious tool descriptions.
 func (m *Manager) DiscoverTools(ctx context.Context) ([]*config.ToolMetadata, error) {
-	tools, _, _, err := m.discoverTools(ctx, false)
+	tools, _, _, _, err := m.discoverTools(ctx, false)
 	return tools, err
 }
 
@@ -1402,7 +1460,7 @@ func (m *Manager) DiscoverTools(ctx context.Context) ([]*config.ToolMetadata, er
 // FR-009: the discovery-completed marker must be stamped for the former and
 // left alone for the latter).
 func (m *Manager) DiscoverToolsReport(ctx context.Context, dueOnly bool) ([]*config.ToolMetadata, []string, error) {
-	tools, listed, _, err := m.discoverTools(ctx, dueOnly)
+	tools, listed, _, _, err := m.discoverTools(ctx, dueOnly)
 	return tools, listed, err
 }
 
@@ -1411,6 +1469,13 @@ func (m *Manager) DiscoverToolsReport(ctx context.Context, dueOnly bool) ([]*con
 // FR-031): the sweep applies each server's inventory in capture order, not
 // under one ticket for the whole sweep.
 func (m *Manager) DiscoverToolsReportCaptured(ctx context.Context, dueOnly bool) ([]*config.ToolMetadata, []string, map[string]managed.InventoryCapture, error) {
+	tools, listed, captures, _, err := m.discoverTools(ctx, dueOnly)
+	return tools, listed, captures, err
+}
+
+// DiscoverToolsDetailedCaptured is DiscoverToolsReportCaptured with the
+// low-cardinality sweep report used by structured logging.
+func (m *Manager) DiscoverToolsDetailedCaptured(ctx context.Context, dueOnly bool) ([]*config.ToolMetadata, []string, map[string]managed.InventoryCapture, *DiscoveryReport, error) {
 	return m.discoverTools(ctx, dueOnly)
 }
 
@@ -1423,7 +1488,7 @@ func (m *Manager) DiscoverToolsReportCaptured(ctx context.Context, dueOnly bool)
 // release QA). A server that connected after the sweep started can appear
 // here too; that only costs one extra retry.
 func (m *Manager) DiscoverToolsWithFailures(ctx context.Context) ([]*config.ToolMetadata, []string, error) {
-	tools, listed, _, err := m.discoverTools(ctx, false)
+	tools, listed, _, _, err := m.discoverTools(ctx, false)
 	if err != nil {
 		return tools, nil, err
 	}
@@ -1457,7 +1522,7 @@ func (m *Manager) DiscoverToolsWithFailures(ctx context.Context) ([]*config.Tool
 // event-driven callers (connect, reload, manual refresh) use DiscoverTools for a
 // full sweep (spec 074, US3/SC-006/FR-005).
 func (m *Manager) DiscoverToolsDue(ctx context.Context) ([]*config.ToolMetadata, error) {
-	tools, _, _, err := m.discoverTools(ctx, true)
+	tools, _, _, _, err := m.discoverTools(ctx, true)
 	return tools, err
 }
 
@@ -1465,7 +1530,7 @@ func (m *Manager) DiscoverToolsDue(ctx context.Context) ([]*config.ToolMetadata,
 // discovery sweep runs at once.
 const discoveryListConcurrency = 8
 
-func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.ToolMetadata, []string, map[string]managed.InventoryCapture, error) {
+func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.ToolMetadata, []string, map[string]managed.InventoryCapture, *DiscoveryReport, error) {
 	type clientSnapshot struct {
 		id          string
 		name        string
@@ -1513,14 +1578,14 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 	var allTools []*config.ToolMetadata
 	var listed []string
 	captures := make(map[string]managed.InventoryCapture)
-	connectedCount := 0
-	skippedNotDue := 0
+	report := &DiscoveryReport{DueOnly: dueOnly}
 	known := make(map[string]struct{}, len(snapshots))
 	var due []clientSnapshot
 
 	for _, snapshot := range snapshots {
 		client := snapshot.client
 		if client == nil {
+			report.SkippedOther++
 			continue
 		}
 		if snapshot.name != "" {
@@ -1528,6 +1593,7 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 		}
 
 		if !snapshot.enabled {
+			report.SkippedOther++
 			continue
 		}
 
@@ -1536,6 +1602,7 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 			m.logger.Debug("Skipping quarantined client for tool discovery",
 				zap.String("id", snapshot.id),
 				zap.String("server", snapshot.name))
+			report.SkippedOther++
 			continue
 		}
 
@@ -1544,8 +1611,11 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 				zap.String("id", snapshot.id),
 				zap.String("server", snapshot.name),
 				zap.String("state", client.GetState().String()))
+			report.SkippedOther++
 			continue
 		}
+
+		report.EligibleServers++
 
 		// Honor per-server tool_discovery_interval on the periodic sweep: skip
 		// servers that are disabled (<=0) or not yet due for a re-list.
@@ -1557,12 +1627,12 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 					zap.String("id", snapshot.id),
 					zap.String("server", snapshot.name),
 					zap.Duration("interval", interval))
-				skippedNotDue++
+				report.SkippedNotDue++
 				continue
 			}
 		}
 
-		connectedCount++
+		report.DueServers++
 		due = append(due, snapshot)
 	}
 
@@ -1594,13 +1664,26 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 			// to retry is not an error — and on a healthy install with several
 			// stdio servers this fired ~1x/min each, forever, which is what
 			// made main.log rotate every couple of hours.
+			reasonClass := classifyDiscoveryListError(res.err)
+			report.FailedList++
+			report.Failures = append(report.Failures, DiscoveryFailure{
+				Server:      snapshot.name,
+				ReasonClass: reasonClass,
+			})
 			m.logger.Warn("Failed to list tools from client",
 				zap.String("id", snapshot.id),
 				zap.String("server", snapshot.name),
+				zap.String("category", "discovery"),
+				zap.String("outcome", "list_failed"),
+				zap.String("reason_class", reasonClass),
 				zap.Error(res.err))
 			continue
 		}
 
+		report.ListedSuccess++
+		if len(res.tools) == 0 {
+			report.EmptySuccess++
+		}
 		// Record the sweep only after a successful list so a transient failure
 		// retries on the next cycle rather than waiting a full interval.
 		m.markSwept(snapshot.name, now)
@@ -1617,13 +1700,30 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 	// Keep the per-server sweep-time map bounded as servers come and go.
 	m.pruneSweptState(known)
 
-	m.logger.Info("Discovered tools from upstream servers",
+	outcome := report.Outcome()
+	fields := []zap.Field{
+		zap.String("event", "discovery_sweep"),
+		zap.String("category", "discovery"),
+		zap.String("outcome", outcome),
+		zap.String("reason", report.Reason()),
 		zap.Int("total_tools", len(allTools)),
-		zap.Int("connected_servers", connectedCount),
+		zap.Int("connected_servers", report.DueServers),
+		zap.Int("eligible_servers", report.EligibleServers),
+		zap.Int("due_servers", report.DueServers),
+		zap.Int("listed_success", report.ListedSuccess),
+		zap.Int("empty_success", report.EmptySuccess),
+		zap.Int("failed_list", report.FailedList),
+		zap.Int("skipped_not_due", report.SkippedNotDue),
+		zap.Int("skipped_other", report.SkippedOther),
 		zap.Bool("due_only", dueOnly),
-		zap.Int("skipped_not_due", skippedNotDue))
+	}
+	if outcome == DiscoveryOutcomeHealthyNoDue {
+		m.logger.Debug("Discovered tools from upstream servers", fields...)
+	} else {
+		m.logger.Info("Discovered tools from upstream servers", fields...)
+	}
 
-	return allTools, listed, captures, nil
+	return allTools, listed, captures, report, nil
 }
 
 // tryReconnectOnUse attempts a single synchronous reconnect for a disconnected
@@ -2038,7 +2138,7 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 		// used to) let a reload re-dial servers their own client had paused
 		// (#1013). A user-driven config change for THIS server still reconnects
 		// it — the supervisor plans ActionReconnect, which bypasses the gate.
-		if info := client.GetConnectionInfo(); !info.ShouldAutoReconnect(time.Now()) {
+		if info := client.GetConnectionInfo(); types.RecoverableSecretDependency(info.LastError) || !info.ShouldAutoReconnect(time.Now()) {
 			m.logger.Debug("Client backoff active, skipping connect attempt",
 				zap.String("id", id),
 				zap.String("name", client.GetConfig().Name),
@@ -3078,15 +3178,44 @@ func (m *Manager) startLaunchedForLogin(client *managed.Client) error {
 	return client.StartLauncherForSignIn(ctx)
 }
 
+// beginManualLogin pins only against automatic secret recovery. Registration
+// and replacement share mu, including the window before the transient client
+// starts an OAuth flow. Explicit removal or quarantine still retires the gate.
+func (m *Manager) beginManualLogin(name string) (*managed.Client, func(), error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	client := m.clients[name]
+	if client == nil || client.Retired() {
+		return nil, nil, fmt.Errorf("server not found: %s", name)
+	}
+	if m.manualLogins == nil {
+		m.manualLogins = make(map[managed.InstanceID]int)
+	}
+	id := client.InstanceID()
+	m.manualLogins[id]++
+	return client, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.manualLogins[id]--
+		if m.manualLogins[id] == 0 {
+			delete(m.manualLogins, id)
+		}
+	}, nil
+}
+
 // StartManualOAuth performs an in-process OAuth flow for the given server.
 // This avoids cross-process DB locking by using the daemon's storage directly.
 func (m *Manager) StartManualOAuth(serverName string, force bool) error {
-	m.mu.RLock()
-	client, exists := m.clients[serverName]
-	m.mu.RUnlock()
-	if !exists || client.Retired() {
-		return fmt.Errorf("server not found: %s", serverName)
+	client, finishLogin, err := m.beginManualLogin(serverName)
+	if err != nil {
+		return err
 	}
+	background := false
+	defer func() {
+		if !background {
+			finishLogin()
+		}
+	}()
 
 	cfg := client.GetConfig()
 	m.logger.Info("Starting in-process manual OAuth",
@@ -3125,7 +3254,9 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 		return err
 	}
 
+	background = true
 	go func() {
+		defer finishLogin()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 
@@ -3224,12 +3355,16 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 // options. GH #2282: with NoBrowser the login's own (transient) client opens
 // no browser and the result carries the URL; HEADLESS still wins without it.
 func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
-	m.mu.RLock()
-	client, exists := m.clients[serverName]
-	m.mu.RUnlock()
-	if !exists || client.Retired() {
-		return nil, fmt.Errorf("server not found: %s", serverName)
+	client, finishLogin, err := m.beginManualLogin(serverName)
+	if err != nil {
+		return nil, err
 	}
+	background := false
+	defer func() {
+		if !background {
+			finishLogin()
+		}
+	}()
 
 	cfg := client.GetConfig()
 
@@ -3305,7 +3440,9 @@ func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.
 	// browser afterwards was told mcpproxy was not waiting for the sign-in.
 	// Before that it stopped after a fixed time or on a recent completion
 	// (GH #1271). Only this flow's outcome ends the wait now.
+	background = true
 	go func() {
+		defer finishLogin()
 		defer cancel()
 		select {
 		case exchanged := <-result.Done():
@@ -3336,12 +3473,11 @@ func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.
 // This is used by Phase 3 (Spec 020) to return structured information about the OAuth flow start.
 // Unlike StartManualOAuth, this method waits for the auth URL to be obtained before returning.
 func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core.OAuthStartResult, error) {
-	m.mu.RLock()
-	client, exists := m.clients[serverName]
-	m.mu.RUnlock()
-	if !exists || client.Retired() {
-		return nil, fmt.Errorf("server not found: %s", serverName)
+	client, finishLogin, err := m.beginManualLogin(serverName)
+	if err != nil {
+		return nil, err
 	}
+	defer finishLogin()
 
 	cfg := client.GetConfig()
 	m.logger.Info("Starting in-process manual OAuth with info tracking",
@@ -3824,6 +3960,10 @@ func (m *Manager) ClearOAuthTokenForLogoutOf(serverName string, instance *manage
 	// coordinator's latch, cooldown and re-registration state of every
 	// binding of the key, so the next sign-in starts clean (Spec 116 PR2b).
 	// The tokens of a replacement are deleted too, so its state goes as well.
+	m.mu.Lock()
+	delete(m.oauthKeys, serverName)
+	m.mu.Unlock()
+
 	forgotten := ""
 	for _, c := range []*managed.Client{client, current} {
 		if key := c.OAuthServerKey(); key != "" && key != forgotten {
@@ -3870,6 +4010,15 @@ func (m *Manager) ServiceWait(serverName string) *types.ServiceWait {
 	return m.waitForServices(cfg.DependsOn)
 }
 
+// WaitForServices reports what a server with this depends_on is waiting for
+// before it may connect, or nil.
+func (m *Manager) WaitForServices(dependsOn []string) *types.ServiceWait {
+	if m == nil {
+		return nil
+	}
+	return m.waitForServices(dependsOn)
+}
+
 // waitForServices asks the service gate about a server's depends_on.
 func (m *Manager) waitForServices(dependsOn []string) *types.ServiceWait {
 	if g := m.serviceGate.Load(); g != nil && len(dependsOn) > 0 {
@@ -3901,6 +4050,20 @@ func (m *Manager) DisconnectServer(serverName string) error {
 		zap.String("server", serverName))
 
 	return nil
+}
+
+// MarkCurrentUserLoggedOut atomically selects and marks the live instance.
+// Automatic secret recovery cannot replace it between these two operations.
+func (m *Manager) MarkCurrentUserLoggedOut(name string) (*managed.Client, bool, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	c, ok := m.clients[name]
+	var wasLoggedOut bool
+	if ok && c != nil {
+		wasLoggedOut = c.IsUserLoggedOut()
+		c.SetUserLoggedOut(true)
+	}
+	return c, ok, wasLoggedOut
 }
 
 // SetUserLoggedOut marks a server as explicitly logged out by the user.

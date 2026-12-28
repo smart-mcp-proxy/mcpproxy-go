@@ -512,7 +512,7 @@ With `require_mcp_auth` off, a change that would let a client bound to a profile
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `policy_file` | string | `policy.yaml` beside this file | The [policy file](/features/policy) that holds profiles and bindings. Relative paths are resolved against this file's directory. Also `--policy-file` on `mcpproxy serve`. Restart required. |
-| `policy_mirror` | object | written by MCPProxy | Marks `profiles` and `anonymous_profile` as a generated copy of the policy file (revision and hash) for older binaries. Do not edit; an edit of the copy is rewritten. |
+| `policy_mirror` | object | written by MCPProxy | Marks `profiles` and `anonymous_profile` as a generated copy of the policy file for older binaries. It is the same on every machine that shares the file. Do not edit; an edit of the copy is rewritten. |
 
 Once a policy file is in force, `profiles` and `anonymous_profile` in this file are generated from it. Edit `policy.yaml`, or use the Profiles pages, the CLI or the API, which write it for you.
 

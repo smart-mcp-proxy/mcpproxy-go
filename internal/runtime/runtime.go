@@ -26,6 +26,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cache"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientidentity"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -2237,6 +2238,7 @@ func (r *Runtime) GetRecentSessions(f storage.SessionFilter) ([]*contracts.MCPSe
 			TokenName:     rec.TokenName,
 			Profile:       rec.Profile,
 			ProfileSource: rec.ProfileSource,
+			From:          rec.From,
 		})
 	}
 
@@ -2283,6 +2285,7 @@ func (r *Runtime) GetSessionByID(sessionID string) (*contracts.MCPSession, error
 		TokenName:     rec.TokenName,
 		Profile:       rec.Profile,
 		ProfileSource: rec.ProfileSource,
+		From:          rec.From,
 	}, nil
 }
 
@@ -3224,11 +3227,15 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 					zap.String("url", oauth.AuditRedaction.URLValue(url)),
 					zap.Bool("has_explicit_oauth_config", serverStatus.Config.OAuth != nil))
 
-				// Generate server key matching PersistentTokenStore format
-				combined := fmt.Sprintf("%s|%s", serverStatus.Name, url)
-				hash := sha256.Sum256([]byte(combined))
-				hashStr := hex.EncodeToString(hash[:])
-				serverKey := fmt.Sprintf("%s_%s", serverStatus.Name, hashStr[:16])
+				// Generate server key matching PersistentTokenStore format.
+				// The token is stored under the URL with references resolved, so
+				// prefer the manager's URL-matched resolved key (live or
+				// remembered for disabled servers) over one built from the
+				// configured text (issues #2445, #2461).
+				serverKey := oauth.GenerateServerKey(serverStatus.Name, url)
+				if r.upstreamManager != nil {
+					serverKey = r.upstreamManager.OAuthServerKeyForURL(serverStatus.Name, url)
+				}
 
 				r.logger.Debug("Generated OAuth token lookup key",
 					zap.String("server", serverStatus.Name),
@@ -4092,13 +4099,13 @@ func (r *Runtime) HealthRefreshState(name string, cfg *config.ServerConfig) *oau
 	// not "sign in again".
 	if cfg != nil && cfg.URL != "" {
 		var binding commitview.CredentialBinding
-		// The instance's key: its URL with references resolved (issue #2292).
+		// The instance's key: its URL with references resolved (issues #2292, #2461).
 		key := oauth.GenerateServerKey(name, cfg.URL)
 		if r.upstreamManager != nil {
+			key = r.upstreamManager.OAuthServerKeyForURL(name, cfg.URL)
 			if client, ok := r.upstreamManager.GetClient(name); ok && client != nil {
-				binding = client.CredentialBinding()
-				if k := client.OAuthServerKey(); k != "" {
-					key = k
+				if clientCfg := client.GetConfig(); clientCfg != nil && clientCfg.URL == cfg.URL {
+					binding = client.CredentialBinding()
 				}
 			}
 		}
@@ -4171,17 +4178,11 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocat
 	// (generation, instance). A replacement installed in between (an
 	// OAuth-config change, a remove and re-add, a restart) is not touched by
 	// a logout aimed at the instance it replaced.
-	client, hasClient := r.upstreamManager.GetClient(serverName)
+	client, hasClient, wasLoggedOut := r.upstreamManager.MarkCurrentUserLoggedOut(serverName)
 	var gen int64
 	var inst managed.InstanceID
-	var wasLoggedOut bool
 	if hasClient && client != nil {
 		gen, inst = client.Generation(), client.InstanceID()
-		wasLoggedOut = client.IsUserLoggedOut()
-		// IMPORTANT: Set user logged out flag FIRST before any other
-		// operations. This prevents race conditions where reconnection
-		// logic kicks in during ClearOAuthToken or the disconnect.
-		client.SetUserLoggedOut(true)
 	} else {
 		r.logger.Warn("Failed to set user logged out state",
 			zap.String("server", serverName),
@@ -4241,6 +4242,7 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocat
 	// either (the clear above refused it).
 	env := oauth.Env{Ctx: r.AppContext()}
 	var serverConfig *config.ServerConfig
+	var revokeOpts []oauth.RevokeOption
 	if hasClient && client != nil {
 		if g := client.Gate(); g != nil {
 			env.Transport = g.HTTPTransport()
@@ -4251,8 +4253,13 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocat
 		if serverConfig == nil {
 			serverConfig = client.GetConfig()
 		}
+		// Carry the expansion verdict so revocation does not mistake a
+		// resolved secret containing a reference pattern for an unresolved one.
+		if unresolvedOAuth, ok := client.UnresolvedOAuthCredentials(); ok {
+			revokeOpts = append(revokeOpts, oauth.WithUnresolvedClientCredentials(unresolvedOAuth))
+		}
 	}
-	revocation := oauth.RevokeLoggedOutToken(env, serverConfig, taken, r.logger)
+	revocation := oauth.RevokeLoggedOutToken(env, serverConfig, taken, r.logger, revokeOpts...)
 	return &revocation, nil
 }
 
@@ -4962,14 +4969,16 @@ func (r *Runtime) GetToolCount() int {
 	return extractToolCount(stats)
 }
 
-// GetRoutingMode returns the current routing mode (implements telemetry.RuntimeStats).
+// GetRoutingMode returns the routing mode in service (implements
+// telemetry.RuntimeStats): the one /mcp bound, whatever the config says by now.
+// Without a bound /mcp it is retrieve_tools, the surface stdio always serves.
 func (r *Runtime) GetRoutingMode() string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.cfg == nil || r.cfg.RoutingMode == "" {
+	if r.servedRoutingMode == "" {
 		return config.RoutingModeRetrieveTools
 	}
-	return r.cfg.RoutingMode
+	return r.servedRoutingMode
 }
 
 // GetToolResponseMode returns the retrieve_tools serialization mode as a closed
@@ -5234,7 +5243,10 @@ func (r *Runtime) UpdateOnboardingState(fn func(*storage.OnboardingState) error)
 // telemetry activation funnel. Presence must remain accurate when telemetry is
 // disabled, and UpdateOnboardingState keeps this write from racing connect or
 // onboarding mutations.
-func (r *Runtime) RecordClientSeen(clientName string) {
+//
+// from is where the client connected from (Spec 145 FR-053), or nil when no
+// HTTP request is behind the sighting; it is stored with the same throttle.
+func (r *Runtime) RecordClientSeen(clientName string, from *clientaddr.Info) {
 	name := sanitizeClientName(clientName)
 	if name == "" || r.storageManager == nil {
 		return
@@ -5253,6 +5265,14 @@ func (r *Runtime) RecordClientSeen(clientName string) {
 			return nil
 		}
 		state.ClientLastSeen[name] = now
+		if from != nil {
+			if state.ClientLastFrom == nil {
+				state.ClientLastFrom = map[string]storage.ClientAddressSighting{}
+			}
+			state.ClientLastFrom[name] = storage.ClientAddressSighting{Info: *from, At: now}
+		} else {
+			delete(state.ClientLastFrom, name)
+		}
 		changed = true
 		protected := knownClientAliases()
 		for len(state.ClientLastSeen) > 32 {
@@ -5270,6 +5290,12 @@ func (r *Runtime) RecordClientSeen(clientName string) {
 				break
 			}
 			delete(state.ClientLastSeen, oldest)
+		}
+		// An address never outlives the sighting it belongs to.
+		for key := range state.ClientLastFrom {
+			if _, ok := state.ClientLastSeen[key]; !ok {
+				delete(state.ClientLastFrom, key)
+			}
 		}
 		return nil
 	})

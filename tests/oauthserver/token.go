@@ -418,6 +418,11 @@ func (s *OAuthTestServer) handleRefreshTokenGrant(w http.ResponseWriter, r *http
 		return
 	}
 
+	if s.errorMode().TokenRefreshAccessDenied {
+		s.tokenError(w, http.StatusForbidden, "access_denied", "Injected error")
+		return
+	}
+
 	// Try to get client credentials from Basic auth header
 	if clientID == "" {
 		var ok bool

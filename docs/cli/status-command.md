@@ -77,6 +77,12 @@ MCPProxy Status
   Config:      /Users/you/.mcpproxy/mcp_config.json
 ```
 
+**When the daemon refuses the credential,** the state is `Unauthorized`, a `Credential:` line names where the key came from, and the exit code is 5. `--web-url` still prints the URL, with the same exit code.
+
+**With `routing_mode: "auto"`,** the output ends with the [routing decision](../features/routing-modes.md#in-the-command-line) (`auto_routing` in JSON).
+
+**When the config file is invalid** but the daemon runs on an earlier version of it, a `Config error:` line (`config_error` in JSON) is added to the live state. `--reset-key` is refused then.
+
 ### Show Full API Key
 
 ```bash
@@ -189,5 +195,6 @@ Use `--show-key` to reveal the full key. The `--reset-key` flag implicitly shows
 | Code | Meaning |
 |------|---------|
 | `0` | Success |
-| `1` | General error (config load failure, etc.) |
-| `4` | Config error |
+| `1` | General error, or the daemon answered but its status could not be read |
+| `4` | Config error, and no daemon is running |
+| `5` | A running daemon refused the credential |

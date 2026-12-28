@@ -10,6 +10,8 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
 // Spec 149 FR-026, T039: hand edits of the policy file are loaded as they
@@ -55,11 +57,11 @@ func (r *Runtime) startPolicyFileWatcher(ctx context.Context) {
 	// No baseline: the first poll reconciles, which is a no-op when the file
 	// is the one the store loaded, so a save made between startup and this
 	// point is not taken for the known file.
-	go r.runPolicyWatchLoop(ctx, w, events, errs, abs, "")
+	go r.runPolicyWatchLoop(ctx, w, events, errs, abs, "", watchPolicyHops(w, abs))
 }
 
 func (r *Runtime) runPolicyWatchLoop(ctx context.Context, w *fsnotify.Watcher, events <-chan fsnotify.Event,
-	errs <-chan error, abs string, last string) {
+	errs <-chan error, abs string, last string, names map[string]bool) {
 	if w != nil {
 		defer func() { _ = w.Close() }()
 	}
@@ -69,6 +71,7 @@ func (r *Runtime) runPolicyWatchLoop(ctx context.Context, w *fsnotify.Watcher, e
 	poll := time.NewTicker(time.Duration(policyWatchPollInterval.Load()))
 	defer poll.Stop()
 	fire := func() {
+		names = watchPolicyHops(w, abs)
 		sig := policyFileSignature(abs)
 		if sig == last && last != "" {
 			return
@@ -91,7 +94,7 @@ func (r *Runtime) runPolicyWatchLoop(ctx context.Context, w *fsnotify.Watcher, e
 				events = nil
 				continue
 			}
-			if filepath.Clean(ev.Name) == abs && ev.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename|fsnotify.Remove) != 0 {
+			if names[filepath.Base(ev.Name)] && ev.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename|fsnotify.Remove) != 0 {
 				debounce.Reset(time.Duration(policyWatchDebounce.Load()))
 			}
 		case _, ok := <-errs:
@@ -104,6 +107,34 @@ func (r *Runtime) runPolicyWatchLoop(ctx context.Context, w *fsnotify.Watcher, e
 			fire()
 		}
 	}
+}
+
+// watchPolicyHops keeps the watcher on the directory of the policy file and,
+// when it is a link, of every file the link goes through (Spec 152 FR-002),
+// and returns the file names to react to: names only, because one directory
+// can be reached, and reported, under two paths. The directory of abs stays watched; a
+// directory that cannot be watched is left to the poll.
+func watchPolicyHops(w *fsnotify.Watcher, abs string) map[string]bool {
+	names := map[string]bool{}
+	dirs := map[string]bool{filepath.Dir(abs): true}
+	for _, hop := range config.SymlinkHops(abs) {
+		names[filepath.Base(hop)] = true
+		dirs[filepath.Dir(hop)] = true
+	}
+	if w == nil {
+		return names
+	}
+	for _, d := range w.WatchList() {
+		if dirs[d] {
+			delete(dirs, d)
+		} else {
+			_ = w.Remove(d)
+		}
+	}
+	for d := range dirs {
+		_ = w.Add(d)
+	}
+	return names
 }
 
 // policyFileSignature identifies the content of the policy file without

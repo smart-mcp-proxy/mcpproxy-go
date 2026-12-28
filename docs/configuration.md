@@ -1078,8 +1078,8 @@ Fields: `name`, `command` or `image` (one is required; `image` runs a container 
 | `api_key` | string | Auto-generated | API key for REST API authentication. Required; if empty, one is auto-generated, enforced, and written back to this config file (printed to the terminal once on first run; never written to the log files) |
 | `trusted_hosts` | string[] | `[]` | Non-loopback `Host` header values accepted on loopback listeners (reverse-proxy deployments). See below |
 | `trusted_proxies` | string[] | `[]` (trust nobody) | CIDRs or IP addresses whose `X-Forwarded-For` / `X-Real-IP` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers are honoured; any other peer's forwarded headers are ignored and `RemoteAddr` is used. Env `MCPPROXY_TRUSTED_PROXIES`. Hot-reloadable. Invalid entry: `trusted_proxies[N] "value" is not a valid CIDR or IP address` (boot, PATCH and apply). See [Reverse Proxy Deployment](operations/reverse-proxy.md#trusted_proxies-forwarded-headers) |
-| `read_only_mode` | boolean | `false` | Prevent all configuration modifications |
-| `disable_management` | boolean | `false` | Disable server management operations (restart, enable, disable) |
+| `read_only_mode` | boolean | `false` | Prevent all configuration modifications. A change takes effect after a restart |
+| `disable_management` | boolean | `false` | Disable server management operations (restart, enable, disable). A change takes effect after a restart |
 | `allow_server_add` | boolean | `true` | Allow adding new servers via API/tools |
 | `allow_server_remove` | boolean | `true` | Allow removing servers via API/tools |
 
@@ -1691,7 +1691,8 @@ Controls how upstream MCP tools are exposed to AI agents on the default `/mcp` e
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `routing_mode` | string | `"retrieve_tools"` | How tools are exposed: `retrieve_tools`, `direct`, or `code_execution` |
+| `routing_mode` | string | `"retrieve_tools"` | How tools are exposed: `retrieve_tools`, `direct`, `code_execution`, or `auto` |
+| `context_budget_tokens` | integer | `12000` | Token budget for the initial `tools/list`, used only by `routing_mode: "auto"`. Not a hard limit: when nothing fits, the search surface is served anyway, whatever its size. Zero and negative values are rejected. Applies to the next session without a restart; a surface that fitted before may exceed it by [10%](features/routing-modes.md#when-the-choice-changes). Env: `MCPPROXY_CONTEXT_BUDGET_TOKENS` |
 
 **Available modes:**
 
@@ -1700,6 +1701,7 @@ Controls how upstream MCP tools are exposed to AI agents on the default `/mcp` e
 | `retrieve_tools` | BM25 search via `retrieve_tools` + `call_tool_read/write/destructive` (default, most token-efficient) |
 | `direct` | All upstream tools exposed directly as `serverName__toolName` |
 | `code_execution` | JavaScript orchestration via `code_execution` tool with tool catalog |
+| `auto` | Each session gets the largest surface that fits `context_budget_tokens`, or search when nothing larger fits. See [Auto](features/routing-modes.md#auto) and its [worked figures](features/routing-modes.md#worked-figures) |
 
 All three modes are always available on dedicated endpoints regardless of config: `/mcp/all` (direct), `/mcp/code` (code_execution), `/mcp/call` (retrieve_tools).
 
@@ -2177,6 +2179,7 @@ Many configuration options can be overridden via environment variables:
 | `MCPPROXY_DATA` | `data_dir` | Override data directory only (legacy name; `MCPPROXY_DATA_DIR` wins) |
 | `MCPPROXY_TOOL_RESPONSE_MODE` | `tool_response_mode` | `retrieve_tools` serialization: `full` (default) or `compact` |
 | `MCPPROXY_DIRECT_TOOL_RESPONSE_MODE` | `direct_tool_response_mode` | Direct enumeration surface serialization: `full` (default) or `deferred` |
+| `MCPPROXY_CONTEXT_BUDGET_TOKENS` | `context_budget_tokens` | Token budget of `routing_mode: "auto"`; a value that is not a positive whole number stops the start. While it is set, a budget saved in the file or through the API has no effect; the API answer says so in `overridden_by_environment` |
 | `MCPPROXY_MAX_CONCURRENT_REQUESTS` | `max_concurrent_requests` | Global aggregate cap on concurrent upstream tool calls (`0` disables it). See [Concurrency Limits](#concurrency-limits--request-queueing) |
 | `MCPPROXY_QUEUE_SIZE` | `queue_size` | Global aggregate wait-queue length (`0` = shed at the cap) |
 | `MCPPROXY_QUEUE_TIMEOUT` | `queue_timeout` | Global aggregate queue wait budget, e.g. `30s` |

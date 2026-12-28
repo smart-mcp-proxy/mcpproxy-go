@@ -1160,6 +1160,14 @@ export interface ClientWarning {
   fixes?: { kind: string; target?: string }[];
 }
 
+// Where a client connects from (Spec 145 FR-050). A forwarded address is what
+// the header reported, not a verified fact.
+export interface ClientAddress {
+  kind: 'local' | 'proxy' | 'network' | 'forwarded';
+  address?: string;
+  header?: string;
+}
+
 // GET /api/v1/clients row: Spec 109's presence fields plus the Spec 108-f credential and binding fields.
 export interface ClientView {
   id: string;
@@ -1173,10 +1181,11 @@ export interface ClientView {
   config_path?: string;
   display_path?: string;
   last_seen: string | null;
+  from?: ClientAddress;
   active_sessions: number;
   calls_24h: number;
   reload_hint?: string;
-  sessions?: { id: string; work_session_id?: string; started_at: string; last_activity: string; profile?: string; profile_source?: string }[];
+  sessions?: { id: string; work_session_id?: string; started_at: string; last_activity: string; profile?: string; profile_source?: string; from?: ClientAddress }[];
   credential_state: CredentialState;
   credential_checked_at?: string;
   token_name?: string;

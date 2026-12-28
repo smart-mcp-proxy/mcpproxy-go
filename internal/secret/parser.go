@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	// secretRefRegex matches ${type:name} patterns
+	// secretRefRegex matches ${type:name} patterns anywhere in a string.
 	secretRefRegex = regexp.MustCompile(`\$\{([^:}]+):([^}]+)\}`)
 )
 
@@ -31,6 +31,12 @@ func IsSecretRef(input string) bool {
 	return secretRefRegex.MatchString(input)
 }
 
+// IsWholeSecretRef returns true if the string is one secret reference and
+// nothing else, so that no literal text remains next to it.
+func IsWholeSecretRef(input string) bool {
+	return input != "" && secretRefRegex.FindString(input) == input
+}
+
 // FindSecretRefs finds all secret references in a string
 func FindSecretRefs(input string) []*Ref {
 	matches := secretRefRegex.FindAllStringSubmatch(input, -1)
@@ -49,35 +55,51 @@ func FindSecretRefs(input string) []*Ref {
 	return refs
 }
 
-// ExpandSecretRefs replaces all secret references in a string with resolved values
+// ExpandSecretRefs replaces all secret references in a string with resolved values.
+// Replacements are taken from the original text, so a resolved value that happens
+// to contain another reference is left as that value and is not expanded again.
 func (r *Resolver) ExpandSecretRefs(ctx context.Context, input string) (string, error) {
 	if !IsSecretRef(input) {
 		return input, nil
 	}
 
-	result := input
-	refs := FindSecretRefs(input)
-
-	for _, ref := range refs {
-		value, err := r.Resolve(ctx, *ref)
+	matches := secretRefRegex.FindAllStringSubmatchIndex(input, -1)
+	var b strings.Builder
+	b.Grow(len(input))
+	last := 0
+	for _, match := range matches {
+		if len(match) < 6 {
+			continue
+		}
+		ref := Ref{
+			Type:     strings.TrimSpace(input[match[2]:match[3]]),
+			Name:     strings.TrimSpace(input[match[4]:match[5]]),
+			Original: input[match[0]:match[1]],
+		}
+		value, err := r.Resolve(ctx, ref)
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve secret %s: %w", ref.Original, err)
 		}
-		result = strings.ReplaceAll(result, ref.Original, value)
+		b.WriteString(input[last:match[0]])
+		b.WriteString(value)
+		last = match[1]
 	}
-
-	return result, nil
+	b.WriteString(input[last:])
+	return b.String(), nil
 }
 
-// MaskSecretValue masks a secret value for safe display
+// MaskSecretValue masks a secret value for safe display. Length and the
+// kept prefix and suffix are counted in characters, not bytes, so a
+// multi-byte value is not cut in the middle of a character.
 func MaskSecretValue(value string) string {
-	if len(value) <= 4 {
+	runes := []rune(value)
+	if len(runes) <= 4 {
 		return "****"
 	}
-	if len(value) <= 8 {
-		return value[:2] + "****"
+	if len(runes) <= 8 {
+		return string(runes[:2]) + "****"
 	}
-	return value[:3] + "****" + value[len(value)-2:]
+	return string(runes[:3]) + "****" + string(runes[len(runes)-2:])
 }
 
 // DetectPotentialSecret analyzes a string to determine if it might be a secret

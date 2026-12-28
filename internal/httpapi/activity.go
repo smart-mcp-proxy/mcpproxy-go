@@ -21,7 +21,9 @@ import (
 )
 
 // parseActivityFilters extracts activity filter parameters from the request query string.
-func parseActivityFilters(r *http.Request) storage.ActivityFilter {
+// A start_time or end_time that is not RFC3339 is an error: dropping it would
+// return unfiltered rows that the caller believes are inside the requested window.
+func parseActivityFilters(r *http.Request) (storage.ActivityFilter, error) {
 	filter := storage.DefaultActivityFilter()
 	q := r.URL.Query()
 
@@ -57,15 +59,19 @@ func parseActivityFilters(r *http.Request) storage.ActivityFilter {
 
 	// Time range filters
 	if startTimeStr := q.Get("start_time"); startTimeStr != "" {
-		if t, err := time.Parse(time.RFC3339, startTimeStr); err == nil {
-			filter.StartTime = t
+		t, err := time.Parse(time.RFC3339, startTimeStr)
+		if err != nil {
+			return storage.ActivityFilter{}, fmt.Errorf("invalid start_time %q: use RFC3339 (e.g. 2025-01-01T00:00:00Z)", startTimeStr)
 		}
+		filter.StartTime = t
 	}
 
 	if endTimeStr := q.Get("end_time"); endTimeStr != "" {
-		if t, err := time.Parse(time.RFC3339, endTimeStr); err == nil {
-			filter.EndTime = t
+		t, err := time.Parse(time.RFC3339, endTimeStr)
+		if err != nil {
+			return storage.ActivityFilter{}, fmt.Errorf("invalid end_time %q: use RFC3339 (e.g. 2025-01-01T00:00:00Z)", endTimeStr)
 		}
+		filter.EndTime = t
 	}
 
 	// Pagination
@@ -156,7 +162,7 @@ func parseActivityFilters(r *http.Request) storage.ActivityFilter {
 	}
 
 	filter.Validate()
-	return filter
+	return filter, nil
 }
 
 // applyActivityScope stamps the caller's server entitlement onto a filter
@@ -255,7 +261,11 @@ func (s *Server) handleListActivity(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	filter := parseActivityFilters(r)
+	filter, err := parseActivityFilters(r)
+	if err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
 	applyActivityScope(r.Context(), &filter)
 
 	activities, total, err := s.controller.ListActivities(filter)
@@ -505,6 +515,7 @@ func storageToContractActivity(a *storage.ActivityRecord) contracts.ActivityReco
 		WorkSessionID:      a.WorkSessionID,
 		PolicyChange:       contractPolicyChange(a.PolicyChange),
 		PolicyRule:         contractPolicyRule(a.PolicyRule),
+		PolicyAdmission:    contractPolicyAdmission(a.PolicyAdmission),
 		RequestID:          a.RequestID,
 		TransportRequestID: a.TransportRequestID,
 		ParentID:           a.ParentID,
@@ -690,6 +701,7 @@ func storageToContractActivityForExport(a *storage.ActivityRecord, includeBodies
 		WorkSessionID:      a.WorkSessionID,
 		PolicyChange:       contractPolicyChange(a.PolicyChange),
 		PolicyRule:         contractPolicyRule(a.PolicyRule),
+		PolicyAdmission:    contractPolicyAdmission(a.PolicyAdmission),
 		RequestID:          a.RequestID,
 		TransportRequestID: a.TransportRequestID,
 		ParentID:           a.ParentID,
@@ -772,7 +784,11 @@ func (s *Server) handleExportActivity(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	filter := parseActivityFilters(r)
+	filter, err := parseActivityFilters(r)
+	if err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
 	applyActivityScope(r.Context(), &filter)
 
 	// Re-parse limit/offset from query for export — parseActivityFilters caps at 100 via Validate(),
@@ -908,6 +924,8 @@ func activityToCSVRow(a *storage.ActivityRecord, redactForeign bool) string {
 		profile, profileSource, clientID, tokenName = "", "", "", ""
 		transportRequestID = ""
 	}
+	ruleID, ruleEffect, decisionStep := policyDecisionCells(a)
+	decisionReason, toolTier, maxTier := policyReasonCells(a)
 
 	return strings.Join([]string{
 		escapeCSV(a.ID),
@@ -931,11 +949,14 @@ func activityToCSVRow(a *storage.ActivityRecord, redactForeign bool) string {
 		escapeCSV(a.EffectiveBlockReason()),
 		csvDurationUs(a.DurationUs),
 		escapeCSV(transportRequestID),
-		policyRevisionCell(a.PolicyChange, a.PolicyRule),
+		policyRevisionCell(a),
 		escapeCSV(policyOutcomeCell(a.PolicyChange)),
-		escapeCSV(policyRuleCell(a.PolicyRule, func(r *storage.PolicyRuleRef) string { return r.RuleID })),
-		escapeCSV(policyRuleCell(a.PolicyRule, func(r *storage.PolicyRuleRef) string { return r.Effect })),
-		escapeCSV(policyRuleCell(a.PolicyRule, func(r *storage.PolicyRuleRef) string { return r.Step })),
+		escapeCSV(ruleID),
+		escapeCSV(ruleEffect),
+		escapeCSV(decisionStep),
+		escapeCSV(decisionReason),
+		escapeCSV(toolTier),
+		escapeCSV(maxTier),
 	}, ",") + "\n"
 }
 
@@ -952,25 +973,60 @@ func contractPolicyChange(p *storage.PolicyChangeRef) *contracts.ActivityPolicyC
 }
 
 // policyRevisionCell is the policy_revision CSV cell: the revision a
-// policy_change row made, or the revision a policy refusal was decided at;
-// empty otherwise.
-func policyRevisionCell(p *storage.PolicyChangeRef, rule *storage.PolicyRuleRef) string {
+// policy_change row made, or the revision a refused or admitted call was
+// decided at; empty otherwise.
+func policyRevisionCell(a *storage.ActivityRecord) string {
+	var rev uint64
 	switch {
-	case p != nil && p.Revision != 0:
-		return strconv.FormatUint(p.Revision, 10)
-	case rule != nil && rule.Revision != 0:
-		return strconv.FormatUint(rule.Revision, 10)
+	case a.PolicyChange != nil && a.PolicyChange.Revision != 0:
+		rev = a.PolicyChange.Revision
+	case a.PolicyRule != nil:
+		rev = a.PolicyRule.Revision
+	case a.PolicyAdmission != nil:
+		rev = a.PolicyAdmission.Revision
 	}
-	return ""
-}
-
-// policyRuleCell is one rule-reference CSV cell (Spec 149): empty on a row
-// with no rule reference or one the reader may not see.
-func policyRuleCell(rule *storage.PolicyRuleRef, field func(*storage.PolicyRuleRef) string) string {
-	if rule == nil {
+	if rev == 0 {
 		return ""
 	}
-	return field(rule)
+	return strconv.FormatUint(rev, 10)
+}
+
+// policyDecisionCells are the rule_id, rule_effect and decision_step CSV
+// cells (Spec 149): of the rule that refused the call, or of what admitted
+// it (no rule id when the tier cap did). Empty on a row with neither, or
+// when the reader may not see it.
+func policyDecisionCells(a *storage.ActivityRecord) (ruleID, effect, step string) {
+	switch {
+	case a.PolicyRule != nil:
+		return a.PolicyRule.RuleID, a.PolicyRule.Effect, a.PolicyRule.Step
+	case a.PolicyAdmission != nil:
+		return a.PolicyAdmission.RuleID, a.PolicyAdmission.Effect, a.PolicyAdmission.Step
+	}
+	return "", "", ""
+}
+
+// policyReasonCells are the decision_reason, tool_tier and max_tier CSV cells:
+// why the policy refused or admitted the call, and for an admitted one the
+// tool's tier and the profile's cap.
+func policyReasonCells(a *storage.ActivityRecord) (reason, tier, maxTier string) {
+	switch {
+	case a.PolicyRule != nil:
+		return a.PolicyRule.Reason, "", ""
+	case a.PolicyAdmission != nil:
+		return a.PolicyAdmission.Reason, a.PolicyAdmission.Tier, a.PolicyAdmission.MaxTier
+	}
+	return "", "", ""
+}
+
+// contractPolicyAdmission copies what admitted a call (Spec 149 FR-021b).
+func contractPolicyAdmission(r *storage.PolicyAdmissionRef) *contracts.ActivityPolicyAdmission {
+	if r == nil {
+		return nil
+	}
+	return &contracts.ActivityPolicyAdmission{
+		Profile: r.Profile, RuleID: r.RuleID, Effect: r.Effect, Step: r.Step, Reason: r.Reason,
+		Revision: r.Revision, ArgPath: r.ArgPath, MatcherKind: r.MatcherKind, Tier: r.Tier, MaxTier: r.MaxTier, Door: r.Door,
+	}
 }
 
 // contractPolicyRule copies a policy refusal row's rule reference (Spec 149).
@@ -1002,7 +1058,7 @@ func csvDurationUs(us *int64) string {
 
 // activityExportCSVHeader is the CSV export's header row. Columns are only
 // ever APPENDED (see handleExportActivity); duration_us is the last one.
-const activityExportCSVHeader = "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us,transport_request_id,policy_revision,policy_change_outcome,rule_id,rule_effect,decision_step\n"
+const activityExportCSVHeader = "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us,transport_request_id,policy_revision,policy_change_outcome,rule_id,rule_effect,decision_step,decision_reason,tool_tier,max_tier\n"
 
 // parsePeriodDuration converts a period string to a time.Duration.
 func parsePeriodDuration(period string) (time.Duration, error) {

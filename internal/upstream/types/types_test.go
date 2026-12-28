@@ -9,6 +9,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type missingKeyringError struct{}
+
+func (missingKeyringError) Error() string                     { return "missing keyring entry" }
+func (missingKeyringError) RecoverableSecretDependency() bool { return true }
+
+func TestSecretRecoveryBackoff(t *testing.T) {
+	at := time.Unix(1_700_000_000, 1234)
+	for _, count := range []int{1, 2, 5, 6, 1000} {
+		info := ConnectionInfo{State: StateError, RetryCount: count, LastRetryTime: at,
+			GaveUp: true, LastError: missingKeyringError{}}
+		delay := SecretDependencyBackoff(count, at)
+		base := min(90*time.Second, 5*RetryBackoffDuration(count))
+		require.GreaterOrEqual(t, delay, base)
+		require.LessOrEqual(t, delay, base+base/3)
+		require.False(t, info.ShouldAutoReconnect(at.Add(delay-time.Nanosecond)))
+		require.True(t, info.ShouldAutoReconnect(at.Add(delay)))
+		info.LastError = errors.New(info.LastError.Error())
+		require.False(t, info.ShouldAutoReconnect(at.Add(delay)), "matching text alone must not trigger recovery")
+	}
+}
+
 // TestConnectionState_String tests the string representation of connection states
 func TestConnectionState_String(t *testing.T) {
 	tests := []struct {

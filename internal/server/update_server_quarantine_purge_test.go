@@ -88,6 +88,10 @@ func TestRepeatExplicitQuarantine_PurgesResidualIndexedTools(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return srv.runtime.CurrentPhase() == runtime.PhaseReady
 	}, 10*time.Second, 10*time.Millisecond, "runtime never reached PhaseReady")
+	// Suppress background orphan cleanup (which now prunes quarantined servers
+	// even when their client is registered) so it cannot race with seed(t) or
+	// purge residual entries before the explicit quarantine door itself runs.
+	srv.runtime.SetDisableOrphanCleanupForTest(true)
 	if live := liveServer(srv, name); assert.NotNil(t, live) {
 		require.True(t, live.Quarantined && live.QuarantineExplicitlySet(), "precondition: explicitly quarantined")
 	}

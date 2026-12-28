@@ -43,6 +43,13 @@ while `mcpproxy client show <id>` includes the recorded sessions. An installed
 config is distinct from a client that has initialized against MCPProxy; after a
 successful write, follow that client's reload hint.
 
+The **From** column says where a client last connected from: `Local` for a program on this
+computer, or an IP address with how it is known (`direct`, or `reported by CF-Connecting-IP`
+for a tunnel or trusted proxy). `Local proxy, address not trusted` means a local program sent
+forwarding headers MCPProxy was not told to believe; if it is your reverse proxy, add it to
+[`trusted_proxies`](/operations/reverse-proxy#trusted_proxies-forwarded-headers). The address
+is for display only and never decides access.
+
 Both Clients hubs include an **Other client?** example for the default `/mcp`
 endpoint. It contains no admin key; select and copy it into a compatible MCP
 client's configuration, then restart that client to connect.

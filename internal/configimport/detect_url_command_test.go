@@ -1,8 +1,11 @@
 package configimport
 
 import (
+	"maps"
 	"os"
+	"slices"
 	"testing"
+	"time"
 )
 
 // TestDetectFormat_URL pins FR-064: a single http(s):// token detects as the
@@ -180,5 +183,61 @@ func TestSuggestNameFromCommand_PrefersPackageForRunners(t *testing.T) {
 	name := SuggestNameFromCommand([]string{"npx", "-y", "@modelcontextprotocol/server-filesystem", "/tmp"})
 	if name != "server-filesystem" {
 		t.Errorf("SuggestNameFromCommand = %q, want %q", name, "server-filesystem")
+	}
+}
+
+// TestCommandParser_LeadingEnvAssignments pins that NAME=value words in front
+// of a pasted command become env vars, as in a shell, and never the command or
+// the server name.
+func TestCommandParser_LeadingEnvAssignments(t *testing.T) {
+	p := &CommandParser{}
+	parsed, err := p.Parse([]byte(`GITHUB_TOKEN=abc= NOTE="a b" npx -y @modelcontextprotocol/server-github MODE=ro`))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+
+	server, _, _ := MapToServerConfig(parsed[0], time.Now())
+	if server.Name != "server-github" {
+		t.Errorf("Name = %q, want server-github", server.Name)
+	}
+	if server.Command != "npx" {
+		t.Errorf("Command = %q, want npx", server.Command)
+	}
+	if want := []string{"-y", "@modelcontextprotocol/server-github", "MODE=ro"}; !slices.Equal(server.Args, want) {
+		t.Errorf("Args = %q, want %q", server.Args, want)
+	}
+	if want := map[string]string{"GITHUB_TOKEN": "abc=", "NOTE": "a b"}; !maps.Equal(server.Env, want) {
+		t.Errorf("Env = %q, want %q", server.Env, want)
+	}
+
+	if _, err := p.Parse([]byte("GITHUB_TOKEN=abc")); err == nil {
+		t.Error("a line with only assignments should be rejected")
+	}
+}
+
+// TestCommandParser_QuotedFirstWordIsCommand pins that a word with a quoted
+// name is the command, as in a shell, and not an assignment.
+func TestCommandParser_QuotedFirstWordIsCommand(t *testing.T) {
+	p := &CommandParser{}
+	for _, tc := range []struct {
+		line, command string
+		env           map[string]string
+	}{
+		{line: `"FOO=bar" --stdio`, command: "FOO=bar"},
+		{line: `'FOO=bar' --stdio`, command: "FOO=bar"},
+		{line: `MODE=ro "FOO=bar" --stdio`, command: "FOO=bar", env: map[string]string{"MODE": "ro"}},
+		{line: `FOO="bar" demo --stdio`, command: "demo", env: map[string]string{"FOO": "bar"}},
+	} {
+		parsed, err := p.Parse([]byte(tc.line))
+		if err != nil {
+			t.Fatalf("Parse(%s) error = %v", tc.line, err)
+		}
+		server, _, _ := MapToServerConfig(parsed[0], time.Now())
+		if server.Command != tc.command || !slices.Equal(server.Args, []string{"--stdio"}) {
+			t.Errorf("Parse(%s) = %q %q, want %q [--stdio]", tc.line, server.Command, server.Args, tc.command)
+		}
+		if !maps.Equal(server.Env, tc.env) {
+			t.Errorf("Parse(%s) env = %q, want %q", tc.line, server.Env, tc.env)
+		}
 	}
 }

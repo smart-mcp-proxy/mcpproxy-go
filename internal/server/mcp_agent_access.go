@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/branding"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 )
@@ -338,20 +340,28 @@ func (p *MCPProxyServer) instructionsForCaller(ctx context.Context, srv *mcpserv
 
 	base := static
 	var visible map[string]bool
-	if srv != p.directServer {
+	rung := p.autoRungOf(srv)
+	switch {
+	case rung == autoroute.DirectFull || rung == autoroute.DirectDeferred:
+		if base = directCustomInstructions(p.config); base == "" {
+			base = defaultDirectInstructions
+		}
+		if rung == autoroute.DirectDeferred {
+			base += "\n\n" + directDeferralLegend
+		}
+	case srv != p.directServer:
 		visible = p.visibleBuiltins(ctx, srv)
-		if directCustomInstructions(p.config) == "" {
+		if custom := directCustomInstructions(p.config); custom == "" {
 			base = composeDefaultInstructions(visible)
+		} else if rung != "" {
+			base = custom
 		}
 	}
-	block := access.accessBlock(visible, advertise)
-	if block == "" {
-		return base
+	parts := []string{base, access.accessBlock(visible, advertise)}
+	if rung != "" {
+		parts = append(parts, autoInstructionsLine(ctx, rung))
 	}
-	if base == "" {
-		return block
-	}
-	return base + "\n\n" + block
+	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), "\n\n")
 }
 
 // retrieveToolsServersSuffix is appended to retrieve_tools' description so a
@@ -415,6 +425,7 @@ func installCallerInstructionsHooks(hooks *mcpserver.Hooks, proxy func() *MCPPro
 // The advertise flag is part of the key, so flipping it re-lists too.
 func (p *MCPProxyServer) NotifyUpstreamInventoryChanged() {
 	p.invalidateReachableServers()
+	p.autoRouting.wake()
 	// Computed under the lock so two overlapping events cannot store an
 	// older key last.
 	p.inventoryMu.Lock()

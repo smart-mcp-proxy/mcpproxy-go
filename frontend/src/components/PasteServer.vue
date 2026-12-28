@@ -35,6 +35,7 @@
           :mode="modes[`env:${f.name}`] || (f.secret_like ? 'secret' : 'value')"
           :keyring-available="keyringAvailable"
           :keyring-reason="keyringReason"
+          :has-pasted-value="hasPastedValue(f, 'env')"
           @update:model-value="(v) => (values[`env:${f.name}`] = v)"
           @update:mode="(m) => (modes[`env:${f.name}`] = m)"
         />
@@ -47,6 +48,7 @@
           :mode="modes[`header:${f.name}`] || (f.secret_like ? 'secret' : 'value')"
           :keyring-available="keyringAvailable"
           :keyring-reason="keyringReason"
+          :has-pasted-value="hasPastedValue(f, 'header')"
           @update:model-value="(v) => (values[`header:${f.name}`] = v)"
           @update:mode="(m) => (modes[`header:${f.name}`] = m)"
         />
@@ -69,7 +71,7 @@
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '@/services/api'
-import type { ImportedServer } from '@/types'
+import type { ImportedServer, ImportEnvFieldPreview, ImportHeaderFieldPreview } from '@/types'
 import SecretToggle from '@/components/SecretToggle.vue'
 import { resolveSecretFields, rollbackSecrets } from '@/composables/useSecretFields'
 import { useServersStore } from '@/stores/servers'
@@ -122,6 +124,15 @@ const hasUnavailableSecret = computed(() => {
     (modes[`${kind}:${f.name}`] || (f.secret_like ? 'secret' : 'value')) === 'secret'
   return envFields.value.some((f) => secretMode('env', f)) || headerFields.value.some((f) => secretMode('header', f))
 })
+
+// Whether a field left blank keeps the value that was in the pasted text. The
+// preview says only that there is one, never what it is. An obvious placeholder
+// (YOUR_API_KEY) is kept as plain config but not worth a keyring entry: in
+// Secret mode the real value still has to be typed.
+function hasPastedValue(f: ImportEnvFieldPreview | ImportHeaderFieldPreview, kind: 'env' | 'header'): boolean {
+  if (!f.value_present) return false
+  return !(f.empty_or_placeholder && modes[`${kind}:${f.name}`] === 'secret')
+}
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -179,10 +190,11 @@ async function handleAdd() {
   let writtenRefs: string[] = []
   try {
     const p = preview.value
-    const fields = [
-      ...(p.env || []).map((f) => ({ kind: 'env' as const, name: f.name, value: values[`env:${f.name}`] || '', mode: modes[`env:${f.name}`] || 'value' })),
-      ...(p.headers || []).map((f) => ({ kind: 'header' as const, name: f.name, value: values[`header:${f.name}`] || '', mode: modes[`header:${f.name}`] || 'value' })),
-    ]
+    const toField = (kind: 'env' | 'header') => (f: ImportEnvFieldPreview | ImportHeaderFieldPreview) => {
+      const mode = modes[`${kind}:${f.name}`] || 'value'
+      return { kind, name: f.name, value: values[`${kind}:${f.name}`] || '', mode, keepIfBlank: mode === 'value' || hasPastedValue(f, kind) }
+    }
+    const fields = [...(p.env || []).map(toField('env')), ...(p.headers || []).map(toField('header'))]
     const resolved = await resolveSecretFields(p.name, fields)
     writtenRefs = resolved.writtenRefs
 
@@ -195,7 +207,10 @@ async function handleAdd() {
     // backend re-parses this same content server-side and adds the server
     // with the true, unredacted values; env_override/header_override carry
     // the user's SecretToggle edits (plain value or a keyring ref) across,
-    // since those never appeared in the preview at all.
+    // since those never appeared in the preview at all. A field left blank
+    // is not an edit: it keeps the value the backend parses, and in Secret
+    // mode env_secrets/header_secrets ask the backend to move that value to
+    // the keyring.
     // Deliberately no `format` hint here: detection is a pure function of
     // content, so re-detecting the identical previewRawContent reproduces
     // the exact same format preview already showed. (format.value from a
@@ -209,6 +224,8 @@ async function handleAdd() {
       server_names: [p.name],
       env_override: Object.keys(resolved.env).length > 0 ? resolved.env : undefined,
       header_override: Object.keys(resolved.headers).length > 0 ? resolved.headers : undefined,
+      env_secrets: resolved.envSecrets.length > 0 ? resolved.envSecrets : undefined,
+      header_secrets: resolved.headerSecrets.length > 0 ? resolved.headerSecrets : undefined,
       allow_paste_fallback: true,
     })
     if (!resp.success || !resp.data || resp.data.imported.length === 0) {

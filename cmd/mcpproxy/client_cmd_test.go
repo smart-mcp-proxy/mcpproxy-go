@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	clioutput "github.com/smart-mcp-proxy/mcpproxy-go/internal/cli/output"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -28,9 +29,9 @@ func TestClientCommandGoldens(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/api/v1/clients":
-			_, _ = w.Write([]byte(`{"success":true,"data":{"clients":[{"id":"claude-code","display_name":"Claude Code","state":"connected_seen","last_seen":"2026-09-25T06:10:00Z","active_sessions":1,"calls_24h":38,"display_path":"~/.claude.json"}],"routing":{"routing_mode":"retrieve_tools"}}}`))
+			_, _ = w.Write([]byte(`{"success":true,"data":{"clients":[{"id":"claude-code","display_name":"Claude Code","state":"connected_seen","last_seen":"2026-09-25T06:10:00Z","active_sessions":1,"calls_24h":38,"from":{"kind":"forwarded","address":"203.0.113.7","header":"CF-Connecting-IP"},"display_path":"~/.claude.json"}],"routing":{"routing_mode":"retrieve_tools"}}}`))
 		case "/api/v1/clients/claude-code":
-			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"claude-code","display_name":"Claude Code","state":"connected_seen","config_path":"/Users/test/.claude.json","reload_hint":"Run /mcp in Claude Code","sessions":[{"id":"S1","work_session_id":"ws-W1","started_at":"2026-09-25T06:00:00Z","last_activity":"2026-09-25T06:10:00Z"}]}}`))
+			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"claude-code","display_name":"Claude Code","state":"connected_seen","config_path":"/Users/test/.claude.json","reload_hint":"Run /mcp in Claude Code","sessions":[{"id":"S1","work_session_id":"ws-W1","started_at":"2026-09-25T06:00:00Z","last_activity":"2026-09-25T06:10:00Z","from":{"kind":"local"}}],"from":{"kind":"local"}}}`))
 		default:
 			t.Errorf("unexpected request: %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -119,4 +120,25 @@ func assertClientGolden(t *testing.T, name, got string) {
 	}
 	normalize := func(value string) string { return strings.ReplaceAll(value, "\r\n", "\n") }
 	require.Equal(t, normalize(string(want)), normalize(got))
+}
+
+// TestFromCell: the CLI never prints a reported address without naming who
+// reported it, and never calls a remote client local (Spec 145 FR-056).
+func TestFromCell(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		from *clientaddr.Info
+		want string
+	}{
+		{"never recorded", nil, "-"},
+		{"local", &clientaddr.Info{Kind: clientaddr.KindLocal}, "local"},
+		{"untrusted proxy headers", &clientaddr.Info{Kind: clientaddr.KindProxy}, "local proxy (address not trusted)"},
+		{"direct", &clientaddr.Info{Kind: clientaddr.KindNetwork, Address: "192.168.1.20"}, "192.168.1.20 (direct)"},
+		{"reported", &clientaddr.Info{Kind: clientaddr.KindForwarded, Address: "2001:db8::7", Header: "CF-Connecting-IP"}, "2001:db8::7 (reported by CF-Connecting-IP)"},
+		{"reported loopback is not local", &clientaddr.Info{Kind: clientaddr.KindForwarded, Address: "127.0.0.1", Header: "X-Forwarded-For"}, "127.0.0.1 (reported by X-Forwarded-For)"},
+		{"remote, nothing usable", &clientaddr.Info{Kind: clientaddr.KindForwarded}, "remote (address not reported)"},
+		{"a kind this build does not know", &clientaddr.Info{Kind: "future", Address: "x"}, "-"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.want, fromCell(tc.from)) })
+	}
 }

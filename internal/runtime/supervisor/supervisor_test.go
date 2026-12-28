@@ -1544,6 +1544,31 @@ func TestSupervisor_ToolsDiscoveredMarker(t *testing.T) {
 	}
 }
 
+func TestSupervisor_RetainedAfterEmptyList(t *testing.T) {
+	sup, upstream, cfg, status := markerFixture(t)
+	require.NoError(t, upstream.ConnectServer(context.Background(), "s"))
+	settledReconcile(sup, cfg)
+	gens := sup.DiscoveryGenerations()
+	tools := []*config.ToolMetadata{{Name: "last", ServerName: "s"}}
+	_, err := sup.RefreshToolsFromDiscovery(tools, gens)
+	require.NoError(t, err)
+	stale := gens["s"]
+	stale.Generation++
+	sup.MarkServersToolsDiscovered([]string{"s"}, map[string]DiscoveryCapture{"s": stale})
+	require.False(t, status("s").RetainedAfterEmptyList)
+	sup.MarkServersToolsDiscovered([]string{"s"}, gens)
+	require.True(t, status("s").RetainedAfterEmptyList)
+	settledReconcile(sup, cfg)
+	require.True(t, status("s").RetainedAfterEmptyList)
+	require.True(t, status("s").ToolsDiscovered)
+	require.Len(t, status("s").Tools, 1)
+	sup.updateSnapshotFromEvent(connectionEvent("s", false))
+	sup.updateSnapshotFromEvent(connectionEvent("s", true))
+	sup.MarkServersToolsDiscovered([]string{"s"}, sup.DiscoveryGenerations())
+	require.False(t, status("s").RetainedAfterEmptyList)
+	require.False(t, status("s").ToolsDiscovered)
+}
+
 // connectionEvent is a delivered connect / disconnect event for name.
 func connectionEvent(name string, connected bool) Event {
 	typ := EventServerConnected

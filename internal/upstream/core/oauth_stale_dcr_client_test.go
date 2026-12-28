@@ -52,7 +52,7 @@ func newStaleDCRFixtureWithOptions(t *testing.T, opts oauthserver.Options, name 
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "")
 	t.Setenv("HEADLESS", "1") // never open a browser from a test
 
-	srv := oauthserver.Start(t, opts)
+	srv := startOAuthServer(t, opts)
 	t.Cleanup(func() { _ = srv.Shutdown() })
 	db, err := storage.NewBoltDB(t.TempDir(), zap.NewNop().Sugar())
 	require.NoError(t, err)

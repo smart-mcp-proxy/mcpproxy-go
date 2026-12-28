@@ -51,11 +51,20 @@ func (f *policyToolFixture) head() uint64 { return f.rt.PolicySnapshot().Revisio
 // door of the runtime.
 func (f *policyToolFixture) grant(profile string) {
 	f.t.Helper()
+	f.edit(profile, func(p *policydoc.Profile) {
+		p.Capabilities = &policydoc.Capabilities{Policy: policydoc.PolicyCapabilityPropose}
+	})
+}
+
+// edit changes one profile through the same door.
+func (f *policyToolFixture) edit(profile string, change func(*policydoc.Profile), requires ...string) {
+	f.t.Helper()
 	snap := f.rt.PolicySnapshot()
 	doc, err := policydoc.Clone(snap.Document)
 	require.NoError(f.t, err)
 	p := doc.Profiles[profile]
-	p.Capabilities = &policydoc.Capabilities{Policy: policydoc.PolicyCapabilityPropose}
+	change(&p)
+	doc.Requires = append(doc.Requires, requires...)
 	doc.Profiles[profile] = p
 	_, err = f.rt.SubmitPolicy(context.Background(), runtime.PolicySubmission{
 		Caller: runtime.PolicyCaller{Admin: true, Actor: runtime.Actor{Kind: "api_key"}},

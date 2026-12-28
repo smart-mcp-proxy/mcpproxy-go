@@ -46,8 +46,9 @@ type Client struct {
 	// Spec 116: the config and the commit generation it belongs to are one
 	// atomic pair, so a reader never sees a config with another commit's
 	// generation (Generation, SetConfigAt).
-	cfg        atomic.Pointer[stampedConfig]
-	coreClient *core.Client
+	cfg              atomic.Pointer[stampedConfig]
+	coreClient       *core.Client
+	secretRecoveryMu sync.Mutex // Serialize dependency probes for this instance.
 
 	// connectGate, when set, can refuse a connect while a service the server
 	// needs is not ready (config.ServerConfig.DependsOn). Set once, before the
@@ -644,6 +645,10 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 		return ErrInstanceUnregistered
 	}
 
+	if mc.IsUserLoggedOut() {
+		mc.mu.Unlock()
+		return ErrConnectAborted
+	}
 	// The health loop that asked for this reconnect was stopped by a
 	// Disconnect: the user (or the manager) wants this client down.
 	if monitoringStopped(stop) {
@@ -785,6 +790,11 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 		// ConnectionInfo their callbacks publish already carries the window.
 		mc.syncRetryAfterFromTransport()
 
+		// Classify a missing wire credential before OAuth string matching.
+		if core.IsUnresolvedSecretError(connectErr) {
+			mc.StateManager.SetError(connectErr)
+			return fmt.Errorf("core client connection failed: %w", connectErr)
+		}
 		// Check if this is a deferred OAuth requirement (pending user action)
 		if core.IsOAuthPending(connectErr) {
 			mc.logger.Info("⏳ OAuth authentication pending user action",
@@ -2438,6 +2448,13 @@ func (mc *Client) performHealthCheckFor(stop <-chan struct{}) {
 		return
 	}
 
+	// Only the generation-bound supervisor can recreate a client whose
+	// immutable wire credentials failed to resolve. Do not reset its retry
+	// deadline by repeatedly connecting the same failed core.
+	if types.RecoverableSecretDependency(mc.GetConnectionInfo().LastError) {
+		return
+	}
+
 	// Handle OAuth errors with extended backoff
 	if mc.StateManager.GetState() == types.StateError && mc.StateManager.IsOAuthError() {
 		if mc.StateManager.ShouldRetryOAuth() {
@@ -2762,6 +2779,37 @@ func (mc *Client) ResolvedConfig() *config.ServerConfig {
 		return nil
 	}
 	return mc.coreClient.GetConfig()
+}
+
+// UnresolvedOAuthCredentials reports which static OAuth client fields remain
+// unexpanded references in the running client's resolved config. The boolean
+// is false when no core client/resolution verdict is available, in which case
+// the caller should keep the value-based fallback. This is the resolver verdict
+// carried into logout revocation so the guard does not re-match the credential
+// values (issue #2396).
+func (mc *Client) UnresolvedOAuthCredentials() (oauth.UnresolvedClientCredentials, bool) {
+	var out oauth.UnresolvedClientCredentials
+	if mc == nil || mc.coreClient == nil {
+		return out, false
+	}
+	// The core only evaluates wire fields for HTTP-family transports. For a
+	// stdio-detected server the verdict is not authoritative, so report
+	// ok=false and let revocation fall back to matching the values.
+	if !mc.coreClient.WireSecretsEvaluated() {
+		return out, false
+	}
+	var unresolved *core.UnresolvedSecretError
+	if errors.As(mc.coreClient.UnresolvedSecrets(), &unresolved) && unresolved != nil {
+		for _, ref := range unresolved.Refs {
+			switch ref.Field {
+			case "OAuth.ClientID":
+				out.ClientID = true
+			case "OAuth.ClientSecret":
+				out.ClientSecret = true
+			}
+		}
+	}
+	return out, true
 }
 
 // OAuthKeyURL is the URL this instance's stored OAuth token is keyed on: the

@@ -97,6 +97,16 @@ A reader who may not see the rule (a scoped caller on a row that is not its own,
 
 Refusals by different rules are never folded into one repeated row.
 
+### What let a call through
+
+A call that ran shows, under **Policy** in the detail drawer, what allowed it:
+
+- an `allow` rule, or an `ask` rule a person approved: the same rule reference as a refusal (rule id, effect, revision, source as it was, link to the editor), without **Fix this**;
+- no rule: "No allow rule decided this call", with the tool's tier, the highest tier the profile allows, the policy revision and a link to the profile;
+- nothing recorded: the drawer says why that can be (no profile, a call that was not sent, a row from an older version, or a rule you may not see).
+
+Calls let through by different rules are not folded into one repeated row.
+
 ### Policy changes
 
 Each attempt to change the policy (a save, a hand edit of the file, a rollback, a proposal and its approval or rejection, a refused write) is one **Policy Change** row, visible to administrators. The Details column says what happened (for example "Applied: revision 4 → 5, widens access"). The drawer shows the outcome, where it came from, who made it, the base and new revisions, the label and a summary, and links:
@@ -135,6 +145,7 @@ The table of MCP connections that this tab used to show (capabilities, token cou
 
 - A failed call has a red bar and background; a call MCPProxy refused is amber and says "Blocked", or "Rejected" when a concurrency limit or the rate limit of its token refused it. The row the page is positioned at has an outline.
 - A call made through `call_tool_read`, `call_tool_write` or `call_tool_destructive` is one row, named `server:tool`. MCPProxy stores a second row for the built-in call around it, which the timeline leaves out. The row's details say which one carried the call ("Called through") and how long that call took end to end ("End to end"), next to the upstream "Duration"; when the built-in call recorded a fuller response than the reply the agent got, it is shown under "Response recorded by call_tool_…". Other built-in tools (`retrieve_tools`, `code_execution` and the like) are rows of their own, named by the tool, with "built-in tool" beside the name.
+- A call the policy decided has one chip that names what decided it: "allowed by read-issues", "refused by no-deletes", "allowed by tier: read". Only a refusal is coloured. Open the row for the rule's text, its revision and the link to it. A row without a chip has no decision recorded, or one you may not see.
 - A call MCPProxy refused before it was sent (a quarantined tool, a profile) made no upstream call: the counted failure is the row of that decision. (A call refused inside `code_execution` is recorded as a blocked call row instead, and that row is the counted failure.) One refusal is recorded the other way round. When the connection to the upstream server was replaced while the call waited, or the review of the server's tools was not recorded yet, nothing reached the upstream either, but the counted failure is the call's own row, which ended in an error; the decision row next to it is not counted. A rejected call (a concurrency limit, a token's rate limit) has no decision row at all: its own row is the counted failure.
 - An **upstream event** (connection lost, process exited, token refresh failed, login required, connection restored) is a row of its own with a plug icon, the server name and the fixed message; a problem has its `MCPX_*` code when MCPProxy classified the cause (a connection lost for no classified reason has none, and neither has a restored connection). It is context, placed by time: what happened to a server the session called, at that moment. It is often, but not necessarily, the reason a later call to that server failed; an event of one server can sit above a call to another. Repeats within a minute are one row at the time of the first, with the count and the time of the last.
 - **Session started** and **Session ended** rows mark the two ends.

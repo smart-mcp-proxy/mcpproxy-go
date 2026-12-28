@@ -1,6 +1,7 @@
 package configimport
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -22,7 +23,8 @@ type GeminiMCPGlobal struct {
 type GeminiServerConfig struct {
 	// Transport (httpUrl > url > command)
 	HTTPUrl string `json:"httpUrl,omitempty"` // HTTP streaming (priority)
-	URL     string `json:"url,omitempty"`     // SSE endpoint
+	URL     string `json:"url,omitempty"`     // SSE endpoint, unless Type says http
+	Type    any    `json:"type,omitempty"`    // stdio, sse, http; written by "gemini mcp add". Any, so that a wrong type here does not fail the whole file
 	Command string `json:"command,omitempty"` // Stdio
 
 	// Common
@@ -39,10 +41,10 @@ type GeminiServerConfig struct {
 	ExcludeTools []string `json:"excludeTools,omitempty"` // Not supported
 
 	// OAuth
-	AuthProviderType     string       `json:"authProviderType,omitempty"`
-	OAuth                *GeminiOAuth `json:"oauth,omitempty"`
-	TargetAudience       string       `json:"targetAudience,omitempty"`
-	TargetServiceAccount string       `json:"targetServiceAccount,omitempty"`
+	AuthProviderType     string          `json:"authProviderType,omitempty"`
+	OAuth                json.RawMessage `json:"oauth,omitempty"` // RawMessage so a malformed sibling oauth value does not fail the whole file
+	TargetAudience       string          `json:"targetAudience,omitempty"`
+	TargetServiceAccount string          `json:"targetServiceAccount,omitempty"`
 }
 
 // GeminiOAuth represents OAuth configuration in Gemini config.
@@ -52,6 +54,10 @@ type GeminiOAuth struct {
 	ClientSecret string   `json:"clientSecret,omitempty"`
 	Scopes       []string `json:"scopes,omitempty"`
 	RedirectURI  string   `json:"redirectUri,omitempty"`
+
+	// Any, so that a wrong type here does not fail the whole file
+	AuthorizationURL any `json:"authorizationUrl,omitempty"`
+	TokenURL         any `json:"tokenUrl,omitempty"`
 }
 
 // GeminiParser parses Gemini CLI configuration files.
@@ -88,9 +94,23 @@ func (p *GeminiParser) Parse(content []byte) ([]*ParsedServer, error) {
 			url = serverCfg.HTTPUrl
 		} else if serverCfg.URL != "" {
 			protocol = "sse"
+			if serverCfg.Type == "http" {
+				protocol = "http"
+			}
 			url = serverCfg.URL
 		} else {
 			protocol = "stdio"
+		}
+
+		var oauthCfg *GeminiOAuth
+		var oauthWarning string
+		if rawOAuth := bytes.TrimSpace(serverCfg.OAuth); len(rawOAuth) > 0 && !bytes.Equal(rawOAuth, []byte("null")) {
+			var parsedOAuth GeminiOAuth
+			if err := json.Unmarshal(rawOAuth, &parsedOAuth); err != nil {
+				oauthWarning = "oauth field is malformed and was skipped"
+			} else {
+				oauthCfg = &parsedOAuth
+			}
 		}
 
 		parsed := &ParsedServer{
@@ -104,10 +124,13 @@ func (p *GeminiParser) Parse(content []byte) ([]*ParsedServer, error) {
 				"url":         url,
 				"headers":     serverCfg.Headers,
 				"protocol":    protocol,
-				"oauth":       serverCfg.OAuth,
+				"oauth":       oauthCfg,
 				"description": serverCfg.Description,
 			},
 			Warnings: []string{},
+		}
+		if oauthWarning != "" {
+			parsed.Warnings = append(parsed.Warnings, oauthWarning)
 		}
 
 		// Log warnings for unsupported fields

@@ -498,6 +498,9 @@ when you need the key itself.
 - Total issue count
 - Categorized issues with actionable remediation steps
 - Exit code 0 even if issues found (for scripting)
+- Exit code 5 when a running daemon refuses the credential, 1 when there is no daemon
+- With `routing_mode: "auto"`, the [routing decision](features/routing-modes.md#in-the-command-line)
+- A configuration file that became invalid while the daemon runs (`config_error` in JSON)
 
 ---
 

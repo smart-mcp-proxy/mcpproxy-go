@@ -1,9 +1,12 @@
 package oauth
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -148,4 +151,186 @@ func TestStateFingerprintCorrelatesWithoutDisclosing(t *testing.T) {
 	assert.Equal(t, fp, StateFingerprint(state), "the same flow must render the same handle on every line")
 	assert.NotEqual(t, fp, StateFingerprint(state+"x"), "two live flows must stay distinguishable")
 	assert.Equal(t, "(none)", StateFingerprint(""))
+}
+
+// Issue #2410: a request value shaped like one of our config references is not
+// a reference. In a configured URL it still is.
+func TestRequestValuesShapedLikeConfigReferencesAreMasked(t *testing.T) {
+	const value = "${env:AUTHCODEqq81mVzZlPd0}"
+	query := "code=" + url.QueryEscape(value)
+
+	assert.NotContains(t, callbackParamField("code", value), "AUTHCODE")
+	assert.NotContains(t, LogSafeCallbackQuery(query), "AUTHCODE")
+	assert.NotContains(t, LogSafeQueryString(query), "AUTHCODE")
+	assert.Equal(t, "https://example.com/mcp?code="+value, RedactURLQueryParams("https://example.com/mcp?code="+value))
+}
+
+func TestRedactSubmittedCode(t *testing.T) {
+	const code = "4/0Aean+S0echoed"
+	cause := errors.New("cause")
+
+	for name, echoed := range map[string]string{
+		"plain":        code,
+		"form-encoded": url.QueryEscape(code),
+		"JSON-escaped": `4\/0Aean+S0echoed`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := RedactSubmittedCode(fmt.Errorf("invalid_grant: bad code %s: %w", echoed, cause), code)
+			assert.Equal(t, "invalid_grant: bad code "+redactedMarker+": cause", err.Error())
+			assert.ErrorIs(t, err, cause)
+		})
+	}
+
+	assert.Same(t, cause, RedactSubmittedCode(cause, code), "nothing to remove")
+	assert.Same(t, cause, RedactSubmittedCode(cause, ""), "no code")
+	assert.NoError(t, RedactSubmittedCode(nil, code))
+}
+
+// A provider that builds its error body with Go's default JSON encoder writes
+// "<", ">" and "&" as \u003c, \u003e and \u0026.
+func TestRedactSubmittedCode_HTMLEscapedJSON(t *testing.T) {
+	const code = "ab<cd>ef&gh-echoed"
+	body, err := json.Marshal(map[string]string{"error_description": "unknown code " + code})
+	require.NoError(t, err)
+	require.NotContains(t, string(body), code, "the fixture must carry the escaped spelling")
+
+	got := RedactSubmittedCode(fmt.Errorf("token exchange failed (status 400): %s", body), code)
+	assert.NotContains(t, got.Error(), "echoed")
+	assert.Contains(t, got.Error(), redactedMarker)
+}
+
+// Issue #2413: a very short submitted code (e.g., "id") must not corrupt fixed
+// identifiers or keywords such as "oauth.client_id" or "invalid_grant", while
+// still redacting standalone occurrences of the code.
+func TestRedactSubmittedCode_ShortCodeRespectsTokenBoundaries(t *testing.T) {
+	err := errors.New("invalid_grant: bad code id (check oauth.client_id and code=id)")
+	got := RedactSubmittedCode(err, "id")
+	assert.Equal(t,
+		"invalid_grant: bad code "+redactedMarker+" (check oauth.client_id and code="+redactedMarker+")",
+		got.Error(),
+	)
+}
+
+// Issue #2413: when a callback query has invalid percent-encoding in another
+// parameter, a percent-encoded "code" key (e.g., "%63ode=...") must still be
+// masked.
+func TestLogSafeCallbackQuery_MalformedQueryWithPercentEncodedCodeKey(t *testing.T) {
+	const code = "AUTHCODEqq81mVzZlPd0"
+	got := LogSafeCallbackQuery("%63ode=" + code + "&bad=%ZZ&scope=read")
+	assertNoRun(t, got, code, 6)
+	assert.Contains(t, got, "scope=read")
+	assert.Contains(t, got, "scope=read")
+}
+
+func TestLogSafeCallbackQuery_MalformedNeverMasksLessThanMain(t *testing.T) {
+	cases := []struct {
+		name     string
+		rawQuery string
+		leaked   []string
+	}{
+		{
+			name:     "leading plus before code key",
+			rawQuery: "+code=sample&bad=%ZZ",
+			leaked:   []string{"sample"},
+		},
+		{
+			name:     "prefixed callback_code key",
+			rawQuery: "callback_code=sample&bad=%ZZ",
+			leaked:   []string{"sample"},
+		},
+		{
+			name:     "embedded code= in value",
+			rawQuery: "url=note%20code=sample&bad=%ZZ",
+			leaked:   []string{"sample"},
+		},
+		{
+			name:     "semicolon inside code value",
+			rawQuery: "code=part;tail",
+			leaked:   []string{"part", "tail"},
+		},
+		{
+			name:     "percent-encoded code key alongside bad escape",
+			rawQuery: "%63ode=sample&bad=%ZZ",
+			leaked:   []string{"sample"},
+		},
+		{
+			name:     "percent-encoded sig key alongside bad escape",
+			rawQuery: "%73ig=my%2Dsecret&bad=%ZZ",
+			leaked:   []string{"my-secret", "my%2Dsecret"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := LogSafeCallbackQuery(tc.rawQuery)
+			for _, secret := range tc.leaked {
+				if strings.Contains(got, secret) {
+					t.Errorf("LogSafeCallbackQuery(%q) = %q, leaked %q", tc.rawQuery, got, secret)
+				}
+			}
+		})
+	}
+}
+
+func TestRedactSubmittedCode_ShortCodeInsideUnknownTokens(t *testing.T) {
+	cases := []struct {
+		name       string
+		msg        string
+		code       string
+		wantAbsent string
+		wantKeep   []string
+	}{
+		{
+			name:       "short code inside prefixed token",
+			msg:        "rejected authorization code prefix_z9",
+			code:       "z9",
+			wantAbsent: "z9",
+			wantKeep:   []string{"prefix_"},
+		},
+		{
+			name:       "repeated short code token",
+			msg:        "rejected z9z9",
+			code:       "z9",
+			wantAbsent: "z9",
+		},
+		{
+			name:       "percent-wrapped short code",
+			msg:        "rejected %20z9%20",
+			code:       "z9",
+			wantAbsent: "z9",
+		},
+		{
+			name:       "protected OAuth keywords kept while standalone short code masked",
+			msg:        "invalid_grant: client_id rejected code id",
+			code:       "id",
+			wantKeep:   []string{"invalid_grant", "client_id", "***REDACTED***"},
+		},
+		{
+			name:       "long repeated short code token masked linearly",
+			msg:        "rejected " + strings.Repeat("z9", 5000),
+			code:       "z9",
+			wantAbsent: "z9",
+			wantKeep:   []string{"rejected ***REDACTED***"},
+		},
+		{
+			name:     "match crossing cached token boundary is not skipped",
+			msg:      "rejected code_verİfierİ",
+			code:     "rİ",
+			wantKeep: []string{"code_verİfie***REDACTED***"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactSubmittedCode(errors.New(tc.msg), tc.code).Error()
+			if tc.wantAbsent != "" && strings.Contains(got, tc.wantAbsent) {
+				t.Errorf("RedactSubmittedCode(%q, %q) = %q, leaked %q", tc.msg, tc.code, got, tc.wantAbsent)
+			}
+			for _, keep := range tc.wantKeep {
+				if !strings.Contains(got, keep) {
+					t.Errorf("RedactSubmittedCode(%q, %q) = %q, missing %q", tc.msg, tc.code, got, keep)
+				}
+			}
+		})
+	}
 }

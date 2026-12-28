@@ -9,6 +9,32 @@ components:
         surface:
           type: string
       type: object
+    clientaddr.Info:
+      description: |-
+        From is the latest address the session's requests came from (Spec 145
+        FR-050): kind local, proxy, network or forwarded. A forwarded address is
+        what the named header reported, not a verified fact. Absent when none
+        was recorded.
+      properties:
+        address:
+          description: |-
+            Address is the canonical IP address (no port, no zone); empty for
+            local and proxy, and for forwarded when no address was reported.
+          type: string
+        header:
+          description: |-
+            Header names the header Address was read from (forwarded only). The
+            address is that proxy's report, not a verified fact.
+          type: string
+        kind:
+          description: Kind is local, proxy, network or forwarded.
+          enum:
+          - local
+          - proxy
+          - network
+          - forwarded
+          type: string
+      type: object
     config.AgentTokenRateLimit:
       description: |-
         AgentTokenRateLimit caps how many upstream tool calls ONE agent token may
@@ -170,6 +196,12 @@ components:
           type: integer
         code_execution_timeout_ms:
           description: 'Timeout in milliseconds (default: 120000, max: 600000)'
+          type: integer
+        context_budget_tokens:
+          description: |-
+            ContextBudgetTokens (Spec 104) is the most tokens the initial tools/list
+            may cost under routing_mode "auto". Unset means 12000; zero and negative
+            values are rejected. Inert under every other routing mode. Hot-reloadable.
           type: integer
         data_dir:
           description: Directory for the database, search index and certificates.
@@ -471,7 +503,8 @@ components:
         routing_mode:
           description: |-
             Routing mode (Spec 031): how MCP tools are exposed to clients
-            Valid values: "retrieve_tools" (default), "direct", "code_execution"
+            Valid values: "retrieve_tools" (default), "direct", "code_execution",
+            "auto" (Spec 104: chosen per session)
           type: string
         secret_file_dirs:
           description: |-
@@ -1002,6 +1035,9 @@ components:
         note:
           type: string
         revision:
+          description: |-
+            Revision and Hash were written up to v0.78. They are still read, are no
+            reason to write the file, and go with the next save.
           type: integer
       type: object
     config.ProfileConfig:
@@ -1992,6 +2028,43 @@ components:
           description: Server name
           type: string
       type: object
+    contracts.ActivityPolicyAdmission:
+      description: |-
+        PolicyAdmission is set on a call the policy let through (Spec 149
+        FR-021b): the rule or the tier cap that admitted it. A scoped caller
+        sees it only on its own rows under its own profile. Absent when no
+        profile was in effect and on rows stored before it was recorded.
+      properties:
+        arg_path:
+          type: string
+        door:
+          type: string
+        effect:
+          type: string
+        matcher_kind:
+          type: string
+        max_tier:
+          type: string
+        profile:
+          type: string
+        reason:
+          description: Reason is allowed_by_rule, within_max_tier or approved.
+          type: string
+        revision:
+          type: integer
+        rule_id:
+          description: |-
+            RuleID and Effect name the rule (allow, or ask when a person
+            approved); empty when the profile's tier cap decided.
+          type: string
+        step:
+          type: string
+        tier:
+          description: |-
+            Tier is the tool's tier under the profile; MaxTier the profile's cap
+            (absent when it has none).
+          type: string
+      type: object
     contracts.ActivityPolicyChange:
       description: |-
         PolicyChange is set on a policy_change row (Spec 149 FR-024): which
@@ -2129,6 +2202,8 @@ components:
           description: Correlation id of the parent call (the code_execution whose
             sandbox issued this sub-call)
           type: string
+        policy_admission:
+          $ref: '#/components/schemas/contracts.ActivityPolicyAdmission'
         policy_change:
           $ref: '#/components/schemas/contracts.ActivityPolicyChange'
         policy_rule:
@@ -2437,6 +2512,14 @@ components:
             type: string
           type: array
           uniqueItems: false
+        overridden_by_environment:
+          additionalProperties:
+            type: integer
+          description: |-
+            OverriddenByEnvironment holds, for each changed field that an
+            environment variable overrides, the value that stays in effect. The edit
+            itself is saved.
+          type: object
         requires_restart:
           type: boolean
         restart_reason:
@@ -3144,6 +3227,8 @@ components:
       type: object
     contracts.MCPSession:
       properties:
+        auto_routing:
+          $ref: '#/components/schemas/contracts.SessionRouting'
         client_id:
           description: |-
             Scope attribution (Spec 108 FR-033). ClientID and TokenName are the
@@ -3161,6 +3246,8 @@ components:
             type: string
           type: array
           uniqueItems: false
+        from:
+          $ref: '#/components/schemas/clientaddr.Info'
         has_roots:
           description: MCP Client Capabilities
           type: boolean
@@ -3617,8 +3704,12 @@ components:
       description: Tool quarantine metrics for this server
       properties:
         blocked_count:
-          description: Number of disabled (blocked) tools
+          description: Disabled tools in the catalog, or all disabled records when
+            stale
           type: integer
+        blocked_count_stale:
+          description: Catalog unavailable; blocked_count may include removed tools
+          type: boolean
         changed_count:
           description: Number of tools whose description/schema changed since approval
           type: integer
@@ -4162,6 +4253,19 @@ components:
         total_server_tool_list_size:
           description: All upstream tools combined (tokens)
           type: integer
+      type: object
+    contracts.SessionRouting:
+      description: |-
+        AutoRouting is the tool surface this live session was bound to under
+        routing_mode "auto" (Spec 104). Absent for every other session and once
+        the session ended.
+      properties:
+        reason:
+          type: string
+        revision:
+          type: string
+        rung:
+          type: string
       type: object
     contracts.SkillContentResponse:
       properties:
@@ -5811,6 +5915,21 @@ components:
             argv flag (which the preview necessarily redacted for display) is
             never overwritten with the masked placeholder.
           type: object
+        env_secrets:
+          description: |-
+            EnvSecrets/HeaderSecrets name fields whose value in Content goes to the
+            OS keyring on apply, so that the server keeps only a ${keyring:<name>}
+            reference. The entry name is chosen here and never one already in use.
+            The Paste tab needs this for a field left in Secret mode without typing
+            a new value, since the preview never tells it the value. A field with no
+            value, or whose whole value is one reference, is left as it is; one that
+            mixes text and a reference is refused. A field cannot also be in the
+            override map. Nothing is stored in a preview; an apply must resolve to a
+            single server.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         format:
           description: Optional format hint
           type: string
@@ -5818,6 +5937,11 @@ components:
           additionalProperties:
             type: string
           type: object
+        header_secrets:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         server_names:
           description: 'Optional: import only these servers'
           items:
@@ -6678,6 +6802,8 @@ components:
           type: string
         expires_at:
           type: string
+        from:
+          $ref: '#/components/schemas/clientaddr.Info'
         icon:
           type: string
         id:
@@ -6732,6 +6858,8 @@ components:
       type: object
     httpapi.clientSession:
       properties:
+        from:
+          $ref: '#/components/schemas/clientaddr.Info'
         id:
           type: string
         last_activity:
@@ -7964,6 +8092,29 @@ components:
             because it is not running yet.
           type: string
       type: object
+    storage.ClientAddressSighting:
+      properties:
+        address:
+          description: |-
+            Address is the canonical IP address (no port, no zone); empty for
+            local and proxy, and for forwarded when no address was reported.
+          type: string
+        at:
+          type: string
+        header:
+          description: |-
+            Header names the header Address was read from (forwarded only). The
+            address is that proxy's report, not a verified fact.
+          type: string
+        kind:
+          description: Kind is local, proxy, network or forwarded.
+          enum:
+          - local
+          - proxy
+          - network
+          - forwarded
+          type: string
+      type: object
     storage.ClientCredentialObservation:
       properties:
         at:
@@ -8006,6 +8157,14 @@ components:
         client_disconnected_at:
           additionalProperties:
             type: string
+          type: object
+        client_last_from:
+          additionalProperties:
+            $ref: '#/components/schemas/storage.ClientAddressSighting'
+          description: |-
+            ClientLastFrom is the address of the ClientLastSeen sighting, under the
+            same keys (Spec 145 FR-053). Personal data: it is shown only by the
+            clients read doors, never by the onboarding document or telemetry.
           type: object
         client_last_seen:
           additionalProperties:
@@ -11992,6 +12151,42 @@ paths:
       summary: Run or preview the policy migration
       tags:
       - policy
+  /api/v1/policy/notices/{id}/dismiss:
+    post:
+      description: 'Administrators only. Idempotent: dismissing a dismissed notice
+        succeeds. An id that was never recorded is 404. Notice ids: policy_migration.'
+      parameters:
+      - description: Notice id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{id, dismissed}'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Agent tokens cannot dismiss notices
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Unknown notice
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Dismiss a one-time policy notice
+      tags:
+      - policy
   /api/v1/policy/proposals:
     get:
       description: Administrators see all; a proposer sees its own.
@@ -13501,6 +13696,9 @@ paths:
         routing_mode is what /mcp is actually serving; pending_routing_mode carries a
         restart-pending value persisted on disk (empty when there is none).
         tool_response_mode and direct_tool_response_mode report the two serialization axes, resolved.
+        auto_routing (only while routing_mode is auto) carries the measured verdicts: administrators get the
+        unscoped decision (the latest scoped one while no unscoped session connected), the latest one of every scope and the recent ones; an agent token gets the
+        decision for its own current authorization, or the state no_current_authorized_verdict.
       responses:
         "200":
           content:
@@ -16670,6 +16868,7 @@ paths:
     get:
       description: |-
         Get comprehensive server status including running state, listen address, upstream statistics, and timestamp. For a scoped caller (an agent token; for a profile-pinned token, its allowed_servers intersected with the pin) upstream_stats lists only the servers it may enumerate and every counter is recomputed over them.
+        auto_routing (only while routing_mode is auto): state, rung and reason of the latest decision, for an agent token of its own scope only; an administrator also gets the full scoped decision while no unscoped session connected
         telemetry (admin only): effective telemetry state {enabled, source: env|config|default, disabled_by}
       responses:
         "200":

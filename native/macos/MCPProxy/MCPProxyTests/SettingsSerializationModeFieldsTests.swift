@@ -40,6 +40,22 @@ final class SettingsSerializationModeFieldsTests: XCTestCase {
         XCTAssertTrue(try field("routing_mode").restart)
     }
 
+    /// Spec 104: an omitted budget must read as 12,000, not as 0, which the
+    /// core rejects.
+    func testAutoIsOfferedWithItsBudget() throws {
+        XCTAssertEqual(try field("routing_mode").options.map(\.value),
+                       ["retrieve_tools", "direct", "code_execution", "auto"])
+        XCTAssertFalse(try field("context_budget_tokens").restart)
+        XCTAssertEqual(SettingsCatalog.normalizeDefaults([:])["context_budget_tokens"] as? Int, 12000)
+    }
+
+    @MainActor
+    func testASaveTheEnvironmentOverridesSaysSo() {
+        XCTAssertNil(ConfigStore.overrideNote(["success": true]))
+        XCTAssertEqual(ConfigStore.overrideNote(["overridden_by_environment": ["context_budget_tokens": 20000]]),
+                       "context_budget_tokens is set by the environment and stays 20000")
+    }
+
     func testPlacedNextToTheRoutingModeTheyQualify() {
         XCTAssertEqual(Array(SettingsCatalog.general.prefix(3)).map(\.key),
                        ["routing_mode", "tool_response_mode", "direct_tool_response_mode"])
@@ -112,12 +128,12 @@ final class SettingsSerializationModeFieldsTests: XCTestCase {
 
     /// Only the fields that opt in carry a default — a blanket fill would
     /// invent values for every unset key in the config.
-    func testOnlyTheSerializationModesDeclareADefault() {
+    func testOnlyTheOmittedFieldsDeclareADefault() {
         let withDefaults = SettingsCatalog.allFields
             .filter { $0.defaultValue != nil }
             .map(\.key)
             .sorted()
-        XCTAssertEqual(withDefaults, ["direct_tool_response_mode", "tool_response_mode"])
+        XCTAssertEqual(withDefaults, ["context_budget_tokens", "direct_tool_response_mode", "tool_response_mode"])
     }
 
     // MARK: ConfigStore hydration

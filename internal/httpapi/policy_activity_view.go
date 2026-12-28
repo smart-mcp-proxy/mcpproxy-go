@@ -21,6 +21,11 @@ import (
 // text read `blocked_by_policy`. One predicate, policyRuleVisible, decides
 // for the list filter and counts (storage filter stage), detail, export
 // (JSON Lines and CSV), the work-session timeline and the SSE projection.
+//
+// FR-021b: the row of an admitted call names what let it through
+// (PolicyAdmission). The same predicate decides who sees it; for everyone
+// else only that field is dropped. Such a row is not a refusal, so its
+// status, error and reasons are the upstream's and stay as they are.
 
 // policyRuleRow reports whether a row carries a policy rule decision: a rule
 // reference, or a policy_* block reason (a nested code_execution refusal's
@@ -74,7 +79,7 @@ func policyRuleVisibleTo(ac *auth.AuthContext, scoped, owned bool, ruleProfile, 
 
 // policyRuleVisible reports whether the caller in ctx may see the rule of a.
 func policyRuleVisible(ctx context.Context, a *storage.ActivityRecord) bool {
-	if !policyRuleRow(a) {
+	if !policyRuleRow(a) && (a == nil || a.PolicyAdmission == nil) {
 		return true
 	}
 	scoped := auth.IsScopedCaller(ctx)
@@ -82,8 +87,11 @@ func policyRuleVisible(ctx context.Context, a *storage.ActivityRecord) bool {
 		return true
 	}
 	ruleProfile := ""
-	if a.PolicyRule != nil {
+	switch {
+	case a.PolicyRule != nil:
 		ruleProfile = a.PolicyRule.Profile
+	case a.PolicyAdmission != nil:
+		ruleProfile = a.PolicyAdmission.Profile
 	}
 	owned := activityIdentityOwner(ctx).OwnsTransportRequestID(a)
 	return policyRuleVisibleTo(auth.AuthContextFromContext(ctx), scoped, owned, ruleProfile, a.EffectiveProfile(), a.ProfileSource)
@@ -110,9 +118,15 @@ func withPolicyRuleView(ctx context.Context, a *storage.ActivityRecord) *storage
 }
 
 // withPolicyRuleHidden is a copy of a policy rule row without the rule
-// reference and with every reason rewritten to blocked_by_policy; other
-// rows are returned unchanged.
+// reference and with every reason rewritten to blocked_by_policy, or of an
+// admitted call's row without its admission; other rows are returned
+// unchanged.
 func withPolicyRuleHidden(a *storage.ActivityRecord) *storage.ActivityRecord {
+	if a != nil && a.PolicyAdmission != nil {
+		c := *a
+		c.PolicyAdmission = nil
+		a = &c
+	}
 	if !policyRuleRow(a) {
 		return a
 	}
@@ -151,7 +165,9 @@ func renderPolicyRuleForCaller(ctx context.Context, eventType internalRuntime.Ev
 	_, hasRule := payload["policy_rule"]
 	blockReason, _ := payload["block_reason"].(string)
 	_, hasPersisted := payload["_persisted"]
-	if !hasRule && !isPolicyBlockReason(blockReason) && !hasPersisted {
+	admission, hasAdmission := payload["policy_admission"].(*storage.PolicyAdmissionRef)
+	refusal := hasRule || isPolicyBlockReason(blockReason)
+	if !refusal && !hasAdmission && !hasPersisted {
 		return payload
 	}
 	out := make(map[string]interface{}, len(payload))
@@ -160,7 +176,7 @@ func renderPolicyRuleForCaller(ctx context.Context, eventType internalRuntime.Ev
 			out[k] = v
 		}
 	}
-	if !hasRule && !isPolicyBlockReason(blockReason) {
+	if !refusal && !hasAdmission {
 		return out
 	}
 	scoped := auth.IsScopedCaller(ctx)
@@ -178,11 +194,17 @@ func renderPolicyRuleForCaller(ctx context.Context, eventType internalRuntime.Ev
 	ruleProfile := ""
 	if rule, ok := payload["policy_rule"].(map[string]any); ok {
 		ruleProfile, _ = rule["profile"].(string)
+	} else if admission != nil {
+		ruleProfile = admission.Profile
 	}
 	if policyRuleVisibleTo(ac, scoped, owned, ruleProfile, rowProfile, rowSource) {
 		return out
 	}
 	hidden := string(profile.BlockReasonBlockedByPolicy)
+	delete(out, "policy_admission")
+	if !refusal {
+		return out
+	}
 	delete(out, "policy_rule")
 	for _, k := range []string{"reason", "block_reason", "error", "error_message"} {
 		if _, ok := out[k]; ok {

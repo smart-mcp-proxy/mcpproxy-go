@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
 // Spec 149 research R9: the policy file is replaced without ever overwriting
@@ -121,9 +123,10 @@ func keepAside(aside, path, expectHash string, now time.Time, res *replaceResult
 	return nil
 }
 
-// replacePolicyFile puts data at path. expectHash is the raw-byte hash of
-// the file the caller read before deciding to write ("" when there was no
-// file). Whatever else is found at the path is saved as a conflict file.
+// replacePolicyFile puts data at path, or in the file the user's own link at
+// path points to (Spec 152 FR-001, config.OwnedSymlinkTarget). expectHash is
+// the raw-byte hash of the file the caller read before deciding to write (""
+// when there was no file). Whatever else is found at the path is saved as a conflict file.
 //
 // With an atomic exchange (Linux, macOS) the new file is swapped in and the
 // entry that was there at that instant is inspected. Without one the current
@@ -134,10 +137,19 @@ func keepAside(aside, path, expectHash string, now time.Time, res *replaceResult
 // latest file is left at the path and errPolicyFileContended is returned.
 func replacePolicyFile(path string, data []byte, expectHash string, now time.Time) (replaceResult, error) {
 	var res replaceResult
-	dir, base := filepath.Dir(path), filepath.Base(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	target, err := config.OwnedSymlinkTarget(path)
+	if err != nil {
 		return res, err
 	}
+	if target == path {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return res, err
+		}
+	}
+	// From here on everything (the temp file, the exchange, a conflict file)
+	// happens beside the target, so the link stays.
+	path = target
+	dir, base := filepath.Dir(path), filepath.Base(path)
 	tmp, err := writeTempFile(dir, base, data)
 	if err != nil {
 		return res, err
@@ -220,9 +232,14 @@ func exclusiveCreate(tmp, path string, data []byte) error {
 	return f.Close()
 }
 
-// removeIfHash removes path when its bytes hash to wantHash (the core's own
-// write), leaving any other content alone.
+// removeIfHash removes path (the file the user's own link points to, never
+// the link) when its bytes hash to wantHash (the core's own write), leaving
+// any other content alone.
 func removeIfHash(path, wantHash string) error {
+	path, err := config.OwnedSymlinkTarget(path)
+	if err != nil {
+		return err
+	}
 	h, ok, err := fileHashOf(path)
 	if err != nil || !ok || h != wantHash {
 		return err

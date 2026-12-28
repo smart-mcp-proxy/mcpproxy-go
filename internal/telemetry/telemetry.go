@@ -215,7 +215,12 @@ import (
 // not part of the counter window. Closed enums only; no timestamp, name or
 // identifier is added. A field counts only on heartbeats whose schema_version
 // introduced it: absence before v17 means "not measured", never zero.
-const SchemaVersion = 17
+//
+// v18 (Spec 104): routing_mode is the mode /mcp serves, no longer the
+// configured one, and auto_routing (see AutoRouting) is present exactly while
+// that mode is "auto": whole counts keyed by closed enums, and size buckets. It
+// is frozen with heartbeat_id like the other windows, its state buckets included.
+const SchemaVersion = 18
 
 // HeartbeatPayload is the anonymous telemetry payload sent periodically.
 // Spec 042 expanded the payload with Tier 2 fields; v1 fields are preserved.
@@ -464,6 +469,10 @@ type HeartbeatPayload struct {
 	// part of the drained counter window keyed by heartbeat_id, so a retry of
 	// an undelivered window re-sends it byte-identical. Both editions.
 	UpstreamOutcomes *UpstreamOutcomes `json:"upstream_outcomes,omitempty"`
+
+	// Schema v18 (Spec 104 FR-026): what auto routing decided. Absent unless
+	// /mcp serves auto.
+	AutoRouting *AutoRouting `json:"auto_routing,omitempty"`
 
 	// Schema v17 (Spec 126 FR-034, FR-038): install origin, install age bucket
 	// and lifetime success scope. STATE, read fresh at every build and never
@@ -1781,6 +1790,7 @@ func applyRegistrySnapshot(payload *HeartbeatPayload, snap RegistrySnapshot) {
 	// retry of an undelivered heartbeat_id re-sends it byte-identical.
 	outcomes := snap.UpstreamOutcomes
 	payload.UpstreamOutcomes = &outcomes
+	payload.AutoRouting = snap.AutoRouting
 	// Bundle state is per-heartbeat state, not a reset-on-accept counter: the
 	// counter view above just replaced TPAScanner, so merge it back in.
 	applyTPABundle(payload)

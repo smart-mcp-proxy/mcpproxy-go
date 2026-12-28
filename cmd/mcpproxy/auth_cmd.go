@@ -1169,6 +1169,10 @@ func formatLogoutRevocation(rev *contracts.TokenRevocation) string {
 		if rev.Detail == "token_unreadable" {
 			return "   Upstream revocation: skipped (the stored token could not be read, so it could not be sent).\n"
 		}
+		if rev.Detail == "unresolved_secret" {
+			return "   ⚠️  Upstream revocation: skipped (the OAuth client id or secret is a reference that could not be resolved,\n" +
+				"   so nothing was sent); the token may stay valid at the provider until it expires.\n"
+		}
 		return "   Upstream revocation: skipped (no token to revoke).\n"
 	default:
 		return fmt.Sprintf("   ⚠️  Upstream revocation failed%s (%s); the local logout is complete,\n"+

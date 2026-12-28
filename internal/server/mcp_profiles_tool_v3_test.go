@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/httpapi"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
@@ -644,6 +645,7 @@ func TestProfilesTool_ListClientsEqualsRESTMinusPaths(t *testing.T) {
 	f := newProfilesToolFixture(t, nil)
 	f.mintClient("cursor", "work-readonly", auth.ProfileModeLocked)
 	f.mintClient("windsurf", "", auth.ProfileModeSwitchable)
+	f.seeClientFrom("cursor", "203.0.113.7")
 	for _, tc := range []struct{ profile, query string }{
 		{"work-readonly", "?profile=work-readonly"},
 		{"-", "?profile=-"},
@@ -656,6 +658,10 @@ func TestProfilesTool_ListClientsEqualsRESTMinusPaths(t *testing.T) {
 			for _, row := range want["clients"].([]any) {
 				delete(row.(map[string]any), "config_path")
 				delete(row.(map[string]any), "display_path")
+				if row.(map[string]any)["id"] == "cursor" {
+					assert.Contains(t, row, "from", "REST shows the address")
+				}
+				delete(row.(map[string]any), "from")
 			}
 			args := map[string]any{"operation": "list_clients"}
 			if tc.profile != "" {
@@ -667,6 +673,7 @@ func TestProfilesTool_ListClientsEqualsRESTMinusPaths(t *testing.T) {
 			for _, row := range got["clients"].([]any) {
 				assert.NotContains(t, row, "config_path")
 				assert.NotContains(t, row, "display_path")
+				assert.NotContains(t, row, "from", "a client address is not sent to a model provider")
 			}
 			wantRaw, _ := json.Marshal(want)
 			gotRaw, _ := json.Marshal(got)
@@ -679,6 +686,10 @@ func TestProfilesTool_ListClientsEqualsRESTMinusPaths(t *testing.T) {
 		ids = append(ids, row.(map[string]any)["id"].(string))
 	}
 	assert.Equal(t, []string{"cursor"}, ids)
+
+	assigned := f.ok(map[string]any{"operation": "assign", "client": "cursor", "profile": "work-full"})
+	assert.Equal(t, "cursor", assigned["client"].(map[string]any)["id"])
+	assert.NotContains(t, assigned["client"], "from")
 }
 
 func profilesToolSortedKeys(m map[string]any) []string {
@@ -915,3 +926,10 @@ func TestProfilesTool_UnwiredViewsAnswerUnavailable(t *testing.T) {
 
 var _ = httpapi.ProfilesErrorBody
 var _ = runtime.ErrEvaluatorUnavailable
+
+// seeClientFrom records a sighting of a client that came with an address, so a
+// row that must not carry one is checked against a row that could.
+func (f *profilesToolFixture) seeClientFrom(name, address string) {
+	f.t.Helper()
+	f.rt.RecordClientSeen(name, &clientaddr.Info{Kind: clientaddr.KindNetwork, Address: address})
+}

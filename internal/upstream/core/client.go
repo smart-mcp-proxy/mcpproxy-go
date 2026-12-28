@@ -310,6 +310,12 @@ type Client struct {
 	// with it before any HTTP request. Set once in NewClientWithOptions; a
 	// restart builds a new client and resolves again.
 	unresolvedSecrets *UnresolvedSecretError
+
+	// wireSecretsEvaluated reports whether construction ran the HTTP-wire
+	// unresolved-secret evaluation (HTTP-family transports only). When false,
+	// a nil unresolvedSecrets does not mean the OAuth fields were checked, so
+	// callers must fall back to matching the values themselves (issue #2396).
+	wireSecretsEvaluated bool
 }
 
 // UnresolvedSecrets returns the refusal for unresolved secret references in
@@ -319,6 +325,12 @@ func (c *Client) UnresolvedSecrets() error {
 		return nil
 	}
 	return c.unresolvedSecrets
+}
+
+// WireSecretsEvaluated reports whether the HTTP-wire secret evaluation ran
+// when this client was built.
+func (c *Client) WireSecretsEvaluated() bool {
+	return c != nil && c.wireSecretsEvaluated
 }
 
 // NewClient creates a new core MCP client
@@ -334,6 +346,7 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 	// without an explicit per-field allowlist (FR-001 / US2).
 	resolvedServerConfig := config.CopyServerConfig(serverConfig)
 	var unresolved *UnresolvedSecretError
+	wireSecretsEvaluated := false
 	if secretResolver != nil {
 		ctx := context.Background()
 		errs := secretResolver.ExpandStructSecretsCollectErrors(ctx, resolvedServerConfig)
@@ -341,6 +354,9 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 		// settings; a stdio server's copies of those fields are never used.
 		// Decided on the resolved copy, exactly as Connect decides.
 		overHTTP := proxytransport.DetermineTransportType(resolvedServerConfig) != proxytransport.TransportStdio
+		// The wire-field verdict is only computed for HTTP-family transports;
+		// a stdio server leaves it unevaluated even though expansion ran.
+		wireSecretsEvaluated = overHTTP
 		for _, e := range errs {
 			if secret.IsPolicyDenial(e.Err) {
 				pe := policyExpansionError(serverConfig.Name, e)
@@ -356,31 +372,36 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 			for _, ref := range secret.FindSecretRefs(e.Reference) {
 				refNames = append(refNames, ref.Original)
 			}
-			// e.Err names the reference and the provider's reason (not found,
-			// keyring unavailable), never a value.
+			// A provider error can contain private details. Log only a known
+			// diagnostic code, even when the error wraps a recognized cause.
+			reason := zap.Skip()
+			if code := secret.KeyringReadReason(e.Err); code != "" {
+				reason = zap.String("reason", code)
+			}
 			logger.Error("Failed to resolve secret reference",
 				zap.String("server", serverConfig.Name),
 				zap.String("field", e.FieldPath),
 				zap.Strings("references", refNames),
 				zap.Bool("blocks_connection", overHTTP && wireSecretField(e.FieldPath)),
-				zap.Error(e.Err),
+				reason,
 				zap.String("help", "Add the secret (mcpproxy secrets set <name>, or the Web UI), then restart the server"))
 		}
 		if overHTTP {
-			unresolved = unresolvedWireSecrets(serverConfig.Name, errs, func(ref secret.Ref) bool {
+			unresolved = unresolvedWireSecrets(serverConfig.Name, errs, func(ref secret.Ref) error {
 				_, err := secretResolver.Resolve(ctx, ref)
-				return err == nil
+				return err
 			})
 		}
 	}
 
 	c := &Client{
-		id:                id,
-		config:            resolvedServerConfig,
-		globalConfig:      globalConfig,
-		storage:           storage,
-		secretResolver:    secretResolver, // Store resolver for future use
-		unresolvedSecrets: unresolved,
+		id:                   id,
+		config:               resolvedServerConfig,
+		globalConfig:         globalConfig,
+		storage:              storage,
+		secretResolver:       secretResolver, // Store resolver for future use
+		unresolvedSecrets:    unresolved,
+		wireSecretsEvaluated: wireSecretsEvaluated,
 		logger: logger.With(
 			zap.String("upstream_id", id),
 			zap.String("upstream_name", serverConfig.Name),

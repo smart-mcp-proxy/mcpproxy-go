@@ -508,6 +508,15 @@ func (s *ActivityService) runRetentionCleanup() {
 		s.logger.Warn("Failed to record ended work sessions", zap.Error(err))
 	}
 
+	// Client addresses are kept no longer than activity rows (Spec 145 FR-054).
+	if s.maxAge > 0 {
+		if n, err := s.storage.ExpireClientAddresses(time.Now().Add(-s.maxAge)); err != nil {
+			s.logger.Warn("Failed to remove expired client addresses", zap.Error(err))
+		} else if n > 0 {
+			s.logger.Info("Removed expired client addresses", zap.Int("addresses", n))
+		}
+	}
+
 	res, err := s.storage.RunActivityRetention(storage.RetentionPolicy{
 		Now:           time.Now().UTC(),
 		MaxAge:        s.maxAge,
@@ -857,6 +866,7 @@ func (s *ActivityService) handleToolCallCompleted(evt Event) {
 		ErrorClass:         getStringPayload(evt.Payload, payloadKeyErrorClass),
 		FaultDomain:        getStringPayload(evt.Payload, payloadKeyFaultDomain),
 		UpstreamHTTPStatus: int(getInt64Payload(evt.Payload, payloadKeyUpstreamHTTPStatus)),
+		PolicyAdmission:    policyAdmissionFromPayload(evt.Payload),
 	}
 	// Spec 108 FR-029: the profile/client/token in effect when the call ran.
 	applyAttribution(record, attributionFromPayload(evt.Payload))

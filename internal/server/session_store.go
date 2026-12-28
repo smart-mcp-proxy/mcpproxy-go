@@ -7,6 +7,7 @@ import (
 
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"go.uber.org/zap"
 )
@@ -113,6 +114,12 @@ type SessionInfo struct {
 	// deliberately not stored here — see UpdateSessionProfile.
 	Profile       string
 	ProfileSource string
+
+	// From is the latest client address of the session's requests (Spec 145
+	// FR-053); nil when none is known.
+	From *clientaddr.Info
+	// fromWrittenAt is when From was last written through to storage.
+	fromWrittenAt time.Time
 
 	// server is the MCP server instance that serves this session (one of the
 	// routing-mode servers), stamped from mcp-go's ServerFromContext at
@@ -437,6 +444,7 @@ func (s *SessionStore) EnsurePersistedKeyed(sessionID, key string, resolveWorkSe
 		ClientID:      info.ClientID,
 		Profile:       info.Profile,
 		ProfileSource: info.ProfileSource,
+		From:          info.From,
 	}
 	workSessionID := requestWorkSessionID
 	done := info.persistDone
@@ -952,6 +960,54 @@ func (s *SessionStore) UpdateSessionProfile(sessionID, profileName, source strin
 	}
 	if err := mgr.SetSessionProfile(sessionID, profileName, source); err != nil {
 		s.logger.Debug("failed to write session profile through to storage",
+			zap.String("session_id", sessionID), zap.Error(err))
+	}
+}
+
+// sessionAddressRefresh is how often an unchanged address is written again.
+const sessionAddressRefresh = time.Hour
+
+// UpdateSessionAddress records where a session's latest request came from
+// (Spec 145 FR-053). Like UpdateSessionProfile it writes a persisted row only
+// when the value changed, or after sessionAddressRefresh, so that an address the
+// retention pass removed from an idle session comes back when it is used again.
+// A nil address (stdio) changes nothing.
+func (s *SessionStore) UpdateSessionAddress(sessionID string, from *clientaddr.Info) {
+	if sessionID == "" || from == nil {
+		return
+	}
+	s.mu.Lock()
+	info, ok := s.sessions[sessionID]
+	if !ok || (clientaddr.Equal(info.From, from) &&
+		(!info.persisted || time.Since(info.fromWrittenAt) < sessionAddressRefresh)) {
+		s.mu.Unlock()
+		return
+	}
+	info.From = from
+	persisted := info.persisted
+	done := info.persistDone
+	mgr := s.storageManager
+	if persisted {
+		info.fromWrittenAt = time.Now()
+	}
+	s.mu.Unlock()
+
+	if !persisted || mgr == nil {
+		return
+	}
+	<-done // the row may still be in flight
+
+	// Serialized, and the current value is what is written, so concurrent
+	// requests from two addresses leave the later one behind.
+	s.writeThroughMu.Lock()
+	defer s.writeThroughMu.Unlock()
+	s.mu.RLock()
+	if cur, ok := s.sessions[sessionID]; ok {
+		from = cur.From
+	}
+	s.mu.RUnlock()
+	if err := mgr.SetSessionAddress(sessionID, from); err != nil {
+		s.logger.Debug("failed to write session address through to storage",
 			zap.String("session_id", sessionID), zap.Error(err))
 	}
 }

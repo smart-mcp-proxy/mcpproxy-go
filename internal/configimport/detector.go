@@ -253,6 +253,17 @@ func tryDetectJSON(content []byte) *DetectionResult {
 		}
 	}
 
+	// "gemini mcp add" writes an oauth block with enabled: true (for http, sse,
+	// or bare-url entries). Claude Code and Cursor parsers would drop most or
+	// all of that oauth block.
+	if hasGeminiOAuth(serversMap) {
+		return &DetectionResult{
+			Format:     FormatGemini,
+			Confidence: "medium",
+			Indicators: []string{"json_format", "mcpServers_key", "gemini_oauth_object"},
+		}
+	}
+
 	// Check for Claude Code specific type values that we might have missed
 	for _, server := range serversMap {
 		serverMap, ok := server.(map[string]interface{})
@@ -348,6 +359,46 @@ func tryDetectJSON(content []byte) *DetectionResult {
 		Confidence: "low",
 		Indicators: []string{"json_format", "mcpServers_key", "generic_fallback"},
 	}
+}
+
+// hasGeminiOAuth reports whether any server has an oauth block that imports as
+// Gemini's. The format counts for the whole file, so it is false when another
+// block would lose something as Gemini's: one with a key that only Claude Code
+// has, or with a client ID that Gemini's mapping leaves out.
+func hasGeminiOAuth(servers map[string]interface{}) bool {
+	found := false
+	for _, server := range servers {
+		serverMap, _ := server.(map[string]interface{})
+		oauth, ok := serverMap["oauth"].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		_, hasPort := oauth["callbackPort"]
+		_, hasMetadata := oauth["authServerMetadataUrl"]
+		_, scopesString := oauth["scopes"].(string)
+		if hasPort || hasMetadata || scopesString {
+			return false
+		}
+		if importsAsGeminiOAuth(oauth) {
+			found = found || serverMap["type"] == "http" || serverMap["type"] == "sse"
+		} else if clientID, _ := oauth["clientId"].(string); clientID != "" {
+			return false
+		}
+	}
+	return found
+}
+
+// importsAsGeminiOAuth reports whether mapGeminiOAuth keeps this oauth block.
+func importsAsGeminiOAuth(oauth map[string]interface{}) bool {
+	raw, err := json.Marshal(oauth)
+	if err != nil {
+		return false
+	}
+	var parsed GeminiOAuth
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return false
+	}
+	return mapGeminiOAuth(map[string]interface{}{"oauth": &parsed}) != nil
 }
 
 // hasWhitespace reports whether s contains any Unicode whitespace (not just

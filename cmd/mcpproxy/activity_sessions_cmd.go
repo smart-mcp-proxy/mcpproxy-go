@@ -735,13 +735,31 @@ func timelineTableRow(row *contracts.WorkSessionTimelineRow) []string {
 			detailText = via + " · " + detailText
 		}
 	}
+	// Spec 149: the rule that refused the call, or what let it through. After
+	// the cut text and outside its budget, so that neither hides the other
+	// (the detail is the last column).
+	cell := wsText(detailText, workSessionDetailCell)
+	rule := ""
+	if r := act.PolicyRule; r != nil {
+		rule = "rule " + r.RuleID + " (" + r.Effect + ")"
+	} else if adm := act.PolicyAdmission; adm != nil && adm.RuleID != "" {
+		rule = "allowed by " + policyAdmissionText(adm.RuleID, adm.Effect, adm.Tier, adm.MaxTier, 0)
+	}
+	if rule != "" {
+		rule = wsCell(rule, 0)
+		if cell == "" {
+			cell = rule
+		} else {
+			cell += " · " + rule
+		}
+	}
 	return []string{mark, index, at,
 		wsCell(row.Kind, workSessionNameCell),
 		dashIfEmpty(wsCell(target, 64)),
 		dashIfEmpty(wsCell(act.Status, 16)),
 		duration,
 		wsCell(act.ID, 0),
-		dashIfEmpty(wsText(detailText, workSessionDetailCell)),
+		dashIfEmpty(cell),
 	}
 }
 

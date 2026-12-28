@@ -52,8 +52,8 @@ func v17EqualStrings(a, b []string) bool {
 }
 
 func TestPayloadV17(t *testing.T) {
-	if SchemaVersion != 17 {
-		t.Fatalf("SchemaVersion = %d, want 17 (Spec 126 PR-A)", SchemaVersion)
+	if SchemaVersion != 18 {
+		t.Fatalf("SchemaVersion = %d, want 18 (Spec 126 PR-A)", SchemaVersion)
 	}
 
 	cases := []struct {
@@ -98,8 +98,8 @@ func TestPayloadV17(t *testing.T) {
 				t.Fatalf("received %d heartbeats", len(got))
 			}
 			raw := got[0].raw
-			if string(raw["schema_version"]) != "17" {
-				t.Fatalf("schema_version = %s, want 17", raw["schema_version"])
+			if string(raw["schema_version"]) != "18" {
+				t.Fatalf("schema_version = %s, want 18", raw["schema_version"])
 			}
 			if keys := v17Keys(t, raw["upstream_outcomes"]); !v17EqualStrings(keys, c.wantOutKeys) {
 				t.Fatalf("upstream_outcomes keys = %v, want %v", keys, c.wantOutKeys)

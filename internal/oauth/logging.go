@@ -455,7 +455,7 @@ func RedactURLQueryParamsWith(rawURL string, mask func(string) string) string {
 	}
 
 	if u.RawQuery != "" {
-		if masked := redactRawQueryParams(u.RawQuery, mask); masked != u.RawQuery {
+		if masked := redactRawQueryParams(u.RawQuery, mask, false); masked != u.RawQuery {
 			u.RawQuery = masked
 			changed = true
 		}
@@ -486,7 +486,11 @@ func RedactURLQueryParamsWith(rawURL string, mask func(string) string) string {
 //
 // A component with no '=' has no name to judge and is left alone; the
 // value-shaped detector the callers run afterwards is what covers it.
-func redactRawQueryParams(rawQuery string, mask func(string) string) string {
+//
+// fromRequest says the query came from a request, not from our configuration.
+// Its `code` is an opaque authorization code, so it is masked even when it is
+// shaped like a ${env:…} reference (issue #2410).
+func redactRawQueryParams(rawQuery string, mask func(string) string, fromRequest bool) string {
 	if rawQuery == "" {
 		return rawQuery
 	}
@@ -509,10 +513,14 @@ func redactRawQueryParams(rawQuery string, mask func(string) string) string {
 		if valErr != nil {
 			decVal = part[eq+1:]
 		}
+		masked := mask(decVal)
 		if isConfigReference(decVal) {
-			continue
+			if !fromRequest || normalizeParamName(decKey) != "code" {
+				continue
+			}
+			masked = bulletMarker
 		}
-		parts[i] = key + "=" + url.QueryEscape(mask(decVal))
+		parts[i] = key + "=" + url.QueryEscape(masked)
 		changed = true
 	}
 	if !changed {
@@ -1139,7 +1147,7 @@ func LogSafeQueryString(rawQuery string, knownSecrets ...string) string {
 	}
 	rawQuery = redactKnownSecrets(rawQuery, knownSecrets)
 	rawQuery = capLogSafeRequestInput(rawQuery)
-	return AuditRedaction.finish(rawQuery, redactRawQueryParams(rawQuery, AuditRedaction.masker()))
+	return AuditRedaction.finish(rawQuery, redactRawQueryParams(rawQuery, AuditRedaction.masker(), true))
 }
 
 // LogSafeRequestURL renders a URL that arrived from an UNTRUSTED client for a
@@ -1357,6 +1365,144 @@ func LogSafeErrorText(err error) string {
 	return ScrubUpstreamText(err.Error())
 }
 
+// submittedCodeError is a token-exchange error whose text no longer contains
+// the authorization code. The original stays reachable for errors.Is/As.
+type submittedCodeError struct {
+	text string
+	err  error
+}
+
+func (e *submittedCodeError) Error() string { return e.text }
+func (e *submittedCodeError) Unwrap() error { return e.err }
+
+// minUnboundedCodeRedactLen is the minimum length at which RedactSubmittedCode
+// replaces substrings unconditionally. For shorter codes (e.g., "id"), fixed
+// OAuth/protocol diagnostic identifiers in shortCodeProtectedWords are left
+// intact while every other occurrence—including inside longer unknown tokens
+// like "prefix_z9", "z9z9", or "%20z9%20"—is still masked (issue #2413).
+const minUnboundedCodeRedactLen = 6
+
+var shortCodeProtectedWords = map[string]bool{
+	"access_denied":           true,
+	"access_token":            true,
+	"authorization_code":      true,
+	"client_id":               true,
+	"client_secret":           true,
+	"code_challenge":          true,
+	"code_challenge_method":   true,
+	"code_verifier":           true,
+	"error_description":       true,
+	"error_uri":               true,
+	"expires_in":              true,
+	"grant_type":              true,
+	"id_token":                true,
+	"invalid_client":          true,
+	"invalid_grant":           true,
+	"invalid_request":         true,
+	"invalid_scope":           true,
+	"oauth":                   true,
+	"redirect_uri":            true,
+	"refresh_token":           true,
+	"response_type":           true,
+	"server_error":            true,
+	"temporarily_unavailable": true,
+	"token_type":              true,
+	"unauthorized_client":     true,
+	"unsupported_grant_type":  true,
+}
+
+var maxShortCodeProtectedWordLen = func() int {
+	m := 0
+	for w := range shortCodeProtectedWords {
+		if len(w) > m {
+			m = len(w)
+		}
+	}
+	return m
+}()
+
+func isCodeTokenChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') ||
+		(b >= 'A' && b <= 'Z') ||
+		(b >= '0' && b <= '9') ||
+		b == '_'
+}
+
+func replaceOutsideProtectedWords(s, target, repl string) string {
+	if target == "" {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	i := 0
+	lastTokEnd := -1
+	lastProtected := false
+	for {
+		idx := strings.Index(s[i:], target)
+		if idx < 0 {
+			b.WriteString(s[i:])
+			return b.String()
+		}
+		start := i + idx
+		end := start + len(target)
+		var protected bool
+		if end <= lastTokEnd {
+			protected = lastProtected
+		} else {
+			tokStart := start
+			for tokStart > 0 && isCodeTokenChar(s[tokStart-1]) {
+				tokStart--
+			}
+			tokEnd := end
+			for tokEnd < len(s) && isCodeTokenChar(s[tokEnd]) {
+				tokEnd++
+			}
+			tokLen := tokEnd - tokStart
+			protected = tokLen > len(target) &&
+				tokLen <= maxShortCodeProtectedWordLen &&
+				shortCodeProtectedWords[strings.ToLower(s[tokStart:tokEnd])]
+			lastTokEnd = tokEnd
+			lastProtected = protected
+		}
+		if protected {
+			b.WriteString(s[i:end])
+		} else {
+			b.WriteString(s[i:start])
+			b.WriteString(repl)
+		}
+		i = end
+	}
+}
+
+// RedactSubmittedCode removes the authorization code that was just submitted
+// from the text of an exchange error. Providers can echo it in their error
+// description or body, where neither a parameter name nor a known secret format
+// identifies it (issue #2410).
+//
+// For codes shorter than minUnboundedCodeRedactLen, a code that appears as a
+// strict substring of an entry in shortCodeProtectedWords (for example, code
+// "auth" inside "oauth") is left intact by design so standard OAuth diagnostic
+// identifiers remain legible.
+func RedactSubmittedCode(err error, code string) error {
+	if err == nil || code == "" {
+		return err
+	}
+	text := err.Error()
+	// SentValueSpellings adds the JSON spellings (Go's HTML-escaping encoder
+	// writes "<" as \u003c) to the raw and form-encoded ones.
+	for _, form := range append(SentValueSpellings(code), url.QueryEscape(code)) {
+		if len(form) < minUnboundedCodeRedactLen {
+			text = replaceOutsideProtectedWords(text, form, redactedMarker)
+		} else {
+			text = strings.ReplaceAll(text, form, redactedMarker)
+		}
+	}
+	if text == err.Error() {
+		return err
+	}
+	return &submittedCodeError{text: text, err: err}
+}
+
 // StateFingerprint renders an OAuth `state` for a LOG FIELD or an error message
 // (issue #1158, review round 2 finding B1).
 //
@@ -1396,12 +1542,20 @@ func callbackParamField(name, value string) string {
 		if value == "" {
 			return ""
 		}
-		return AuditMaskValue(value)
+		// Not AuditMaskValue: it lets a value shaped like a config reference
+		// through, and nothing in a callback is one.
+		return bulletMarker
 	case "error", "error_description", "error_uri":
 		// Provider-authored free text: it has no enclosing key to judge it by
 		// and providers do echo request parameters back into it.
 		return ScrubUpstreamText(value)
 	default:
+		if isSensitiveQueryParam(name) {
+			if value == "" {
+				return ""
+			}
+			return bulletMarker
+		}
 		return AuditRedaction.Leaf(name, value)
 	}
 }
@@ -1427,9 +1581,31 @@ func LogSafeCallbackQuery(rawQuery string) string {
 	}
 	values, err := url.ParseQuery(rawQuery)
 	if err != nil {
-		// Unparseable: fall back to the free-form rule rather than publishing
-		// it, and say so.
-		return ScrubUpstreamText(rawQuery)
+		// Malformed query: run the whole-string free-form scrubber first so
+		// fallback redaction always masks at least as much as ScrubUpstreamText,
+		// then additionally mask any `&`-delimited segment whose percent-decoded
+		// key names a sensitive callback parameter such as "%63ode=..." (issue #2413).
+		base := ScrubUpstreamText(rawQuery)
+		rawParts := strings.Split(base, "&")
+		for i, part := range rawParts {
+			k, v, hasEq := strings.Cut(part, "=")
+			if !hasEq || v == "" || v == redactedMarker || v == bulletMarker {
+				continue
+			}
+			unescapedKey, kErr := url.QueryUnescape(k)
+			if kErr != nil {
+				continue
+			}
+			lowerKey := strings.ToLower(unescapedKey)
+			if lowerKey == "state" || isSensitiveQueryParam(unescapedKey) {
+				unescapedVal, vErr := url.QueryUnescape(v)
+				if vErr != nil {
+					unescapedVal = v
+				}
+				rawParts[i] = k + "=" + callbackParamField(unescapedKey, unescapedVal)
+			}
+		}
+		return strings.Join(rawParts, "&")
 	}
 	names := make([]string, 0, len(values))
 	for name := range values {

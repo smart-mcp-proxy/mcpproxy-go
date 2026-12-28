@@ -37,6 +37,8 @@ A call refused by a policy rule appears in [Activity](./activity-log.md#refusals
 - **Open the rule** goes to `/ui/profiles/<name>?rule=<id>&revision=<n>`: the editor opens with that rule's form open and its lines marked in the source. When the link is to an older revision, the rule as it was is shown above the list with whether the current policy differs; when the rule is no longer in the profile, the page says so.
 - **Fix this** asks `POST /api/v1/policy/suggest` for changes that would let the same call pass. Each one was checked by the server against every gate, not only the policy. Choose one and it opens in the rule form, already filled in; you can change it (the page then says it is no longer the checked fix). **Review and save** shows the diff and the backup notice, then saves with the suggestion's base revision. When no change would help, the dialog says why (for example the stored arguments were masked or cut).
 
+A call a rule let through links to its rule in the same way, from its details in Activity and in a session's timeline; it has no **Fix this**.
+
 A widening change made by a caller who may only propose (`capabilities.policy: propose`) is stored as a proposal instead and waits for an administrator.
 
 ## Proposals and history

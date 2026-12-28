@@ -35,7 +35,7 @@ func TestClientList_AppendedColumnsKeep109Columns(t *testing.T) {
 		require.Equal(t, want[i][:cut], got[i][:cut], "the first six columns are byte-identical (line %d)", i)
 		require.True(t, strings.HasPrefix(got[i][cut:], strings.TrimSpace(want[i][cut:])), "CONFIG PATH cell kept (line %d)", i)
 	}
-	require.Regexp(t, `CONFIG PATH +CREDENTIAL +PROFILE +MODE +SOURCE +BLOCKED 24H$`, got[0])
+	require.Regexp(t, `CONFIG PATH +CREDENTIAL +PROFILE +MODE +SOURCE +BLOCKED 24H +FROM$`, got[0])
 }
 
 func TestClientList_BindingColumnsGolden(t *testing.T) {

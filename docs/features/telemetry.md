@@ -10,7 +10,7 @@ MCPProxy collects anonymous usage statistics to help improve the product. This p
 
 ## What is collected
 
-MCPProxy sends a **daily heartbeat** containing only aggregate, non-identifying information. The current schema is **version 17** (`schema_version: 17` in the JSON payload); the schema is forward-compatible so older consumers simply ignore fields they don't recognize. A field counts only on heartbeats whose `schema_version` introduced it: before that version it is **not measured**, never zero or false (see [Coverage](#coverage-a-field-counts-only-from-its-schema-version)).
+MCPProxy sends a **daily heartbeat** containing only aggregate, non-identifying information. The current schema is **version 18** (`schema_version: 18` in the JSON payload); the schema is forward-compatible so older consumers simply ignore fields they don't recognize. A field counts only on heartbeats whose `schema_version` introduced it: before that version it is **not measured**, never zero or false (see [Coverage](#coverage-a-field-counts-only-from-its-schema-version)).
 
 | Field | Example | Purpose |
 |-------|---------|---------|
@@ -25,7 +25,8 @@ MCPProxy sends a **daily heartbeat** containing only aggregate, non-identifying 
 | `connected_server_count` | `8` | Connection success rates |
 | `tool_count` | `156` | Tool ecosystem size |
 | `uptime_hours` | `47` | Usage patterns |
-| `routing_mode` | `retrieve_tools` | Feature adoption |
+| `routing_mode` | `retrieve_tools` | Feature adoption. The mode `/mcp` serves: `retrieve_tools` / `direct` / `code_execution` / `auto`. Before schema v18 it was the configured one, which can differ until a restart. Always `retrieve_tools` over stdio |
+| `auto_routing` | `{"bindings_by_rung":{"direct_full":4,"direct_deferred":0,"retrieve_compact":1}, …}` | What [auto routing](/features/routing-modes) decided in this counter window (schema v18): whole counts and size ranges, over all scopes together. Never a tool, server or profile name. Absent unless `/mcp` serves `auto`. See [Schema v18](#schema-v18--auto-routing-spec-104) |
 | `quarantine_enabled` | `true` | Security feature adoption |
 | `feature_flags.docker_available` | `true` | Fraction of installs with a reachable Docker daemon (schema v3) |
 | `server_protocol_counts` | `{"stdio":3,"http":2,"sse":0,"streamable_http":1,"auto":0}` | Ratio of remote-HTTP vs local-stdio upstreams (schema v3) |
@@ -319,6 +320,26 @@ A field is measured only on heartbeats with `schema_version >=` the version that
 - `coverage: partial` windows are reported as their own gap, not silently merged.
 
 Later onboarding fields (the starter, second-client and summary fields) each ship with the release that produces them, at the next free schema version, and follow the same rule.
+
+## Schema v18 — auto routing (Spec 104)
+
+Schema v18 adds one object and corrects one field: `routing_mode` is now the mode `/mcp` serves, not the configured one.
+
+`auto_routing` is present exactly while `/mcp` serves `auto`, with zero counts when no session connected, and absent otherwise. It is a counter window keyed by `heartbeat_id` like the others: frozen until an accepted (2xx) heartbeat, so a retry re-sends it byte-identical.
+
+| Field | Values | Meaning |
+|-------|--------|---------|
+| `bindings_by_rung` | count for each of `direct_full`, `direct_deferred`, `retrieve_compact` | Sessions opened on `/mcp`, by the tool surface they were given |
+| `bindings_by_reason` | count for each of `fitted`, `held_by_hysteresis`, `budget_below_all`, `catalog_pending`, `tokenizer_unavailable`, `measurement_error` | The same sessions, by the reason for it |
+| `verdict_decisions` | count | Decisions made. A session that reuses an earlier decision is not one |
+| `held_by_hysteresis` | count | The decisions that kept the previous surface because the change was within the 10% band |
+| `budget_bucket` | `le_4k` / `le_8k` / `le_12k` / `le_24k` / `le_48k` / `gt_48k` | The token budget in force |
+| `unscoped_measurement_bucket` | `none` / `unavailable` / `le_2k` / `le_6k` / `le_12k` / `le_24k` / `le_50k` / `le_100k` / `le_200k` / `gt_200k` | Size in tokens of the full tool list for a caller without a profile or token limits, from the latest such session. `none`: no such decision is in force. `unavailable`: it could not be measured |
+| `distinct_scope_labels` | `1` / `2_3` / `4_9` / `ge_10` | How many different kinds of access (no limits, limited token, each profile) had a session. `1` also when none had |
+
+The two size ranges are the state when the window is detached for sending. Sessions that arrive through the remote-access tunnel are not counted: they get a fixed surface.
+
+**Privacy.** Scopes are only counted, in memory, and never listed. The anonymity scanner treats the record as a closed object and blocks the heartbeat on an unknown or missing key, a count that is not a whole non-negative number, or a value outside its enum.
 
 ## Preflight baseline counters (issue #969)
 

@@ -94,7 +94,7 @@ func TestApplyClientConnected_ClearsEveryAliasForEveryClient(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, rt.Close()) })
 
 			for _, alias := range def.ClientInfoNames {
-				rt.RecordClientSeen(alias)
+				rt.RecordClientSeen(alias, nil)
 			}
 			// Every other client's aliases are recorded too and must survive.
 			var otherKeys []string
@@ -103,7 +103,7 @@ func TestApplyClientConnected_ClearsEveryAliasForEveryClient(t *testing.T) {
 					continue
 				}
 				for _, alias := range other.ClientInfoNames {
-					rt.RecordClientSeen(alias)
+					rt.RecordClientSeen(alias, nil)
 					otherKeys = append(otherKeys, strings.ToLower(alias))
 				}
 			}

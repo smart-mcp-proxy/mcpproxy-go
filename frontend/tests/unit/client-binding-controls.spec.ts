@@ -86,8 +86,8 @@ describe('Client binding controls on the Clients page (Spec 108-i T092)', () => 
 
   it('keeps Spec 109 columns and order, and appends one Profile column', async () => {
     const { wrapper } = await mountClients([cursor])
-    // Spec 134 FR-060: name, state, reach, last seen and one button per client.
-    expect(wrapper.findAll('thead th').map(th => th.text())).toEqual(['Client', 'State', 'Reach', 'Last seen', 'Actions'])
+    // Spec 134 FR-060: name, state, reach, where it connects from, last seen and one button per client.
+    expect(wrapper.findAll('thead th').map(th => th.text())).toEqual(['Client', 'State', 'Reach', 'From', 'Last seen', 'Actions'])
     expect(wrapper.findAll('tbody tr')).toHaveLength(1)
     expect(wrapper.findAll('tbody tr button')).toHaveLength(1)
   })

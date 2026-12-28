@@ -33,6 +33,7 @@ import (
 type PolicyAPI interface {
 	PolicySnapshot() *internalRuntime.PolicySnapshot
 	PolicyHealth() internalRuntime.PolicyHealth
+	DismissPolicyNotice(id string) (bool, error)
 	CanProposePolicy(c internalRuntime.PolicyCaller) bool
 	SubmitPolicy(ctx context.Context, s internalRuntime.PolicySubmission) (*internalRuntime.PolicyOutcome, error)
 	ValidatePolicyCandidate(ctx context.Context, c internalRuntime.PolicyCaller, doc *policy.Document, ops []policy.RuleOp) (*internalRuntime.PolicyCandidateView, error)
@@ -81,6 +82,7 @@ func (s *Server) registerPolicyRoutes(r chi.Router) {
 	r.Post("/policy/proposals/{id}/approve", s.policyWriteOp(auth.ServerOpConfigWrite, s.handleApprovePolicyProposal)) // guarded: commit
 	r.Post("/policy/proposals/{id}/reject", s.policyWriteOp(auth.ServerOpConfigWrite, s.handleRejectPolicyProposal))
 	r.Post("/policy/proposals/{id}/rebase", s.policyWriteOp(auth.ServerOpConfigWrite, s.handleRebasePolicyProposal))
+	r.Post("/policy/notices/{id}/dismiss", s.requireServerOp(auth.ServerOpConfigWrite, s.handleDismissPolicyNotice))
 	r.Post("/policy/migrate", s.policyWriteOp(auth.ServerOpConfigWrite, s.handlePolicyMigrate)) // guarded: commit
 }
 
@@ -435,6 +437,36 @@ func (s *Server) handleGetPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.writeSuccess(w, data)
+}
+
+// handleDismissPolicyNotice godoc
+// @Summary Dismiss a one-time policy notice
+// @Description Administrators only. Idempotent: dismissing a dismissed notice succeeds. An id that was never recorded is 404. Notice ids: policy_migration.
+// @Tags policy
+// @Produce json
+// @Param id path string true "Notice id"
+// @Security ApiKeyAuth
+// @Security ApiKeyQuery
+// @Success 200 {object} contracts.APIResponse "{id, dismissed}"
+// @Failure 403 {object} contracts.ErrorResponse "Agent tokens cannot dismiss notices"
+// @Failure 404 {object} contracts.ErrorResponse "Unknown notice"
+// @Router /api/v1/policy/notices/{id}/dismiss [post]
+func (s *Server) handleDismissPolicyNotice(w http.ResponseWriter, r *http.Request) {
+	api := s.policyAPI(w, r)
+	if api == nil {
+		return
+	}
+	id := chi.URLParam(r, "id")
+	found, err := api.DismissPolicyNotice(id)
+	if err != nil {
+		s.writePolicyError(w, r, err)
+		return
+	}
+	if !found {
+		s.writeError(w, r, http.StatusNotFound, "unknown notice")
+		return
+	}
+	s.writeSuccess(w, map[string]any{"id": id, "dismissed": true})
 }
 
 // handleGetPolicySchema godoc

@@ -75,6 +75,11 @@ type ActivityAttribution struct {
 	// error class of its own (builtin management refusals). The row is
 	// classified proxy_policy.
 	PolicyRefusal bool
+	// PolicyAdmission is what let a dispatched call through (Spec 149
+	// FR-021b). Only a tool_call row stores it. It is not part of the nested
+	// attribution payload: the emitters put it at the top level, beside
+	// policy_rule. Never modified after it is set.
+	PolicyAdmission *storage.PolicyAdmissionRef
 }
 
 // IsZero reports whether no field is set.

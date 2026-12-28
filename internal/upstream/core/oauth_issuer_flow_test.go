@@ -133,7 +133,7 @@ func TestLogin_IssuerDecision_EndToEnd(t *testing.T) {
 // The exchange refuses it, so A's token endpoint never sees H's code.
 func TestMixUp_HonestIssRefusedInHostileFlow(t *testing.T) {
 	hostile := newStaleDCRFixture(t, oauthserver.ErrorMode{}, "mixup-hostile")
-	honest := oauthserver.Start(t, oauthserver.Options{})
+	honest := startOAuthServer(t, oauthserver.Options{})
 	t.Cleanup(func() { _ = honest.Shutdown() })
 	c := hostile.client(t, nil)
 

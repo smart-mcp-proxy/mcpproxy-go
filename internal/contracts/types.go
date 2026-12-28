@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
@@ -237,9 +238,10 @@ type FindingCounts struct {
 
 // QuarantineStats represents tool quarantine metrics for a server.
 type QuarantineStats struct {
-	PendingCount int `json:"pending_count"` // Number of newly discovered tools awaiting approval
-	ChangedCount int `json:"changed_count"` // Number of tools whose description/schema changed since approval
-	BlockedCount int `json:"blocked_count"` // Number of disabled (blocked) tools
+	PendingCount      int  `json:"pending_count"`                 // Number of newly discovered tools awaiting approval
+	ChangedCount      int  `json:"changed_count"`                 // Number of tools whose description/schema changed since approval
+	BlockedCount      int  `json:"blocked_count"`                 // Disabled tools in the catalog, or all disabled records when stale
+	BlockedCountStale bool `json:"blocked_count_stale,omitempty"` // Catalog unavailable; blocked_count may include removed tools
 }
 
 // OAuthConfig represents OAuth configuration for a server
@@ -414,6 +416,25 @@ type MCPSession struct {
 	TokenName     string `json:"token_name,omitempty"`
 	Profile       string `json:"profile,omitempty"`
 	ProfileSource string `json:"profile_source,omitempty"`
+
+	// From is the latest address the session's requests came from (Spec 145
+	// FR-050): kind local, proxy, network or forwarded. A forwarded address is
+	// what the named header reported, not a verified fact. Absent when none
+	// was recorded.
+	From *clientaddr.Info `json:"from,omitempty"`
+
+	// AutoRouting is the tool surface this live session was bound to under
+	// routing_mode "auto" (Spec 104). Absent for every other session and once
+	// the session ended.
+	AutoRouting *SessionRouting `json:"auto_routing,omitempty"`
+}
+
+// SessionRouting is one session's Spec 104 binding. Reason and Revision are
+// empty when nothing was measured for it (a remote session).
+type SessionRouting struct {
+	Rung     string `json:"rung"`
+	Reason   string `json:"reason,omitempty"`
+	Revision string `json:"revision,omitempty"`
 }
 
 // Tool represents an MCP tool with its metadata
@@ -1409,6 +1430,10 @@ type ConfigApplyResult struct {
 	RestartReason      string            `json:"restart_reason,omitempty"`
 	ValidationErrors   []ValidationError `json:"validation_errors,omitempty"`
 	ChangedFields      []string          `json:"changed_fields,omitempty"`
+	// OverriddenByEnvironment holds, for each changed field that an
+	// environment variable overrides, the value that stays in effect. The edit
+	// itself is saved.
+	OverriddenByEnvironment map[string]int `json:"overridden_by_environment,omitempty"`
 }
 
 // GetConfigResponse is the response for GET /api/v1/config

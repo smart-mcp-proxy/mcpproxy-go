@@ -15,6 +15,7 @@ vi.mock('@/services/api', () => ({
   },
 }))
 import api from '@/services/api'
+import type { ImportedServer } from '@/types'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -325,5 +326,86 @@ describe('PasteServer', () => {
     // fix-usertest-web T201: Value mode decides storage, not display — the
     // secret-like GITHUB_TOKEN field stays masked after choosing Value.
     expect(wrapper.find('[data-test="secret-toggle-value-input"]').attributes('type')).toBe('password')
+  })
+
+  // #2425: a blank field used to be sent as an empty override, which wiped the
+  // value parsed from the pasted text (Value) or made Add fail (Secret).
+  describe('fields left blank', () => {
+    const present = { value_present: true, empty_or_placeholder: false }
+
+    async function pasteAndAdd(
+      server: Partial<ImportedServer>,
+      edit: (wrapper: Awaited<ReturnType<typeof mountPaste>>) => Promise<unknown> = async () => {}
+    ) {
+      vi.mocked(api.setSecret).mockReset()
+      vi.mocked(api.getSecretRefs).mockResolvedValue({ success: true, data: { refs: [] } })
+      vi.mocked(api.importServersFromJSON).mockResolvedValue({
+        success: true,
+        data: {
+          format: 'command', format_name: 'Command Line',
+          summary: { total: 1, imported: 1, skipped: 0, failed: 0 },
+          imported: [{ name: 'demo', protocol: 'stdio', source_format: 'command', original_name: 'demo', ...server }],
+          skipped: [], failed: [], warnings: [],
+        },
+      })
+      const wrapper = await mountPaste()
+      await wrapper.find('[data-test="paste-textarea"]').setValue('pasted text')
+      await new Promise((r) => setTimeout(r, 450))
+      await flushPromises()
+      await edit(wrapper)
+      await wrapper.find('[data-test="paste-add-button"]').trigger('click')
+      await flushPromises()
+      const apply = vi.mocked(api.importServersFromJSON).mock.calls.find(([p]) => p.preview === false)
+      return { wrapper, apply: apply?.[0] }
+    }
+
+    it('keeps a pasted value and moves a pasted secret to the keyring server-side', async () => {
+      const { apply } = await pasteAndAdd({
+        env: [
+          { name: 'MODE', secret_like: false, ...present },
+          { name: 'GITHUB_TOKEN', secret_like: true, ...present },
+        ],
+        headers: [{ name: 'Authorization', secret_like: true, ...present }],
+      })
+      expect(apply?.env_override).toBeUndefined()
+      expect(apply?.header_override).toBeUndefined()
+      expect(apply?.env_secrets).toEqual(['GITHUB_TOKEN'])
+      expect(apply?.header_secrets).toEqual(['Authorization'])
+      expect(api.setSecret).not.toHaveBeenCalled()
+    })
+
+    it('sends only the field that was edited', async () => {
+      const { apply } = await pasteAndAdd(
+        { env: [{ name: 'MODE', secret_like: false, ...present }, { name: 'REGION', secret_like: false, ...present }] },
+        (wrapper) => wrapper.find('[data-test="secret-toggle-env-REGION"] input').setValue('eu')
+      )
+      expect(apply?.env_override).toEqual({ REGION: 'eu' })
+      expect(apply?.env_secrets).toBeUndefined()
+    })
+
+    it('says that a pasted value is kept', async () => {
+      const { wrapper } = await pasteAndAdd({ env: [{ name: 'MODE', secret_like: false, ...present }] })
+      expect(wrapper.find('[data-test="secret-toggle-value-input"]').attributes('placeholder')).toContain('Pasted value')
+    })
+
+    it('keeps a variable that was pasted empty', async () => {
+      const { apply } = await pasteAndAdd({
+        env: [{ name: 'MODE', value_present: false, secret_like: false, empty_or_placeholder: true }],
+      })
+      expect(apply).toBeDefined()
+      expect(apply?.env_override).toBeUndefined()
+    })
+
+    it('still asks for the value of a secret that was pasted as a placeholder', async () => {
+      const { wrapper, apply } = await pasteAndAdd(
+        { env: [{ name: 'API_KEY', value_present: true, secret_like: true, empty_or_placeholder: true }] },
+        async () => {
+          vi.mocked(api.setSecret).mockResolvedValue({ success: false, error: 'Secret value is required' })
+        }
+      )
+      expect(api.setSecret).toHaveBeenCalledWith('demo-env-api-key', '')
+      expect(wrapper.find('[data-test="paste-add-error"]').text()).toBe('Secret value is required')
+      expect(apply).toBeUndefined()
+    })
   })
 })

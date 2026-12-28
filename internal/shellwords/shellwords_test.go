@@ -62,3 +62,16 @@ func TestSplitUnbalancedQuote(t *testing.T) {
 		t.Fatal("expected an error for an unbalanced quote")
 	}
 }
+
+func TestSplitRaw(t *testing.T) {
+	words, raw, err := SplitRaw(`  A="x y"  "B=1" c\ d é 'e' ""`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"A=x y", "B=1", "c d", "é", "e", ""}; !reflect.DeepEqual(words, want) {
+		t.Errorf("words = %#v, want %#v", words, want)
+	}
+	if want := []string{`A="x y"`, `"B=1"`, `c\ d`, "é", "'e'", `""`}; !reflect.DeepEqual(raw, want) {
+		t.Errorf("raw = %#v, want %#v", raw, want)
+	}
+}

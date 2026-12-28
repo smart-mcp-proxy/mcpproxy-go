@@ -15,7 +15,7 @@
  * Two DIFFERENT axes are described here and must not be conflated:
  *
  *  - `routing_mode` picks the tool SURFACE served on /mcp (retrieve / direct /
- *    code execution). It binds to an http.ServeMux pattern at startup, so
+ *    code execution / auto). It binds to an http.ServeMux pattern at startup, so
  *    changing it requires a core restart.
  *  - `tool_response_mode` (Spec 085) and `direct_tool_response_mode` (Spec 102)
  *    pick how each entry on a surface is SERIALIZED. Both hot-reload.
@@ -38,8 +38,8 @@ export interface RoutingModeMeta {
   summary: string
   /** Full explanation + trade-off. Hover hint and tooltip only. */
   detail: string
-  /** Dedicated endpoint that always serves this mode, restart or not. */
-  endpoint: string
+  /** Dedicated endpoint that always serves this mode; auto has none. */
+  endpoint?: string
   /**
    * Set when the mode needs something else switched on first. Rendered INLINE
    * when unmet — a prerequisite that only appears on hover is one the operator
@@ -76,14 +76,23 @@ const CODE_EXECUTION: RoutingModeMeta = {
   prerequisiteNote: 'Enable code execution in Settings first.',
 }
 
+const AUTO: RoutingModeMeta = {
+  mode: 'auto',
+  label: 'Auto',
+  summary: 'The most complete tool list that fits a token budget.',
+  detail:
+    'Each session on /mcp gets every tool with its full schema, every tool as a signature, or search first: the first of the three whose measured size fits context_budget_tokens (12,000 by default). A session keeps its list until it ends.',
+}
+
 const ROUTING_MODES: Record<string, RoutingModeMeta> = {
   direct: DIRECT,
   code_execution: CODE_EXECUTION,
   retrieve_tools: RETRIEVE,
+  auto: AUTO,
 }
 
-/** The three modes, in the order the switcher lists them. */
-export const ROUTING_MODE_LIST: RoutingModeMeta[] = [RETRIEVE, DIRECT, CODE_EXECUTION]
+/** The modes, in the order the switcher lists them. */
+export const ROUTING_MODE_LIST: RoutingModeMeta[] = [RETRIEVE, DIRECT, CODE_EXECUTION, AUTO]
 
 /** Metadata for a routing mode, falling back to Retrieve — the default. */
 export function routingModeMeta(mode: string | undefined | null): RoutingModeMeta {
@@ -184,6 +193,12 @@ export function toolResponseSurface(routingMode: string | undefined | null): str
 export function directToolResponseSurface(routingMode: string | undefined | null): string {
   return routingMode === 'direct' ? '/mcp · /mcp/all' : '/mcp/all'
 }
+
+/** Under auto the chosen list fixes its own schema detail (Spec 104 FR-015). */
+export const AUTO_DETAIL_NOTE = 'Auto picks the schema detail on /mcp itself.'
+
+export const AUTO_DETAIL_HINT =
+  'These settings still govern the dedicated endpoints /mcp/call and /mcp/all.'
 
 /** Why the retrieve axis does not reach /mcp under code execution. */
 export const TOOL_RESPONSE_CODE_EXEC_NOTE = 'Code Exec always sends full schemas on /mcp.'
