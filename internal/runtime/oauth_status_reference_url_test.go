@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/client"
@@ -13,10 +14,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/configsvc"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
 )
@@ -341,7 +344,7 @@ func TestAdvanceGenerations_DisableReferenceURL(t *testing.T) {
 // resolved address.
 func TestGetAllServers_DisabledReferenceURLRotatedDoesNotReportOldAuthenticated(t *testing.T) {
 	rt := newStaleTokenRuntime(t)
-	referenceURLServer(t, rt, "status-disabled-rotated-ref")
+	resolvedKey, _ := referenceURLServer(t, rt, "status-disabled-rotated-ref")
 	clientObj, ok := rt.upstreamManager.GetClient("status-disabled-rotated-ref")
 	require.True(t, ok)
 
@@ -378,11 +381,13 @@ func TestGetAllServers_DisabledReferenceURLRotatedDoesNotReportOldAuthenticated(
 	assert.Equal(t, false, found["authenticated"],
 		"disabled server with rotated reference URL must not report authenticated for the old address")
 	assert.NotEqual(t, string(oauth.OAuthStatusAuthenticated), found["oauth_status"])
+	// Read paths must not delete the remembered key; commitForgetRefreshState still needs it.
+	assert.Equal(t, resolvedKey, rt.upstreamManager.OAuthServerKeyForURL("status-disabled-rotated-ref", disabledCfg.URL))
 
-	// Subsequent lookups (including if rotated back while still disabled) must not resurrect the dropped key.
+	// Rotating back to the original value matches the retained remembered key again.
 	t.Setenv("TOKEN_KEY_TENANT", "team-a")
 	found = findServer(t, rt, "status-disabled-rotated-ref")
-	assert.Equal(t, false, found["authenticated"])
+	assert.Equal(t, true, found["authenticated"])
 }
 
 func TestGetAllServers_DisabledFileReferenceURLRotatedAndUnsetDoesNotReportOldAuthenticated(t *testing.T) {
@@ -448,22 +453,23 @@ func TestGetAllServers_DisabledFileReferenceURLRotatedAndUnsetDoesNotReportOldAu
 		assert.NotEqual(t, string(oauth.OAuthStatusAuthenticated), found["oauth_status"])
 	})
 
-	t.Run("rotated file reference drops remembered key and does not report old authenticated", func(t *testing.T) {
+	t.Run("rotated file reference does not report old authenticated and keeps remembered key", func(t *testing.T) {
 		require.NoError(t, os.WriteFile(secretFile, []byte("team-b"), 0o600))
 		found := findServer(t, rt, sc.Name)
 		assert.Equal(t, false, found["authenticated"])
 		assert.NotEqual(t, string(oauth.OAuthStatusAuthenticated), found["oauth_status"])
+		assert.Equal(t, resolvedKey, rt.upstreamManager.OAuthServerKeyForURL(sc.Name, disabledCfg.URL))
 
-		// Writing back the original value must not resurrect the dropped key while still disabled.
+		// Writing back the original value matches the retained remembered key again.
 		require.NoError(t, os.WriteFile(secretFile, []byte("team-a"), 0o600))
 		found = findServer(t, rt, sc.Name)
-		assert.Equal(t, false, found["authenticated"])
+		assert.Equal(t, true, found["authenticated"])
 	})
 }
 
 func TestGetAllServers_DisabledEnvReferenceUnsetDoesNotReportOldAuthenticated(t *testing.T) {
 	rt := newStaleTokenRuntime(t)
-	referenceURLServer(t, rt, "status-disabled-unset-ref")
+	resolvedKey, _ := referenceURLServer(t, rt, "status-disabled-unset-ref")
 	clientObj, ok := rt.upstreamManager.GetClient("status-disabled-unset-ref")
 	require.True(t, ok)
 
@@ -496,4 +502,214 @@ func TestGetAllServers_DisabledEnvReferenceUnsetDoesNotReportOldAuthenticated(t 
 	assert.Equal(t, false, found["authenticated"],
 		"disabled server with unresolvable reference URL must not report authenticated for the old address")
 	assert.NotEqual(t, string(oauth.OAuthStatusAuthenticated), found["oauth_status"])
+	assert.Equal(t, resolvedKey, rt.upstreamManager.OAuthServerKeyForURL("status-disabled-unset-ref", disabledCfg.URL))
+}
+
+// Issue #2477 review point 3: rotating a disabled server's reference URL and
+// polling status must not drop the remembered key, so removing the server still
+// lets commitForgetRefreshState forget the old key's coordinator state.
+func TestCommitForgetRefreshState_DisabledReferenceURLRotatedStillForgetsOldKey(t *testing.T) {
+	rt := newStaleTokenRuntime(t)
+	const name = "status-rotate-then-remove-ref"
+	resolvedKey, _ := referenceURLServer(t, rt, name)
+	clientObj, ok := rt.upstreamManager.GetClient(name)
+	require.True(t, ok)
+
+	coord := oauth.DefaultRefreshCoordinator()
+	t.Cleanup(func() { coord.ForgetServer(resolvedKey) })
+
+	// Seed a transient refresh failure under (resolvedKey, zero binding).
+	_, _, _ = coord.Do(context.Background(), oauth.RefreshRequest{
+		Key:                  resolvedKey,
+		ServerName:           name,
+		ObservedRefreshToken: "rt-1",
+		Load: func() (*storage.OAuthTokenRecord, error) {
+			return &storage.OAuthTokenRecord{
+				ServerName:   resolvedKey,
+				AccessToken:  "at-1",
+				RefreshToken: "rt-1",
+			}, nil
+		},
+		Refresh: func(_ context.Context, _ *storage.OAuthTokenRecord) (*client.Token, error) {
+			return nil, errors.New("connection refused")
+		},
+	})
+	_, seeded := coord.TransientRefreshStatus(resolvedKey, commitview.CredentialBinding{})
+	require.True(t, seeded, "transient refresh status should be seeded before disable/rotate")
+
+	disabledCfg := *clientObj.GetConfig()
+	disabledCfg.Enabled = false
+	require.NoError(t, rt.storageManager.SaveUpstreamServer(&disabledCfg))
+	rt.upstreamManager.AdvanceGenerations([]upstream.GenerationChange{
+		{
+			Name:    name,
+			Present: true,
+			Gen:     clientObj.Generation() + 1,
+			Config:  &disabledCfg,
+			Binding: clientObj.CredentialBinding(),
+		},
+	})
+	rt.Supervisor().StateView().UpdateServer(disabledCfg.Name, func(s *stateview.ServerStatus) {
+		s.Name = disabledCfg.Name
+		s.Config = &disabledCfg
+		s.Enabled = false
+		s.Connected = false
+		s.State = "disabled"
+	})
+
+	// Rotate the referenced value while disabled, then poll both status readers.
+	t.Setenv("TOKEN_KEY_TENANT", "team-b")
+	found := findServer(t, rt, name)
+	assert.Equal(t, false, found["authenticated"])
+	assert.Nil(t, rt.HealthRefreshState(name, &disabledCfg))
+	assert.Equal(t, resolvedKey, rt.upstreamManager.OAuthServerKeyForURL(name, disabledCfg.URL))
+
+	// Removing the server runs commitForgetRefreshState before AdvanceGenerations drops oauthKeys.
+	tx := &CommitTx{
+		base: &configsvc.Snapshot{
+			Config: &config.Config{
+				Servers: []*config.ServerConfig{&disabledCfg},
+			},
+		},
+	}
+	rt.commitForgetRefreshState(tx, map[string]storage.PurgeReport{name: {}}, nil)
+	rt.upstreamManager.AdvanceGenerations([]upstream.GenerationChange{
+		{Name: name, Present: false},
+	})
+
+	_, stillPresent := coord.TransientRefreshStatus(resolvedKey, commitview.CredentialBinding{})
+	assert.False(t, stillPresent, "commitForgetRefreshState must forget coordinator state under the old resolved key")
+}
+
+type countingSecretProvider struct {
+	inner    secret.Provider
+	secretTy string
+	calls    atomic.Int32
+	val      atomic.Value
+}
+
+func (p *countingSecretProvider) CanResolve(secretType string) bool {
+	return secretType == p.secretTy
+}
+
+func (p *countingSecretProvider) Resolve(ctx context.Context, ref secret.Ref) (string, error) {
+	p.calls.Add(1)
+	if p.inner != nil {
+		return p.inner.Resolve(ctx, ref)
+	}
+	if v, ok := p.val.Load().(string); ok {
+		return v, nil
+	}
+	return "", errors.New("missing secret")
+}
+
+func (p *countingSecretProvider) Store(_ context.Context, _ secret.Ref, _ string) error {
+	return errors.New("not supported")
+}
+
+func (p *countingSecretProvider) Delete(_ context.Context, _ secret.Ref) error {
+	return errors.New("not supported")
+}
+
+func (p *countingSecretProvider) List(_ context.Context) ([]secret.Ref, error) {
+	return nil, nil
+}
+
+func (p *countingSecretProvider) IsAvailable() bool {
+	if p.inner != nil {
+		return p.inner.IsAvailable()
+	}
+	return true
+}
+
+// Issue #2477 review point 1: status polls must not read ${keyring:} references
+// (non-Linux backends can raise OS keychain prompts from background reads).
+func TestGetAllServers_DisabledKeyringReferenceURLDoesNotReadKeyring(t *testing.T) {
+	rt := newStaleTokenRuntime(t)
+	keyringStub := &countingSecretProvider{secretTy: secret.SecretTypeKeyring}
+	keyringStub.val.Store("team-a")
+	rt.secretResolver.Load().RegisterProvider(secret.SecretTypeKeyring, keyringStub)
+
+	sc := &config.ServerConfig{
+		Name:     "status-disabled-keyring-ref",
+		URL:      "https://upstream.example.invalid/${keyring:tenant_key}/mcp",
+		Protocol: "http",
+		Enabled:  true,
+	}
+	resolvedKey := oauth.GenerateServerKey(sc.Name, "https://upstream.example.invalid/team-a/mcp")
+	saveLiveToken(t, rt, resolvedKey, sc.Name, "access-A", "refresh-A")
+	require.NoError(t, rt.upstreamManager.AddServerConfig(sc.Name, sc))
+
+	clientObj, ok := rt.upstreamManager.GetClient(sc.Name)
+	require.True(t, ok)
+
+	disabledCfg := *clientObj.GetConfig()
+	disabledCfg.Enabled = false
+	require.NoError(t, rt.storageManager.SaveUpstreamServer(&disabledCfg))
+	rt.upstreamManager.AdvanceGenerations([]upstream.GenerationChange{
+		{
+			Name:    sc.Name,
+			Present: true,
+			Gen:     clientObj.Generation() + 1,
+			Config:  &disabledCfg,
+			Binding: clientObj.CredentialBinding(),
+		},
+	})
+	rt.Supervisor().StateView().UpdateServer(disabledCfg.Name, func(s *stateview.ServerStatus) {
+		s.Name = disabledCfg.Name
+		s.Config = &disabledCfg
+		s.Enabled = false
+		s.Connected = false
+		s.State = "disabled"
+	})
+
+	keyringStub.calls.Store(0)
+	keyringStub.val.Store("team-b")
+
+	found := findServer(t, rt, sc.Name)
+	assert.Equal(t, true, found["authenticated"], "keyring-referenced disabled server keeps its remembered key")
+	assert.Nil(t, rt.HealthRefreshState(sc.Name, &disabledCfg))
+	assert.Equal(t, int32(0), keyringStub.calls.Load(), "status polls must not invoke the keyring provider")
+}
+
+// Issue #2477 review point 2: GetAllServers must resolve a disabled reference-URL
+// server's key once per list and share it with refresh-health calculation.
+func TestGetAllServers_DisabledReferenceURLResolvesOncePerList(t *testing.T) {
+	rt := newStaleTokenRuntime(t)
+	require.NotNil(t, rt.refreshManager, "refresh manager must be active so refresh health runs during GetAllServers")
+
+	envCounter := &countingSecretProvider{
+		inner:    secret.NewEnvProvider(true),
+		secretTy: secret.SecretTypeEnv,
+	}
+	rt.secretResolver.Load().RegisterProvider(secret.SecretTypeEnv, envCounter)
+
+	referenceURLServer(t, rt, "status-disabled-resolve-once")
+	clientObj, ok := rt.upstreamManager.GetClient("status-disabled-resolve-once")
+	require.True(t, ok)
+
+	disabledCfg := *clientObj.GetConfig()
+	disabledCfg.Enabled = false
+	require.NoError(t, rt.storageManager.SaveUpstreamServer(&disabledCfg))
+	rt.upstreamManager.AdvanceGenerations([]upstream.GenerationChange{
+		{
+			Name:    "status-disabled-resolve-once",
+			Present: true,
+			Gen:     clientObj.Generation() + 1,
+			Config:  &disabledCfg,
+			Binding: clientObj.CredentialBinding(),
+		},
+	})
+	rt.Supervisor().StateView().UpdateServer(disabledCfg.Name, func(s *stateview.ServerStatus) {
+		s.Name = disabledCfg.Name
+		s.Config = &disabledCfg
+		s.Enabled = false
+		s.Connected = false
+		s.State = "disabled"
+	})
+
+	envCounter.calls.Store(0)
+	found := findServer(t, rt, "status-disabled-resolve-once")
+	assert.Equal(t, true, found["authenticated"])
+	assert.Equal(t, int32(1), envCounter.calls.Load(), "GetAllServers should resolve a disabled server's reference URL only once per list")
 }
