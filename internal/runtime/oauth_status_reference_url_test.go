@@ -1,19 +1,23 @@
 package runtime
 
 import (
-	"testing"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/configsvc"
-	"github.com/mark3labs/mcp-go/client"
-	"errors"
 	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
 
+	"github.com/mark3labs/mcp-go/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/configsvc"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
 )
 
@@ -329,4 +333,167 @@ func TestAdvanceGenerations_DisableReferenceURL(t *testing.T) {
 		assert.Equal(t, fallback, rt.upstreamManager.OAuthServerKeyForURL("status-disable-urlchange-ref", origURL))
 		assert.NotEqual(t, resolvedKey, fallback)
 	})
+}
+
+// Issue #2477: when a disabled server's URL holds a secret reference, rotating
+// the referenced value outside mcpproxy while the server stays disabled must
+// not keep reporting authenticated: true for the token stored under the old
+// resolved address.
+func TestGetAllServers_DisabledReferenceURLRotatedDoesNotReportOldAuthenticated(t *testing.T) {
+	rt := newStaleTokenRuntime(t)
+	referenceURLServer(t, rt, "status-disabled-rotated-ref")
+	clientObj, ok := rt.upstreamManager.GetClient("status-disabled-rotated-ref")
+	require.True(t, ok)
+
+	disabledCfg := *clientObj.GetConfig()
+	disabledCfg.Enabled = false
+	require.NoError(t, rt.storageManager.SaveUpstreamServer(&disabledCfg))
+	rt.upstreamManager.AdvanceGenerations([]upstream.GenerationChange{
+		{
+			Name:    "status-disabled-rotated-ref",
+			Present: true,
+			Gen:     clientObj.Generation() + 1,
+			Config:  &disabledCfg,
+			Binding: clientObj.CredentialBinding(),
+		},
+	})
+	_, stillRegistered := rt.upstreamManager.GetClient("status-disabled-rotated-ref")
+	require.False(t, stillRegistered, "disabled server should have no live client")
+
+	rt.Supervisor().StateView().UpdateServer(disabledCfg.Name, func(s *stateview.ServerStatus) {
+		s.Name = disabledCfg.Name
+		s.Config = &disabledCfg
+		s.Enabled = false
+		s.Connected = false
+		s.State = "disabled"
+	})
+
+	found := findServer(t, rt, "status-disabled-rotated-ref")
+	require.Equal(t, true, found["authenticated"])
+
+	// Rotate the referenced value outside mcpproxy while the server stays disabled.
+	t.Setenv("TOKEN_KEY_TENANT", "team-b")
+
+	found = findServer(t, rt, "status-disabled-rotated-ref")
+	assert.Equal(t, false, found["authenticated"],
+		"disabled server with rotated reference URL must not report authenticated for the old address")
+	assert.NotEqual(t, string(oauth.OAuthStatusAuthenticated), found["oauth_status"])
+
+	// Subsequent lookups (including if rotated back while still disabled) must not resurrect the dropped key.
+	t.Setenv("TOKEN_KEY_TENANT", "team-a")
+	found = findServer(t, rt, "status-disabled-rotated-ref")
+	assert.Equal(t, false, found["authenticated"])
+}
+
+func TestGetAllServers_DisabledFileReferenceURLRotatedAndUnsetDoesNotReportOldAuthenticated(t *testing.T) {
+	dir := t.TempDir()
+	secretDir := t.TempDir()
+	secretFile := filepath.Join(secretDir, "tenant")
+	require.NoError(t, os.WriteFile(secretFile, []byte("team-a"), 0o600))
+
+	cfgPath := filepath.Join(dir, "mcp_config.json")
+	require.NoError(t, os.WriteFile(cfgPath, []byte(`{"mcpServers":[]}`), 0o600))
+
+	dirs := config.SecretFileDirs{secretDir}
+	cfg := &config.Config{
+		DataDir:        dir,
+		Listen:         "127.0.0.1:0",
+		SecretFileDirs: &dirs,
+		Servers:        []*config.ServerConfig{},
+	}
+	rt, err := New(cfg, cfgPath, zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	sc := &config.ServerConfig{
+		Name:     "status-disabled-file-ref",
+		URL:      fmt.Sprintf("https://upstream.example.invalid/${file:%s}/mcp", secretFile),
+		Protocol: "http",
+		Enabled:  true,
+	}
+	resolvedKey := oauth.GenerateServerKey(sc.Name, "https://upstream.example.invalid/team-a/mcp")
+	saveLiveToken(t, rt, resolvedKey, sc.Name, "access-A", "refresh-A")
+	require.NoError(t, rt.upstreamManager.AddServerConfig(sc.Name, sc))
+
+	clientObj, ok := rt.upstreamManager.GetClient(sc.Name)
+	require.True(t, ok)
+
+	disabledCfg := *clientObj.GetConfig()
+	disabledCfg.Enabled = false
+	require.NoError(t, rt.storageManager.SaveUpstreamServer(&disabledCfg))
+	rt.upstreamManager.AdvanceGenerations([]upstream.GenerationChange{
+		{
+			Name:    sc.Name,
+			Present: true,
+			Gen:     clientObj.Generation() + 1,
+			Config:  &disabledCfg,
+			Binding: clientObj.CredentialBinding(),
+		},
+	})
+	rt.Supervisor().StateView().UpdateServer(disabledCfg.Name, func(s *stateview.ServerStatus) {
+		s.Name = disabledCfg.Name
+		s.Config = &disabledCfg
+		s.Enabled = false
+		s.Connected = false
+		s.State = "disabled"
+	})
+
+	found := findServer(t, rt, sc.Name)
+	require.Equal(t, true, found["authenticated"])
+
+	t.Run("missing file reference does not report old authenticated", func(t *testing.T) {
+		require.NoError(t, os.Remove(secretFile))
+		found := findServer(t, rt, sc.Name)
+		assert.Equal(t, false, found["authenticated"])
+		assert.NotEqual(t, string(oauth.OAuthStatusAuthenticated), found["oauth_status"])
+	})
+
+	t.Run("rotated file reference drops remembered key and does not report old authenticated", func(t *testing.T) {
+		require.NoError(t, os.WriteFile(secretFile, []byte("team-b"), 0o600))
+		found := findServer(t, rt, sc.Name)
+		assert.Equal(t, false, found["authenticated"])
+		assert.NotEqual(t, string(oauth.OAuthStatusAuthenticated), found["oauth_status"])
+
+		// Writing back the original value must not resurrect the dropped key while still disabled.
+		require.NoError(t, os.WriteFile(secretFile, []byte("team-a"), 0o600))
+		found = findServer(t, rt, sc.Name)
+		assert.Equal(t, false, found["authenticated"])
+	})
+}
+
+func TestGetAllServers_DisabledEnvReferenceUnsetDoesNotReportOldAuthenticated(t *testing.T) {
+	rt := newStaleTokenRuntime(t)
+	referenceURLServer(t, rt, "status-disabled-unset-ref")
+	clientObj, ok := rt.upstreamManager.GetClient("status-disabled-unset-ref")
+	require.True(t, ok)
+
+	disabledCfg := *clientObj.GetConfig()
+	disabledCfg.Enabled = false
+	require.NoError(t, rt.storageManager.SaveUpstreamServer(&disabledCfg))
+	rt.upstreamManager.AdvanceGenerations([]upstream.GenerationChange{
+		{
+			Name:    "status-disabled-unset-ref",
+			Present: true,
+			Gen:     clientObj.Generation() + 1,
+			Config:  &disabledCfg,
+			Binding: clientObj.CredentialBinding(),
+		},
+	})
+	rt.Supervisor().StateView().UpdateServer(disabledCfg.Name, func(s *stateview.ServerStatus) {
+		s.Name = disabledCfg.Name
+		s.Config = &disabledCfg
+		s.Enabled = false
+		s.Connected = false
+		s.State = "disabled"
+	})
+
+	found := findServer(t, rt, "status-disabled-unset-ref")
+	require.Equal(t, true, found["authenticated"])
+
+	// Unset the env var while the server stays disabled.
+	t.Setenv("TOKEN_KEY_TENANT", "")
+	found = findServer(t, rt, "status-disabled-unset-ref")
+	assert.Equal(t, false, found["authenticated"],
+		"disabled server with unresolvable reference URL must not report authenticated for the old address")
+	assert.NotEqual(t, string(oauth.OAuthStatusAuthenticated), found["oauth_status"])
 }

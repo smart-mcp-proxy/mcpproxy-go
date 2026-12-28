@@ -1272,21 +1272,54 @@ func (m *Manager) recordOAuthKeyLocked(name string, client *managed.Client) {
 // When a live client is registered for the exact same configuredURL, its
 // resolved-URL key is returned. When no live client is registered (such as a
 // disabled server) and the manager previously built a client for configuredURL,
-// that remembered resolved key is returned without re-resolving secret
-// references. Otherwise it falls back to oauth.GenerateServerKey(name, configuredURL).
+// that remembered resolved key is returned if configuredURL contains no secret
+// references or its references still resolve to the same key (non-interactively,
+// off m.mu, with a bounded timeout). On a reference mismatch the remembered key
+// is dropped; on mismatch or resolution failure it falls back to
+// oauth.GenerateServerKey(name, configuredURL).
 func (m *Manager) OAuthServerKeyForURL(name, configuredURL string) string {
+	if m == nil {
+		return oauth.GenerateServerKey(name, configuredURL)
+	}
+
 	m.mu.RLock()
-	defer m.mu.RUnlock()
 	if client, ok := m.clients[name]; ok && client != nil {
 		if cfg := client.GetConfig(); cfg != nil && cfg.URL == configuredURL {
 			if k := client.OAuthServerKey(); k != "" {
+				m.mu.RUnlock()
 				return k
 			}
 		}
 	}
-	if remembered, ok := m.oauthKeys[name]; ok && remembered.configuredURL == configuredURL && remembered.serverKey != "" {
+	remembered, hasRemembered := m.oauthKeys[name]
+	m.mu.RUnlock()
+
+	if !hasRemembered || remembered.configuredURL != configuredURL || remembered.serverKey == "" {
+		return oauth.GenerateServerKey(name, configuredURL)
+	}
+	if !secret.IsSecretRef(configuredURL) {
 		return remembered.serverKey
 	}
+
+	resolver := m.currentSecretResolver().ForKeyringRecovery()
+	if resolver == nil {
+		return oauth.GenerateServerKey(name, configuredURL)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	resolvedURL, err := resolver.ExpandSecretRefs(ctx, configuredURL)
+	if err != nil {
+		return oauth.GenerateServerKey(name, configuredURL)
+	}
+	if oauth.GenerateServerKey(name, resolvedURL) == remembered.serverKey {
+		return remembered.serverKey
+	}
+
+	m.mu.Lock()
+	if cur, ok := m.oauthKeys[name]; ok && cur == remembered {
+		delete(m.oauthKeys, name)
+	}
+	m.mu.Unlock()
 	return oauth.GenerateServerKey(name, configuredURL)
 }
 
