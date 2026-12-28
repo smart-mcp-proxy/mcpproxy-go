@@ -158,3 +158,101 @@ func TestStripQueryFromError_QuotedURLWithSpaceBeforeQuery(t *testing.T) {
 		t.Fatalf("stripQueryFromError lost trailing context: %q", got)
 	}
 }
+
+func TestStripQueryFromError_UnquotedURLWithQuoteAndBareCR(t *testing.T) {
+	t.Run("literal quote before query in unquoted Location", func(t *testing.T) {
+		msg := `malformed Location http://127.0.0.1:1/cb"x?note=x"&code=FAKE_CODE`
+		got := stripQueryFromError(msg)
+		if strings.Contains(got, "FAKE_CODE") {
+			t.Fatalf("stripQueryFromError leaked code after literal quotes in unquoted URL: %q", got)
+		}
+		if strings.Contains(got, "note=x") {
+			t.Fatalf("stripQueryFromError leaked query parameter in unquoted URL: %q", got)
+		}
+	})
+
+	t.Run("bare CR in unquoted URL query", func(t *testing.T) {
+		msg := "malformed Location http://127.0.0.1:1/oauth/callback?note=a\r&code=FAKE_CODE"
+		got := stripQueryFromError(msg)
+		if strings.Contains(got, "FAKE_CODE") {
+			t.Fatalf("stripQueryFromError leaked code after bare CR in unquoted URL: %q", got)
+		}
+		if strings.Contains(got, "note=a") {
+			t.Fatalf("stripQueryFromError leaked query parameter before bare CR in unquoted URL: %q", got)
+		}
+	})
+
+	t.Run("CRLF terminates unquoted URL query", func(t *testing.T) {
+		msg := "malformed Location http://127.0.0.1:1/oauth/callback?note=a&code=FAKE_CODE\r\ntrailing context"
+		got := stripQueryFromError(msg)
+		want := "malformed Location http://127.0.0.1:1/oauth/callback?<redacted>\r\ntrailing context"
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("quote after whitespace inside unquoted URL redacts to end of line", func(t *testing.T) {
+		msg := "Location: http://localhost/cb\"x \"y?a=b\"&code=FAKE\x7f"
+		got := stripQueryFromError(msg)
+		want := `Location: http://localhost/cb"x "y?<redacted>`
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("newline resets mid-token quote state for following quoted URL", func(t *testing.T) {
+		msg := "Location: http://localhost/cb\"x \"y?a=b\"&code=FAKE\x7f\nparse \"http://127.0.0.1:1/ok?k=SECRET\": err"
+		got := stripQueryFromError(msg)
+		want := "Location: http://localhost/cb\"x \"y?<redacted>\nparse \"http://127.0.0.1:1/ok?<redacted>\": err"
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+}
+
+func TestStripQueryFromError_BackslashBeforeQueryInQuotedURL(t *testing.T) {
+	t.Run("single backslash before query", func(t *testing.T) {
+		msg := "Location: \"http://localhost/cb\\?code=FAKE\x7f\""
+		got := stripQueryFromError(msg)
+		want := `Location: "http://localhost/cb\?<redacted>"`
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("escaped backslash before query", func(t *testing.T) {
+		msg := "Location: \"http://localhost/cb\\\\?code=FAKE\x7f\""
+		got := stripQueryFromError(msg)
+		want := `Location: "http://localhost/cb\\?<redacted>"`
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("escaped quote and trailing escaped backslash inside query", func(t *testing.T) {
+		msg := "parse \"http://localhost/cb?a=\\\"&code=FAKE\\\\\": trailing"
+		got := stripQueryFromError(msg)
+		want := `parse "http://localhost/cb?<redacted>": trailing`
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+}
+
+func TestStripQueryFromError_ManyQuotedURLsOutput(t *testing.T) {
+	const count = 20000
+	var sb strings.Builder
+	for i := 0; i < count; i++ {
+		if i > 0 {
+			sb.WriteString("; ")
+		}
+		sb.WriteString(`parse "http://127.0.0.1:1/cb?a=\"&code=SECRET_CODE_999": err`)
+	}
+	got := stripQueryFromError(sb.String())
+	if strings.Contains(got, "SECRET_CODE_999") {
+		t.Fatal("stripQueryFromError leaked code in multi-URL input")
+	}
+	if strings.Count(got, "?<redacted>") != count {
+		t.Fatalf("expected %d redacted queries, got %d", count, strings.Count(got, "?<redacted>"))
+	}
+}

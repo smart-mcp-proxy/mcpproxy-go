@@ -164,14 +164,21 @@ func (b *Bridge) reopen(p *pending, t *target, oldSess sessionHeaders) {
 			ready = t.ready(ctx, b.userAgent)
 			cancel()
 		}
-		if left := time.Until(attemptEnd); ready && left > 0 && b.tryInitialize(p, t, left) {
-			b.mu.Lock()
-			currentID := b.sess.id
-			b.mu.Unlock()
-			if oldSess.id != "" && oldSess.id != currentID && !b.stopping() {
-				b.deleteSessionTarget(t, oldSess)
+		if left := time.Until(attemptEnd); ready && left > 0 {
+			if currentID, done := b.tryInitialize(p, t, left); done {
+				if oldSess.id != "" && oldSess.id != currentID && !b.stopping() {
+					if b.beforeReopenDelete != nil {
+						b.beforeReopenDelete()
+					}
+					b.mu.Lock()
+					liveID := b.sess.id
+					b.mu.Unlock()
+					if oldSess.id != liveID {
+						b.deleteSessionTarget(t, oldSess)
+					}
+				}
+				return
 			}
-			return
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
