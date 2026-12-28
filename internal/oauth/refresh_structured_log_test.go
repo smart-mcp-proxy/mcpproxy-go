@@ -17,8 +17,9 @@ import (
 )
 
 // Issue #2434 PR2: an OAuth refresh failure carries the security taxonomy and
-// the structural RefreshErrorClass as reason (never text parsed from the
-// upstream body).
+// the structural RefreshErrorClass as reason. The class comes from the typed
+// failure, OAuth code, status, network sentinels and a fixed-pattern text
+// fallback; the upstream text itself is never copied into the field.
 
 func TestRefreshFailureLog_StructuredSecurityFields(t *testing.T) {
 	for _, tc := range []struct {
@@ -62,6 +63,7 @@ func TestRefreshFailureLog_StructuredSecurityFields(t *testing.T) {
 			entries := observed.FilterMessage("OAuth token refresh failed").AllUntimed()
 			require.Len(t, entries, 1)
 			e := entries[0]
+			assertNoDuplicateFieldKeys(t, e)
 			assert.Equal(t, zapcore.WarnLevel, e.Level)
 			assert.Equal(t, logs.EventOAuthRefreshFailed, fieldStringOAuth(e, logs.FieldEvent))
 			assert.Equal(t, logs.CategorySecurityAuth, fieldStringOAuth(e, logs.FieldCategory))
@@ -80,4 +82,17 @@ func fieldStringOAuth(e observer.LoggedEntry, key string) string {
 	}
 	s, _ := v.(string)
 	return s
+}
+
+// assertNoDuplicateFieldKeys inspects the field slice rather than ContextMap,
+// which keeps only the last value and would hide a duplicated structured key.
+func assertNoDuplicateFieldKeys(t *testing.T, e observer.LoggedEntry) {
+	t.Helper()
+	seen := make(map[string]struct{}, len(e.Context))
+	for _, f := range e.Context {
+		if _, ok := seen[f.Key]; ok {
+			t.Fatalf("duplicate zap field key %q on %q", f.Key, e.Message)
+		}
+		seen[f.Key] = struct{}{}
+	}
 }

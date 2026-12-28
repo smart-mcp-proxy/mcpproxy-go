@@ -67,6 +67,7 @@ func TestToolCallShedLog_HasRateLimitCategory(t *testing.T) {
 
 			entries := observed.FilterMessage("Tool call shed by concurrency limiter").AllUntimed()
 			require.Len(t, entries, 1)
+			assertNoDuplicateFieldKeys(t, entries[0])
 			assert.Equal(t, logs.CategorySecurityRateLimit, sugarField(entries[0], logs.FieldCategory))
 			assert.Equal(t, string(tc.reason), sugarField(entries[0], logs.FieldReason))
 		})
@@ -90,6 +91,7 @@ func TestReplayToolCallShedLog_HasRateLimitCategory(t *testing.T) {
 
 	entries := observed.FilterMessage("Tool call replay shed by concurrency limiter").AllUntimed()
 	require.Len(t, entries, 1)
+	assertNoDuplicateFieldKeys(t, entries[0])
 	assert.Equal(t, logs.CategorySecurityRateLimit, sugarField(entries[0], logs.FieldCategory))
 	assert.Equal(t, string(limiter.ReasonQueueTimeout), sugarField(entries[0], logs.FieldReason))
 }
@@ -105,6 +107,7 @@ func TestToolCallGenericFailureLog_HasProxyOperationCategory(t *testing.T) {
 
 	entries := observed.FilterMessage("Failed to call tool").AllUntimed()
 	require.Len(t, entries, 1)
+	assertNoDuplicateFieldKeys(t, entries[0])
 	assert.Equal(t, logs.CategoryProxyOperation, sugarField(entries[0], logs.FieldCategory))
 }
 
@@ -125,7 +128,21 @@ func TestReplayGenericFailureLog_HasProxyOperationCategory(t *testing.T) {
 
 	entries := observed.FilterMessage("Failed to replay tool call").AllUntimed()
 	require.Len(t, entries, 1)
+	assertNoDuplicateFieldKeys(t, entries[0])
 	assert.Equal(t, logs.CategoryProxyOperation, sugarField(entries[0], logs.FieldCategory))
+}
+
+// assertNoDuplicateFieldKeys inspects the field slice rather than ContextMap,
+// which keeps only the last value and would hide a duplicated structured key.
+func assertNoDuplicateFieldKeys(t *testing.T, e observer.LoggedEntry) {
+	t.Helper()
+	seen := make(map[string]struct{}, len(e.Context))
+	for _, f := range e.Context {
+		if _, ok := seen[f.Key]; ok {
+			t.Fatalf("duplicate zap field key %q on %q", f.Key, e.Message)
+		}
+		seen[f.Key] = struct{}{}
+	}
 }
 
 func sugarField(e observer.LoggedEntry, key string) string {
