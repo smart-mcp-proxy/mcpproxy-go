@@ -1268,13 +1268,19 @@ func (m *Manager) recordOAuthKeyLocked(name string, client *managed.Client) {
 	}
 }
 
-// OAuthServerKeyForURL returns the OAuth storage key for name and configuredURL.
+// OAuthServerKeyForURL returns the OAuth storage key for name and configuredURL
+// without performing any I/O or mutating remembered state, so it is safe to
+// call under commit locks (such as commitForgetRefreshState).
 // When a live client is registered for the exact same configuredURL, its
 // resolved-URL key is returned. When no live client is registered (such as a
 // disabled server) and the manager previously built a client for configuredURL,
 // that remembered resolved key is returned without re-resolving secret
 // references. Otherwise it falls back to oauth.GenerateServerKey(name, configuredURL).
 func (m *Manager) OAuthServerKeyForURL(name, configuredURL string) string {
+	if m == nil {
+		return oauth.GenerateServerKey(name, configuredURL)
+	}
+
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if client, ok := m.clients[name]; ok && client != nil {
@@ -1285,6 +1291,65 @@ func (m *Manager) OAuthServerKeyForURL(name, configuredURL string) string {
 		}
 	}
 	if remembered, ok := m.oauthKeys[name]; ok && remembered.configuredURL == configuredURL && remembered.serverKey != "" {
+		return remembered.serverKey
+	}
+	return oauth.GenerateServerKey(name, configuredURL)
+}
+
+// OAuthServerKeyForStatus returns the OAuth storage key to consult on read-only
+// status and refresh-health paths. Like OAuthServerKeyForURL it prefers a live
+// client's resolved key for the exact configuredURL and falls back to
+// oauth.GenerateServerKey(name, configuredURL) when no matching remembered entry
+// exists.
+//
+// When no live client is registered and a matching remembered entry exists, it
+// re-resolves configuredURL off m.mu (with a bounded timeout) only when every
+// secret reference in configuredURL is ${env:} or ${file:}. URLs containing
+// ${keyring:} (or any other provider type) keep the remembered key without
+// calling the resolver, because non-Linux keyring backends can trigger
+// interactive OS keychain prompts during background status polls.
+//
+// On mismatch or resolution failure it returns oauth.GenerateServerKey(name,
+// configuredURL) without deleting m.oauthKeys[name], so commitForgetRefreshState
+// continues to observe the old resolved key on removal.
+func (m *Manager) OAuthServerKeyForStatus(name, configuredURL string) string {
+	if m == nil {
+		return oauth.GenerateServerKey(name, configuredURL)
+	}
+
+	m.mu.RLock()
+	if client, ok := m.clients[name]; ok && client != nil {
+		if cfg := client.GetConfig(); cfg != nil && cfg.URL == configuredURL {
+			if k := client.OAuthServerKey(); k != "" {
+				m.mu.RUnlock()
+				return k
+			}
+		}
+	}
+	remembered, hasRemembered := m.oauthKeys[name]
+	m.mu.RUnlock()
+
+	if !hasRemembered || remembered.configuredURL != configuredURL || remembered.serverKey == "" {
+		return oauth.GenerateServerKey(name, configuredURL)
+	}
+	refs := secret.FindSecretRefs(configuredURL)
+	if len(refs) == 0 {
+		return remembered.serverKey
+	}
+	for _, ref := range refs {
+		if ref.Type != secret.SecretTypeEnv && ref.Type != secret.SecretTypeFile {
+			return remembered.serverKey
+		}
+	}
+
+	resolver := m.currentSecretResolver()
+	if resolver == nil {
+		return oauth.GenerateServerKey(name, configuredURL)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	resolvedURL, err := resolver.ExpandSecretRefs(ctx, configuredURL)
+	if err == nil && oauth.GenerateServerKey(name, resolvedURL) == remembered.serverKey {
 		return remembered.serverKey
 	}
 	return oauth.GenerateServerKey(name, configuredURL)

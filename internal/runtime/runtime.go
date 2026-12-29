@@ -3168,6 +3168,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		// Extract created time and config fields
 		var created time.Time
 		var url, command, protocol string
+		var oauthServerKey string
 		var oauthConfig map[string]interface{}
 		var authenticated bool
 		var oauthStatus string // OAuth status: "authenticated", "expired", "error", "none"
@@ -3230,12 +3231,11 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 				// Generate server key matching PersistentTokenStore format.
 				// The token is stored under the URL with references resolved, so
 				// prefer the manager's URL-matched resolved key (live or
-				// remembered for disabled servers) over one built from the
-				// configured text (issues #2445, #2461).
-				serverKey := oauth.GenerateServerKey(serverStatus.Name, url)
-				if r.upstreamManager != nil {
-					serverKey = r.upstreamManager.OAuthServerKeyForURL(serverStatus.Name, url)
-				}
+				// remembered for disabled servers when env/file references still
+				// match) over one built from the configured text (issues #2445, #2461, #2477).
+				// Reuse this key for refresh-health below so each server resolves at most once per list.
+				oauthServerKey = r.statusOAuthServerKey(serverStatus.Name, url)
+				serverKey := oauthServerKey
 
 				r.logger.Debug("Generated OAuth token lookup key",
 					zap.String("server", serverStatus.Name),
@@ -3618,7 +3618,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		}
 
 		// T032: Wire refresh state into health calculation (Spec 023)
-		if refreshState := r.HealthRefreshState(serverStatus.Name, serverStatus.Config); refreshState != nil {
+		if refreshState := r.healthRefreshStateWithKey(serverStatus.Name, serverStatus.Config, oauthServerKey); refreshState != nil {
 			healthInput.RefreshState = health.RefreshState(refreshState.State)
 			healthInput.RefreshRetryCount = refreshState.RetryCount
 			healthInput.RefreshLastError = refreshState.LastError
@@ -4080,12 +4080,23 @@ func (r *Runtime) StoredOAuthTokenInPlay(name string, cfg *config.ServerConfig) 
 	return r.serverConnectedWithOAuth(name)
 }
 
+func (r *Runtime) statusOAuthServerKey(name, url string) string {
+	if r.upstreamManager != nil {
+		return r.upstreamManager.OAuthServerKeyForStatus(name, url)
+	}
+	return oauth.GenerateServerKey(name, url)
+}
+
 // HealthRefreshState returns the RefreshManager state to feed into the health
 // calculator for the named server, or nil when there is none or when the token
 // it rides on is not in play for this server (StoredOAuthTokenInPlay). Every
 // CalculateHealth call site must read refresh state through this, or the
 // REST, MCP and tray surfaces disagree about a header-authenticated server.
 func (r *Runtime) HealthRefreshState(name string, cfg *config.ServerConfig) *oauth.RefreshStateInfo {
+	return r.healthRefreshStateWithKey(name, cfg, "")
+}
+
+func (r *Runtime) healthRefreshStateWithKey(name string, cfg *config.ServerConfig, statusServerKey string) *oauth.RefreshStateInfo {
 	if r.refreshManager == nil || !r.StoredOAuthTokenInPlay(name, cfg) {
 		return nil
 	}
@@ -4099,10 +4110,12 @@ func (r *Runtime) HealthRefreshState(name string, cfg *config.ServerConfig) *oau
 	// not "sign in again".
 	if cfg != nil && cfg.URL != "" {
 		var binding commitview.CredentialBinding
-		// The instance's key: its URL with references resolved (issues #2292, #2461).
-		key := oauth.GenerateServerKey(name, cfg.URL)
+		// The instance's key: its URL with references resolved (issues #2292, #2461, #2477).
+		key := statusServerKey
+		if key == "" {
+			key = r.statusOAuthServerKey(name, cfg.URL)
+		}
 		if r.upstreamManager != nil {
-			key = r.upstreamManager.OAuthServerKeyForURL(name, cfg.URL)
 			if client, ok := r.upstreamManager.GetClient(name); ok && client != nil {
 				if clientCfg := client.GetConfig(); clientCfg != nil && clientCfg.URL == cfg.URL {
 					binding = client.CredentialBinding()
