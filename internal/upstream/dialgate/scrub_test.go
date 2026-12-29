@@ -78,3 +78,16 @@ func TestScrubResponse_ScrubsKeysOfFreeFormPayloads(t *testing.T) {
 		func(s string) string { return strings.NewReplacer("SECRET", "[x]", "text", "[y]").Replace(s) })
 	assert.JSONEq(t, `{"isError":true,"content":[{"Type":"text","text":"[x]"},{"type":"tool_use","input":{"[x]":1}}]}`, string(out.Result))
 }
+
+// mcp-go decodes results into structs, which match field names in any case.
+func TestScrubResponse_FieldNamesInAnyCase(t *testing.T) {
+	in := `{"IsError":true,"Content":[{"type":"text","text":"text"},{"type":"tool_use","id":"1","name":"n","Input":{"SECRET":1}},{"type":"tool_result","toolUseId":"1","content":[],"StructuredContent":{"SECRET":1}}]}`
+	out := scrubResponse("tools/call", &transport.JSONRPCResponse{Result: json.RawMessage(in)},
+		func(s string) string { return strings.NewReplacer("SECRET", "[x]", "text", "[y]").Replace(s) })
+	var res mcp.CallToolResult
+	require.NoError(t, json.Unmarshal(out.Result, &res))
+	require.Len(t, res.Content, 3)
+	assert.Equal(t, "[y]", res.Content[0].(mcp.TextContent).Text)
+	assert.Equal(t, map[string]any{"[x]": 1.0}, res.Content[1].(mcp.ToolUseContent).Input)
+	assert.NotContains(t, string(out.Result), "SECRET")
+}

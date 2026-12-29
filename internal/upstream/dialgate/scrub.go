@@ -38,7 +38,7 @@ func scrubResponse(method string, resp *transport.JSONRPCResponse, scrub func(st
 	changed := false
 	for k, e := range v {
 		var ch bool
-		if k == "content" {
+		if strings.EqualFold(k, "content") {
 			e, ch = scrubContent(e, scrub)
 		} else {
 			e, ch = scrubValue(e, scrub)
@@ -78,8 +78,8 @@ func scrubContent(v any, scrub func(string) string) (any, bool) {
 				continue
 			}
 			clean := scrubContent
-			if k == "input" || k == "structuredContent" || k == "_meta" {
-				clean = scrubValue // free-form payload: its keys are upstream text
+			if isFreeForm(k) {
+				clean = scrubValue // its keys are upstream text
 			}
 			c, ch := clean(e, scrub)
 			out[k], changed = c, changed || ch
@@ -87,6 +87,13 @@ func scrubContent(v any, scrub func(string) string) (any, bool) {
 		return out, changed
 	}
 	return scrubValue(v, scrub)
+}
+
+// isFreeForm reports whether a content field holds a payload of any shape. The
+// name is matched in any case, as mcp-go's struct decoding does.
+func isFreeForm(field string) bool {
+	return strings.EqualFold(field, "input") || strings.EqualFold(field, "structuredContent") ||
+		strings.EqualFold(field, "_meta")
 }
 
 func isContentType(v any) bool {
