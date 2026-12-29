@@ -335,7 +335,7 @@ func TestReloadConfiguration_RunsOrphanCleanupForResidualQuarantinedDocs(t *test
 	require.NoError(t, err)
 	var diskCfg config.Config
 	require.NoError(t, json.Unmarshal(raw, &diskCfg))
-	diskCfg.TopK = 15
+	diskCfg.ToolsLimit = 15
 	updated, err := json.MarshalIndent(&diskCfg, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(cfgPath, updated, 0600))
