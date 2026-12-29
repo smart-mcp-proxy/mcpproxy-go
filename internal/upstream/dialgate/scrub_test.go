@@ -62,7 +62,7 @@ func TestWrapTransportScrubbed_EveryErrorPath(t *testing.T) {
 // A header value from ${env:} can be an ordinary protocol word. The result
 // must stay decodable.
 func TestScrubResponse_KeepsProtocolWords(t *testing.T) {
-	in := `{"\u0069sError":true,"content":[{"type":"text","text":"text: text"},{"type":"resource","resource":{"uri":"a:b","text":"text"}}]}`
+	in := `{"\u0069sError":true,"content":[{"type":"text","text":"text: text"},{"type":"resource","resource":{"uri":"a:b","text":"text"}},{"type":"tool_result","toolUseId":"1","content":[{"type":"text","text":"text"}]}]}`
 	out := scrubResponse("tools/call", &transport.JSONRPCResponse{Result: json.RawMessage(in)},
 		func(s string) string { return strings.ReplaceAll(s, "text", "[x]") })
 	var res mcp.CallToolResult

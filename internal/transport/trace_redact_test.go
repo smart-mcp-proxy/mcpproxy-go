@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/headerfwd"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -219,4 +220,23 @@ func TestLoggingTransport_ScrubsEchoedValueInOtherHeader(t *testing.T) {
 	assert.NotContains(t, stdout, val)
 	assert.NotContains(t, observedText(logs), val)
 	assert.Contains(t, stdout, "X-Echo-User")
+}
+
+// A header value from ${env:} can equal the name of a credential parameter.
+// Scrubbing it must not hide that name from the name rule (issue #2396).
+func TestLoggingTransport_SecretHeaderKeepsNameRule(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer srv.Close()
+	out := &bytes.Buffer{}
+	defer SetTraceOutput(out)()
+	tr := NewLoggingTransport(srv.Client().Transport, zap.NewNop())
+	tr.secrets = oauth.NewSecretHeaders(map[string][]string{"X-Kind": {"token", "api_key"}})
+	for _, name := range []string{"token", "api_key"} {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/mcp?"+name+"=plain-opaque-credential", nil)
+		require.NoError(t, err)
+		resp, err := tr.RoundTrip(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+	}
+	assert.NotContains(t, out.String(), "plain-opaque-credential")
 }

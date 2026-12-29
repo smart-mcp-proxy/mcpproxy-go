@@ -23,6 +23,8 @@ func TestSecretHeaders_Scrub(t *testing.T) {
 		"x-g": {"café-😀"},
 		"x-h": {"Token"},
 		"x-i": {"token"},
+		"x-j": {"password", "api_key"},
+		"x-k": {"café&blue"},
 	})
 	for in, want := range map[string]string{
 		"got " + v:                       "got [REDACTED]",
@@ -38,6 +40,11 @@ func TestSecretHeaders_Scrub(t *testing.T) {
 		"short padded-val":               "short padded-val", // not cut: far below the body limit
 		`{"m":"caf\u00e9-\ud83d\ude00"}`: `{"m":"[REDACTED]"}`,
 		"?token=opaque":                  "?token=opaque", // left for the name rule
+		"rejected password":              "rejected [REDACTED]",
+		"password=opaque":                "password=opaque",
+		`{"api_key": "opaque"}`:          `{"api_key": "opaque"}`,
+		`{"m":"caf\u00e9&blue"}`:         `{"m":"[REDACTED]"}`,
+		`{"m":"caf\u00e9\u0026blue"}`:    `{"m":"[REDACTED]"}`,
 		"nothing here":                   "nothing here",
 	} {
 		assert.Equal(t, want, s.Scrub(in), in)
@@ -74,8 +81,9 @@ func TestSecretHeaders_NeverPrintsValues(t *testing.T) {
 }
 
 func TestSecretHeaders_ScrubsAValueCutAtTheBodyLimit(t *testing.T) {
-	s := NewSecretHeaders(map[string][]string{"X-A": {"hidden77"}})
+	s := NewSecretHeaders(map[string][]string{"X-A": {"hidden77"}, "X-B": {"abcd", "abcdefghij"}})
 	filler := strings.Repeat("x", secretHeaderCutAt)
 	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"hidden7"))
 	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"hidden77"))
+	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"abcdefghi"), "a shorter value must not split a cut longer one")
 }

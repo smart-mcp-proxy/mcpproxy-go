@@ -56,49 +56,38 @@ func scrubResponse(method string, resp *transport.JSONRPCResponse, scrub func(st
 	return &c
 }
 
-// scrubContent scrubs the content blocks of a tool result. The protocol's own
-// words, the field names and the block type, are kept: a header value from
-// ${env:} may be an ordinary word such as "text", and replacing it there would
-// make mcp-go reject the whole result.
+// scrubContent scrubs the content blocks of a tool result, nested ones
+// included. The protocol's own words, the field names and the block types, are
+// kept: a header value from ${env:} may be an ordinary word such as "text", and
+// replacing it there would make mcp-go reject the whole result.
 func scrubContent(v any, scrub func(string) string) (any, bool) {
-	blocks, ok := v.([]any)
-	if !ok {
-		return scrubValue(v, scrub)
-	}
-	out, changed := make([]any, len(blocks)), false
-	for i, b := range blocks {
-		block, ok := b.(map[string]any)
-		if !ok {
-			c, ch := scrubValue(b, scrub)
+	switch x := v.(type) {
+	case []any:
+		out, changed := make([]any, len(x)), false
+		for i, e := range x {
+			c, ch := scrubContent(e, scrub)
 			out[i], changed = c, changed || ch
-			continue
 		}
-		clean := make(map[string]any, len(block))
-		for k, e := range block {
+		return out, changed
+	case map[string]any:
+		out, changed := make(map[string]any, len(x)), false
+		for k, e := range x {
 			if k == "type" && isContentType(e) {
-				clean[k] = e
+				out[k] = e
 				continue
 			}
-			if inner, ok := e.(map[string]any); ok && k == "resource" {
-				res := make(map[string]any, len(inner))
-				for rk, re := range inner {
-					c, ch := scrubValue(re, scrub)
-					res[rk], changed = c, changed || ch
-				}
-				clean[k] = res
-				continue
-			}
-			c, ch := scrubValue(e, scrub)
-			clean[k], changed = c, changed || ch
+			c, ch := scrubContent(e, scrub)
+			out[k], changed = c, changed || ch
 		}
-		out[i] = clean
+		return out, changed
 	}
-	return out, changed
+	return scrubValue(v, scrub)
 }
 
 func isContentType(v any) bool {
 	switch v {
-	case mcp.ContentTypeText, mcp.ContentTypeImage, mcp.ContentTypeAudio, mcp.ContentTypeLink, mcp.ContentTypeResource:
+	case mcp.ContentTypeText, mcp.ContentTypeImage, mcp.ContentTypeAudio, mcp.ContentTypeLink,
+		mcp.ContentTypeResource, "tool_use", "tool_result":
 		return true
 	}
 	return false

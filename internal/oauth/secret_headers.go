@@ -1,7 +1,6 @@
 package oauth
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -36,7 +35,10 @@ const secretHeaderMask = "[REDACTED]"
 type SecretHeaders struct {
 	names    map[string]struct{} // canonical header names
 	forms    []string            // every spelling to remove, longest first
-	replacer *strings.Replacer
+	replacer *strings.Replacer   // forms, without fieldNames
+	// fieldNames are the forms that are also the plain name of a credential
+	// field ("token"); see scrubFieldNames.
+	fieldNames []string
 }
 
 // NewSecretHeaders builds the masker from the values each header's references
@@ -45,13 +47,15 @@ func NewSecretHeaders(resolved map[string][]string) *SecretHeaders {
 	s := &SecretHeaders{names: map[string]struct{}{}}
 	seen := map[string]struct{}{}
 	add := func(v string) {
-		// A value that is itself the name of a credential field ("token") is no
-		// credential, and removing it would hide that name from the name rules
-		// that mask what follows it.
-		if len(v) < minSecretHeaderScrubLen || slices.Contains(sensitiveParams, strings.ToLower(v)) {
+		// A bare scheme word is no credential, and the Bearer rule needs it.
+		if len(v) < minSecretHeaderScrubLen || strings.EqualFold(v, "bearer") || strings.EqualFold(v, "basic") {
 			return
 		}
-		for _, form := range append(SentValueSpellings(v), url.PathEscape(v), asciiJSONSpelling(v)) {
+		forms := append(SentValueSpellings(v), url.PathEscape(v))
+		for _, form := range forms {
+			forms = append(forms, asciiEscaped(form))
+		}
+		for _, form := range forms {
 			if _, ok := seen[form]; !ok {
 				seen[form] = struct{}{}
 				s.forms = append(s.forms, form)
@@ -85,21 +89,21 @@ func NewSecretHeaders(resolved map[string][]string) *SecretHeaders {
 	})
 	pairs := make([]string, 0, 2*len(s.forms))
 	for _, form := range s.forms {
+		if slices.Contains(credentialFieldNames, strings.ToLower(form)) {
+			s.fieldNames = append(s.fieldNames, form)
+			continue
+		}
 		pairs = append(pairs, form, secretHeaderMask)
 	}
 	s.replacer = strings.NewReplacer(pairs...)
 	return s
 }
 
-// asciiJSONSpelling is v inside a JSON string from an encoder that escapes all
-// non-ASCII characters (Python's default). It adds nothing for an ASCII value.
-func asciiJSONSpelling(v string) string {
-	b, err := json.Marshal(v)
-	if err != nil || len(b) < 2 {
-		return v
-	}
+// asciiEscaped is form with every non-ASCII character as a JSON \u escape, the
+// way an ASCII-only encoder (Python's default) writes it.
+func asciiEscaped(form string) string {
 	var out strings.Builder
-	for _, r := range string(b[1 : len(b)-1]) {
+	for _, r := range form {
 		switch {
 		case r < 0x80:
 			out.WriteRune(r)
@@ -111,6 +115,43 @@ func asciiJSONSpelling(v string) string {
 		}
 	}
 	return out.String()
+}
+
+// credentialFieldNames are the exact names the name rules mask a value after.
+// It holds whole names only: a longer value that merely contains one of these
+// words is an ordinary secret.
+var credentialFieldNames = append([]string{
+	"api_key", "apikey", "api-key", "x-api-key", "access_key", "secret", "secret_key",
+	"passwd", "auth", "authorization",
+}, sensitiveParams...)
+
+// scrubFieldNames removes the values that are also a credential field name,
+// except where text uses the word as such a name (`token=…`, `"token": …`).
+// Removing it there would hide the name from the name rules that run next, and
+// they would then print the credential that follows it.
+func (s *SecretHeaders) scrubFieldNames(text string) string {
+	for _, name := range s.fieldNames {
+		var out strings.Builder
+		rest := text
+		for {
+			i := strings.Index(rest, name)
+			if i < 0 {
+				break
+			}
+			end := i + len(name)
+			out.WriteString(rest[:i])
+			after := strings.TrimLeft(rest[end:], "\"'\\ ")
+			if strings.HasPrefix(after, "=") || strings.HasPrefix(after, ":") {
+				out.WriteString(name)
+			} else {
+				out.WriteString(secretHeaderMask)
+			}
+			rest = rest[end:]
+		}
+		out.WriteString(rest)
+		text = out.String()
+	}
+	return text
 }
 
 func isAuthScheme(v string) bool {
@@ -128,24 +169,24 @@ func (s *SecretHeaders) Scrub(text string) string {
 	if s == nil || text == "" {
 		return text
 	}
-	whole := len(text)
-	text = s.replacer.Replace(text)
-	if whole < secretHeaderCutAt {
-		return text
-	}
-	cut := 0
-	for _, form := range s.forms {
-		for n := min(len(form)-1, len(text)); n >= minSecretHeaderScrubLen && n > cut; n-- {
-			if strings.HasSuffix(text, form[:n]) {
-				cut = n
-				break
+	tail := ""
+	if len(text) >= secretHeaderCutAt {
+		// The longest whole or cut value the text ends with. It is found
+		// before the replacement, which could split it.
+		cut := 0
+		for _, form := range s.forms {
+			for n := min(len(form), len(text)); n >= minSecretHeaderScrubLen && n > cut; n-- {
+				if strings.HasSuffix(text, form[:n]) {
+					cut = n
+					break
+				}
 			}
 		}
+		if cut > 0 {
+			text, tail = text[:len(text)-cut], secretHeaderMask
+		}
 	}
-	if cut > 0 {
-		text = text[:len(text)-cut] + secretHeaderMask
-	}
-	return text
+	return s.scrubFieldNames(s.replacer.Replace(text)) + tail
 }
 
 // Scrubber returns Scrub as a function, or nil when there is nothing to scrub.
