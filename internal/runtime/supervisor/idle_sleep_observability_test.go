@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
@@ -140,4 +141,28 @@ func TestIdleSleep_FailedWakeFollowsRetryPolicy(t *testing.T) {
 	sup.updateSnapshot(snap, map[string]*ServerState{"s": backoff})
 	plan = sup.computeReconcilePlan(snap, map[string]*ServerState{"s": backoff}, map[string]bool{})
 	require.Equal(t, ActionNone, plan.Actions["s"], "the backoff window is respected")
+}
+
+// ITEM 2: EmitWakeFailed writes a server.wake_failed event with reason "call"
+// and the wake duration, distinct from the reconcile path's reason "retry".
+func TestSupervisor_EmitWakeFailed(t *testing.T) {
+	srv := &config.ServerConfig{Name: "s", Enabled: true, ReconnectOnUse: true}
+	retained := &ServerState{Name: "s", Sleeping: true, Config: srv, Enabled: true}
+	sup, _, _ := idleSleepFixture(t, &config.Config{}, srv, retained)
+
+	events := sup.Subscribe()
+	defer sup.Unsubscribe(events)
+
+	sup.EmitWakeFailed("s", 123)
+
+	select {
+	case ev := <-events:
+		assert.Equal(t, EventServerWakeFailed, ev.Type)
+		assert.Equal(t, "s", ev.ServerName)
+		assert.Equal(t, "call", ev.Payload["reason"])
+		assert.Equal(t, int64(123), ev.Payload["wake_ms"])
+	case <-time.After(2 * time.Second):
+		t.Fatal("no server.wake_failed event emitted")
+	}
+	assert.Len(t, drainWakeEvents(events), 0, "no further wake-failed events")
 }

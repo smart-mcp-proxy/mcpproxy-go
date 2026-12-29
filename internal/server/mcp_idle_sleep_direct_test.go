@@ -412,3 +412,61 @@ func TestIdleSleep_NoSleepingStatusLeavesDirectCatalogUnchanged(t *testing.T) {
 	_, ok = cat.Lookup("live__ping")
 	assert.True(t, ok)
 }
+
+// TestIdleSleep_DirectTwoCallersJoinWake is Spec 144 FR-021 for the direct
+// call-tool path: a second call arriving while the first caller's wake is in
+// flight joins the one connect instead of being refused, and both dispatch on
+// the single woken connection.
+func TestIdleSleep_DirectTwoCallersJoinWake(t *testing.T) {
+	proxy, rt := createTestProxyWithRuntime(t, []*config.ServerConfig{
+		{Name: "sleepy", Enabled: true},
+	})
+	proxy.config.IntentDeclaration = &config.IntentDeclarationConfig{StrictServerValidation: false}
+	up, handshakeEntered, release, _ := startJoinableUpstream(t, proxy, rt, "sleepy", readSpec("echo"))
+	seedWakeContract(t, proxy, "sleepy", "echo", nil)
+	sleepTestServer(t, proxy, rt, "sleepy")
+
+	type answer struct {
+		text string
+		err  error
+	}
+	first := make(chan answer, 1)
+	go func() { text, err := callToolRead(proxy, adminCtx(), "sleepy:echo"); first <- answer{text, err} }()
+	select {
+	case <-handshakeEntered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wake never reached the initialize handshake")
+	}
+	require.Eventually(t, func() bool {
+		c, ok := proxy.upstreamManager.GetClient("sleepy")
+		return ok && c.IsConnecting()
+	}, 5*time.Second, 10*time.Millisecond, "fixture: the wake is inside the handshake")
+
+	second := make(chan answer, 1)
+	go func() { text, err := callToolRead(proxy, adminCtx(), "sleepy:echo"); second <- answer{text, err} }()
+
+	// Join means wait: the second caller must not be refused while the wake is
+	// in flight.
+	select {
+	case got := <-second:
+		t.Fatalf("the second caller returned during the wake: text=%q err=%v", got.text, got.err)
+	case <-time.After(500 * time.Millisecond):
+	}
+
+	close(release)
+	take := func(ch chan answer, who string) answer {
+		select {
+		case got := <-ch:
+			return got
+		case <-time.After(15 * time.Second):
+			t.Fatalf("%s never returned after the wake was released", who)
+			return answer{}
+		}
+	}
+	gotFirst, gotSecond := take(first, "the first caller"), take(second, "the second caller")
+	require.NoError(t, gotFirst.err)
+	require.NoError(t, gotSecond.err)
+	assert.NotContains(t, gotSecond.text, "currently connecting")
+	assert.NotContains(t, gotSecond.text, "is not connected")
+	assert.Equal(t, int64(2), up.count.Load(), "both callers dispatch on the one woken connection")
+}

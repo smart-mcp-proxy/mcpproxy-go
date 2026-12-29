@@ -43,13 +43,22 @@ func newTestPromptUpstreamServer(t *testing.T, promptName string) *mcpserver.MCP
 
 func newTestManager(t *testing.T) *Manager {
 	t.Helper()
+	return newTestManagerWithLogger(t, zap.NewNop())
+}
+
+// newTestManagerWithLogger builds newTestManager on the given logger from the
+// start. Tests that observe the manager's own logs must inject the observer at
+// construction: the manager's background goroutines read the logger field
+// concurrently, so writing it after construction is a data race.
+func newTestManagerWithLogger(t *testing.T, logger *zap.Logger) *Manager {
+	t.Helper()
 	tmpDir := t.TempDir()
 	cfg := &config.Config{DataDir: tmpDir}
 	storageManager, err := storage.NewBoltDB(tmpDir, zap.NewNop().Sugar())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = storageManager.Close() })
 
-	m := NewManager(zap.NewNop(), cfg, storageManager, secret.NewTestWildcardResolver(), nil)
+	m := NewManager(logger, cfg, storageManager, secret.NewTestWildcardResolver(), nil)
 	t.Cleanup(func() { m.DisconnectAll() })
 	return m
 }

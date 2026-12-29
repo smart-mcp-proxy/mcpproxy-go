@@ -62,6 +62,23 @@ func wakeDuration(start, connectAt time.Time) (ms int64, ok bool) {
 	return d.Milliseconds(), true
 }
 
+// EmitWakeFailed reports a definitive sleeper-wake connect failure (reason
+// "call", from the call-route wake in the upstream manager) so the activity
+// log records a server_wake_failed row. The supervisor's own reconcile retry
+// path emits reason "retry"; distinct reasons avoid double-counting a failed
+// call-route wake followed by a successful retry.
+func (s *Supervisor) EmitWakeFailed(serverName string, wakeMs int64) {
+	s.emitEvent(Event{
+		Type:       EventServerWakeFailed,
+		ServerName: serverName,
+		Timestamp:  time.Now(),
+		Payload: map[string]interface{}{
+			"reason":  wakeReasonCall,
+			"wake_ms": wakeMs,
+		},
+	})
+}
+
 // truncateLastError caps an upstream error for status.LastError without
 // splitting a multi-byte rune.
 func truncateLastError(msg string) string {

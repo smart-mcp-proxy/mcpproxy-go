@@ -175,6 +175,17 @@ func (r *Runtime) StartBackgroundInitialization() {
 		})
 		r.logger.Info("Upstream prompts-changed callback registered on upstream manager")
 
+		// ITEM 2: a definitive sleeper-wake connect failure reports
+		// server_wake_failed with reason "call" through the supervisor, so the
+		// activity log records a server_wake_failed row. The reconcile path
+		// keeps reason "retry"; distinct reasons avoid double-counting.
+		if r.supervisor != nil {
+			r.upstreamManager.SetWakeFailedCallback(func(serverName string, wakeMs int64) {
+				r.supervisor.EmitWakeFailed(serverName, wakeMs)
+			})
+			r.logger.Info("Wake-failed callback registered on upstream manager")
+		}
+
 		// #1964: record every request an upstream sends to a client.
 		r.upstreamManager.SetClientRequestObserver(r.EmitActivityClientRequest)
 		// Spec 139: an in-place session re-initialize invalidates the resource

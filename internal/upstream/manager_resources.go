@@ -411,7 +411,7 @@ func (m *Manager) appendRetainedResources(inv *ResourceInventory, templates bool
 // just completed reports its new connection, never the session it slept on.
 func (m *Manager) CurrentResourceStamp(serverName string) (ResourceStamp, bool) {
 	if m.serverIsSleeping(serverName) {
-		if c := m.clientByServerName(serverName); c != nil && c.IsConnected() {
+		if c, _ := m.clientByServerName(serverName); c != nil && c.IsConnected() {
 			return ResourceStamp{client: c, epoch: c.ConnectionEpoch(), session: c.SessionGeneration()}, true
 		}
 		m.retainedResourcesMu.Lock()
@@ -478,24 +478,29 @@ func (m *Manager) resourceClient(serverName string) (*managed.Client, error) {
 
 // ReadResource reads uri from the named server. The server must exist, be
 // enabled, not quarantined, not opted out and connected; a sleeping server is
-// woken first through the same wake helper as every other route (independent
-// of reconnect_on_use), while a server down for any other reason is not
-// reconnected for a resource read, because its announced capabilities (a
-// skills server is never read) are unknown until it is. Every such refusal
-// wraps ErrResourceServerUnavailable.
+// woken first through the one wake flight (independent of reconnect_on_use),
+// while a server down for any other reason is not reconnected for a resource
+// read, because its announced capabilities (a skills server is never read) are
+// unknown until it is. Every such refusal wraps ErrResourceServerUnavailable.
 func (m *Manager) ReadResource(ctx context.Context, serverName, uri string) (*mcp.ReadResourceResult, error) {
-	if m.serverIsSleeping(serverName) {
-		if client := m.clientByServerName(serverName); client != nil &&
-			wakeEligible(client.GetConfig(), client.IsUserLoggedOut(), client.NeedsSignIn()) {
+	if client, _ := m.clientByServerName(serverName); client != nil &&
+		(m.serverIsSleeping(serverName) || client.IsWakeInFlight()) &&
+		wakeEligible(client.GetConfig(), client.IsUserLoggedOut(), client.NeedsSignIn()) {
+		lease, woke, wakeErr := m.WakeLeaseIfSleeping(ctx, serverName, uri)
+		if woke && wakeErr == nil && client.IsConnected() {
+			// Spec 144 FR-018/FR-020: after the wake the address must still
+			// be offered by the fresh listing before anything is read. Every
+			// caller runs its own re-check; only the initiating route releases
+			// the flight (the lease is a no-op for a joiner).
+			recheckErr := m.recheckResourceAfterWake(ctx, client, serverName, uri)
+			lease.Complete()
+			if recheckErr != nil {
+				return nil, recheckErr
+			}
+		} else {
 			// A failed wake falls through: resourceClient answers the
 			// established unavailable refusal for a still-disconnected server.
-			if _, wakeErr := m.wakeClient(ctx, client, serverName, uri, wakeReasonSleep); wakeErr == nil {
-				// Spec 144 FR-018/FR-020: after the wake the address must still
-				// be offered by the fresh listing before anything is read.
-				if recheckErr := m.recheckResourceAfterWake(ctx, client, serverName, uri); recheckErr != nil {
-					return nil, recheckErr
-				}
-			}
+			lease.Complete()
 		}
 	}
 	target, err := m.resourceClient(serverName)
@@ -533,25 +538,59 @@ func (m *Manager) recheckResourceAfterWake(ctx context.Context, client *managed.
 	return fmt.Errorf("resource '%s' is no longer offered by server '%s' after the wake; refusing to read it", uri, serverName)
 }
 
-// JoinWakeTool joins an in-flight wake of serverName and applies the same
-// post-wake release rule as WakeToolIfSleeping: once the shared connect attempt
-// settles, the called tool is re-listed and compared with the approval record
-// captured before the wake. The front door uses it when the retained sleep
-// marker no longer admits a wake (a concurrent wake owns the connect) but the
-// caller still shares that wake instead of being refused: a joiner must never
-// dispatch a tool that changed while the server slept under its old approval.
-// It returns the connection epoch the wake opened.
-func (m *Manager) JoinWakeTool(ctx context.Context, serverName, toolName string, approval *storage.ToolApprovalRecord) (int64, error) {
-	client := m.clientByServerName(serverName)
-	if client == nil {
-		return 0, fmt.Errorf("server '%s' has no client to join", serverName)
+// joinWakeConnect awaits the wake in flight (returning its stored failure, if
+// any) and joins a connect still in progress, returning the connection epoch
+// the wake or connect opened.
+func (m *Manager) joinWakeConnect(ctx context.Context, client *managed.Client, serverName string) (int64, error) {
+	var epoch int64
+	if flightEpoch, joined, ferr := client.JoinWakeFlight(ctx); joined {
+		if ferr != nil {
+			return 0, ferr
+		}
+		epoch = flightEpoch
 	}
-	epoch, err := client.TryReconnectSyncEpoch(ctx)
+	if client.IsConnected() {
+		if epoch == 0 {
+			epoch = client.ObservedConnectionEpoch()
+		}
+		return epoch, nil
+	}
+	// TryReconnectSyncEpoch waits for a live connect instead of refusing
+	// "currently connecting", and shares its epoch.
+	e, err := client.TryReconnectSyncEpoch(ctx)
 	if err != nil {
 		return 0, err
 	}
+	if epoch == 0 {
+		epoch = e
+	}
 	if !client.IsConnected() {
 		return 0, fmt.Errorf("server '%s' did not connect", serverName)
+	}
+	if epoch == 0 {
+		epoch = client.ObservedConnectionEpoch()
+	}
+	return epoch, nil
+}
+
+// JoinWakeTool joins an in-flight wake of serverName and applies the same
+// post-wake release rule as WakeToolIfSleeping: the wake flight is awaited
+// (its stored failure returned), a connect still in progress is joined, and
+// the called tool is re-listed and compared with the approval record captured
+// before the wake. The front door uses it when the retained sleep marker no
+// longer admits a wake (a concurrent wake owns the connect, or the connect
+// edge cleared the marker) but the caller still shares that wake instead of
+// being refused: a joiner must never dispatch a tool that changed while the
+// server slept under its old approval. It returns the connection epoch the
+// wake opened.
+func (m *Manager) JoinWakeTool(ctx context.Context, serverName, toolName string, approval *storage.ToolApprovalRecord) (int64, error) {
+	client, _ := m.clientByServerName(serverName)
+	if client == nil {
+		return 0, fmt.Errorf("server '%s' has no client to join", serverName)
+	}
+	epoch, err := m.joinWakeConnect(ctx, client, serverName)
+	if err != nil {
+		return 0, err
 	}
 	if err := m.recheckToolAfterWake(ctx, serverName, toolName, approval); err != nil {
 		return 0, err

@@ -111,13 +111,13 @@ func TestIdleSleep_ListPromptsKeepsSleepingServerPrompts(t *testing.T) {
 // The wake log names the route's real target (the tool), not a fixed string
 // borrowed from another dispatch path.
 func TestIdleSleep_WakeLogNamesTheToolTarget(t *testing.T) {
-	m, server, fresh := connectWakeFixture(t)
+	// The observer logger rides in from manager construction: writing the
+	// logger field here would race the manager's background goroutines.
+	core, logs := observer.New(zap.InfoLevel)
+	m, server, fresh := connectWakeFixtureWithLogger(t, zap.New(core))
 	client, ok := m.GetClient(server)
 	require.True(t, ok)
 	rec := approvalRecordFor(server, fresh)
-
-	core, logs := observer.New(zap.InfoLevel)
-	m.logger = zap.New(core)
 
 	require.NoError(t, client.Disconnect())
 	m.SetSleepingChecker(func(name string) bool { return name == server })

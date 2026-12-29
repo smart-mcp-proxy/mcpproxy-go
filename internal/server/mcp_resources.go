@@ -362,10 +362,30 @@ func (p *MCPProxyServer) StopResourceRefreshes(timeout time.Duration) {
 // connected upstream servers (FR-012). With the feature off it clears what an
 // earlier refresh registered and otherwise does nothing.
 func (p *MCPProxyServer) RefreshResources() {
+	p.resourceAgg.refreshMu.Lock()
+	defer p.resourceAgg.refreshMu.Unlock()
+	p.refreshResourcesLocked()
+}
+
+// ensureResourceStampFresh rebuilds the aggregated generation only when the
+// published listing of server still belongs to another connection or session
+// than the current one, or was never published. The stale check and the
+// rebuild run under refreshMu, so the owner and the joiners of one wake
+// coalesce into a single rebuild.
+func (p *MCPProxyServer) ensureResourceStampFresh(server string) {
 	agg := &p.resourceAgg
 	agg.refreshMu.Lock()
 	defer agg.refreshMu.Unlock()
+	if cur, ok := p.currentResourceStamp(server); ok && !agg.stale(server, cur) {
+		return
+	}
+	p.refreshResourcesLocked()
+}
 
+// refreshResourcesLocked is the rebuild body of RefreshResources; the caller
+// holds resourceAgg.refreshMu.
+func (p *MCPProxyServer) refreshResourcesLocked() {
+	agg := &p.resourceAgg
 	if !p.resourcesEnabled() || p.upstreamManager == nil {
 		agg.publishMu.Lock()
 		agg.mu.Lock()
@@ -804,30 +824,51 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	// first gate would pin the retained stamp of the session it slept on, and
 	// the send-time gate would then see the epoch the wake opened as a
 	// different session and answer not-found for the first read. The read
-	// below would wake the server anyway, just after the pin. A wake already
-	// in flight is joined, never duplicated, and the aggregation is rebuilt on
-	// the woken connection so every later gate judges that same session.
-	if c, ok := p.upstreamManager.GetClient(server); ok && c != nil && !c.IsConnected() {
-		joinCtx, joinCancel := context.WithTimeout(ctx, resourceWakeJoinTimeout)
-		_ = c.AwaitConnect(joinCtx)
-		joinCancel()
-		if !c.IsConnected() && p.canWakeOnUse(c, server) {
-			if _, _, err := p.upstreamManager.WakeIfSleeping(ctx, server); err != nil {
+	// below would wake the server anyway, just after the pin. The wake is the
+	// server's one wake flight: a caller arriving during the wake (a second
+	// reader, or a reader behind a tool wake) joins it instead of duplicating
+	// it, waits for the initiating route to publish the rebuilt aggregation,
+	// and then pins its gate against that published generation. Only a stale
+	// or missing generation is rebuilt, so owner and joiners coalesce.
+	if c, ok := p.upstreamManager.GetClient(server); ok && c != nil && (!c.IsConnected() || c.IsWakeInFlight()) {
+		joinedFlight := c.IsWakeInFlight()
+		if !c.IsConnected() && !joinedFlight && (c.IsConnecting() || c.IsReconnecting()) {
+			joinCtx, joinCancel := context.WithTimeout(ctx, resourceWakeJoinTimeout)
+			_ = c.AwaitConnect(joinCtx)
+			joinCancel()
+			joinedFlight = c.IsWakeInFlight()
+		}
+		var lease *upstream.WakeLease
+		if !c.IsConnected() || joinedFlight {
+			var woke bool
+			var wakeErr error
+			lease, woke, wakeErr = p.upstreamManager.WakeLeaseIfSleeping(ctx, server, uri)
+			if woke && wakeErr != nil {
 				// Spec 144 FR-043: a service in the way is a refusal the caller
 				// retries, worded for its audience (FR-044a), not a not-found.
-				if message, refused := serviceWaitRefusal(ctx, err); refused {
+				// Another wake failure falls through to the manager's
+				// established unavailable refusal.
+				lease.Complete()
+				if message, refused := serviceWaitRefusal(ctx, wakeErr); refused {
 					return nil, errors.New(message)
 				}
 			}
 		}
+		if joinedFlight {
+			// A joiner waits for the initiating route's post-wake checks and
+			// publication before it pins a stamp.
+			waitCtx, waitCancel := context.WithTimeout(ctx, resourceWakeJoinTimeout)
+			_, _, _ = c.JoinWakeFlight(waitCtx)
+			waitCancel()
+		}
 		if c.IsConnected() {
 			// Rebuild only when the published generation still belongs to the
-			// session the server slept on (a background refresh may have run
-			// already); the rebuild lists every eligible server.
-			if cur, ok := p.currentResourceStamp(server); !ok || p.resourceAgg.stale(server, cur) {
-				p.RefreshResources()
-			}
+			// session the server slept on or was never published (a background
+			// refresh, or the wake's initiating route, may have run already);
+			// the rebuild lists every eligible server.
+			p.ensureResourceStampFresh(server)
 		}
+		lease.Complete()
 	}
 
 	// A refusal by the gate records no row: it gets the answer of an address

@@ -249,15 +249,35 @@ func (p *MCPProxyServer) checkPromptApprovalsAt(prompts []mcp.Prompt, incs map[s
 // offered, and it must pass the same approval verdict a refresh would give it,
 // so a prompt that changed while the server slept is withheld instead of being
 // fetched under its retained approval (Spec 144 FR-018, FR-020).
+//
+// The wake is the server's one wake flight: a second caller arriving while the
+// server sleeps or a wake is in flight joins it and runs the same checks; the
+// initiating caller keeps the flight set until those checks finish, so no
+// caller can fetch in that window. A failed wake returns its stored failure.
 func (p *MCPProxyServer) wakePromptForGet(ctx context.Context, serverName, qualifiedName string) error {
 	if p.upstreamManager == nil {
 		return nil
 	}
-	_, woke, err := p.upstreamManager.WakeIfSleeping(ctx, serverName)
-	if !woke {
-		return nil
+	lease, woke, err := p.upstreamManager.WakeLeaseIfSleeping(ctx, serverName, qualifiedName)
+	if lease != nil {
+		defer lease.Complete()
 	}
-	if err != nil {
+	if !woke {
+		// The retained marker may be gone while a connect (a wake whose marker
+		// the connect edge already cleared, or an ordinary reconnect) is
+		// still finishing: join it and run the same checks instead of
+		// fetching straight away.
+		client, ok := p.upstreamManager.GetClient(serverName)
+		if !ok || client == nil || (!client.IsWakeInFlight() && !client.IsConnecting() && !client.IsReconnecting()) {
+			return nil
+		}
+		if _, joinErr := p.upstreamManager.JoinWakePrompt(ctx, serverName); joinErr != nil {
+			if message, refused := serviceWaitRefusal(ctx, joinErr); refused {
+				return errors.New(message)
+			}
+			return fmt.Errorf("server '%s' is asleep and could not be woken: %w", serverName, joinErr)
+		}
+	} else if err != nil {
 		if message, refused := serviceWaitRefusal(ctx, err); refused {
 			return errors.New(message)
 		}

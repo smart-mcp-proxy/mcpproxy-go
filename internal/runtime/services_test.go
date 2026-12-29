@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -120,6 +121,31 @@ func TestSleepHoldsServiceChange(t *testing.T) {
 	assert.False(t, rt.sleepHoldsServiceChange("b"), "only a sleeping server is held")
 	rt.Supervisor().SetSleepingMarkerForTest("a", false)
 	assert.False(t, rt.sleepHoldsServiceChange("a"))
+}
+
+// TestSleepHoldsServiceChangeHoldsWakeInFlight is Spec 144 FR-042: a service
+// state change must not redial a server whose wake is in flight (or retained
+// in its failed state until the next successful connect) even when the sleep
+// marker itself is not set. Only the wake flight covers that window.
+func TestSleepHoldsServiceChangeHoldsWakeInFlight(t *testing.T) {
+	rt := newFunnelRuntime(t)
+	require.NoError(t, rt.upstreamManager.AddServerConfig("a", &config.ServerConfig{
+		Name: "a", Enabled: true, Protocol: "streamable-http", URL: "http://127.0.0.1:1",
+	}))
+	client, ok := rt.upstreamManager.GetClient("a")
+	require.True(t, ok)
+	assert.False(t, rt.sleepHoldsServiceChange("a"), "nothing holds an idle server")
+
+	flight, owned := client.BeginWakeFlight()
+	require.True(t, owned)
+	assert.True(t, client.IsWakeInFlight(), "the flight is set at wake start")
+	assert.True(t, rt.sleepHoldsServiceChange("a"), "a wake in flight is held against a service-ready redial")
+
+	// A retained failed wake is held too: it stays set until the next
+	// successful connect.
+	flight.FinishConnect(0, errors.New("dial refused"))
+	assert.True(t, client.IsWakeInFlight(), "a failed wake is retained")
+	assert.True(t, rt.sleepHoldsServiceChange("a"), "a retained failed wake is still held")
 }
 
 func drain(ch chan Event) {

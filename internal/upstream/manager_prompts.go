@@ -280,3 +280,15 @@ func (m *Manager) GetPrompt(ctx context.Context, name string, args map[string]st
 	capPromptResultSize(result, maxPromptResultChars, m.logger, serverName, promptName)
 	return result, nil
 }
+
+// JoinWakePrompt joins the wake or connect of serverName for a prompts/get: it
+// awaits the wake flight (its stored failure returned), joins a connect still
+// in progress, and returns the connection epoch. The caller then runs the same
+// post-wake prompt checks as the initiating route.
+func (m *Manager) JoinWakePrompt(ctx context.Context, serverName string) (int64, error) {
+	client, _ := m.clientByServerName(serverName)
+	if client == nil {
+		return 0, fmt.Errorf("server '%s' has no client to join", serverName)
+	}
+	return m.joinWakeConnect(ctx, client, serverName)
+}

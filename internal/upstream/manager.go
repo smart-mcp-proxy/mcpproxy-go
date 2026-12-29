@@ -249,6 +249,17 @@ type Manager struct {
 	// Prompts-changed callback for notifications/prompts/list_changed handling (F13)
 	promptsChangedCallback func(serverName string)
 
+	// wakeSecretsStale marks servers whose secret changed while they were
+	// sleeping. NotifySecretsChanged flags them instead of restarting
+	// (FR-015/FR-021b); the wake path rebuilds the client with fresh secret
+	// resolution before dialing. Keyed by server config name. Guarded by m.mu.
+	wakeSecretsStale map[string]bool
+
+	// wakeFailedCallback reports a definitive sleeper-wake connect failure
+	// (server name, wake ms). Set via SetWakeFailedCallback. Nil disables.
+	// Read under m.mu; invoked without m.mu held.
+	wakeFailedCallback func(serverName string, wakeMs int64)
+
 	// sessionReinitializedCallback runs after an in-place session
 	// re-initialize succeeded (Spec 139).
 	sessionReinitializedCallback func(serverName string)
@@ -720,6 +731,34 @@ func (m *Manager) SetPromptsChangedCallback(callback func(serverName string)) {
 	}
 	m.logger.Debug("Prompts-changed callback set on manager",
 		zap.Int("existing_clients", len(m.clients)))
+}
+
+// MarkWakeSecretsStale flags serverName so that the next sleeper wake rebuilds
+// its client with fresh secret resolution instead of reusing the stale one.
+// Called by Runtime.NotifySecretsChanged for servers the supervisor snapshot
+// marks Sleeping: those servers are not restarted (FR-015/FR-021b), so the
+// change is remembered and applied on wake. A server whose wake is already in
+// flight is not flagged here; the wake path skips the rebuild for that change
+// and logs it (the in-flight wake proceeds with old secrets).
+func (m *Manager) MarkWakeSecretsStale(serverName string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.wakeSecretsStale == nil {
+		m.wakeSecretsStale = make(map[string]bool)
+	}
+	m.wakeSecretsStale[serverName] = true
+	m.logger.Debug("Marked wake secrets stale",
+		zap.String("server", serverName))
+}
+
+// SetWakeFailedCallback installs the callback invoked when a sleeper wake
+// connect definitively fails (never for a service-wait refusal or a caller
+// context abandon). Applied to the manager only; no per-client state.
+func (m *Manager) SetWakeFailedCallback(callback func(serverName string, wakeMs int64)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.wakeFailedCallback = callback
+	m.logger.Debug("Wake-failed callback set on upstream manager")
 }
 
 // SetClientRequestObserver sets the sink for every request an upstream sends
@@ -1774,68 +1813,249 @@ func wakeEligible(cfg *config.ServerConfig, userLoggedOut, needsSignIn bool) boo
 // clientByServerName resolves a client by its CONFIG name. The clients map is
 // keyed by registration id, which in production equals the config name but is
 // not guaranteed to in every construction (tests register under short ids).
-func (m *Manager) clientByServerName(serverName string) *managed.Client {
+// Returns the registration id alongside the client so callers can rebuild by id.
+func (m *Manager) clientByServerName(serverName string) (*managed.Client, string) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	for _, client := range m.clients {
+	for id, client := range m.clients {
 		if client != nil && client.GetConfig() != nil && client.GetConfig().Name == serverName {
-			return client
+			return client, id
 		}
 	}
-	return nil
+	return nil, ""
+}
+
+// WakeLease is a route's handle on the wake flight of a sleeping server. The
+// initiating route owns the flight and must call Complete after its post-wake
+// checks (also on a per-route refusal); a joiner's lease is not owned and
+// Complete is a no-op. A nil lease is valid and Complete-safe (connected
+// client, or a wake that left no flight).
+type WakeLease struct {
+	flight *managed.WakeFlight
+	owned  bool
+	epoch  int64
+}
+
+// Epoch is the connection epoch the wake opened (0 when not connected).
+func (l *WakeLease) Epoch() int64 {
+	if l == nil {
+		return 0
+	}
+	return l.epoch
+}
+
+// Owned reports whether this lease belongs to the wake's initiating route.
+func (l *WakeLease) Owned() bool { return l != nil && l.owned }
+
+// Complete releases the wake flight after the route's post-wake checks.
+func (l *WakeLease) Complete() {
+	if l == nil || !l.owned || l.flight == nil {
+		return
+	}
+	l.flight.Complete()
+}
+
+// WakeLeaseIfSleeping is WakeIfSleeping for a route that runs post-wake checks
+// of its own (prompt scan and approval, resource refresh and publication): the
+// returned lease must be Completed after those checks. woke reports that the
+// server was sleeping or a wake is in flight. A joiner joins the wake in
+// flight (or returns its stored failure) and must not release the owner's
+// flight.
+func (m *Manager) WakeLeaseIfSleeping(ctx context.Context, serverName, target string) (*WakeLease, bool, error) {
+	epoch, woke, lease, err := m.wakeLeaseIfSleeping(ctx, serverName, target)
+	if lease != nil {
+		lease.epoch = epoch
+	}
+	return lease, woke, err
+}
+
+// runSleeperConnect runs the connect of one wake flight on its OWN context,
+// bounded by the server's resolved init_timeout exactly like connectInstanceCtx
+// — never by the initiating caller's context: a caller that gives up must not
+// cancel the shared wake (§ 2 of the review).
+func (m *Manager) runSleeperConnect(flight *managed.WakeFlight, client *managed.Client, serverName, target string) {
+	client.NoteActivity()
+
+	// ITEM 2: measure the wake from the connect attempt so a definitive
+	// failure can be reported as server_wake_failed with reason "call".
+	wakeStart := time.Now()
+
+	m.logger.Info("wake: attempting synchronous reconnect",
+		zap.String("server", serverName),
+		zap.String("target", target),
+		zap.String("reason", wakeReasonSleep),
+		zap.String("state", client.GetState().String()))
+
+	reconnectCtx, cancel := context.WithTimeout(context.Background(),
+		m.resolveConnectTimeout(client.GetConfig(), client.DependsOnDocker()))
+	defer cancel()
+	m.observeConnectDeadline(serverName, reconnectCtx)
+
+	epoch, reconnectErr := client.TryReconnectSyncEpoch(reconnectCtx)
+	if reconnectErr == nil && !client.IsConnected() {
+		reconnectErr = fmt.Errorf("server '%s' did not connect", serverName)
+		epoch = 0
+	}
+	if reconnectErr != nil {
+		var wait *types.ServiceWait
+		if !errors.As(reconnectErr, &wait) {
+			m.logger.Warn("wake: reconnect failed",
+				zap.String("server", serverName),
+				zap.String("reason", wakeReasonSleep),
+				zap.Error(reconnectErr))
+			// ITEM 2: a definitive connect failure (not a service-wait refusal,
+			// not a caller-ctx abandon) reports server_wake_failed.
+			m.mu.RLock()
+			cb := m.wakeFailedCallback
+			m.mu.RUnlock()
+			if cb != nil {
+				cb(serverName, time.Since(wakeStart).Milliseconds())
+			}
+		}
+		// FinishConnect clears the flight for a ServiceWait (a refusal, never
+		// a failed wake) and retains it in the failed state otherwise.
+		flight.FinishConnect(0, reconnectErr)
+		return
+	}
+	m.logger.Info("wake: reconnect succeeded",
+		zap.String("server", serverName),
+		zap.String("target", target),
+		zap.String("reason", wakeReasonSleep))
+	m.logger.Info("server woken on use",
+		zap.String("server", serverName),
+		zap.String("reason", wakeReasonSleep))
+	flight.FinishConnect(epoch, nil)
+}
+
+// wakeLeaseIfSleeping is the one sleeper wake acquisition. It starts the
+// client's single wake flight or joins the one in flight, waits for its
+// connect under the caller's own ctx, and hands the initiating route a lease
+// it completes after its post-wake checks. A failed flight stays set until
+// the next successful connect: every caller meanwhile gets the stored error
+// and no second dial starts.
+func (m *Manager) wakeLeaseIfSleeping(ctx context.Context, serverName, target string) (epoch int64, woke bool, lease *WakeLease, err error) {
+	client, id := m.clientByServerName(serverName)
+	if client == nil {
+		return 0, false, nil, nil
+	}
+	cfg := client.GetConfig()
+	if !wakeEligible(cfg, client.IsUserLoggedOut(), client.NeedsSignIn()) {
+		return 0, false, nil, nil
+	}
+	flightActive := client.IsWakeInFlight()
+	sleeping := m.serverIsSleeping(serverName)
+	if !sleeping && !flightActive {
+		return 0, false, nil, nil
+	}
+	if client.IsConnected() {
+		// A connected client is awake whatever the retained marker says; a
+		// caller inside a wake's post-check window joins that connection and
+		// runs its own checks.
+		return client.ObservedConnectionEpoch(), true, nil, nil
+	}
+	if !flightActive {
+		// FR-022: a failed wake is a real failure and the server is back on
+		// the ordinary retry policy. An on-demand wake is still admitted, but
+		// it must not redial before the client's backoff window elapses. A
+		// cleanly slept server has no failure history and passes. A flight in
+		// progress or retained failed is joined instead of re-checked.
+		if info := client.GetConnectionInfo(); !info.ShouldAutoReconnect(time.Now()) {
+			return 0, false, nil, nil
+		}
+		// Spec 144 FR-043: the wake meets the service gate before it stamps
+		// activity or launches anything. A wait refuses the caller at once;
+		// the server stays Sleeping and no backoff starts, because the server
+		// itself did not fail. The connect checks the gate again for the race.
+		if wait := m.waitForServices(cfg.DependsOn); wait != nil {
+			return 0, true, nil, &WakeWaitingForServiceError{Server: serverName, Wait: wait}
+		}
+	}
+
+	// ITEM 1: if a secret changed while this server slept, rebuild the client
+	// with fresh secret resolution before dialing, so the wake uses the new
+	// value. Skip (and log) when a wake is already in flight on the old
+	// client: the in-flight wake proceeds with old secrets and a later change
+	// re-marks.
+	m.mu.Lock()
+	stale := m.wakeSecretsStale[serverName]
+	delete(m.wakeSecretsStale, serverName)
+	m.mu.Unlock()
+	if stale {
+		if client.IsWakeInFlight() {
+			m.logger.Info("Skipping secret-change client rebuild: wake already in flight",
+				zap.String("server", serverName))
+		} else {
+			gen := client.Generation()
+			fresh, err := m.ReplaceInstanceAt(id, gen, client, cfg)
+			if err != nil {
+				m.logger.Warn("Failed to rebuild client for changed secret",
+					zap.String("server", serverName),
+					zap.Error(err))
+				return 0, true, nil, err
+			}
+			client = fresh
+			cfg = client.GetConfig()
+			m.logger.Info("Rebuilt client with fresh secret resolution before wake",
+				zap.String("server", serverName),
+				zap.Uint64("instance", uint64(client.InstanceID())))
+		}
+	}
+
+	flight, owned := client.BeginWakeFlight()
+	if owned {
+		go m.runSleeperConnect(flight, client, serverName, target)
+	}
+	epoch, connectErr, waitErr := flight.WaitConnect(ctx)
+	if waitErr != nil {
+		// The initiating route's context ended: the shared wake keeps running
+		// on its own context, and a later connect success releases the flight.
+		if owned {
+			flight.Abandon()
+		}
+		return 0, true, nil, fmt.Errorf("server '%s' did not wake within the caller's deadline: %w", serverName, waitErr)
+	}
+	if connectErr != nil {
+		var wait *types.ServiceWait
+		if errors.As(connectErr, &wait) {
+			return 0, true, nil, &WakeWaitingForServiceError{Server: serverName, Wait: wait}
+		}
+		return 0, true, nil, connectErr
+	}
+	if !client.IsConnected() {
+		if owned {
+			flight.Complete()
+		}
+		return 0, true, nil, fmt.Errorf("server '%s' did not connect", serverName)
+	}
+	if owned {
+		return epoch, true, &WakeLease{flight: flight, owned: true, epoch: epoch}, nil
+	}
+	return epoch, true, &WakeLease{epoch: epoch}, nil
 }
 
 // WakeIfSleeping wakes serverName only when the supervisor says it is
 // sleeping, independent of reconnect_on_use. woke reports that the server was
 // sleeping and a wake was attempted; err is the wake failure. The epoch is the
-// connection generation captured at connect completion (0 on failure).
+// connection epoch captured at connect completion (0 on failure). It carries
+// no post-wake checks of its own, so the flight is released once the connect
+// settles.
 func (m *Manager) WakeIfSleeping(ctx context.Context, serverName string) (int64, bool, error) {
-	return m.wakeIfSleeping(ctx, serverName, "wake")
-}
-
-// wakeIfSleeping is WakeIfSleeping with the log target named by the caller:
-// the tool name for a tool route, the URI for a resource read, "wake" when no
-// narrower target exists. Without it every route logged the same target.
-func (m *Manager) wakeIfSleeping(ctx context.Context, serverName, target string) (epoch int64, woke bool, err error) {
-	client := m.clientByServerName(serverName)
-	if client == nil {
-		return 0, false, nil
+	epoch, woke, lease, err := m.wakeLeaseIfSleeping(ctx, serverName, "wake")
+	if lease != nil {
+		lease.Complete()
 	}
-	if !m.serverIsSleeping(serverName) {
-		return 0, false, nil
-	}
-	cfg := client.GetConfig()
-	if !wakeEligible(cfg, client.IsUserLoggedOut(), client.NeedsSignIn()) {
-		return 0, false, nil
-	}
-	if client.IsConnected() {
-		return client.ObservedConnectionEpoch(), true, nil
-	}
-	// FR-022: a failed wake is a real failure and the server is back on the
-	// ordinary retry policy. An on-demand wake is still admitted, but it must
-	// not redial before the client's backoff window elapses. A cleanly slept
-	// server has no failure history and passes.
-	if info := client.GetConnectionInfo(); !info.ShouldAutoReconnect(time.Now()) {
-		return 0, false, nil
-	}
-	// Spec 144 FR-043: the wake meets the service gate before it stamps
-	// activity or launches anything. A wait refuses the caller at once; the
-	// server stays Sleeping and no backoff starts, because the server itself
-	// did not fail. The connect checks the gate again for the race.
-	if wait := m.waitForServices(cfg.DependsOn); wait != nil {
-		return 0, true, &WakeWaitingForServiceError{Server: serverName, Wait: wait}
-	}
-	epoch, err = m.wakeClient(ctx, client, serverName, target, wakeReasonSleep)
-	return epoch, true, err
+	return epoch, woke, err
 }
 
 // WakeToolIfSleeping is the tool-route wake: WakeIfSleeping plus the release
 // rule for the called tool. approval is the record the dispatch gate read
 // BEFORE the wake (never a fresh read: the connect edge kicks discovery,
 // which may rewrite it); after the wake the fresh listing on the new
-// connection must still carry the same definition.
+// connection must still carry the same definition. Every caller — the
+// initiating route and a joiner — runs its own re-check; the owner releases
+// the flight after it, on success and on refusal.
 func (m *Manager) WakeToolIfSleeping(ctx context.Context, serverName, toolName string, approval *storage.ToolApprovalRecord) (int64, bool, error) {
-	epoch, woke, err := m.wakeIfSleeping(ctx, serverName, toolName)
+	epoch, woke, lease, err := m.wakeLeaseIfSleeping(ctx, serverName, toolName)
 	if !woke {
 		return epoch, false, nil
 	}
@@ -1846,8 +2066,14 @@ func (m *Manager) WakeToolIfSleeping(ctx context.Context, serverName, toolName s
 		}
 		return 0, true, fmt.Errorf("server '%s' is asleep and could not be woken: %w", serverName, err)
 	}
-	if err := m.recheckToolAfterWake(ctx, serverName, toolName, approval); err != nil {
-		return 0, true, err
+	if recheckErr := m.recheckToolAfterWake(ctx, serverName, toolName, approval); recheckErr != nil {
+		if lease != nil {
+			lease.Complete()
+		}
+		return 0, true, recheckErr
+	}
+	if lease != nil {
+		lease.Complete()
 	}
 	return epoch, true, nil
 }
@@ -1855,7 +2081,7 @@ func (m *Manager) WakeToolIfSleeping(ctx context.Context, serverName, toolName s
 // recheckToolAfterWake re-lists the woken connection and confirms the called
 // tool is still offered with the definition its approval record describes.
 func (m *Manager) recheckToolAfterWake(ctx context.Context, serverName, toolName string, approval *storage.ToolApprovalRecord) error {
-	client := m.clientByServerName(serverName)
+	client, _ := m.clientByServerName(serverName)
 	if client == nil {
 		return fmt.Errorf("server '%s' woke but has no client; refusing to dispatch under the retained approval", serverName)
 	}
@@ -2925,13 +3151,17 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 			return
 		}
 
-		// Spec 144 FR-015/FR-021b: a sleeping server is never started by a
-		// background path. The OAuth completion monitor is one (config-change
-		// and token-monitor triggers reach here too), so check before the
-		// teardown below, which would erase the sleep marker. A front-door
-		// call or a manual door wakes the server instead.
-		if m.serverIsSleeping(serverName) {
-			m.logger.Info("Connection retry skipped: server is sleeping",
+		// Spec 144 FR-015/FR-021b/FR-042: a sleeping server is never started
+		// by a background path, and a wake in progress (or retained in its
+		// failed state until the next successful connect) is never torn down
+		// or redialed by one: a service-ready event reaches this worker while
+		// the wake is still connecting, and the teardown below would erase the
+		// sleep marker and destroy the shared flight. The OAuth completion
+		// monitor is a background path too (config-change and token-monitor
+		// triggers reach here). A front-door call or a manual door wakes the
+		// server instead.
+		if m.serverIsSleeping(serverName) || client.IsWakeInFlight() {
+			m.logger.Info("Connection retry skipped: server is sleeping or a wake is in flight",
 				zap.String("server", serverName))
 			return
 		}

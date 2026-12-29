@@ -275,34 +275,36 @@ func TestIdleSleep_JoinRechecksApproval(t *testing.T) {
 	seedWakeContract(t, proxy, "sleepy", "echo", changedSchema)
 	sleepTestServer(t, proxy, rt, "sleepy")
 
-	// A bare reconnect owns the connect (it is not a tool wake, so it runs no
-	// approval re-check of its own).
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	client, ok := proxy.upstreamManager.GetClient("sleepy")
-	require.True(t, ok)
-	joinDone := make(chan error, 1)
-	go func() { joinDone <- client.TryReconnectSync(ctx) }()
-	select {
-	case <-handshakeEntered:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the reconnect never reached the initialize handshake")
-	}
-	// The marker is gone while the connect is still winding down (the connect
-	// edge clears it), so the wake helper reports nothing to wake and the
-	// caller takes the join branch.
-	rt.Supervisor().SetSleepingMarkerForTest("sleepy", false)
-
 	type answer struct {
 		text string
 		err  error
 	}
+	// The first caller starts a real wake flight (the sleeper path, so the
+	// flight stays set through its post-wake check).
+	first := make(chan answer, 1)
+	go func() {
+		text, err := callToolRead(proxy, adminCtx(), "sleepy:echo")
+		first <- answer{text, err}
+	}()
+	select {
+	case <-handshakeEntered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wake never reached the initialize handshake")
+	}
+	require.Eventually(t, func() bool {
+		c, ok := proxy.upstreamManager.GetClient("sleepy")
+		return ok && c.IsConnecting() && c.IsWakeInFlight()
+	}, 5*time.Second, 10*time.Millisecond, "fixture: the wake flight is inside the handshake")
+	// The marker is gone while the connect is still winding down (the connect
+	// edge clears it), so only the wake flight admits the second caller.
+	rt.Supervisor().SetSleepingMarkerForTest("sleepy", false)
+
 	callDone := make(chan answer, 1)
 	go func() {
 		text, err := callToolRead(proxy, adminCtx(), "sleepy:echo")
 		callDone <- answer{text, err}
 	}()
-	// Join means wait: it must not return before the shared attempt settles.
+	// Join means wait: it must not return before the shared wake settles.
 	select {
 	case got := <-callDone:
 		t.Fatalf("the caller returned before the joined wake settled: text=%q err=%v", got.text, got.err)
@@ -310,8 +312,9 @@ func TestIdleSleep_JoinRechecksApproval(t *testing.T) {
 	}
 
 	close(release)
-	require.NoError(t, <-joinDone)
 	got := <-callDone
 	assert.Contains(t, got.text, "changed while the server was sleeping")
-	assert.Equal(t, int64(0), up.count.Load(), "the changed tool must never be dispatched by a joiner")
+	gotFirst := <-first
+	assert.Contains(t, gotFirst.text, "changed while the server was sleeping")
+	assert.Equal(t, int64(0), up.count.Load(), "the changed tool must never be dispatched by the wake or a joiner")
 }

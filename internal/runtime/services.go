@@ -115,16 +115,24 @@ func (r *Runtime) onServiceStateChange(svc config.ServiceConfig, from, to servic
 // this server alone (Spec 144 FR-042). A sleeping server stays enabled, so its
 // service keeps running and is still wanted; the service's own state changes
 // never wake it and never disconnect it (its retained lists stay published and
-// no loss row is written). A wake in progress is neither torn down nor
-// redialed: the sleep marker stays set until the connect edge, so it covers the
-// wake too. Only a sleeping server is held: an ordinary reconnect is not a wake
-// and keeps the normal teardown/redial behavior.
+// no loss row is written). A wake in progress (or retained in its failed state
+// until the next successful connect) is neither torn down nor redialed: the
+// sleep marker stays set only until the connect edge, so the client's wake
+// flight covers the rest of the wake as well. Only a sleeping server or a wake
+// is held: an ordinary reconnect is not a wake and keeps the normal
+// teardown/redial behavior.
 func (r *Runtime) sleepHoldsServiceChange(name string) bool {
-	if r.supervisor == nil {
-		return false
+	if r.supervisor != nil {
+		if state, ok := r.supervisor.CurrentSnapshot().Servers[name]; ok && state != nil && state.Sleeping {
+			return true
+		}
 	}
-	state, ok := r.supervisor.CurrentSnapshot().Servers[name]
-	return ok && state != nil && state.Sleeping
+	if r.upstreamManager != nil {
+		if client, ok := r.upstreamManager.GetClient(name); ok && client != nil && client.IsWakeInFlight() {
+			return true
+		}
+	}
+	return false
 }
 
 // connectReleasedServer connects a server that no longer waits for a service,

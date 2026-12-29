@@ -1109,7 +1109,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 	// in flight and returns its result (Spec 144 A4/FR-021) instead of
 	// falling through to a not-connected error.
 	wakeAdmitted := !certified.certified() && !client.IsConnected() && u.proxy != nil &&
-		(client.IsReconnecting() || (!client.IsConnecting() && u.proxy.canWakeOnUse(client, serverName)))
+		(client.IsWakeInFlight() || (!client.IsConnecting() && u.proxy.canWakeOnUse(client, serverName)))
 	if wakeAdmitted {
 		var wakeErr error
 		pinnedEpoch, wakeErr = u.proxy.wakeForDispatch(dispatchCtx, client, serverName, toolName, true, gate.approval)

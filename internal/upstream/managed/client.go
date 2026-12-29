@@ -146,6 +146,13 @@ type Client struct {
 	reconnectMu         sync.Mutex
 	reconnectInProgress bool
 
+	// wakeFlightMu guards wakeFlight, the single wake of a sleeping server
+	// (wake_flight.go). A wake stays set through connect and the initiating
+	// route's post-wake checks, and in a failed state until the next
+	// successful connect. It is set only by the sleeper wake path.
+	wakeFlightMu sync.Mutex
+	wakeFlight   *wakeFlightState
+
 	// Tool count caching to reduce upstream ListTools calls
 	toolCountMu   sync.RWMutex
 	toolCount     int
@@ -877,13 +884,17 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	// The failure counter is reset in the same epochMu section, so a probe
 	// of the previous connection that fails after this point cannot add debt
 	// to the new one (see recordHealthCheckFailureFor).
+	newEpoch := nextConnectionEpoch()
 	mc.epochMu.Lock()
-	mc.connectionEpoch.Store(nextConnectionEpoch())
+	mc.connectionEpoch.Store(newEpoch)
 	mc.resetHealthCheckFailures()
 	mc.connectsInFlight.Add(-1)
 	connectInFlight = false
 	mc.epochMu.Unlock()
 	mc.connectSuccesses.Add(1)
+	// A successful connect clears a failed wake retained for the next connect,
+	// and releases a wake its initiating route abandoned (wake_flight.go).
+	mc.onConnectSuccessWakeFlight(newEpoch)
 
 	// A successful connection opens a fresh age window and is itself
 	// an activity edge, so a newly connected server starts idle counting at

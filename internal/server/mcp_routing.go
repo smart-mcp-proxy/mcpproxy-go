@@ -981,7 +981,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 			// A second caller during a wake is admitted: the wake path joins
 			// the attempt already in flight and returns its result instead of
 			// answering "currently connecting" (Spec 144 A4/FR-021).
-			wakeAdmitted := !client.IsConnected() && (client.IsReconnecting() || (!client.IsConnecting() && p.canWakeOnUse(client, serverName)))
+			wakeAdmitted := !client.IsConnected() && (client.IsWakeInFlight() || (!client.IsConnecting() && p.canWakeOnUse(client, serverName)))
 			if wakeAdmitted {
 				var wakeErr error
 				pinnedWakeEpoch, wakeErr = p.wakeForDispatch(dispatchCtx, client, serverName, toolName, true, directApproval)

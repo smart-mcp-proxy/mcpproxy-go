@@ -3333,14 +3333,16 @@ func (p *MCPProxyServer) wakeForDispatch(ctx context.Context, client *managed.Cl
 	}
 	if !woke {
 		// The caller may have been admitted while a wake was already in
-		// flight: the connect edge clears the retained sleep marker as the
-		// attempt completes, so the manager can report nothing to wake while
-		// the client is still finishing it. Join that one attempt through
-		// JoinWakeTool instead of refusing this caller (Spec 144 A4/FR-021);
-		// it applies the same post-wake approval re-check WakeToolIfSleeping
-		// does, so a joiner can never dispatch a tool that changed while the
-		// server slept under its old approval.
-		if client.IsReconnecting() || client.IsConnecting() {
+		// flight or already connected: the connect edge clears the retained
+		// sleep marker as the attempt completes, so the manager can report
+		// nothing to wake while the client is still finishing (or has just
+		// finished) the wake. Join that wake through JoinWakeTool instead of
+		// refusing this caller (Spec 144 A4/FR-021); it awaits the flight (or
+		// its stored failure), joins a live connect, and applies the same
+		// post-wake approval re-check WakeToolIfSleeping does, so a joiner can
+		// never dispatch a tool that changed while the server slept under its
+		// old approval.
+		if client.IsConnected() || client.IsConnecting() || client.IsReconnecting() || client.IsWakeInFlight() {
 			joined, joinErr := p.upstreamManager.JoinWakeTool(ctx, serverName, toolName, approval)
 			if joinErr != nil {
 				return 0, joinErr
@@ -3923,7 +3925,7 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		// A second caller during a wake is admitted too: the wake path joins
 		// the attempt already in flight and returns its result (Spec 144
 		// A4/FR-021) instead of answering "currently connecting".
-		wakeAdmitted := !client.IsConnected() && (client.IsReconnecting() || (!client.IsConnecting() && p.canWakeOnUse(client, serverName)))
+		wakeAdmitted := !client.IsConnected() && (client.IsWakeInFlight() || (!client.IsConnecting() && p.canWakeOnUse(client, serverName)))
 		if !client.IsConnected() && !wakeAdmitted {
 			state := client.GetState()
 			errMsg := ""
@@ -4602,7 +4604,7 @@ func (p *MCPProxyServer) handleCallTool(ctx context.Context, request mcp.CallToo
 
 		// A second caller during a wake is admitted so the wake path joins the
 		// attempt in flight (Spec 144 A4/FR-021).
-		wakeAdmitted := !client.IsConnected() && (client.IsReconnecting() || (!client.IsConnecting() && p.canWakeOnUse(client, serverName)))
+		wakeAdmitted := !client.IsConnected() && (client.IsWakeInFlight() || (!client.IsConnecting() && p.canWakeOnUse(client, serverName)))
 		if !client.IsConnected() && !wakeAdmitted {
 			state := client.GetState()
 			errMsg := ""
