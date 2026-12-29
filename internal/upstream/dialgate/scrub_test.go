@@ -71,3 +71,10 @@ func TestScrubResponse_KeepsProtocolWords(t *testing.T) {
 	assert.Equal(t, "[x]: [x]", res.Content[0].(mcp.TextContent).Text)
 	assert.NotContains(t, string(out.Result), `"text":"text"`)
 }
+
+func TestScrubResponse_ScrubsKeysOfFreeFormPayloads(t *testing.T) {
+	in := `{"isError":true,"content":[{"Type":"text","text":"SECRET"},{"type":"tool_use","input":{"SECRET":1}}]}`
+	out := scrubResponse("tools/call", &transport.JSONRPCResponse{Result: json.RawMessage(in)},
+		func(s string) string { return strings.NewReplacer("SECRET", "[x]", "text", "[y]").Replace(s) })
+	assert.JSONEq(t, `{"isError":true,"content":[{"Type":"text","text":"[x]"},{"type":"tool_use","input":{"[x]":1}}]}`, string(out.Result))
+}

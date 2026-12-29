@@ -41,6 +41,7 @@ func TestSecretHeaders_Scrub(t *testing.T) {
 		`{"m":"caf\u00e9-\ud83d\ude00"}`: `{"m":"[REDACTED]"}`,
 		"?token=opaque":                  "?token=opaque", // left for the name rule
 		"rejected password":              "rejected [REDACTED]",
+		"u=a%3Fapi_key%3Dopaque":         "u=a%3Fapi_key%3Dopaque",
 		"password=opaque":                "password=opaque",
 		`{"api_key": "opaque"}`:          `{"api_key": "opaque"}`,
 		`{"m":"caf\u00e9&blue"}`:         `{"m":"[REDACTED]"}`,

@@ -3,6 +3,7 @@ package dialgate
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -72,11 +73,15 @@ func scrubContent(v any, scrub func(string) string) (any, bool) {
 	case map[string]any:
 		out, changed := make(map[string]any, len(x)), false
 		for k, e := range x {
-			if k == "type" && isContentType(e) {
+			if strings.EqualFold(k, "type") && isContentType(e) {
 				out[k] = e
 				continue
 			}
-			c, ch := scrubContent(e, scrub)
+			clean := scrubContent
+			if k == "input" || k == "structuredContent" || k == "_meta" {
+				clean = scrubValue // free-form payload: its keys are upstream text
+			}
+			c, ch := clean(e, scrub)
 			out[k], changed = c, changed || ch
 		}
 		return out, changed

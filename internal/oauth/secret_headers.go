@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -125,6 +126,10 @@ var credentialFieldNames = append([]string{
 	"passwd", "auth", "authorization",
 }, sensitiveParams...)
 
+// usedAsFieldName matches what follows a field name, percent-encoded any number
+// of times when a URL is nested in another one.
+var usedAsFieldName = regexp.MustCompile(`^(?:[=:]|%(?:25)*3[DdAa])`)
+
 // scrubFieldNames removes the values that are also a credential field name,
 // except where text uses the word as such a name (`token=…`, `"token": …`).
 // Removing it there would hide the name from the name rules that run next, and
@@ -141,7 +146,7 @@ func (s *SecretHeaders) scrubFieldNames(text string) string {
 			end := i + len(name)
 			out.WriteString(rest[:i])
 			after := strings.TrimLeft(rest[end:], "\"'\\ ")
-			if strings.HasPrefix(after, "=") || strings.HasPrefix(after, ":") {
+			if usedAsFieldName.MatchString(after) {
 				out.WriteString(name)
 			} else {
 				out.WriteString(secretHeaderMask)
