@@ -974,3 +974,14 @@ func TestBleveIndex_SearchBareSegment(t *testing.T) {
 		assert.Nil(t, bareSegmentQuery("a b c"))
 	})
 }
+
+func TestManager_ForProfileAfterCloseReturnsError(t *testing.T) {
+	mgr, err := NewManager(t.TempDir(), zap.NewNop())
+	require.NoError(t, err)
+
+	require.NoError(t, mgr.Close())
+
+	pm, err := mgr.ForProfile("alpha")
+	assert.ErrorIs(t, err, ErrManagerClosed)
+	assert.Nil(t, pm)
+}

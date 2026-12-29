@@ -2999,8 +2999,8 @@ func (r *Runtime) HandleUpstreamServerChange(ctx context.Context) {
 	go func() {
 		if err := r.DiscoverAndIndexTools(ctx); err != nil {
 			r.logger.Error("Failed to update tool index after upstream change", zap.Error(err))
+			r.cleanupOrphanedIndexEntries()
 		}
-		r.cleanupOrphanedIndexEntries()
 
 		// Emit event AFTER tool discovery completes so frontend gets fresh stats
 		r.emitServersChanged("tools_indexed", map[string]any{
@@ -3058,6 +3058,9 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 				deleteErr = err
 				break
 			}
+			if h := r.testHooks.afterOrphanDeletePage; h != nil {
+				h(indexedServer, deleted, more)
+			}
 			if !more {
 				break
 			}
@@ -3070,14 +3073,14 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 				zap.String("server", indexedServer),
 				zap.Int("deleted_before_error", totalDeleted),
 				zap.Error(deleteErr))
-			// Purge from per-profile indexes directly rather than rebuilding
-			// from the shared index so leftover docs from a partial failure are
-			// not copied back into profile indexes (issue #2478).
-			r.purgeServerFromProfiles(indexedServer)
 		} else {
 			removedCount++
-			r.reindexAffectedProfiles(indexedServer)
 		}
+		// Purge from per-profile indexes directly in bounded pages with an
+		// ownership re-check under captureSnapLock so leftover shared docs
+		// are never copied back and re-enabled servers never lose fresh
+		// profile documents (issue #2478).
+		r.purgeServerFromProfiles(indexedServer)
 	}
 
 	r.logger.Debug("Orphaned index cleanup completed",

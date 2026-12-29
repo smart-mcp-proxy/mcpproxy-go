@@ -102,6 +102,9 @@ type commitTestHooks struct {
 	// findOrphanedIndexServers identifies an orphan and before acquiring
 	// captureSnapLock to re-check ownership and delete its tools (issue #2427).
 	beforeOrphanDeleteLock func(serverName string)
+	// afterOrphanDeletePage runs in cleanupOrphanedIndexEntries after
+	// releasing captureSnapLock at the end of each deleted page.
+	afterOrphanDeletePage func(serverName string, deleted int, more bool)
 }
 
 // workerActHooks are the Spec 116 PR3 worker seams (plan.md §Test seams).

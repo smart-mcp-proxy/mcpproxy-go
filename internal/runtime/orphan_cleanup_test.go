@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -286,10 +287,15 @@ func TestCleanupOrphanedIndexEntries_ReconcilesProfileIndexAfterPurge(t *testing
 	indexTwoTools(t, rt, "kept")
 	indexTwoTools(t, rt, "quarantined")
 	rt.reindexAffectedProfiles("kept")
-	rt.reindexAffectedProfiles("quarantined")
 
 	pm, err := rt.indexManager.ForProfile("alpha")
 	require.NoError(t, err)
+	// Simulate stale quarantined docs that were present in the profile index
+	// before the server was quarantined.
+	require.NoError(t, pm.BatchIndexTools([]*config.ToolMetadata{
+		{Name: "quarantined:tool_a", ServerName: "quarantined", Description: "stale a"},
+		{Name: "quarantined:tool_b", ServerName: "quarantined", Description: "stale b"},
+	}))
 	staleBefore, err := pm.GetToolsByServer("quarantined")
 	require.NoError(t, err)
 	require.Len(t, staleBefore, 2, "precondition: profile holds stale quarantined tools")
@@ -309,25 +315,27 @@ func TestCleanupOrphanedIndexEntries_ReconcilesProfileIndexAfterPurge(t *testing
 	assert.Len(t, profKept, 2, "unrelated server tools in profile index must remain")
 }
 
-// Issue #2478 (item 2a): quarantining a server by editing the config file on
-// disk and reloading must run orphan cleanup so stale indexed tools are purged.
-func TestReloadConfiguration_RunsOrphanCleanupOnConfigFileQuarantine(t *testing.T) {
-	const name = "file-quarantined"
+// Issue #2478 (item 2a): ReloadConfiguration must run orphan cleanup so
+// residual documents of an already-quarantined server (not covered by
+// commitIndexPurge, which only purges newly transitioned entries on whole-file
+// reloads) are purged on disk reload.
+func TestReloadConfiguration_RunsOrphanCleanupForResidualQuarantinedDocs(t *testing.T) {
+	const name = "already-quarantined"
 	rt, cfgPath := newSpec116Runtime(t, nil,
-		explicitServer(&config.ServerConfig{Name: name, URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true}),
+		explicitServer(&config.ServerConfig{Name: name, URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true, Quarantined: true}),
 	)
+	// Simulate residual tools left behind in the shared index after a prior
+	// failed purge while the server is already marked quarantined in config
+	// and storage.
 	indexTwoTools(t, rt, name)
 
-	// Simulate editing the config file on disk to quarantine the server.
+	// Trigger a config file reload that touches an unrelated setting so
+	// commitIndexPurge sees no quarantine transition for `name`.
 	raw, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
 	var diskCfg config.Config
 	require.NoError(t, json.Unmarshal(raw, &diskCfg))
-	for _, sc := range diskCfg.Servers {
-		if sc != nil && sc.Name == name {
-			sc.Quarantined = true
-		}
-	}
+	diskCfg.TopK = 15
 	updated, err := json.MarshalIndent(&diskCfg, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(cfgPath, updated, 0600))
@@ -337,7 +345,128 @@ func TestReloadConfiguration_RunsOrphanCleanupOnConfigFileQuarantine(t *testing.
 
 	tools, err := rt.indexManager.GetToolsByServer(name)
 	require.NoError(t, err)
-	assert.Empty(t, tools, "config-file quarantine reload must leave no tools indexed")
+	assert.Empty(t, tools, "reload orphan cleanup must purge residual docs of already-quarantined servers")
+}
+
+// Issue #2478 review #2: purgeServerFromProfiles must re-check index ownership
+// under captureSnapLock so a server that was re-enabled and re-indexed in the
+// window after a failed purge does not lose its fresh profile documents.
+func TestPurgeServerFromProfiles_SkipsReEnabledIndexOwner(t *testing.T) {
+	rt, _ := newSpec116Runtime(t, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{
+			{Name: "alpha", Servers: []string{"re-enabled", "still-quarantined"}},
+		}
+	},
+		explicitServer(&config.ServerConfig{Name: "re-enabled", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true}),
+		explicitServer(&config.ServerConfig{Name: "still-quarantined", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true, Quarantined: true}),
+	)
+
+	pm, err := rt.indexManager.ForProfile("alpha")
+	require.NoError(t, err)
+	require.NoError(t, pm.BatchIndexTools([]*config.ToolMetadata{
+		{Name: "re-enabled:fresh", ServerName: "re-enabled", Description: "fresh tool"},
+		{Name: "still-quarantined:stale", ServerName: "still-quarantined", Description: "stale tool"},
+	}))
+
+	// re-enabled is an index owner: purgeServerFromProfiles must keep its docs.
+	rt.purgeServerFromProfiles("re-enabled")
+	freshAfter, err := pm.GetToolsByServer("re-enabled")
+	require.NoError(t, err)
+	assert.Len(t, freshAfter, 1, "purgeServerFromProfiles must not wipe fresh profile docs of an active index owner")
+
+	// still-quarantined is NOT an index owner: purgeServerFromProfiles must remove its docs.
+	rt.purgeServerFromProfiles("still-quarantined")
+	staleAfter, err := pm.GetToolsByServer("still-quarantined")
+	require.NoError(t, err)
+	assert.Empty(t, staleAfter, "purgeServerFromProfiles must purge non-owner server docs from profile index")
+}
+
+// Issue #2478 review #3: when a partial shared-index purge leaves quarantined
+// server documents behind, reconciling/rebuilding a profile must skip non-owner
+// servers so quarantined descriptions are never copied back into profile indexes.
+func TestReconcileProfileIndexes_SkipsQuarantinedLeftoverDocsInSharedIndex(t *testing.T) {
+	rt, _ := newSpec116Runtime(t, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{
+			{Name: "alpha", Servers: []string{"kept", "quarantined"}},
+		}
+	},
+		explicitServer(&config.ServerConfig{Name: "kept", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true}),
+		explicitServer(&config.ServerConfig{Name: "quarantined", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true, Quarantined: true}),
+	)
+
+	// Leave quarantined docs in the shared index (simulating a partial purge failure).
+	indexTwoTools(t, rt, "kept")
+	indexTwoTools(t, rt, "quarantined")
+	// Clear cached membership so reconcileProfileIndexes performs a fresh rebuild
+	// (equivalent to adding or widening a profile).
+	rt.profileIndexMu.Lock()
+	delete(rt.profileMembership, "alpha")
+	rt.profileIndexMu.Unlock()
+
+	rt.reconcileProfileIndexes()
+
+	pm, err := rt.indexManager.ForProfile("alpha")
+	require.NoError(t, err)
+	quarantinedTools, err := pm.GetToolsByServer("quarantined")
+	require.NoError(t, err)
+	assert.Empty(t, quarantinedTools, "profile rebuild must skip quarantined servers even if shared index has leftover docs")
+
+	keptTools, err := pm.GetToolsByServer("kept")
+	require.NoError(t, err)
+	assert.Len(t, keptTools, 2, "profile rebuild must still include active owner servers")
+}
+
+// Issue #2478 review #4: runtime orphan cleanup must release captureSnapLock
+// between deleted pages so concurrent readers/writers are not blocked for an
+// entire multi-page delete.
+func TestCleanupOrphanedIndexEntries_YieldsCaptureLockBetweenPages(t *testing.T) {
+	const name = "paged-orphan"
+	rt, _ := newSpec116Runtime(t, nil,
+		&config.ServerConfig{Name: name, URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: false},
+	)
+
+	// Use a small page size so 7 tools require 3 pages deterministically.
+	rt.indexManager.SetSearchPageSizeForTest(3)
+	batch := make([]*config.ToolMetadata, 0, 7)
+	for i := 0; i < 7; i++ {
+		batch = append(batch, &config.ToolMetadata{
+			Name:        fmt.Sprintf("%s:tool_%03d", name, i),
+			ServerName:  name,
+			Description: fmt.Sprintf("paged tool %d", i),
+		})
+	}
+	require.NoError(t, rt.indexManager.BatchIndexTools(batch))
+
+	var pages int
+	var lockAcquiredBetweenPages bool
+	rt.testHooks.afterOrphanDeletePage = func(serverName string, deleted int, more bool) {
+		if serverName != name {
+			return
+		}
+		pages++
+		if more {
+			// Must be able to acquire rlockCaptureSnap without deadlocking,
+			// proving captureSnapLock was released between pages.
+			done := make(chan struct{})
+			go func() {
+				unlock := rt.rlockCaptureSnap(name)
+				unlock()
+				close(done)
+			}()
+			<-done
+			lockAcquiredBetweenPages = true
+		}
+	}
+	t.Cleanup(func() { rt.testHooks.afterOrphanDeletePage = nil })
+
+	rt.cleanupOrphanedIndexEntries()
+
+	assert.GreaterOrEqual(t, pages, 2, "expected multi-page delete for 105 tools")
+	assert.True(t, lockAcquiredBetweenPages, "captureSnapLock must be yielded between pages")
+	remaining, err := rt.indexManager.GetToolsByServer(name)
+	require.NoError(t, err)
+	assert.Empty(t, remaining)
+	assert.Equal(t, 0, rt.captureSnapLockCount())
 }
 
 // Issue #2478 (item 2b): the periodic discovery pass (discoverAndIndexTools

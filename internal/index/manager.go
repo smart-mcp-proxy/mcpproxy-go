@@ -28,6 +28,9 @@ const profilesDirName = "profiles"
 // own index at <dataDir>/index.bleve/profiles/<slug>/ and reuses the full Manager
 // method surface. Sub-Managers do not themselves nest further (their profiles map
 // is nil), so ForProfile is only meaningful on the root.
+// ErrManagerClosed is returned when a profile index is requested after Close.
+var ErrManagerClosed = errors.New("index manager is closed")
+
 type Manager struct {
 	bleveIndex *BleveIndex
 	mu         sync.RWMutex
@@ -35,6 +38,7 @@ type Manager struct {
 
 	dataDir  string              // root data dir; "" for sub-Managers
 	profiles map[string]*Manager // slug -> per-profile sub-Manager (root only)
+	closed   bool
 }
 
 // profilesBaseDir returns <dataDir>/index.bleve/profiles, the parent directory
@@ -68,6 +72,7 @@ func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	m.closed = true
 	var firstErr error
 	for slug, sub := range m.profiles {
 		if sub.bleveIndex != nil {
@@ -176,19 +181,13 @@ func (m *Manager) DeleteServerTools(serverName string) error {
 
 // DeleteServerToolsPage removes at most one search page of tools for
 // serverName from this index and reports how many documents were deleted and
-// whether more remain. When the final page is deleted or an error occurs, open
-// per-profile sub-Managers are also purged of serverName.
+// whether more remain. Callers that also maintain per-profile indexes should
+// purge them separately so the lock hold stays bounded to one page.
 func (m *Manager) DeleteServerToolsPage(serverName string) (int, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	deleted, more, err := m.bleveIndex.DeleteServerToolsPage(serverName)
-	if !more || err != nil {
-		if profErr := m.deleteServerToolsFromOpenProfilesLocked(serverName); profErr != nil {
-			err = errors.Join(err, profErr)
-		}
-	}
-	return deleted, more, err
+	return m.bleveIndex.DeleteServerToolsPage(serverName)
 }
 
 func (m *Manager) deleteServerToolsFromOpenProfilesLocked(serverName string) error {
@@ -304,6 +303,10 @@ func (m *Manager) ForProfile(slug string) (*Manager, error) {
 
 	// Fast path: already opened.
 	m.mu.RLock()
+	if m.closed {
+		m.mu.RUnlock()
+		return nil, ErrManagerClosed
+	}
 	if sub, ok := m.profiles[slug]; ok {
 		m.mu.RUnlock()
 		return sub, nil
@@ -312,6 +315,9 @@ func (m *Manager) ForProfile(slug string) (*Manager, error) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.closed {
+		return nil, ErrManagerClosed
+	}
 	// Re-check under the write lock in case of a concurrent opener.
 	if sub, ok := m.profiles[slug]; ok {
 		return sub, nil
@@ -443,4 +449,14 @@ func (m *Manager) ProfileSlugs() []string {
 		slugs = append(slugs, slug)
 	}
 	return slugs
+}
+
+// SetSearchPageSizeForTest overrides the Bleve full-scan / paginated-delete
+// page size for deterministic multi-page tests in other packages.
+func (m *Manager) SetSearchPageSizeForTest(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if n > 0 && m.bleveIndex != nil {
+		m.bleveIndex.searchPageSize = n
+	}
 }

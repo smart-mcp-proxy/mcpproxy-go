@@ -24,6 +24,10 @@ func seedProfileIndexes(t *testing.T, rt *Runtime) {
 	// that sees them as new purges their docs from the shared index. Left to run
 	// asynchronously after an apply, that purge empties the index mid-test.
 	require.NoError(t, rt.LoadConfiguredServers(nil))
+	// Unquarantine fixture servers so they are active index owners eligible for
+	// per-profile index rebuilds (issue #2478).
+	require.NoError(t, rt.QuarantineServer("a", false))
+	require.NoError(t, rt.QuarantineServer("b", false))
 	require.NoError(t, rt.IndexManager().BatchIndexTools([]*config.ToolMetadata{
 		toolMeta("a", "x"), toolMeta("b", "y"), toolMeta("b", "z"),
 	}))
@@ -152,6 +156,10 @@ func TestReloadConfiguration_ProfileEditRebuildsProfileIndexImmediately(t *testi
 	// Settle the server set first, otherwise the reload's own LoadConfiguredServers
 	// treats a and b as first-seen and empties the shared index.
 	require.NoError(t, rt.LoadConfiguredServers(nil))
+	// Unquarantine fixture servers so they are active index owners eligible for
+	// per-profile index rebuilds (issue #2478).
+	require.NoError(t, rt.QuarantineServer("a", false))
+	require.NoError(t, rt.QuarantineServer("b", false))
 	require.NoError(t, rt.IndexManager().BatchIndexTools([]*config.ToolMetadata{
 		toolMeta("a", "x"), toolMeta("b", "y"), toolMeta("b", "z"),
 	}))
