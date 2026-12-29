@@ -93,11 +93,63 @@ func (r *Runtime) toolApprovalServerState(serverName string) *toolApprovalServer
 	return v.(*toolApprovalServerLock)
 }
 
-// captureSnapLock returns serverName's capture/review lock, creating it. Like
-// the approval locks it is never removed: a re-added server reuses it.
-func (r *Runtime) captureSnapLock(serverName string) *sync.RWMutex {
-	v, _ := r.captureSnapLocks.LoadOrStore(serverName, &sync.RWMutex{})
-	return v.(*sync.RWMutex)
+type captureSnapLockEntry struct {
+	mu   sync.RWMutex
+	refs int
+}
+
+// lockCaptureSnap acquires serverName's capture/review write lock and returns
+// an unlock function that releases both the lock and its reference in
+// captureSnapLocks, deleting the entry once no holder or waiter remains.
+func (r *Runtime) lockCaptureSnap(serverName string) func() {
+	entry := r.acquireCaptureSnapEntry(serverName)
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		r.releaseCaptureSnapEntry(serverName, entry)
+	}
+}
+
+// rlockCaptureSnap acquires serverName's capture/review read lock and returns
+// an unlock function that releases both the lock and its reference in
+// captureSnapLocks, deleting the entry once no holder or waiter remains.
+func (r *Runtime) rlockCaptureSnap(serverName string) func() {
+	entry := r.acquireCaptureSnapEntry(serverName)
+	entry.mu.RLock()
+	return func() {
+		entry.mu.RUnlock()
+		r.releaseCaptureSnapEntry(serverName, entry)
+	}
+}
+
+func (r *Runtime) acquireCaptureSnapEntry(serverName string) *captureSnapLockEntry {
+	r.captureSnapLocksMu.Lock()
+	defer r.captureSnapLocksMu.Unlock()
+	if r.captureSnapLocks == nil {
+		r.captureSnapLocks = make(map[string]*captureSnapLockEntry)
+	}
+	entry, ok := r.captureSnapLocks[serverName]
+	if !ok {
+		entry = &captureSnapLockEntry{}
+		r.captureSnapLocks[serverName] = entry
+	}
+	entry.refs++
+	return entry
+}
+
+func (r *Runtime) releaseCaptureSnapEntry(serverName string, entry *captureSnapLockEntry) {
+	r.captureSnapLocksMu.Lock()
+	defer r.captureSnapLocksMu.Unlock()
+	entry.refs--
+	if entry.refs == 0 && r.captureSnapLocks[serverName] == entry {
+		delete(r.captureSnapLocks, serverName)
+	}
+}
+
+func (r *Runtime) captureSnapLockCount() int {
+	r.captureSnapLocksMu.Lock()
+	defer r.captureSnapLocksMu.Unlock()
+	return len(r.captureSnapLocks)
 }
 
 // lockToolApprovals acquires the per-server tool-approval lock and returns its

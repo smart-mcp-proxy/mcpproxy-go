@@ -358,12 +358,16 @@ type Runtime struct {
 	lastGoodCapture map[string]managed.InventoryCapture
 	// pruneAfterSnapshot is a test hook run after the prune snapshot.
 	pruneAfterSnapshot func(toolName string)
-	// captureSnapLocks holds one *sync.RWMutex per server (captureSnapLock).
-	// It makes "records persisted + pruned + stamp published" one unit for
-	// readers: a capture holds the server's write lock for all of it, a
-	// review holds its read lock while it reads records and live state. The
-	// lock is per server so one server's long pass never blocks another's.
-	captureSnapLocks sync.Map
+	// captureSnapLocks holds a reference-counted *sync.RWMutex per server
+	// (lockCaptureSnap / rlockCaptureSnap), guarded by captureSnapLocksMu.
+	// Entries are removed once no holder or waiter remains so removed or
+	// transient servers do not leak map entries. It makes "records persisted +
+	// pruned + stamp published" one unit for readers: a capture holds the
+	// server's write lock for all of it, a review holds its read lock while it
+	// reads records and live state. The lock is per server so one server's long
+	// pass never blocks another's.
+	captureSnapLocksMu sync.Mutex
+	captureSnapLocks   map[string]*captureSnapLockEntry
 	// inflightInventories (guarded by inflightInventoryMu) holds, per server,
 	// the peer-context projection of the inventory a discovery pass is
 	// applying right now (registerInflightInventory). A pass publishes its

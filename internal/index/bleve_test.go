@@ -812,6 +812,76 @@ func TestBleveIndex_DeleteServerTools_PropagatesSearchAndBatchErrors(t *testing.
 	}
 }
 
+func TestBleveIndex_DeleteServerToolsPage_PaginatesCleanly(t *testing.T) {
+	bleveIndex, err := NewBleveIndex(t.TempDir(), zap.NewNop())
+	require.NoError(t, err)
+	defer bleveIndex.Close()
+
+	bleveIndex.searchPageSize = 3
+	tools := []*config.ToolMetadata{
+		{Name: "srv:t1", ServerName: "srv", Hash: "h1"},
+		{Name: "srv:t2", ServerName: "srv", Hash: "h2"},
+		{Name: "srv:t3", ServerName: "srv", Hash: "h3"},
+		{Name: "srv:t4", ServerName: "srv", Hash: "h4"},
+		{Name: "srv:t5", ServerName: "srv", Hash: "h5"},
+		{Name: "keep:t1", ServerName: "keep", Hash: "k1"},
+	}
+	require.NoError(t, bleveIndex.BatchIndex(tools))
+
+	deleted, more, err := bleveIndex.DeleteServerToolsPage("srv")
+	require.NoError(t, err)
+	assert.Equal(t, 3, deleted)
+	assert.True(t, more, "first page leaves remaining tools")
+
+	deleted, more, err = bleveIndex.DeleteServerToolsPage("srv")
+	require.NoError(t, err)
+	assert.Equal(t, 2, deleted)
+	assert.False(t, more, "final page clears all remaining tools")
+
+	got, err := bleveIndex.GetToolsByServer("srv")
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	kept, err := bleveIndex.GetToolsByServer("keep")
+	require.NoError(t, err)
+	assert.Len(t, kept, 1)
+}
+
+func TestManager_DeleteServerTools_PurgesOpenProfileOnPartialSharedFailure(t *testing.T) {
+	mgr, err := NewManager(t.TempDir(), zap.NewNop())
+	require.NoError(t, err)
+	defer mgr.Close()
+
+	require.NoError(t, mgr.BatchIndexTools([]*config.ToolMetadata{
+		{Name: "doomed:a", ServerName: "doomed", Hash: "d1"},
+		{Name: "kept:b", ServerName: "kept", Hash: "k1"},
+	}))
+	require.NoError(t, mgr.RebuildProfileFromShared("alpha", []string{"doomed", "kept"}))
+
+	pm, err := mgr.ForProfile("alpha")
+	require.NoError(t, err)
+	before, err := pm.GetToolsByServer("doomed")
+	require.NoError(t, err)
+	require.Len(t, before, 1, "precondition: profile holds doomed server tools")
+
+	// Inject a batch failure on the shared index so the shared purge fails
+	// while the open profile sub-Manager remains healthy.
+	batchErr := errors.New("shared batch failed")
+	origIdx := mgr.bleveIndex.index
+	mgr.bleveIndex.index = purgeFailureIndex{bleveIndexBase: origIdx, batchErr: batchErr}
+	t.Cleanup(func() { mgr.bleveIndex.index = origIdx })
+
+	err = mgr.DeleteServerTools("doomed")
+	require.ErrorIs(t, err, batchErr)
+
+	// Open profile index must not retain stale documents for "doomed".
+	after, err := pm.GetToolsByServer("doomed")
+	require.NoError(t, err)
+	assert.Empty(t, after, "profile index must be purged even when shared index delete fails")
+	kept, err := pm.GetToolsByServer("kept")
+	require.NoError(t, err)
+	assert.Len(t, kept, 1, "unrelated server tools in profile index must be preserved")
+}
+
 // TestBleveIndex_CanonicalToolName verifies that both index read seams return a
 // canonical "server:tool" identity even when discovery stored a BARE tool name
 // (the real live path: ToolMetadata{ServerName:"github", Name:"create_issue"}),
@@ -903,4 +973,15 @@ func TestBleveIndex_SearchBareSegment(t *testing.T) {
 		assert.Nil(t, bareSegmentQuery("is*ue"))
 		assert.Nil(t, bareSegmentQuery("a b c"))
 	})
+}
+
+func TestManager_ForProfileAfterCloseReturnsError(t *testing.T) {
+	mgr, err := NewManager(t.TempDir(), zap.NewNop())
+	require.NoError(t, err)
+
+	require.NoError(t, mgr.Close())
+
+	pm, err := mgr.ForProfile("alpha")
+	assert.ErrorIs(t, err, ErrManagerClosed)
+	assert.Nil(t, pm)
 }

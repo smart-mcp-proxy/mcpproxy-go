@@ -805,6 +805,16 @@ func (b *BleveIndex) DeleteServerTools(serverName string) error {
 	return nil
 }
 
+// DeleteServerToolsPage deletes at most one search page of tools for serverName
+// and returns the number of documents deleted along with whether more matching
+// documents remain in the index.
+func (b *BleveIndex) DeleteServerToolsPage(serverName string) (int, bool, error) {
+	query := bleve.NewTermQuery(serverName)
+	query.SetField("server_name")
+
+	return b.deleteMatchingPage(query, "failed to search for server tools", "failed to delete server tools")
+}
+
 // buildToolSearchQuery is the ONE boolean query both SearchTools and
 // SearchToolsScoped run (Spec 107 T075a): every clause is a Should, so
 // matching is boolean and corpus-independent, and no scoped variant may add
@@ -1342,27 +1352,40 @@ func (b *BleveIndex) DeleteAll() error {
 	return err
 }
 
+func (b *BleveIndex) deleteMatchingPage(query bquery.Query, searchFailure, deleteFailure string) (int, bool, error) {
+	searchReq := bleve.NewSearchRequest(query)
+	searchReq.Size = b.searchPageSize
+	searchResult, err := b.index.Search(searchReq)
+	if err != nil {
+		return 0, false, fmt.Errorf("%s: %w", searchFailure, err)
+	}
+	if len(searchResult.Hits) == 0 {
+		return 0, false, nil
+	}
+
+	batch := b.index.NewBatch()
+	for _, hit := range searchResult.Hits {
+		batch.Delete(hit.ID)
+	}
+	if err := b.index.Batch(batch); err != nil {
+		return 0, false, fmt.Errorf("%s: %w", deleteFailure, err)
+	}
+	more := searchResult.Total > uint64(len(searchResult.Hits)) ||
+		(searchResult.Total == 0 && len(searchResult.Hits) >= b.searchPageSize)
+	return len(searchResult.Hits), more, nil
+}
+
 func (b *BleveIndex) deleteMatching(query bquery.Query, searchFailure, deleteFailure string) (int, error) {
 	deleted := 0
 	for {
-		searchReq := bleve.NewSearchRequest(query)
-		searchReq.Size = b.searchPageSize
-		searchResult, err := b.index.Search(searchReq)
+		n, more, err := b.deleteMatchingPage(query, searchFailure, deleteFailure)
+		deleted += n
 		if err != nil {
-			return deleted, fmt.Errorf("%s: %w", searchFailure, err)
+			return deleted, err
 		}
-		if len(searchResult.Hits) == 0 {
+		if !more {
 			return deleted, nil
 		}
-
-		batch := b.index.NewBatch()
-		for _, hit := range searchResult.Hits {
-			batch.Delete(hit.ID)
-		}
-		if err := b.index.Batch(batch); err != nil {
-			return deleted, fmt.Errorf("%s: %w", deleteFailure, err)
-		}
-		deleted += len(searchResult.Hits)
 	}
 }
 
