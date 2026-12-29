@@ -221,6 +221,13 @@ func scrubbedNetError(x any, scrub func(string) string) error {
 		}
 		c := *ne
 		c.Err = scrubbedCause(ne.Err, scrub)
+		// An address is dropped, not rewritten, when it holds the value.
+		if c.Source != nil && scrub(c.Source.String()) != c.Source.String() {
+			c.Source = nil
+		}
+		if c.Addr != nil && scrub(c.Addr.String()) != c.Addr.String() {
+			c.Addr = nil
+		}
 		return &c
 	case *net.DNSError:
 		if ne == nil {

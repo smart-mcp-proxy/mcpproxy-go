@@ -20,22 +20,25 @@ func TestSecretHeaders_Scrub(t *testing.T) {
 		"x-d": {"Bearer tok-in-scheme"},
 		"x-e": {" padded-value\t"},
 		"x-f": {"two words"},
+		"x-g": {"café-😀"},
+		"x-h": {"Token"},
+		"x-i": {"token"},
 	})
 	for in, want := range map[string]string{
-		"got " + v:                     "got [REDACTED]",
-		`{"m":"pa/ss \"x\" \u0026 y"}`: `{"m":"[REDACTED]"}`,
-		`{"m":"pa\/ss \"x\" & y"}`:     `{"m":"[REDACTED]"}`,
-		"q=pa%2Fss+%22x%22+%26+y":      "q=[REDACTED]",
-		"p/pa%2Fss%20%22x%22%20&%20y":  "p/[REDACTED]",
-		"value-one-longer value-one":   "[REDACTED] [REDACTED]",
-		"code abc 401":                 "code abc 401", // below the minimum length
-		"bad tok-in-scheme":            "bad [REDACTED]",
-		"padded-value":                 "[REDACTED]",
-		"many words":                   "many words", // not an auth scheme
-		"cut off value-one-lon":        "cut off [REDACTED]-lon",
-		"cut off padded-val":           "cut off [REDACTED]",
-		"cut off padded":               "cut off padded", // too short a piece
-		"nothing here":                 "nothing here",
+		"got " + v:                       "got [REDACTED]",
+		`{"m":"pa/ss \"x\" \u0026 y"}`:   `{"m":"[REDACTED]"}`,
+		`{"m":"pa\/ss \"x\" & y"}`:       `{"m":"[REDACTED]"}`,
+		"q=pa%2Fss+%22x%22+%26+y":        "q=[REDACTED]",
+		"p/pa%2Fss%20%22x%22%20&%20y":    "p/[REDACTED]",
+		"value-one-longer value-one":     "[REDACTED] [REDACTED]",
+		"code abc 401":                   "code abc 401", // below the minimum length
+		"bad tok-in-scheme":              "bad [REDACTED]",
+		"padded-value":                   "[REDACTED]",
+		"many words":                     "many words",       // not an auth scheme
+		"short padded-val":               "short padded-val", // not cut: far below the body limit
+		`{"m":"caf\u00e9-\ud83d\ude00"}`: `{"m":"[REDACTED]"}`,
+		"?token=opaque":                  "?token=opaque", // left for the name rule
+		"nothing here":                   "nothing here",
 	} {
 		assert.Equal(t, want, s.Scrub(in), in)
 	}
@@ -68,4 +71,11 @@ func TestSecretHeaders_NeverPrintsValues(t *testing.T) {
 	b, err := json.Marshal(holder)
 	require.NoError(t, err)
 	assert.False(t, strings.Contains(string(b), "hidden"))
+}
+
+func TestSecretHeaders_ScrubsAValueCutAtTheBodyLimit(t *testing.T) {
+	s := NewSecretHeaders(map[string][]string{"X-A": {"hidden77"}})
+	filler := strings.Repeat("x", secretHeaderCutAt)
+	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"hidden7"))
+	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"hidden77"))
 }

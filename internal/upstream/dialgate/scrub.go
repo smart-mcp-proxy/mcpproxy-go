@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 
 	"github.com/mark3labs/mcp-go/client/transport"
+	"github.com/mark3labs/mcp-go/mcp"
 )
 
 // scrubResponse returns resp with its error text scrubbed: a JSON-RPC error,
 // or a tool result marked isError. A successful result is the caller's data
 // and is returned untouched. resp itself is not modified.
-func scrubResponse(resp *transport.JSONRPCResponse, scrub func(string) string) *transport.JSONRPCResponse {
+func scrubResponse(method string, resp *transport.JSONRPCResponse, scrub func(string) string) *transport.JSONRPCResponse {
 	if resp == nil {
 		return nil
 	}
@@ -24,17 +25,25 @@ func scrubResponse(resp *transport.JSONRPCResponse, scrub func(string) string) *
 	var head struct {
 		IsError bool `json:"isError"`
 	}
-	if !bytes.Contains(resp.Result, []byte(`"isError"`)) ||
-		json.Unmarshal(resp.Result, &head) != nil || !head.IsError {
+	if method != string(mcp.MethodToolsCall) || json.Unmarshal(resp.Result, &head) != nil || !head.IsError {
 		return resp
 	}
 	dec := json.NewDecoder(bytes.NewReader(resp.Result))
 	dec.UseNumber() // numbers keep their exact text
-	var v any
+	var v map[string]any
 	if dec.Decode(&v) != nil {
 		return resp
 	}
-	v, changed := scrubValue(v, scrub)
+	changed := false
+	for k, e := range v {
+		var ch bool
+		if k == "content" {
+			e, ch = scrubContent(e, scrub)
+		} else {
+			e, ch = scrubValue(e, scrub)
+		}
+		v[k], changed = e, changed || ch
+	}
 	if !changed {
 		return resp
 	}
@@ -45,6 +54,54 @@ func scrubResponse(resp *transport.JSONRPCResponse, scrub func(string) string) *
 	c := *resp
 	c.Result = raw
 	return &c
+}
+
+// scrubContent scrubs the content blocks of a tool result. The protocol's own
+// words, the field names and the block type, are kept: a header value from
+// ${env:} may be an ordinary word such as "text", and replacing it there would
+// make mcp-go reject the whole result.
+func scrubContent(v any, scrub func(string) string) (any, bool) {
+	blocks, ok := v.([]any)
+	if !ok {
+		return scrubValue(v, scrub)
+	}
+	out, changed := make([]any, len(blocks)), false
+	for i, b := range blocks {
+		block, ok := b.(map[string]any)
+		if !ok {
+			c, ch := scrubValue(b, scrub)
+			out[i], changed = c, changed || ch
+			continue
+		}
+		clean := make(map[string]any, len(block))
+		for k, e := range block {
+			if k == "type" && isContentType(e) {
+				clean[k] = e
+				continue
+			}
+			if inner, ok := e.(map[string]any); ok && k == "resource" {
+				res := make(map[string]any, len(inner))
+				for rk, re := range inner {
+					c, ch := scrubValue(re, scrub)
+					res[rk], changed = c, changed || ch
+				}
+				clean[k] = res
+				continue
+			}
+			c, ch := scrubValue(e, scrub)
+			clean[k], changed = c, changed || ch
+		}
+		out[i] = clean
+	}
+	return out, changed
+}
+
+func isContentType(v any) bool {
+	switch v {
+	case mcp.ContentTypeText, mcp.ContentTypeImage, mcp.ContentTypeAudio, mcp.ContentTypeLink, mcp.ContentTypeResource:
+		return true
+	}
+	return false
 }
 
 // scrubValue scrubs every string of a decoded JSON value, map keys included,

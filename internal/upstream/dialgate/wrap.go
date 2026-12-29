@@ -91,7 +91,7 @@ func (b *base) SendRequest(ctx context.Context, request transport.JSONRPCRequest
 	if b.scrub == nil {
 		return resp, err
 	}
-	return scrubResponse(resp, b.scrub), headerfwd.ScrubErrorFunc(err, b.scrub)
+	return scrubResponse(request.Method, resp, b.scrub), headerfwd.ScrubErrorFunc(err, b.scrub)
 }
 
 func (b *base) SendNotification(ctx context.Context, notification mcp.JSONRPCNotification) error {

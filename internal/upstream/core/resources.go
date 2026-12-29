@@ -277,6 +277,7 @@ func listResourcePages[T any](
 			return nil, ResourceListing{}, fmt.Errorf("failed to list %s: %w", what, err)
 		}
 		items, next, err := page(mptransport.WithResponseLimit(ctx, MaxResourceListPageBytes), cl, cursor)
+		err = c.scrubSecretHeaders(err)
 		if err != nil {
 			return nil, ResourceListing{}, fmt.Errorf("failed to list %s: %w", what, err)
 		}
@@ -357,6 +358,7 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourc
 	req := mcp.ReadResourceRequest{}
 	req.Params.URI = uri
 	res, err := cl.ReadResource(mptransport.WithResponseLimit(ctx, MaxResourceResponseBytes), req)
+	err = c.scrubSecretHeaders(err)
 	// The read counts as sent once it was handed to the SDK, unless a gated
 	// transport refused it before handing it on (dialgate.ErrNotSent): that
 	// read reached nobody. Every other outcome, retirement mid-flight and a

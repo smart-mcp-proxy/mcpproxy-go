@@ -1,12 +1,15 @@
 package oauth
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
+	"unicode/utf16"
 )
 
 // minSecretHeaderScrubLen is the shortest secret value removed from free text.
@@ -16,9 +19,10 @@ import (
 // in trace output whatever its length.
 const minSecretHeaderScrubLen = 4
 
-// minSecretHeaderCutLen is the shortest leading part of a value removed when
-// the text was cut in the middle of it (mcp-go caps an echoed error body).
-const minSecretHeaderCutLen = 8
+// secretHeaderCutAt is the size from which text may have been cut in the
+// middle of a value: mcp-go reads at most 64 KiB of an HTTP error body. Only
+// such text is checked for the leading part of a value at its end.
+const secretHeaderCutAt = 64 << 10
 
 const secretHeaderMask = "[REDACTED]"
 
@@ -41,10 +45,13 @@ func NewSecretHeaders(resolved map[string][]string) *SecretHeaders {
 	s := &SecretHeaders{names: map[string]struct{}{}}
 	seen := map[string]struct{}{}
 	add := func(v string) {
-		if len(v) < minSecretHeaderScrubLen {
+		// A value that is itself the name of a credential field ("token") is no
+		// credential, and removing it would hide that name from the name rules
+		// that mask what follows it.
+		if len(v) < minSecretHeaderScrubLen || slices.Contains(sensitiveParams, strings.ToLower(v)) {
 			return
 		}
-		for _, form := range append(SentValueSpellings(v), url.PathEscape(v)) {
+		for _, form := range append(SentValueSpellings(v), url.PathEscape(v), asciiJSONSpelling(v)) {
 			if _, ok := seen[form]; !ok {
 				seen[form] = struct{}{}
 				s.forms = append(s.forms, form)
@@ -84,6 +91,28 @@ func NewSecretHeaders(resolved map[string][]string) *SecretHeaders {
 	return s
 }
 
+// asciiJSONSpelling is v inside a JSON string from an encoder that escapes all
+// non-ASCII characters (Python's default). It adds nothing for an ASCII value.
+func asciiJSONSpelling(v string) string {
+	b, err := json.Marshal(v)
+	if err != nil || len(b) < 2 {
+		return v
+	}
+	var out strings.Builder
+	for _, r := range string(b[1 : len(b)-1]) {
+		switch {
+		case r < 0x80:
+			out.WriteRune(r)
+		case r > 0xFFFF:
+			hi, lo := utf16.EncodeRune(r)
+			fmt.Fprintf(&out, `\u%04x\u%04x`, hi, lo)
+		default:
+			fmt.Fprintf(&out, `\u%04x`, r)
+		}
+	}
+	return out.String()
+}
+
 func isAuthScheme(v string) bool {
 	scheme, _, _ := strings.Cut(v, " ")
 	switch strings.ToLower(scheme) {
@@ -99,10 +128,14 @@ func (s *SecretHeaders) Scrub(text string) string {
 	if s == nil || text == "" {
 		return text
 	}
+	whole := len(text)
 	text = s.replacer.Replace(text)
+	if whole < secretHeaderCutAt {
+		return text
+	}
 	cut := 0
 	for _, form := range s.forms {
-		for n := min(len(form)-1, len(text)); n >= minSecretHeaderCutLen && n > cut; n-- {
+		for n := min(len(form)-1, len(text)); n >= minSecretHeaderScrubLen && n > cut; n-- {
 			if strings.HasSuffix(text, form[:n]) {
 				cut = n
 				break

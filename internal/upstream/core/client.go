@@ -323,6 +323,14 @@ type Client struct {
 	secretHeaders *oauth.SecretHeaders
 }
 
+// scrubSecretHeaders removes secret-backed header values from an error mcp-go
+// returned. The transport wrapper already cleaned everything that crossed it;
+// this covers the errors mcp-go itself builds from a decoded result (an
+// unknown content type is quoted, for example).
+func (c *Client) scrubSecretHeaders(err error) error {
+	return headerfwd.ScrubErrorFunc(err, c.secretHeaders.Scrubber())
+}
+
 // expandHeaderSecrets resolves the secret references in headers in place and
 // returns, per header, the values they resolved to. A header that fails keeps
 // its original text and is reported under the same field path
@@ -617,6 +625,7 @@ func (c *Client) ListTools(ctx context.Context) ([]*config.ToolMetadata, error) 
 	listReq := mcp.ListToolsRequest{}
 	toolsResult, err := client.ListTools(ctx, listReq)
 	release()
+	err = c.scrubSecretHeaders(err)
 	if err != nil {
 		// Debug, not Error: both callers above (managed.Client.ListTools and
 		// upstream.Manager.discoverTools) log this same failure, so logging it
@@ -937,7 +946,7 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	if err != nil {
 		// Spec 112 FR-016.1: scrub echoed forwarded values before this error
 		// reaches any sink (managed classification, health, activity, logs).
-		err = headerfwd.ScrubError(err, outbound, forwardAllow)
+		err = headerfwd.ScrubError(c.scrubSecretHeaders(err), outbound, forwardAllow)
 
 		// Log CallTool failure to server-specific log
 		if c.upstreamLogger != nil {

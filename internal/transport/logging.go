@@ -197,13 +197,14 @@ func (t *LoggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 
 	// Log response using fmt.Printf
-	tracef("📥 HTTP RESPONSE: %d %s (duration: %v)\n", resp.StatusCode, resp.Status, duration)
+	safeStatus := scrub(resp.Status) // the reason phrase is upstream text
+	tracef("📥 HTTP RESPONSE: %d %s (duration: %v)\n", resp.StatusCode, safeStatus, duration)
 	safeRespHeaders := oauth.RedactHeaders(scrubHeaderValues(t.secrets.Mask(t.maskForwarded(req.Context(), resp.Header)), scrub))
 	tracef("   Response Headers: %v\n", safeRespHeaders)
 
 	t.logger.Info("📥 HTTP RESPONSE",
 		zap.Int("status", resp.StatusCode),
-		zap.String("status_text", resp.Status),
+		zap.String("status_text", safeStatus),
 		zap.Any("headers", safeRespHeaders),
 		zap.Duration("duration", duration))
 

@@ -18,7 +18,7 @@ func scrubSecret(s string) string { return strings.ReplaceAll(s, "SECRET", "[x]"
 func TestScrubResponse(t *testing.T) {
 	errResp := &transport.JSONRPCResponse{Error: &mcp.JSONRPCErrorDetails{
 		Code: -32602, Message: "bad SECRET", Data: map[string]any{"SECRET": []any{"SECRET", 1.5}}}}
-	got := scrubResponse(errResp, scrubSecret)
+	got := scrubResponse("initialize", errResp, scrubSecret)
 	assert.Equal(t, "bad [x]", got.Error.Message)
 	assert.Equal(t, -32602, got.Error.Code)
 	assert.Equal(t, map[string]any{"[x]": []any{"[x]", 1.5}}, got.Error.Data)
@@ -32,10 +32,10 @@ func TestScrubResponse(t *testing.T) {
 		`{"isError":false,"content":[{"text":"SECRET"}]}`: `{"isError":false,"content":[{"text":"SECRET"}]}`,
 		`{"content":[{"text":"SECRET"}]}`:                 `{"content":[{"text":"SECRET"}]}`,
 	} {
-		out := scrubResponse(&transport.JSONRPCResponse{Result: json.RawMessage(in)}, scrubSecret)
+		out := scrubResponse("tools/call", &transport.JSONRPCResponse{Result: json.RawMessage(in)}, scrubSecret)
 		assert.Equal(t, want, string(out.Result))
 	}
-	assert.Nil(t, scrubResponse(nil, scrubSecret))
+	assert.Nil(t, scrubResponse("tools/call", nil, scrubSecret))
 }
 
 type failingTransport struct{ transport.Interface }
@@ -57,4 +57,17 @@ func TestWrapTransportScrubbed_EveryErrorPath(t *testing.T) {
 
 	plain := WrapTransport(New(), failingTransport{})
 	require.EqualError(t, plain.Start(t.Context()), "start SECRET")
+}
+
+// A header value from ${env:} can be an ordinary protocol word. The result
+// must stay decodable.
+func TestScrubResponse_KeepsProtocolWords(t *testing.T) {
+	in := `{"\u0069sError":true,"content":[{"type":"text","text":"text: text"},{"type":"resource","resource":{"uri":"a:b","text":"text"}}]}`
+	out := scrubResponse("tools/call", &transport.JSONRPCResponse{Result: json.RawMessage(in)},
+		func(s string) string { return strings.ReplaceAll(s, "text", "[x]") })
+	var res mcp.CallToolResult
+	require.NoError(t, json.Unmarshal(out.Result, &res))
+	require.True(t, res.IsError)
+	assert.Equal(t, "[x]: [x]", res.Content[0].(mcp.TextContent).Text)
+	assert.NotContains(t, string(out.Result), `"text":"text"`)
 }

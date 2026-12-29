@@ -46,3 +46,13 @@ func TestScrubErrorFuncKeepsNetworkErrorTypes(t *testing.T) {
 		t.Fatal("a clean error is returned unchanged")
 	}
 }
+
+func TestScrubErrorFuncDropsAddressHoldingTheValue(t *testing.T) {
+	scrub := func(s string) string { return strings.ReplaceAll(s, "10.9.8.7", "[x]") }
+	addr := &net.TCPAddr{IP: net.IPv4(10, 9, 8, 7), Port: 80}
+	got := ScrubErrorFunc(&net.OpError{Op: "dial", Net: "tcp", Addr: addr, Err: syscall.ECONNREFUSED}, scrub)
+	var oe *net.OpError
+	if !errors.As(got, &oe) || oe.Addr != nil || strings.Contains(oe.Error(), "10.9.8.7") {
+		t.Fatalf("address leaked or type lost: %v", oe)
+	}
+}

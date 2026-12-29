@@ -45,6 +45,7 @@ func (c *Client) initialize(ctx context.Context) error {
 
 	initStart := time.Now()
 	serverInfo, err := c.client.Initialize(ctx, initRequest)
+	err = c.scrubSecretHeaders(err)
 	if err != nil {
 		// Log initialization failure to server-specific log
 		if c.upstreamLogger != nil {

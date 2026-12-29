@@ -177,6 +177,8 @@ func TestSecretHeader_ScrubbedFromToolCallErrors(t *testing.T) {
 			fmt.Fprintf(w, "refused for %s", echoed)
 		case "rpc":
 			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":%s}}`, id, b)
+		case "bad content":
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":%s}]}}`, id, b)
 		case "isError":
 			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"structuredContent":{"why":%s,"n":7},"content":[{"type":"text","text":%s}]}}`, id, b, b)
 		}
@@ -184,7 +186,7 @@ func TestSecretHeader_ScrubbedFromToolCallErrors(t *testing.T) {
 	c, logs := newSecretHeaderClient(t, secretHeaderConfig(srv.URL))
 	require.NoError(t, c.Connect(context.Background()))
 
-	for _, mode = range []string{"http", "rpc"} {
+	for _, mode = range []string{"http", "rpc", "bad content"} {
 		_, err := c.CallTool(t.Context(), "echo", nil)
 		require.Error(t, err, mode)
 		assert.Contains(t, err.Error(), "refused for", mode)

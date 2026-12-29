@@ -265,6 +265,7 @@ func (c *Client) ReadSkillFile(ctx context.Context, ref skills.FileRef) (content
 	req := mcp.ReadResourceRequest{}
 	req.Params.URI = ref.URI
 	res, err := cl.ReadResource(limited, req)
+	err = c.scrubSecretHeaders(err)
 	if err != nil {
 		return nil, false, "", fmt.Errorf("resources/read failed for %s: %w", ref.URI, err)
 	}
