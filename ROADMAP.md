@@ -1395,7 +1395,7 @@ graph LR
 <details>
 <summary>🟢 Auto routing mode: budget-fitted tool surface per session (spec 104) — Done · P1</summary>
 
-> routing_mode: auto measures, per session and on the catalog that session will actually see, the three candidate surfaces (direct full, direct deferred, retrieve compact — the Spec 103 bench cell names) with the real tokenizer and serves the richest rung under a 12,000-token budget, so the small-fleet developer gets the whole menu with schemas and the 1,000-tool fleet stays on search — the current default is strictly worse than no proxy for the first population. Decision record (rung, three measurements, budget, counts, scope label, reason, time) surfaces in the routing API, doctor, tray, Web UI and telemetry; hysteresis so a 1% catalog change never flips a live session. Spec: 14 astra rounds, ready-for-plan 2026-09-07; its fixed-surface corrections were split out as Spec 105 (FR-016 states the invariant 105 makes true), hence the hard dependency. P1 = US1-4 (rung selection, session stability, scoped measurement, routing API + doctor); P2 = US5-6 (hysteresis reporting, tray/Web UI rendering, telemetry). Released in v0.79.0 as an opt-in mode; the default routing mode is unchanged and changing it is a separate decision. Review follow-ups: issue #2428.
+> routing_mode: auto measures, per session and on the catalog that session will actually see, the three candidate surfaces (direct full, direct deferred, retrieve compact — the Spec 103 bench cell names) with the real tokenizer and serves the richest rung under a 12,000-token budget, so the small-fleet developer gets the whole menu with schemas and the 1,000-tool fleet stays on search — the current default is strictly worse than no proxy for the first population. Decision record (rung, three measurements, budget, counts, scope label, reason, time) surfaces in the routing API, doctor, tray, Web UI and telemetry; hysteresis so a 1% catalog change never flips a live session. Spec: 14 astra rounds, ready-for-plan 2026-09-07; its fixed-surface corrections were split out as Spec 105 (FR-016 states the invariant 105 makes true), hence the hard dependency. P1 = US1-4 (rung selection, session stability, scoped measurement, routing API + doctor); P2 = US5-6 (hysteresis reporting, tray/Web UI rendering, telemetry). Released in v0.79.0 as an opt-in mode; the default routing mode is unchanged and changing it is a separate decision. Review follow-ups: issue #2494.
 
 Spec: [104-auto-routing-mode](./specs/104-auto-routing-mode/)
 
@@ -1691,7 +1691,7 @@ Spec: [149-policy-language](./specs/149-policy-language/) · PR: #2265 #2266 #22
 <details>
 <summary>🟢 Spec 145 remote browser login through your own tunnel — Done</summary>
 
-> Released in v0.77.0 (issue #2139); logging of refused remote requests in v0.78.0, client addresses in v0.79.0. Follow-ups: #2166, #2174, #2249.
+> Released in v0.77.0 (issue #2139); logging of refused remote requests in v0.78.0, client addresses in v0.79.0. Follow-ups: #2489.
 
 Spec: [145-remote-oauth-tunnel](./specs/145-remote-oauth-tunnel/) · PR: #2165 #2171 #2172 #2175 #2176 #2178 #2250 #2409
 
@@ -1700,7 +1700,7 @@ Spec: [145-remote-oauth-tunnel](./specs/145-remote-oauth-tunnel/) · PR: #2165 #
 <details>
 <summary>🟢 Spec 146 reviewed upstream server instructions — Done</summary>
 
-> Released in v0.77.0: approval gate, Web UI review, delivery to agents on /mcp. Follow-ups: #2162, #2170.
+> Released in v0.77.0: approval gate, Web UI review, delivery to agents on /mcp. Follow-ups: #2492.
 
 Spec: [146-instructions-approval](./specs/146-instructions-approval/) · PR: #2161 #2163 #2154
 
@@ -1718,7 +1718,7 @@ Spec: [141-stdio-command](./specs/141-stdio-command/) · PR: #2129 #2465 #2468
 <details>
 <summary>🟢 Helper services that servers depend on, and catalog recipes that bring them — Done</summary>
 
-> No spec folder. Released in v0.78.0. Docs: docs/features/services.md. Follow-ups: #2221.
+> No spec folder. Released in v0.78.0. Docs: docs/features/services.md. Follow-ups: #2494.
 
 PR: #2128 #2135 #2141
 

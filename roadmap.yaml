@@ -492,7 +492,7 @@ epics:
     priority: P1
     spec: specs/104-auto-routing-mode
     depends_on: [agent-scope-hardening, schema-deferred, token-bench]
-    note: "routing_mode: auto measures, per session and on the catalog that session will actually see, the three candidate surfaces (direct full, direct deferred, retrieve compact — the Spec 103 bench cell names) with the real tokenizer and serves the richest rung under a 12,000-token budget, so the small-fleet developer gets the whole menu with schemas and the 1,000-tool fleet stays on search — the current default is strictly worse than no proxy for the first population. Decision record (rung, three measurements, budget, counts, scope label, reason, time) surfaces in the routing API, doctor, tray, Web UI and telemetry; hysteresis so a 1% catalog change never flips a live session. Spec: 14 astra rounds, ready-for-plan 2026-09-07; its fixed-surface corrections were split out as Spec 105 (FR-016 states the invariant 105 makes true), hence the hard dependency. P1 = US1-4 (rung selection, session stability, scoped measurement, routing API + doctor); P2 = US5-6 (hysteresis reporting, tray/Web UI rendering, telemetry). Released in v0.79.0 as an opt-in mode; the default routing mode is unchanged and changing it is a separate decision. Review follow-ups: issue #2428."
+    note: "routing_mode: auto measures, per session and on the catalog that session will actually see, the three candidate surfaces (direct full, direct deferred, retrieve compact — the Spec 103 bench cell names) with the real tokenizer and serves the richest rung under a 12,000-token budget, so the small-fleet developer gets the whole menu with schemas and the 1,000-tool fleet stays on search — the current default is strictly worse than no proxy for the first population. Decision record (rung, three measurements, budget, counts, scope label, reason, time) surfaces in the routing API, doctor, tray, Web UI and telemetry; hysteresis so a 1% catalog change never flips a live session. Spec: 14 astra rounds, ready-for-plan 2026-09-07; its fixed-surface corrections were split out as Spec 105 (FR-016 states the invariant 105 makes true), hence the hard dependency. P1 = US1-4 (rung selection, session stability, scoped measurement, routing API + doctor); P2 = US5-6 (hysteresis reporting, tray/Web UI rendering, telemetry). Released in v0.79.0 as an opt-in mode; the default routing mode is unchanged and changing it is a separate decision. Review follow-ups: issue #2494."
     tasks:
       - id: auto-routing-p1
         title: "P1 (US1-4): per-session measurement of the three candidates on the scoped catalog, rung selection under the budget, stable sessions, decision record in routing API + doctor"
@@ -1385,7 +1385,7 @@ epics:
     spec: specs/145-remote-oauth-tunnel
     pr: ["#2165", "#2171", "#2172", "#2175", "#2176", "#2178", "#2250", "#2409"]
     depends_on: [client-oauth-login]
-    note: "Released in v0.77.0 (issue #2139); logging of refused remote requests in v0.78.0, client addresses in v0.79.0. Follow-ups: #2166, #2174, #2249."
+    note: "Released in v0.77.0 (issue #2139); logging of refused remote requests in v0.78.0, client addresses in v0.79.0. Follow-ups: #2489."
   - id: cimd-client-registration
     title: "Spec 147 client ID metadata documents (CIMD) for browser sign-in"
     status: in_review
@@ -1398,7 +1398,7 @@ epics:
     spec: specs/146-instructions-approval
     pr: ["#2161", "#2163", "#2154"]
     depends_on: [scan-structural-gate]
-    note: "Released in v0.77.0: approval gate, Web UI review, delivery to agents on /mcp. Follow-ups: #2162, #2170."
+    note: "Released in v0.77.0: approval gate, Web UI review, delivery to agents on /mcp. Follow-ups: #2492."
   - id: upstream-resources
     title: "Spec 139 upstream resources on /mcp"
     status: in_progress
@@ -1460,7 +1460,7 @@ epics:
     status: done
     pr: ["#2128", "#2135", "#2141"]
     depends_on: []
-    note: "No spec folder. Released in v0.78.0. Docs: docs/features/services.md. Follow-ups: #2221."
+    note: "No spec folder. Released in v0.78.0. Docs: docs/features/services.md. Follow-ups: #2494."
   - id: idle-server-sleep
     title: "Spec 144 idle server sleep"
     status: in_review
