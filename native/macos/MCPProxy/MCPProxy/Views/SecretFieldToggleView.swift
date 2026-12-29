@@ -14,6 +14,8 @@ struct SecretFieldToggleView: View {
     @Binding var mode: SecretFieldInput.Mode
     let keyringAvailable: Bool
     let keyringReason: String
+    /// The field already has a pasted value that is kept while it is blank.
+    var hasPastedValue = false
     @Environment(\.fontScale) var fontScale
 
     /// Value mode is always safe: it lets a secret-like field recover from a
@@ -21,6 +23,13 @@ struct SecretFieldToggleView: View {
     /// accept the value, preserving the add-time fail-closed guard.
     static func canSelect(mode: SecretFieldInput.Mode, keyringAvailable: Bool) -> Bool {
         mode == .value || keyringAvailable
+    }
+
+    static func placeholder(mode: SecretFieldInput.Mode, hasPastedValue: Bool) -> String {
+        if hasPastedValue {
+            return mode == .secret ? "Pasted value, stored in the OS keyring on Add" : "Pasted value, type to replace it"
+        }
+        return mode == .secret ? "Secret value" : "Value"
     }
 
     private var modeSelection: Binding<SecretFieldInput.Mode> {
@@ -56,11 +65,11 @@ struct SecretFieldToggleView: View {
                     .accessibilityIdentifier("secret-toggle-keyring-unavailable-\(name)")
             }
             if mode == .secret {
-                SecureField("Secret value", text: $value)
+                SecureField(Self.placeholder(mode: mode, hasPastedValue: hasPastedValue), text: $value)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("secret-toggle-value-\(name)")
             } else {
-                TextField("Value", text: $value)
+                TextField(Self.placeholder(mode: mode, hasPastedValue: hasPastedValue), text: $value)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("secret-toggle-value-\(name)")
             }

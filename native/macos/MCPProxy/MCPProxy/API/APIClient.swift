@@ -1034,7 +1034,10 @@ actor APIClient {
     /// unable to connect with no way to recover the original secret.
     /// `envOverride`/`headerOverride` carry the user's SecretToggle edits
     /// (a plain value, or a keyring ref if they chose Secret) across, since
-    /// those never appeared in the preview at all. `serverName` scopes the
+    /// those never appeared in the preview at all. A field left blank is not
+    /// an edit: it is in neither map and keeps the value the backend parses;
+    /// `envSecrets`/`headerSecrets` name the ones whose parsed value the
+    /// backend must move to the OS keyring. `serverName` scopes the
     /// apply to just the one entry the Paste tab previewed, matching either
     /// its raw or sanitized name server-side. Deliberately no `format` hint:
     /// detection is a pure function of content, so re-detecting the
@@ -1047,11 +1050,15 @@ actor APIClient {
         _ content: String,
         serverName: String,
         envOverride: [String: String] = [:],
-        headerOverride: [String: String] = [:]
+        headerOverride: [String: String] = [:],
+        envSecrets: [String] = [],
+        headerSecrets: [String] = []
     ) async throws -> ImportPreviewResponse {
         var body: [String: Any] = ["content": content, "server_names": [serverName], "allow_paste_fallback": true]
         if !envOverride.isEmpty { body["env_override"] = envOverride }
         if !headerOverride.isEmpty { body["header_override"] = headerOverride }
+        if !envSecrets.isEmpty { body["env_secrets"] = envSecrets }
+        if !headerSecrets.isEmpty { body["header_secrets"] = headerSecrets }
         let data = try await postRaw(path: "/api/v1/servers/import/json", body: body)
         return try Self.decodeImportPreviewResponse(data)
     }
