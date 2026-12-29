@@ -88,6 +88,7 @@ func (c *Client) ListPrompts(ctx context.Context) ([]mcp.Prompt, error) {
 		}
 
 		result, err := upstreamClient.ListPromptsByPage(ctx, listReq)
+		err = c.scrubSecretHeaders(err)
 		if err != nil {
 			return nil, fmt.Errorf("failed to list prompts: %w", err)
 		}
@@ -164,6 +165,7 @@ func (c *Client) GetPrompt(ctx context.Context, name string, args map[string]str
 	}
 	result, err := upstreamClient.GetPrompt(ctx, request)
 	release()
+	err = c.scrubSecretHeaders(err)
 	if err != nil {
 		return nil, fmt.Errorf("GetPrompt failed for '%s': %w", name, err)
 	}

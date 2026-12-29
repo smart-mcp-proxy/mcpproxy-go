@@ -45,6 +45,7 @@ func (c *Client) initialize(ctx context.Context) error {
 
 	initStart := time.Now()
 	serverInfo, err := c.client.Initialize(ctx, initRequest)
+	err = c.scrubSecretHeaders(err)
 	if err != nil {
 		// Log initialization failure to server-specific log
 		if c.upstreamLogger != nil {
@@ -111,7 +112,7 @@ func (c *Client) initialize(ctx context.Context) error {
 	if respBytes, err := json.MarshalIndent(serverInfo, "", "  "); err == nil {
 		c.logger.Debug("🔍 JSON-RPC INITIALIZE RESPONSE",
 			zap.String("method", "initialize"),
-			zap.String("formatted_json", string(respBytes)))
+			zap.String("formatted_json", c.secretHeaders.Scrub(string(respBytes))))
 	}
 
 	// Spec 058 FR-027: the pin above controls what mcpproxy ASKS for; this

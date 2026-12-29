@@ -316,6 +316,41 @@ type Client struct {
 	// a nil unresolvedSecrets does not mean the OAuth fields were checked, so
 	// callers must fall back to matching the values themselves (issue #2396).
 	wireSecretsEvaluated bool
+
+	// secretHeaders masks the configured headers whose value came from a
+	// secret reference, by provenance (issue #2396). Set once in
+	// NewClientWithOptions; nil when there are none.
+	secretHeaders *oauth.SecretHeaders
+}
+
+// scrubSecretHeaders removes secret-backed header values from an error mcp-go
+// returned. The transport wrapper already cleaned everything that crossed it;
+// this covers the errors mcp-go itself builds from a decoded result (an
+// unknown content type is quoted, for example).
+func (c *Client) scrubSecretHeaders(err error) error {
+	return headerfwd.ScrubErrorFunc(err, c.secretHeaders.Scrubber())
+}
+
+// expandHeaderSecrets resolves the secret references in headers in place and
+// returns, per header, the values they resolved to. A header that fails keeps
+// its original text and is reported under the same field path
+// ExpandStructSecretsCollectErrors uses.
+func expandHeaderSecrets(ctx context.Context, r *secret.Resolver, headers map[string]string) ([]secret.SecretExpansionError, map[string][]string) {
+	var errs []secret.SecretExpansionError
+	resolved := map[string][]string{}
+	for name, original := range headers {
+		expanded, values, err := r.ExpandSecretRefsWithValues(ctx, original)
+		if err != nil {
+			errs = append(errs, secret.SecretExpansionError{
+				FieldPath: fmt.Sprintf("Headers[%s]", name), Reference: original, Err: err})
+			continue
+		}
+		if len(values) > 0 {
+			headers[name] = expanded
+			resolved[name] = values
+		}
+	}
+	return errs, resolved
 }
 
 // UnresolvedSecrets returns the refusal for unresolved secret references in
@@ -347,9 +382,18 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 	resolvedServerConfig := config.CopyServerConfig(serverConfig)
 	var unresolved *UnresolvedSecretError
 	wireSecretsEvaluated := false
+	var secretHeaders *oauth.SecretHeaders
 	if secretResolver != nil {
 		ctx := context.Background()
+		// Headers are expanded apart from the rest, so that the values their
+		// references resolve to are recorded for masking (issue #2396).
+		headers := resolvedServerConfig.Headers
+		resolvedServerConfig.Headers = nil
 		errs := secretResolver.ExpandStructSecretsCollectErrors(ctx, resolvedServerConfig)
+		resolvedServerConfig.Headers = headers
+		headerErrs, headerSecrets := expandHeaderSecrets(ctx, secretResolver, headers)
+		errs = append(errs, headerErrs...)
+		secretHeaders = oauth.NewSecretHeaders(headerSecrets)
 		// Only an HTTP-family server sends its URL, headers and OAuth
 		// settings; a stdio server's copies of those fields are never used.
 		// Decided on the resolved copy, exactly as Connect decides.
@@ -402,6 +446,7 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 		secretResolver:       secretResolver, // Store resolver for future use
 		unresolvedSecrets:    unresolved,
 		wireSecretsEvaluated: wireSecretsEvaluated,
+		secretHeaders:        secretHeaders,
 		logger: logger.With(
 			zap.String("upstream_id", id),
 			zap.String("upstream_name", serverConfig.Name),
@@ -580,6 +625,7 @@ func (c *Client) ListTools(ctx context.Context) ([]*config.ToolMetadata, error) 
 	listReq := mcp.ListToolsRequest{}
 	toolsResult, err := client.ListTools(ctx, listReq)
 	release()
+	err = c.scrubSecretHeaders(err)
 	if err != nil {
 		// Debug, not Error: both callers above (managed.Client.ListTools and
 		// upstream.Manager.discoverTools) log this same failure, so logging it
@@ -900,7 +946,7 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	if err != nil {
 		// Spec 112 FR-016.1: scrub echoed forwarded values before this error
 		// reaches any sink (managed classification, health, activity, logs).
-		err = headerfwd.ScrubError(err, outbound, forwardAllow)
+		err = headerfwd.ScrubError(c.scrubSecretHeaders(err), outbound, forwardAllow)
 
 		// Log CallTool failure to server-specific log
 		if c.upstreamLogger != nil {
@@ -942,7 +988,7 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 			c.upstreamLogger.Debug("JSON-RPC CallTool Response",
 				zap.String("method", "tools/call"),
 				zap.String("tool", toolName),
-				zap.String("formatted_json", headerfwd.Scrub(string(respBytes), outbound, forwardAllow)))
+				zap.String("formatted_json", headerfwd.Scrub(c.secretHeaders.Scrub(string(respBytes)), outbound, forwardAllow)))
 		}
 	}
 
@@ -980,6 +1026,9 @@ func (c *Client) httpTransportConfig(serverConfig *config.ServerConfig, oauthCon
 	// Spec 116 PR4 (FR-024): every branch builds on the instance's gated
 	// transport and the mcp-go transport is wrapped by the gate.
 	cfg.Gate = c.Gate()
+	// Set on the no-auth branch too: it sends no header, but the values stay
+	// secret whatever connection an upstream repeats them on.
+	cfg.SecretHeaders = c.secretHeaders
 	// #1964-#1966: relay the upstream's elicitation, sampling and roots
 	// requests to the calling client (streamable HTTP only; SSE cannot).
 	cfg.ClientOptions = c.relayOptions()

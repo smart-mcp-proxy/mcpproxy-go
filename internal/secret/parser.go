@@ -59,14 +59,24 @@ func FindSecretRefs(input string) []*Ref {
 // Replacements are taken from the original text, so a resolved value that happens
 // to contain another reference is left as that value and is not expanded again.
 func (r *Resolver) ExpandSecretRefs(ctx context.Context, input string) (string, error) {
+	expanded, _, err := r.ExpandSecretRefsWithValues(ctx, input)
+	return expanded, err
+}
+
+// ExpandSecretRefsWithValues is ExpandSecretRefs that also returns the value
+// each reference resolved to, in order, so a caller can later mask them by
+// provenance (issue #2396). The values are nil when input held no reference;
+// they are secrets and must not be logged or stored.
+func (r *Resolver) ExpandSecretRefsWithValues(ctx context.Context, input string) (string, []string, error) {
 	if !IsSecretRef(input) {
-		return input, nil
+		return input, nil, nil
 	}
 
 	matches := secretRefRegex.FindAllStringSubmatchIndex(input, -1)
 	var b strings.Builder
 	b.Grow(len(input))
 	last := 0
+	var values []string
 	for _, match := range matches {
 		if len(match) < 6 {
 			continue
@@ -78,14 +88,15 @@ func (r *Resolver) ExpandSecretRefs(ctx context.Context, input string) (string, 
 		}
 		value, err := r.Resolve(ctx, ref)
 		if err != nil {
-			return "", fmt.Errorf("failed to resolve secret %s: %w", ref.Original, err)
+			return "", nil, fmt.Errorf("failed to resolve secret %s: %w", ref.Original, err)
 		}
+		values = append(values, value)
 		b.WriteString(input[last:match[0]])
 		b.WriteString(value)
 		last = match[1]
 	}
 	b.WriteString(input[last:])
-	return b.String(), nil
+	return b.String(), values, nil
 }
 
 // MaskSecretValue masks a secret value for safe display. Length and the
