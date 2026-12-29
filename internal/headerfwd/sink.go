@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"reflect"
 	"sync"
 )
@@ -110,6 +112,10 @@ func (e *scrubbedError) As(target any) bool {
 		return false
 	}
 	v := reflect.ValueOf(target).Elem()
+	if c := scrubbedNetError(v.Interface(), e.scrub); c != nil {
+		v.Set(reflect.ValueOf(c))
+		return true
+	}
 	if ts, ok := v.Interface().(TextScrubber); ok {
 		if c := reflect.ValueOf(ts.ScrubbedCopy(e.scrub)); c.IsValid() && c.Type().AssignableTo(v.Type()) {
 			v.Set(c)
@@ -180,12 +186,64 @@ func ScrubError(err error, s Snapshot, allow []string) error {
 	if err == nil || s.IsEmpty() {
 		return err
 	}
+	return ScrubErrorFunc(err, func(t string) string { return Scrub(t, s, allow) })
+}
+
+// ScrubErrorFunc is ScrubError for any text scrubber: err is returned
+// unchanged when scrub leaves its text alone, otherwise wrapped so that
+// neither its text nor its chain exposes what scrub removed.
+func ScrubErrorFunc(err error, scrub func(string) string) error {
+	if err == nil || scrub == nil {
+		return err
+	}
 	msg := err.Error()
-	clean := Scrub(msg, s, allow)
+	clean := scrub(msg)
 	if clean == msg {
 		return err
 	}
-	return &scrubbedError{msg: clean, err: err, scrub: func(t string) string { return Scrub(t, s, allow) }}
+	return &scrubbedError{msg: clean, err: err, scrub: scrub}
+}
+
+// scrubbedNetError returns a scrubbed copy of the standard network error
+// types, or nil for any other value. A scrubbed value can be part of the
+// upstream's own host name (a header set from ${env:TENANT}); refusing the
+// match then would make a refused connection stop looking like one.
+func scrubbedNetError(x any, scrub func(string) string) error {
+	switch ne := x.(type) {
+	case *url.Error:
+		if ne == nil {
+			return nil
+		}
+		return &url.Error{Op: ne.Op, URL: scrub(ne.URL), Err: scrubbedCause(ne.Err, scrub)}
+	case *net.OpError:
+		if ne == nil {
+			return nil
+		}
+		c := *ne
+		c.Err = scrubbedCause(ne.Err, scrub)
+		return &c
+	case *net.DNSError:
+		if ne == nil {
+			return nil
+		}
+		c := *ne
+		c.UnwrapErr = scrubbedCause(ne.UnwrapErr, scrub)
+		c.Err, c.Name, c.Server = scrub(ne.Err), scrub(ne.Name), scrub(ne.Server)
+		return &c
+	}
+	return nil
+}
+
+// scrubbedCause renders the cause of a network error for its scrubbed copy.
+// A cause that is itself a network error keeps its type, and so its Timeout.
+func scrubbedCause(err error, scrub func(string) string) error {
+	if err == nil {
+		return nil
+	}
+	if c := scrubbedNetError(err, scrub); c != nil {
+		return c
+	}
+	return ScrubErrorFunc(err, scrub)
 }
 
 // fieldsCarry walks v's string data directly through reflect (unexported

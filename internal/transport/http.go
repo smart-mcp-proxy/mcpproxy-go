@@ -159,6 +159,10 @@ type HTTPTransportConfig struct {
 	// The trace transport masks those header names (request and response) even
 	// when a given request carries no forwarded set (FR-018). May be nil.
 	ForwardNames func() []string
+	// SecretHeaders knows the static headers whose value came from a secret
+	// reference (issue #2396): the trace transport never prints them, and
+	// their values are removed from every error the client returns. May be nil.
+	SecretHeaders *oauth.SecretHeaders
 
 	// Gate is the upstream instance's retirement barrier (Spec 116 PR4,
 	// FR-024). When set, every branch builds on a gated *http.Transport (its
@@ -217,7 +221,7 @@ func (cfg *HTTPTransportConfig) wrapClient(c *client.Client) *client.Client {
 	if cfg.Gate == nil && len(opts) == 0 {
 		return c
 	}
-	return client.NewClient(dialgate.WrapTransport(cfg.Gate, t), opts...)
+	return client.NewClient(dialgate.WrapTransportScrubbed(cfg.Gate, t, cfg.SecretHeaders.Scrubber()), opts...)
 }
 
 // upstreamRoundTripper composes the outbound transport wrappers for an upstream
@@ -233,6 +237,7 @@ func (cfg *HTTPTransportConfig) upstreamRoundTripper(base http.RoundTripper, log
 	if cfg.TraceEnabled {
 		lt := NewLoggingTransport(rt, logger)
 		lt.maskNames = cfg.ForwardNames
+		lt.secrets = cfg.SecretHeaders
 		rt = lt
 	}
 	if cfg.RetryAfter != nil {

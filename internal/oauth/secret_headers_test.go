@@ -1,0 +1,71 @@
+package oauth
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestSecretHeaders_Scrub(t *testing.T) {
+	const v = `pa/ss "x" & y`
+	s := NewSecretHeaders(map[string][]string{
+		"x-a": {v},
+		"x-b": {"value-one", "value-one-longer"},
+		"x-c": {"abc"},
+		"x-d": {"Bearer tok-in-scheme"},
+		"x-e": {" padded-value\t"},
+		"x-f": {"two words"},
+	})
+	for in, want := range map[string]string{
+		"got " + v:                     "got [REDACTED]",
+		`{"m":"pa/ss \"x\" \u0026 y"}`: `{"m":"[REDACTED]"}`,
+		`{"m":"pa\/ss \"x\" & y"}`:     `{"m":"[REDACTED]"}`,
+		"q=pa%2Fss+%22x%22+%26+y":      "q=[REDACTED]",
+		"p/pa%2Fss%20%22x%22%20&%20y":  "p/[REDACTED]",
+		"value-one-longer value-one":   "[REDACTED] [REDACTED]",
+		"code abc 401":                 "code abc 401", // below the minimum length
+		"bad tok-in-scheme":            "bad [REDACTED]",
+		"padded-value":                 "[REDACTED]",
+		"many words":                   "many words", // not an auth scheme
+		"cut off value-one-lon":        "cut off [REDACTED]-lon",
+		"cut off padded-val":           "cut off [REDACTED]",
+		"cut off padded":               "cut off padded", // too short a piece
+		"nothing here":                 "nothing here",
+	} {
+		assert.Equal(t, want, s.Scrub(in), in)
+	}
+}
+
+func TestSecretHeaders_Mask(t *testing.T) {
+	s := NewSecretHeaders(map[string][]string{"x-short": {"ab"}, "X-None": nil})
+	h := http.Header{"X-Short": {"ab"}, "X-None": {"literal"}}
+	got := s.Mask(h)
+	assert.Equal(t, http.Header{"X-Short": {"[REDACTED]"}, "X-None": {"literal"}}, got)
+	assert.Equal(t, "ab", h.Get("X-Short"), "the request header itself is not modified")
+}
+
+func TestSecretHeaders_NilMasksNothing(t *testing.T) {
+	s := NewSecretHeaders(map[string][]string{"X-A": nil})
+	require.Nil(t, s)
+	assert.Nil(t, s.Scrubber())
+	assert.Equal(t, "text", s.Scrub("text"))
+	h := http.Header{"X-A": {"v"}}
+	assert.Equal(t, h, s.Mask(h))
+}
+
+func TestSecretHeaders_NeverPrintsValues(t *testing.T) {
+	s := NewSecretHeaders(map[string][]string{"X-A": {"hidden-value"}})
+	holder := struct{ S *SecretHeaders }{s}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q"} {
+		assert.NotContains(t, fmt.Sprintf(verb, s), "hidden", verb)
+		assert.NotContains(t, fmt.Sprintf(verb, holder), "hidden", verb)
+	}
+	b, err := json.Marshal(holder)
+	require.NoError(t, err)
+	assert.False(t, strings.Contains(string(b), "hidden"))
+}

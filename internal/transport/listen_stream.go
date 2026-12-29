@@ -136,6 +136,7 @@ type ListenStream struct {
 	client          *http.Client
 	closeIdle       func()
 	headers         map[string]string
+	secrets         *oauth.SecretHeaders
 	sessionID       func() string
 	authorization   func(context.Context) (string, error)
 	protocolVersion string
@@ -229,6 +230,7 @@ func (cfg *HTTPTransportConfig) NewListenStream(sh *mcptransport.StreamableHTTP,
 		client:          httpClient,
 		closeIdle:       closeIdle,
 		headers:         cfg.Headers,
+		secrets:         cfg.SecretHeaders,
 		sessionID:       sh.GetSessionId,
 		protocolVersion: opts.ProtocolVersion,
 		onNotification:  opts.OnNotification,
@@ -330,7 +332,7 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 		if errors.Is(err, mcptransport.ErrOAuthAuthorizationRequired) {
 			return attemptFinal, ListenEnd{Reason: ListenUnsupported, Detail: "authorization required"}, 0
 		}
-		s.logger.Debug("Upstream GET stream: no authorization header, retrying", zap.String("error", scrubErr(err)))
+		s.logger.Debug("Upstream GET stream: no authorization header, retrying", zap.String("error", s.scrubErr(err)))
 		return attemptTransient, ListenEnd{}, 0
 	}
 
@@ -351,7 +353,7 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 		if ctx.Err() != nil {
 			return attemptFinal, ListenEnd{Reason: ListenStopped}, 0
 		}
-		s.logger.Debug("Upstream GET stream request failed, retrying", zap.String("error", scrubErr(err)))
+		s.logger.Debug("Upstream GET stream request failed, retrying", zap.String("error", s.scrubErr(err)))
 		return attemptTransient, ListenEnd{}, 0
 	}
 	// Close without draining: a refusal whose body never finishes must not
@@ -464,7 +466,7 @@ func (s *ListenStream) read(ctx context.Context, body io.Reader, sid string) {
 		s.handle(ctx, []byte(data.String()), sid)
 	}
 	if err := sc.Err(); err != nil && ctx.Err() == nil {
-		s.logger.Debug("Upstream GET stream ended with a read error", zap.String("error", scrubErr(err)))
+		s.logger.Debug("Upstream GET stream ended with a read error", zap.String("error", s.scrubErr(err)))
 	}
 }
 
@@ -548,18 +550,18 @@ func (s *ListenStream) answer(ctx context.Context, id json.RawMessage, method, s
 	resp, err := s.client.Do(req)
 	if err != nil {
 		s.logger.Debug("Upstream GET stream: answering a server request failed",
-			zap.String("method", method), zap.String("error", scrubErr(err)))
+			zap.String("method", method), zap.String("error", s.scrubErr(err)))
 		return
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	resp.Body.Close()
 }
 
-// scrubErr renders a transport error without the URL credentials it may quote
-// (#1148).
-func scrubErr(err error) string {
+// scrubErr renders a transport error without the URL credentials (#1148) or the
+// secret-backed header values (#2396) it may quote.
+func (s *ListenStream) scrubErr(err error) string {
 	if err == nil {
 		return ""
 	}
-	return oauth.ScrubUpstreamText(err.Error())
+	return oauth.ScrubUpstreamText(s.secrets.Scrub(err.Error()))
 }

@@ -5,6 +5,8 @@ import (
 
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/headerfwd"
 )
 
 // Unwrapper is implemented by every transport WrapTransport returns.
@@ -38,13 +40,23 @@ func Unwrap(t transport.Interface) transport.Interface {
 // their own wrapper type, and an unknown kind gets a generic one that the
 // parity test rejects. A nil g returns t unchanged.
 func WrapTransport(g *Gate, t transport.Interface) transport.Interface {
+	return WrapTransportScrubbed(g, t, nil)
+}
+
+// WrapTransportScrubbed is WrapTransport for a connection whose credentials
+// the upstream may echo back: every error the transport returns, and the
+// error text inside every response, passes through scrub before mcp-go or
+// core sees it (issue #2396). This is the one place all requests cross, so
+// logs, last_error, health and activity inherit the clean text. A nil scrub
+// changes nothing.
+func WrapTransportScrubbed(g *Gate, t transport.Interface, scrub func(string) string) transport.Interface {
 	if g == nil || t == nil {
 		return t
 	}
 	if _, already := t.(Unwrapper); already {
 		return t
 	}
-	b := base{g: g, inner: t}
+	b := base{g: g, inner: t, scrub: scrub}
 	switch inner := t.(type) {
 	case *transport.Stdio:
 		return &gatedStdio{base: b, stdio: inner}
@@ -61,27 +73,32 @@ func WrapTransport(g *Gate, t transport.Interface) transport.Interface {
 type base struct {
 	g     *Gate
 	inner transport.Interface
+	scrub func(string) string // may be nil
 }
 
 func (b *base) Start(ctx context.Context) error {
 	if b.g.Retired() {
 		return ErrRetired
 	}
-	return b.inner.Start(ctx)
+	return headerfwd.ScrubErrorFunc(b.inner.Start(ctx), b.scrub)
 }
 
 func (b *base) SendRequest(ctx context.Context, request transport.JSONRPCRequest) (*transport.JSONRPCResponse, error) {
 	if b.g.Retired() {
 		return nil, retiredNotSent()
 	}
-	return b.inner.SendRequest(ctx, request)
+	resp, err := b.inner.SendRequest(ctx, request)
+	if b.scrub == nil {
+		return resp, err
+	}
+	return scrubResponse(resp, b.scrub), headerfwd.ScrubErrorFunc(err, b.scrub)
 }
 
 func (b *base) SendNotification(ctx context.Context, notification mcp.JSONRPCNotification) error {
 	if b.g.Retired() {
 		return ErrRetired
 	}
-	return b.inner.SendNotification(ctx, notification)
+	return headerfwd.ScrubErrorFunc(b.inner.SendNotification(ctx, notification), b.scrub)
 }
 
 func (b *base) SetNotificationHandler(handler func(notification mcp.JSONRPCNotification)) {
@@ -151,7 +168,11 @@ type gatedSSE struct {
 func (w *gatedSSE) SetProtocolVersion(version string) { w.sse.SetProtocolVersion(version) }
 
 func (w *gatedSSE) SetConnectionLostHandler(handler func(error)) {
-	w.sse.SetConnectionLostHandler(handler)
+	if handler == nil || w.scrub == nil {
+		w.sse.SetConnectionLostHandler(handler)
+		return
+	}
+	w.sse.SetConnectionLostHandler(func(err error) { handler(headerfwd.ScrubErrorFunc(err, w.scrub)) })
 }
 
 func (w *gatedSSE) GetOAuthHandler() *transport.OAuthHandler { return w.sse.GetOAuthHandler() }
