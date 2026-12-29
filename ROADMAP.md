@@ -51,6 +51,7 @@ graph LR
   telemetry_identity["Telemetry identity & data quality (mach…"]
   telemetry_v7_churn["Telemetry v7: honest funnel + churn ins…"]
   sso["Spec 107 server edition SSO front door…"]
+  mcp_2026_upgrade["MCP protocol upgrade to 2026-07-28 revi…"]
   profiles_v3["Spec 108 profiles v3: scoped profiles,…"]
   ux_navigation_consistency["Spec 109 navigation, scope filters and…"]
   upstream_resilience["Spec 113 upstream resilience: OAuth ref…"]
@@ -69,9 +70,20 @@ graph LR
   server_list_outcomes["Spec 128 server outcomes on retrieve_to…"]
   per_user_upstream_credentials["Spec 129 per-user upstream credentials…"]
   skills_review_ux["Specs 130 + 131 Skills review UX: revie…"]
+  client_oauth_login["Spec 132 browser login for MCP clients:…"]
   webui_simplify["Spec 134 Web UI simplification: problem…"]
   oauth_client_hardening["Spec 135 OAuth client hardening: issuer…"]
   tool_listing_fields["Spec 137 preserve the new tool listing…"]
+  policy_language["Spec 149 policy document: policy.yaml w…"]
+  policy_review_rules["Spec 151 review rules in the policy doc…"]
+  policy_templates["Spec 150 policy templates for popular M…"]
+  remote_browser_login["Spec 145 remote browser login through y…"]
+  cimd_client_registration["Spec 147 client ID metadata documents (…"]
+  instructions_approval["Spec 146 reviewed upstream server instr…"]
+  upstream_resources["Spec 139 upstream resources on /mcp"]
+  tasks_extension["Spec 138 long-running tool calls throug…"]
+  config_as_code["Candidate: Spec 152 configuration as co…"]
+  completion_proxying["Candidate: proxy argument completion (c…"]
 
   scanner_v2 --> sandbox_isolation
   ux_audit --> action_log_transparency
@@ -104,38 +116,60 @@ graph LR
   ux_navigation_consistency --> webui_simplify
   oauth_token_encryption --> oauth_client_hardening
   scan_structural_gate --> tool_listing_fields
+  profiles_v3 --> policy_language
+  policy_language --> policy_review_rules
+  policy_language --> policy_templates
+  client_oauth_login --> remote_browser_login
+  client_oauth_login --> cimd_client_registration
+  remote_browser_login --> cimd_client_registration
+  scan_structural_gate --> instructions_approval
+  skills_over_mcp --> upstream_resources
+  tool_listing_fields --> tasks_extension
+  mcp_2026_upgrade --> tasks_extension
+  policy_language --> config_as_code
+  upstream_resources --> completion_proxying
 
   classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
   classDef in_progress fill:#1f6feb,stroke:#0b3d91,color:#ffffff;
   classDef in_review fill:#9a6700,stroke:#5c3d00,color:#ffffff;
   classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
-  class sandbox_isolation,scanner_v2,analytics_dashboard,scanner_simplification,schema_deferred,agent_scope_hardening,sso,upstream_resilience,mcp_credential_lifecycle,config_commit_consistency,review_bound_approvals,quarantine_approval_pilot,auto_rescan_on_change,pin_visibility_boundary,scan_default_trust,scan_structural_gate,oauth_token_encryption,skills_over_mcp,skills_review_ux done;
-  class ux_audit,action_log_transparency,tpa_db,auto_routing_mode,token_bench,telemetry_identity,telemetry_v7_churn,profiles_v3,ux_navigation_consistency,webui_simplify,oauth_client_hardening in_progress;
-  class pending_call_outcome in_review;
-  class remote_access_tunnel,tool_graph,profile_argument_rules,server_list_outcomes,per_user_upstream_credentials,tool_listing_fields todo;
+  class sandbox_isolation,scanner_v2,analytics_dashboard,scanner_simplification,tpa_db,schema_deferred,agent_scope_hardening,auto_routing_mode,sso,upstream_resilience,mcp_credential_lifecycle,config_commit_consistency,review_bound_approvals,quarantine_approval_pilot,auto_rescan_on_change,pin_visibility_boundary,scan_default_trust,scan_structural_gate,oauth_token_encryption,skills_over_mcp,profile_argument_rules,skills_review_ux,client_oauth_login,webui_simplify,policy_language,remote_browser_login,instructions_approval done;
+  class ux_audit,action_log_transparency,token_bench,telemetry_identity,telemetry_v7_churn,mcp_2026_upgrade,profiles_v3,ux_navigation_consistency,oauth_client_hardening,tool_listing_fields,upstream_resources,tasks_extension in_progress;
+  class pending_call_outcome,cimd_client_registration,config_as_code in_review;
+  class remote_access_tunnel,tool_graph,server_list_outcomes,per_user_upstream_credentials,policy_review_rules,policy_templates,completion_proxying todo;
 ```
 
-**Independent epics** (19) — no cross-epic prerequisites; each stands alone:
+**Independent epics** (29) — no cross-epic prerequisites; each stands alone:
 
 - 🔵 **Release qualification gate (auto-QA matrix blocks the tag)** — In progress · P0
-- 🔵 **MCP protocol upgrade to 2026-07-28 revision** — In progress · P1
-- 🔵 **Spec 124 work sessions and the failure timeline** — In progress · P1
-- 🔵 **Spec 132 browser login for MCP clients: MCPProxy as an OAuth 2.1 authorization server** — In progress · P1
 - 🔵 **Spec 133 admin_action audit events: who changed the rules, on the JSONL audit line** — In progress · P1
 - 🔵 **Planning/docs truth automation** — In progress · P2
 - 🔵 **Discovery-quality eval harness (Spec 065 second half)** — In progress · P3
+- 🔵 **Spec 126 day-two activation (E3)** — In progress
 - 🟡 **Spec 121 install surfaces: registry packages, winget/scoop, agent install prompt, install-channel telemetry (E7)** — In review · P2
+- 🟡 **Spec 144 idle server sleep** — In review
+- 🟡 **Spec 148 tool-authoring quality report, kept apart from security** — In review
+- 🟡 **MCP Router importer (E4)** — In review
 - ⚪ **Windows native tray app** — Todo · P2
 - ⚫ **Server marketplace** — Todo · P3 · parked
 - ⚫ **Audit SIEM integration** — Todo · P3 · parked
 - ⚫ **Paid-tier MVP (billing / seats / license)** — Todo · P3 · parked
 - ⚫ **SDK v1 migration** — Todo · P3 · parked
 - ⚪ **Security gateway Tracks C/D (per-arg least-privilege + signature provenance)** — Todo · P3
+- ⚪ **Spec 136 user-defined tool labels** — Todo
+- ⚪ **Spec 140 delegated review of held tools and skills** — Todo
+- ⚪ **Candidate: serve the Web UI under a path prefix and allow framing** — Todo
+- ⚪ **Candidate: configurable DCR client_name per upstream** — Todo
+- ⚪ **Candidate: better distribution for Linux** — Todo
+- ⚪ **Candidate: tray icon for Linux** — Todo
 - 🟢 **Upgrade awareness & guided update** — Done · P0
 - 🟢 **Connect step trust: preview, visible backup, one-click undo** — Done · P0
 - 🟢 **Registries — easier search + add-server** — Done · P1
 - 🟢 **Spec 122 SkillSpector-informed checks for the built-in tool scanner** — Done · P1
+- 🟢 **Spec 124 work sessions and the failure timeline** — Done · P1
 - 🟢 **Tray↔core decoupling: socket/REST API only, no config-file reads** — Done · P2
+- 🟢 **Spec 141 mcpproxy stdio bridge command** — Done
+- 🟢 **Helper services that servers depend on, and catalog recipes that bring them** — Done
 
 ## Epic details
 
@@ -186,7 +220,7 @@ graph LR
 <details>
 <summary>🔵 Release qualification gate (auto-QA matrix blocks the tag) — In progress · P0</summary>
 
-> Attacks the return cliff (48% of installs are one-and-done; day-1 return 31% — corrected 2026-07-10, identity-deduped; the earlier '17.7% day-2' figure was un-deduped anonymous_id churn) and the one conceded competitor advantage: stability. No release tag until the surface x server-type matrix (MCP/REST/CLI/Web UI x stdio/http/sse/docker/oauth) plus invariants (activity-log/token counters move, quarantine flow, reconnect survival, in-place upgrade) pass automatically; macOS app smoke is advisory until promoted (3 consecutive passes, spec 081 US4). Assembles existing assets: test-api-e2e.sh, Playwright sweep, scan-eval gate, mcpproxy-ui-test.
+> Attacks the return cliff (48% of installs are one-and-done; day-1 return 31% — corrected 2026-07-10, identity-deduped; the earlier '17.7% day-2' figure was un-deduped anonymous_id churn) and the one conceded competitor advantage: stability. No release tag until the surface x server-type matrix (MCP/REST/CLI/Web UI x stdio/http/sse/docker/oauth) plus invariants (activity-log/token counters move, quarantine flow, reconnect survival, in-place upgrade) pass automatically; macOS app smoke is advisory until promoted (3 consecutive passes, spec 081 US4). Assembles existing assets: test-api-e2e.sh, Playwright sweep, scan-eval gate, mcpproxy-ui-test. 2026-12-29: all four tasks shipped (v0.48.0 to v0.72.0); the epic stays open for promoting the advisory macOS smoke and Web UI sweep to blocking.
 
 Spec: [081-release-qa-gate](./specs/081-release-qa-gate/)
 
@@ -245,61 +279,6 @@ graph LR
 | tray_menu_opened counter: Swift menuWillOpen (MCPProxyApp.swift:192) -> lightweight POST /api/v1/telemetry/tray-menu-opened -> registry counter -> heartbeat tray_menu_opened_24h | ⚪ Todo | — |
 | Tie activity retention/size into the glance view | ⚪ Todo | — |
 | Bound every activity-adjacent store: response truncation on the write path (#1173/#1174), per-server tool_calls buckets (#1176), omitempty zero-erasure (#1175) | 🟢 Done | #1174 #1214 |
-
-</details>
-
-<details>
-<summary>🔵 tpa-db: versioned TPA signature database for the offline scanner — In progress · P1</summary>
-
-> Vision pillar 'feel protected': the deterministic detect engine (Spec 076/077) ships with built-in checks but no updatable knowledge of in-the-wild Tool Poisoning Attacks. Build a versioned, offline-first signature/pattern database (known TPA campaigns, malicious phrase corpora, IoC hashes) that the engine consumes — bundled with the binary, refreshable out-of-band, community-contributable, and guarded by the existing scan-eval recall/FP CI gate. SPEC STAGE: specs/101-tpa-db MERGED as PR #1028 on 2026-08-27 (kept in this note, not in pr:, because pr: is implementation evidence and a docs(specs) merge is not that); 2026-10-20: US1 (tpa-db-format: signed four-key Ed25519 sidecar, verify-before-parse loader, per-authority anti-downgrade state, full-digest rollback, coverage degrade) shipped as #1701; US2 corpus in a sibling session (#1702, open); 2026-10-22: US3 (tpa-db-refresh, implements Spec 087 US1+US2: daily file+optional signed fetch refresh, activation self-check, freshness surfaces, cached re-protection sweep) shipped as #1720. Epic stays in_progress until the corpus (US2) lands.
-
-Spec: [101-tpa-db](./specs/101-tpa-db/)
-
-```mermaid
-graph LR
-  tpa_db_format["Signature DB format + loader (versioned, sign…"]
-  tpa_db_corpus["Seed corpus: catalog known public TPA campaig…"]
-  tpa_db_refresh["Out-of-band refresh (offline-friendly: manual…"]
-
-  tpa_db_format --> tpa_db_corpus
-  tpa_db_format --> tpa_db_refresh
-
-  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
-  class tpa_db_format,tpa_db_corpus,tpa_db_refresh done;
-```
-
-| Task | Status | Refs |
-| --- | --- | --- |
-| Signature DB format + loader (versioned, signed, bundled default) | 🟢 Done | #1701 |
-| Seed corpus: catalog known public TPA campaigns/patterns into the DB | 🟢 Done | #1702 |
-| Out-of-band refresh (offline-friendly: manual file drop + optional fetch), eval-gated | 🟢 Done | #1720 |
-
-</details>
-
-<details>
-<summary>🔵 Auto routing mode: budget-fitted tool surface per session (spec 104) — In progress · P1</summary>
-
-> routing_mode: auto measures, per session and on the catalog that session will actually see, the three candidate surfaces (direct full, direct deferred, retrieve compact — the Spec 103 bench cell names) with the real tokenizer and serves the richest rung under a 12,000-token budget, so the small-fleet developer gets the whole menu with schemas and the 1,000-tool fleet stays on search — the current default is strictly worse than no proxy for the first population. Decision record (rung, three measurements, budget, counts, scope label, reason, time) surfaces in the routing API, doctor, tray, Web UI and telemetry; hysteresis so a 1% catalog change never flips a live session. Spec: 14 astra rounds, ready-for-plan 2026-09-07; its fixed-surface corrections were split out as Spec 105 (FR-016 states the invariant 105 makes true), hence the hard dependency. P1 = US1-4 (rung selection, session stability, scoped measurement, routing API + doctor); P2 = US5-6 (hysteresis reporting, tray/Web UI rendering, telemetry).
-
-Spec: [104-auto-routing-mode](./specs/104-auto-routing-mode/)
-
-```mermaid
-graph LR
-  auto_routing_p1["P1 (US1-4): per-session measurement of the th…"]
-  auto_routing_p2["P2 (US5-6): hysteresis reporting on catalog c…"]
-
-  auto_routing_p1 --> auto_routing_p2
-
-  classDef in_progress fill:#1f6feb,stroke:#0b3d91,color:#ffffff;
-  classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
-  class auto_routing_p1 in_progress;
-  class auto_routing_p2 todo;
-```
-
-| Task | Status | Refs |
-| --- | --- | --- |
-| P1 (US1-4): per-session measurement of the three candidates on the scoped catalog, rung selection under the budget, stable sessions, decision record in routing API + doctor | 🔵 In progress | — |
-| P2 (US5-6): hysteresis reporting on catalog change, tray + Web UI rendering of the decision, telemetry counters | ⚪ Todo | — |
 
 </details>
 
@@ -406,7 +385,7 @@ graph LR
 <details>
 <summary>🔵 MCP protocol upgrade to 2026-07-28 revision — In progress · P1</summary>
 
-> STABLE GATE CLEARED 2026-09-02: mark3labs/mcp-go v1.0.0 (stable) released; go.mod still pins v0.57.0. Raised P3->P1 on the 2026-09-02 issue-prioritization pass — PLAN LANDED 2026-09-03 (research.md, plan.md, data-model.md, contracts/, quickstart.md) from a verified probe of mcp-go v1.0.0 STABLE. Production code compiles unchanged on both editions (only test symbol NewTestStreamableHTTPServer moved to server/servertest, 32 sites); the FULL internal/server suite under v1.0.0 fails on exactly the 2 known profile tests and nothing else. The bump ALONE flips the UPSTREAM-facing default to 2026-07-28 (connection_lifecycle.go:19 uses LATEST_PROTOCOL_VERSION), so the plan pins BOTH directions in the bump PR. Spec-057 conflict DECIDED: Option A (URL path = request-carried identity) plus 2 mandatory grafts (era-gate resolver tier 3, because stdio SessionID is the constant "stdio"; list-only resolver, which also fixes a PRE-EXISTING FR-012 violation on prompts/list). MRTR FR-015/016 cannot be met through the v1.0.0 public client API (CallTool hard-wires the round-trip loop; single-shot entries unexported) -> plan proposes detect-and-frame + a spec amendment, NEEDS MAINTAINER RATIFICATION before implementation. FR-018/SC-005 vacuous (no resource proxying). New security item R1: mcp-go inflightKey is ":<id>" for every modern request, so one client can cancel another's call; masked by the FR-028 pin. Spec-032 hash drift measured: real mechanism, 0 of 1096 real tools affected, fix is a NormalizeJSON ref canonicalisation + guard test. Next step is speckit.tasks after ratification (tracker #532). Earlier: UNBLOCKED 2026-08-12: the mcp-go gate cleared — v1.0.0-beta.1 (mark3labs/mcp-go#951) ships full 2026-07-28 support with per-request era detection (the pin was v0.55.x, topping out at 2025-11-25). Spec 058 revision MERGED as PR #1033 on 2026-08-27 (kept in this note, not in pr:, because pr: is implementation evidence and a docs(specs) merge is not that): final error-code renumbering (-32020/-32021/-32022), FR-001..006 / FR-014..016 recast as adopt-and-verify, FR-028 legacy-only transport pin as the safe merge state, plus Risks & Watch Items. The cross-spec conflict named there (FR-012 vs shipped Spec 057) is the one RESOLVED above as Option A. 028 agent-token scoping is already compatible (header-carried). Tracker: #532.
+> 2026-12-29: go.mod pins mcp-go v1.6.0 (#2070). Both hops still speak the legacy versions; the remote endpoint answers server/discover so that modern clients fall back (#2175, v0.77.0). US1 is the next step. Earlier: STABLE GATE CLEARED 2026-09-02: mark3labs/mcp-go v1.0.0 (stable) released; go.mod still pins v0.57.0. Raised P3->P1 on the 2026-09-02 issue-prioritization pass — PLAN LANDED 2026-09-03 (research.md, plan.md, data-model.md, contracts/, quickstart.md) from a verified probe of mcp-go v1.0.0 STABLE. Production code compiles unchanged on both editions (only test symbol NewTestStreamableHTTPServer moved to server/servertest, 32 sites); the FULL internal/server suite under v1.0.0 fails on exactly the 2 known profile tests and nothing else. The bump ALONE flips the UPSTREAM-facing default to 2026-07-28 (connection_lifecycle.go:19 uses LATEST_PROTOCOL_VERSION), so the plan pins BOTH directions in the bump PR. Spec-057 conflict DECIDED: Option A (URL path = request-carried identity) plus 2 mandatory grafts (era-gate resolver tier 3, because stdio SessionID is the constant "stdio"; list-only resolver, which also fixes a PRE-EXISTING FR-012 violation on prompts/list). MRTR FR-015/016 cannot be met through the v1.0.0 public client API (CallTool hard-wires the round-trip loop; single-shot entries unexported) -> plan proposes detect-and-frame + a spec amendment, NEEDS MAINTAINER RATIFICATION before implementation. FR-018/SC-005 vacuous (no resource proxying). New security item R1: mcp-go inflightKey is ":<id>" for every modern request, so one client can cancel another's call; masked by the FR-028 pin. Spec-032 hash drift measured: real mechanism, 0 of 1096 real tools affected, fix is a NormalizeJSON ref canonicalisation + guard test. Next step is speckit.tasks after ratification (tracker #532). Earlier: UNBLOCKED 2026-08-12: the mcp-go gate cleared — v1.0.0-beta.1 (mark3labs/mcp-go#951) ships full 2026-07-28 support with per-request era detection (the pin was v0.55.x, topping out at 2025-11-25). Spec 058 revision MERGED as PR #1033 on 2026-08-27 (kept in this note, not in pr:, because pr: is implementation evidence and a docs(specs) merge is not that): final error-code renumbering (-32020/-32021/-32022), FR-001..006 / FR-014..016 recast as adopt-and-verify, FR-028 legacy-only transport pin as the safe merge state, plus Risks & Watch Items. The cross-spec conflict named there (FR-012 vs shipped Spec 057) is the one RESOLVED above as Option A. 028 agent-token scoping is already compatible (header-carried). Tracker: #532.
 
 Spec: [058-mcp-2026-upgrade](./specs/058-mcp-2026-upgrade/)
 
@@ -495,69 +474,9 @@ graph LR
 </details>
 
 <details>
-<summary>🔵 Spec 124 work sessions and the failure timeline — In progress · P1</summary>
-
-> PR-1 shipped 2026-11-19, PR-2 CLI shipped as #2074; PR-3 Web UI is open as #2073.
-
-Spec: [124-session-failure-timeline](./specs/124-session-failure-timeline/)
-
-```mermaid
-graph LR
-  session_failure_timeline_record["PR-1: record and keep (work sessions, attempt…"]
-  session_failure_timeline_cli["PR-2: CLI commands for work sessions and the…"]
-  session_failure_timeline_web["PR-3: Web UI session panel and timeline (unit…"]
-
-  session_failure_timeline_cli --> session_failure_timeline_web
-
-  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
-  classDef in_review fill:#9a6700,stroke:#5c3d00,color:#ffffff;
-  class session_failure_timeline_record,session_failure_timeline_cli done;
-  class session_failure_timeline_web in_review;
-```
-
-| Task | Status | Refs |
-| --- | --- | --- |
-| PR-1: record and keep (work sessions, attempt roles, upstream_event rows, session-aware retention, REST doors) | 🟢 Done | #1918 |
-| PR-2: CLI commands for work sessions and the timeline (cliclient methods, docs/cli/activity-commands.md) | 🟢 Done | #2074 |
-| PR-3: Web UI session panel and timeline (unit tests, Playwright sweep, docs/web-ui/) | 🟡 In review | #2073 |
-
-</details>
-
-<details>
-<summary>🔵 Spec 132 browser login for MCP clients: MCPProxy as an OAuth 2.1 authorization server — In progress · P1</summary>
-
-> Opt-in (mcp_oauth_enabled), personal edition only. Backend, consent, management surfaces and the Connect choice have shipped; only claude-code is a verified browser-login client (verification/real-clients.md).
-
-Spec: [132-client-oauth-login](./specs/132-client-oauth-login/)
-
-```mermaid
-graph LR
-  client_oauth_login_spec["Agree on the specification (spec, consent con…"]
-  client_oauth_login_backend["PR-1a..1f: opt-in switch, protocol logic, sto…"]
-  client_oauth_login_consent["PR-2a..2c: consent page with client name sugg…"]
-  client_oauth_login_connect["PR-3: browser-login choice in Connect, sweep…"]
-
-  client_oauth_login_spec --> client_oauth_login_backend
-  client_oauth_login_backend --> client_oauth_login_consent
-  client_oauth_login_consent --> client_oauth_login_connect
-
-  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
-  class client_oauth_login_spec,client_oauth_login_backend,client_oauth_login_consent,client_oauth_login_connect done;
-```
-
-| Task | Status | Refs |
-| --- | --- | --- |
-| Agree on the specification (spec, consent contract after review) | 🟢 Done | #1996 #2011 |
-| PR-1a..1f: opt-in switch, protocol logic, storage, runtime service, HTTP endpoints, e2e script and docs | 🟢 Done | #1997 #2010 #2012 #2013 #2017 #2019 |
-| PR-2a..2c: consent page with client name suggestion, logins in Clients hub / CLI / MCP, sign-in requests in the macOS tray | 🟢 Done | #2020 #2021 #2022 |
-| PR-3: browser-login choice in Connect, sweep and real-client record | 🟢 Done | #2025 #2039 |
-
-</details>
-
-<details>
 <summary>🔵 Spec 133 admin_action audit events: who changed the rules, on the JSONL audit line — In progress · P1</summary>
 
-> Spec merged as #2033. Implementation is sliced; PR-1a is open as #2064.
+> PR-1a (event kind and agent-token lines) released in v0.77.0. The other doors are pending in internal/audit/admindoors_pending.go. Issue #1698.
 
 Spec: [133-admin-action-audit](./specs/133-admin-action-audit/)
 
@@ -565,51 +484,38 @@ Spec: [133-admin-action-audit](./specs/133-admin-action-audit/)
 graph LR
   admin_action_audit_spec["Agree on the specification"]
   admin_action_audit_pr1a["PR-1a: admin_action event kind and agent-toke…"]
+  admin_action_audit_pr1b["PR-1b: client, login, Connect and keyring lin…"]
+  admin_action_audit_approvals["PR-2: approvals on the audit stream"]
+  admin_action_audit_config["PR-3 and PR-4: config, server and profile cha…"]
+  admin_action_audit_strict["PR-5: strict registry, a pending door fails t…"]
 
   admin_action_audit_spec --> admin_action_audit_pr1a
+  admin_action_audit_pr1a --> admin_action_audit_pr1b
+  admin_action_audit_pr1b --> admin_action_audit_approvals
+  admin_action_audit_approvals --> admin_action_audit_config
+  admin_action_audit_config --> admin_action_audit_strict
 
   classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
-  classDef in_review fill:#9a6700,stroke:#5c3d00,color:#ffffff;
-  class admin_action_audit_spec done;
-  class admin_action_audit_pr1a in_review;
+  classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
+  class admin_action_audit_spec,admin_action_audit_pr1a done;
+  class admin_action_audit_pr1b,admin_action_audit_approvals,admin_action_audit_config,admin_action_audit_strict todo;
 ```
 
 | Task | Status | Refs |
 | --- | --- | --- |
 | Agree on the specification | 🟢 Done | #2033 |
-| PR-1a: admin_action event kind and agent-token lines | 🟡 In review | #2064 |
-
-</details>
-
-<details>
-<summary>🔵 Spec 134 Web UI simplification: problems first, no function lost — In progress · P1</summary>
-
-> PR 1-8 merged 2026-11 (tokens and shell, Servers table, server detail/review/skills, Home, Activity calls view, Tools, Clients/tokens/usage, settings/profile editor/wizard). No tasks.md; completeness is tracked against specs/134-webui-simplify/function-inventory.md.
-
-Spec: [134-webui-simplify](./specs/134-webui-simplify/)
-
-```mermaid
-graph LR
-  webui_simplify_spec["Agree on the specification and function inven…"]
-  webui_simplify_impl["PR 1-8: redesigned shell, Servers, server det…"]
-
-  webui_simplify_spec --> webui_simplify_impl
-
-  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
-  class webui_simplify_spec,webui_simplify_impl done;
-```
-
-| Task | Status | Refs |
-| --- | --- | --- |
-| Agree on the specification and function inventory | 🟢 Done | #2046 |
-| PR 1-8: redesigned shell, Servers, server detail, Home, Activity, Tools, Clients, Settings | 🟢 Done | #2049 #2052 #2051 #2053 #2054 #2056 #2057 #2058 |
+| PR-1a: admin_action event kind and agent-token lines | 🟢 Done | #2064 |
+| PR-1b: client, login, Connect and keyring lines; commit delta | ⚪ Todo | — |
+| PR-2: approvals on the audit stream | ⚪ Todo | — |
+| PR-3 and PR-4: config, server and profile changes; server-edition doors | ⚪ Todo | — |
+| PR-5: strict registry, a pending door fails the test | ⚪ Todo | — |
 
 </details>
 
 <details>
 <summary>🔵 Spec 135 OAuth client hardening: issuer checks on upstream sign-in (mix-up defence) — In progress · P1</summary>
 
-> PR-1 shipped; PR-2 (enforcement with the per-server opt-out) and PR-3 (surfaces, broker iss, docs, e2e) remain.
+> Issue #2044. PR-1 and PR-2a (RFC 9207 iss check on sign-in responses) released in v0.76.0. Left: discovery issuer equality, issuer-bound rows and the opt-out (rest of PR-2), then PR-3.
 
 Spec: [135-oauth-client-hardening](./specs/135-oauth-client-hardening/)
 
@@ -617,16 +523,18 @@ Spec: [135-oauth-client-hardening](./specs/135-oauth-client-hardening/)
 graph LR
   oauth_client_hardening_spec["Agree on the specification"]
   oauth_client_hardening_pr1["PR-1: mcp-go v1.6, strict callback parse and…"]
-  oauth_client_hardening_enforce["PR-2: wrong-AS refusal, discovery issuer equa…"]
+  oauth_client_hardening_iss["PR-2a: RFC 9207 iss check on authorization re…"]
+  oauth_client_hardening_enforce["PR-2 (rest): discovery issuer equality, issue…"]
   oauth_client_hardening_surfaces["PR-3: broker iss, surfaces and goldens, edito…"]
 
   oauth_client_hardening_spec --> oauth_client_hardening_pr1
-  oauth_client_hardening_pr1 --> oauth_client_hardening_enforce
+  oauth_client_hardening_pr1 --> oauth_client_hardening_iss
+  oauth_client_hardening_iss --> oauth_client_hardening_enforce
   oauth_client_hardening_enforce --> oauth_client_hardening_surfaces
 
   classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
   classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
-  class oauth_client_hardening_spec,oauth_client_hardening_pr1 done;
+  class oauth_client_hardening_spec,oauth_client_hardening_pr1,oauth_client_hardening_iss done;
   class oauth_client_hardening_enforce,oauth_client_hardening_surfaces todo;
 ```
 
@@ -634,7 +542,8 @@ graph LR
 | --- | --- | --- |
 | Agree on the specification | 🟢 Done | #2050 |
 | PR-1: mcp-go v1.6, strict callback parse and DCR application_type | 🟢 Done | #2070 |
-| PR-2: wrong-AS refusal, discovery issuer equality, issuer-bound rows, per-server opt-out | ⚪ Todo | — |
+| PR-2a: RFC 9207 iss check on authorization responses | 🟢 Done | #2090 |
+| PR-2 (rest): discovery issuer equality, issuer-bound rows, per-server opt-out | ⚪ Todo | — |
 | PR-3: broker iss, surfaces and goldens, editor fields, docs, e2e | ⚪ Todo | — |
 
 </details>
@@ -673,6 +582,45 @@ graph LR
 </details>
 
 <details>
+<summary>🔵 Spec 137 preserve the new tool listing fields (titles, icons, output schema) with review and withholding — In progress · P2</summary>
+
+> Issue #2042. Capture (PR-1) released in v0.76.0, title review (PR-2a) in v0.77.0. The new fields are not sent to agents yet.
+
+Spec: [137-tool-listing-fields](./specs/137-tool-listing-fields/)
+
+```mermaid
+graph LR
+  tool_listing_fields_spec["Agree on the specification"]
+  tool_listing_fields_capture["PR-1: capture and store the listing fields"]
+  tool_listing_fields_titles["PR-2a: review tool titles before agents see t…"]
+  tool_listing_fields_titles_rest["PR-2b to 2e: stored copies, scanner input, sc…"]
+  tool_listing_fields_emit["PR-3: send the reviewed fields to agents"]
+  tool_listing_fields_webui["PR-4: icons and fields in the Web UI"]
+
+  tool_listing_fields_spec --> tool_listing_fields_capture
+  tool_listing_fields_capture --> tool_listing_fields_titles
+  tool_listing_fields_titles --> tool_listing_fields_titles_rest
+  tool_listing_fields_titles_rest --> tool_listing_fields_emit
+  tool_listing_fields_emit --> tool_listing_fields_webui
+
+  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
+  classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
+  class tool_listing_fields_spec,tool_listing_fields_capture,tool_listing_fields_titles done;
+  class tool_listing_fields_titles_rest,tool_listing_fields_emit,tool_listing_fields_webui todo;
+```
+
+| Task | Status | Refs |
+| --- | --- | --- |
+| Agree on the specification | 🟢 Done | #2062 |
+| PR-1: capture and store the listing fields | 🟢 Done | #2096 |
+| PR-2a: review tool titles before agents see them | 🟢 Done | #2138 |
+| PR-2b to 2e: stored copies, scanner input, scan-job hardening, list_changed follow-up | ⚪ Todo | — |
+| PR-3: send the reviewed fields to agents | ⚪ Todo | — |
+| PR-4: icons and fields in the Web UI | ⚪ Todo | — |
+
+</details>
+
+<details>
 <summary>🔵 Discovery-quality eval harness (Spec 065 second half) — In progress · P3</summary>
 
 > IN PROGRESS — 2026-08-31 audit, corrected on cross-model review: both halves of the HARNESS shipped INDEPENDENTLY (not via token-bench-harness), but spec 065 is NOT fully met, so this is not done. FR-009 and SC-005 require CI to FAIL on a discovery regression beyond tolerance; the retrieval-D1 job is continue-on-error on pull requests, so on the PR path it does not fail — eval.yml itself records the promotion to PR-blocking as still open (MCP-742). A second, weaker tension to adjudicate rather than assume: CN-002 asks that scoring never run against a live drifting corpus, and D1 does boot a live mcpproxy serving 7 reference servers — but #931 pinned all seven upstreams to freeze-era versions and the job gates on the exact corpus ID set, so the corpus is reproducible in practice. Decide whether that satisfies CN-002 or whether a committed snapshot is required. Remaining work is therefore the gating promotion, not the harness. The earlier 'superseded / folded into token-bench-harness' framing was wrong on its own terms: token-bench-harness is still unbuilt, so nothing could have been folded into it. Security recall/FP half: cmd/scan-eval, backing the Spec 076/077 gate in eval.yml. Discovery-quality half: the eval.yml retrieval-d1 job boots mcpproxy and scores retrieval_golden_v1.json against a committed baseline at --tolerance 0.05 via the pinned external mcp-eval repo — note continue-on-error is scoped to github.event_name == 'pull_request', so the job is REPORT-ONLY on PRs (npx/uvx fetch flake) and BLOCKING on both the nightly schedule and manual workflow_dispatch runs. Promoting it to PR-blocking after a green soak is still open (MCP-742). NB the workflow's own inline comment says 'blocking on the nightly schedule' and omits workflow_dispatch. A second in-repo implementation lives in bench/: metrics.go defines RecallAtK/NDCGAtK, and the SC-003 recall@5 = 0.68 +/- 0.05 parity gate through the production Bleve index is asserted in bench/armindex_test.go (armindex.go supplies the production index wiring, not the assertion). Kept as a stable depends_on target; do not build a standalone harness.
@@ -695,6 +643,99 @@ graph LR
 </details>
 
 <details>
+<summary>🔵 Spec 139 upstream resources on /mcp — In progress</summary>
+
+> Issue #1969. PR-1 released in v0.76.0, PR-2 in v0.77.0. tasks.md boxes are unticked although both merged.
+
+Spec: [139-upstream-resources](./specs/139-upstream-resources/)
+
+```mermaid
+graph LR
+  upstream_resources_read["PR-1: list and read upstream resources"]
+  upstream_resources_list_changed["PR-2: list_changed forwarding and /mcp/s reso…"]
+  upstream_resources_subscribe["PR-3: resources/subscribe and resources/updat…"]
+
+  upstream_resources_read --> upstream_resources_list_changed
+  upstream_resources_list_changed --> upstream_resources_subscribe
+
+  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
+  classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
+  class upstream_resources_read,upstream_resources_list_changed done;
+  class upstream_resources_subscribe todo;
+```
+
+| Task | Status | Refs |
+| --- | --- | --- |
+| PR-1: list and read upstream resources | 🟢 Done | #2104 |
+| PR-2: list_changed forwarding and /mcp/s resources | 🟢 Done | #2124 |
+| PR-3: resources/subscribe and resources/updated | ⚪ Todo | — |
+
+</details>
+
+<details>
+<summary>🔵 Spec 138 long-running tool calls through MCP tasks — In progress</summary>
+
+> Only the protocol model has shipped (v0.76.0); nothing calls it yet.
+
+Spec: [138-tasks-extension](./specs/138-tasks-extension/)
+
+```mermaid
+graph LR
+  tasks_extension_model["PR-1: task model of both protocol eras (inter…"]
+  tasks_extension_proxy_run["PR-2: proxy-run tasks for clients"]
+  tasks_extension_upstream["PR-3: upstream tasks"]
+  tasks_extension_input["PR-4: input during a task"]
+  tasks_extension_2026["PR-5a and 5b: the 2026 protocol era on each l…"]
+
+  tasks_extension_model --> tasks_extension_proxy_run
+  tasks_extension_proxy_run --> tasks_extension_upstream
+  tasks_extension_upstream --> tasks_extension_input
+  tasks_extension_proxy_run --> tasks_extension_2026
+
+  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
+  classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
+  class tasks_extension_model done;
+  class tasks_extension_proxy_run,tasks_extension_upstream,tasks_extension_input,tasks_extension_2026 todo;
+```
+
+| Task | Status | Refs |
+| --- | --- | --- |
+| PR-1: task model of both protocol eras (internal/mcptasks) | 🟢 Done | #2099 |
+| PR-2: proxy-run tasks for clients | ⚪ Todo | — |
+| PR-3: upstream tasks | ⚪ Todo | — |
+| PR-4: input during a task | ⚪ Todo | — |
+| PR-5a and 5b: the 2026 protocol era on each leg | ⚪ Todo | — |
+
+</details>
+
+<details>
+<summary>🔵 Spec 126 day-two activation (E3) — In progress</summary>
+
+> Measurement released in v0.75.0. The spec folder exists only on draft PR #1712; the onboarding PRs are held (#1939).
+
+PR: #1712
+
+```mermaid
+graph LR
+  day_two_activation_measure["PR-A: telemetry schema 17 instrumentation"]
+  day_two_activation_onboarding["Onboarding starter and activity digest"]
+
+  day_two_activation_measure --> day_two_activation_onboarding
+
+  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
+  classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
+  class day_two_activation_measure done;
+  class day_two_activation_onboarding todo;
+```
+
+| Task | Status | Refs |
+| --- | --- | --- |
+| PR-A: telemetry schema 17 instrumentation | 🟢 Done | #1940 |
+| Onboarding starter and activity digest | ⚪ Todo | — |
+
+</details>
+
+<details>
 <summary>🟡 Spec 114 typed pending-call outcome + call correlation for long-running stdio tool calls — In review · P2</summary>
 
 > Spec-only PR #1536 open; implementation follows the spec review. Tracks issue #1321 (follow-up to #1317).
@@ -706,31 +747,54 @@ PR: #1536
 <details>
 <summary>🟡 Spec 121 install surfaces: registry packages, winget/scoop, agent install prompt, install-channel telemetry (E7) — In review · P2</summary>
 
-> PR #1711 open since 2026-10-25; its specs/121-install-surfaces folder lives on the PR branch only (no spec: link until it merges).
+> PR #1711 open since 2026-10-25; its specs/121-install-surfaces folder lives on the PR branch only (no spec: link until it merges). 2026-12-29: still open. The personal container image shipped separately (#2335, v0.78.0).
 
 PR: #1711
 
 </details>
 
 <details>
-<summary>⚪ Spec 127 argument rules in profiles (deny a value, narrow values, path prefix, forbid) — Todo · P1</summary>
+<summary>🟡 Spec 147 client ID metadata documents (CIMD) for browser sign-in — In review</summary>
 
-> Spec-only PR. Idea 1 of the 2026-11-19 LiteLLM MCP Gateway comparison (LiteLLM allowed_params).
+> Draft spec PR only, with open questions for the maintainer.
 
-Spec: [127-profile-argument-rules](./specs/127-profile-argument-rules/)
+PR: #2173
 
-```mermaid
-graph LR
-  profile_argument_rules_spec["Agree on the specification"]
+</details>
 
+<details>
+<summary>🟡 Spec 144 idle server sleep — In review</summary>
 
-  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
-  class profile_argument_rules_spec done;
-```
+> Issue #2098. Draft spec PR #2137. #2191 is an independent contributor implementation that does not follow the spec yet.
 
-| Task | Status | Refs |
-| --- | --- | --- |
-| Agree on the specification | 🟢 Done | #1943 |
+PR: #2137
+
+</details>
+
+<details>
+<summary>🟡 Spec 148 tool-authoring quality report, kept apart from security — In review</summary>
+
+> Issue #2208. Draft spec PR only.
+
+PR: #2223
+
+</details>
+
+<details>
+<summary>🟡 MCP Router importer (E4) — In review</summary>
+
+> Draft spec PR only. It calls itself Spec 120, a number already taken on main, so it needs a new one.
+
+PR: #1710
+
+</details>
+
+<details>
+<summary>🟡 Candidate: Spec 152 configuration as code — In review</summary>
+
+> Candidate. Issue #1894. Spec PR open; several decisions wait for the maintainer.
+
+PR: #2411
 
 </details>
 
@@ -804,7 +868,7 @@ graph LR
 <details>
 <summary>⚪ Remote access tunnel (feature-flagged MVP, spec 089) — Todo · P2</summary>
 
-> One-button Web UI exposure of /mcp via external tunnel binary (cloudflared quick tunnel first) so Claude custom connectors (all tiers incl. Free, syncs to iOS/Android) can reach local MCP servers (e.g. Obsidian) — behind a feature flag, off by default, mandatory OAuth 2.1+PKCE+DCR gate, per-server exposure allowlist, remote-origin activity logging. Research: docs/research/remote-access-tunnel-research-2026-07-29.html (25/25 claims verified; niche unoccupied — Docker MCP Gateway lacks it). Sequenced after tpa-db (+ shipped scanner work 086-088), macOS tray redesign (ux-audit) and analytics-dashboard per owner decision 2026-07-29. No hosted relay/payments in MVP.
+> 2026-12-29: the first slice, bring your own tunnel, shipped as Spec 145 (epic remote-browser-login, v0.77.0) and covers the OAuth gate below. Left here: managed tunnels (start, supervise, URL) and their UI. Spec 145 uses a per-profile allow_remote switch, so re-check the per-server allowlist task before starting it. One-button Web UI exposure of /mcp via external tunnel binary (cloudflared quick tunnel first) so Claude custom connectors (all tiers incl. Free, syncs to iOS/Android) can reach local MCP servers (e.g. Obsidian) — behind a feature flag, off by default, mandatory OAuth 2.1+PKCE+DCR gate, per-server exposure allowlist, remote-origin activity logging. Research: docs/research/remote-access-tunnel-research-2026-07-29.html (25/25 claims verified; niche unoccupied — Docker MCP Gateway lacks it). Sequenced after tpa-db (+ shipped scanner work 086-088), macOS tray redesign (ux-audit) and analytics-dashboard per owner decision 2026-07-29. No hosted relay/payments in MVP.
 
 Spec: [089-remote-access-tunnel](./specs/089-remote-access-tunnel/)
 
@@ -819,13 +883,15 @@ graph LR
   tunnel_orchestration --> tunnel_webui_tray
   tunnel_exposure_allowlist --> tunnel_webui_tray
 
+  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
   classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
-  class tunnel_oauth_gate,tunnel_orchestration,tunnel_exposure_allowlist,tunnel_webui_tray todo;
+  class tunnel_oauth_gate done;
+  class tunnel_orchestration,tunnel_exposure_allowlist,tunnel_webui_tray todo;
 ```
 
 | Task | Status | Refs |
 | --- | --- | --- |
-| OAuth 2.1 authorization-server gate for tunnel-origin traffic (PKCE, DCR, Anthropic callback allowlist, token lifecycle/revocation) | ⚪ Todo | — |
+| OAuth 2.1 authorization-server gate for tunnel-origin traffic (PKCE, DCR, Anthropic callback allowlist, token lifecycle/revocation) | 🟢 Done | #2165 #2171 |
 | cloudflared quick-tunnel orchestration (detect/launch/supervise/parse URL) + feature flag + never-auto-start | ⚪ Todo | — |
 | Per-server exposure allowlist (default none; quarantined non-exposable; hot-reload) | ⚪ Todo | — |
 | Web UI open/close button + URL/QR/instructions + warning banner; tray active-state indicator; remote-origin activity marker | ⚪ Todo | — |
@@ -862,33 +928,84 @@ graph LR
 </details>
 
 <details>
-<summary>⚪ Spec 137 preserve the new tool listing fields (titles, icons, output schema) with review and withholding — Todo · P2</summary>
+<summary>⚪ Security gateway Tracks C/D (per-arg least-privilege + signature provenance) — Todo · P3</summary>
 
-> Spec-only PR.
+> 2026-12-29: Track C is largely covered by Spec 149 argument rules (v0.78.0); Track D is still unbuilt. Track A→Spec 056, Track B→Spec 059 (both shipped). UNBUILT: Track C per-ARGUMENT allow-listing (per-tool scope exists in mcp_direct_scope.go); Track D provenance + human-readable signature diff (SHA-256 pinning exists via Spec 032). Build ON 032/028, don't re-implement; honor the rug-pull re-quarantine interaction rule vs 032 auto-approve.
 
-Spec: [137-tool-listing-fields](./specs/137-tool-listing-fields/)
-
-```mermaid
-graph LR
-  tool_listing_fields_spec["Agree on the specification"]
-
-
-  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
-  class tool_listing_fields_spec done;
-```
-
-| Task | Status | Refs |
-| --- | --- | --- |
-| Agree on the specification | 🟢 Done | #2062 |
+Spec: [054-mcp-security-gateway](./specs/054-mcp-security-gateway/)
 
 </details>
 
 <details>
-<summary>⚪ Security gateway Tracks C/D (per-arg least-privilege + signature provenance) — Todo · P3</summary>
+<summary>⚪ Spec 151 review rules in the policy document — Todo</summary>
 
-> Track A→Spec 056, Track B→Spec 059 (both shipped). UNBUILT: Track C per-ARGUMENT allow-listing (per-tool scope exists in mcp_direct_scope.go); Track D provenance + human-readable signature diff (SHA-256 pinning exists via Spec 032). Build ON 032/028, don't re-implement; honor the rug-pull re-quarantine interaction rule vs 032 auto-approve.
+> Spec #2320 and plan #2376 are merged; five PRs planned, none started.
 
-Spec: [054-mcp-security-gateway](./specs/054-mcp-security-gateway/)
+Spec: [151-policy-review-rules](./specs/151-policy-review-rules/)
+
+</details>
+
+<details>
+<summary>⚪ Spec 150 policy templates for popular MCP servers — Todo</summary>
+
+> Spec merged as #2318; not implemented.
+
+Spec: [150-policy-templates](./specs/150-policy-templates/)
+
+</details>
+
+<details>
+<summary>⚪ Spec 136 user-defined tool labels — Todo</summary>
+
+> Issue #2045. Spec merged as #2055; not implemented.
+
+Spec: [136-tool-labels](./specs/136-tool-labels/)
+
+</details>
+
+<details>
+<summary>⚪ Spec 140 delegated review of held tools and skills — Todo</summary>
+
+> Spec merged as #2100; not implemented.
+
+Spec: [140-delegated-review](./specs/140-delegated-review/)
+
+</details>
+
+<details>
+<summary>⚪ Candidate: serve the Web UI under a path prefix and allow framing — Todo</summary>
+
+> Candidate. Issue #2254. Spec merged (#2262, #2290) under the number 149, shared with policy-language; not implemented.
+
+Spec: [149-webui-base-path-framing](./specs/149-webui-base-path-framing/)
+
+</details>
+
+<details>
+<summary>⚪ Candidate: proxy argument completion (completion/complete) — Todo</summary>
+
+> Candidate. Issue #1970. No spec.
+
+</details>
+
+<details>
+<summary>⚪ Candidate: configurable DCR client_name per upstream — Todo</summary>
+
+> Candidate. Issue #2403. Needs a decision on presenting another product name to authorization servers, and on re-registration.
+
+</details>
+
+<details>
+<summary>⚪ Candidate: better distribution for Linux — Todo</summary>
+
+> Candidate. Issue #2398. The format is undecided.
+
+</details>
+
+<details>
+<summary>⚪ Candidate: tray icon for Linux — Todo</summary>
+
+> Candidate. Issue #2397. Scope and timing are undecided.
 
 </details>
 
@@ -916,14 +1033,14 @@ Spec: [054-mcp-security-gateway](./specs/054-mcp-security-gateway/)
 <details>
 <summary>⚫ SDK v1 migration — Todo · parked · P3</summary>
 
-> PARKED. Migrate to the v1 MCP Go SDK surface.
+> PARKED. Migrate to the v1 MCP Go SDK surface. 2026-12-29: mcp-go has been on v1 since #1204 (v0.65.0) and is pinned at v1.6.0 (#2070). If this entry meant mcp-go, it is done; if it meant the official Go SDK, it stays parked. Maintainer to decide.
 
 </details>
 
 <details>
 <summary>🟢 Upgrade awareness &amp; guided update — Done · P0</summary>
 
-> Corrected CI-filtered telemetry (2026-07-02): ~60% of last-14d active installs run pre-v0.40; latest stable v0.46.0 only 18.7%. Turn the existing internal/updatecheck background poll into a universal, non-intrusive, channel-aware upgrade nudge across every surface. Never blocks/modals; silent offline/CI. 2026-08-29 truth-sync: this epic was marked done, but FR-002's release/age delta was never built — the four shipped tasks are US-slices and the FR belonged to none of them. Spec 079 has only spec.md (no plan.md/tasks.md), so no checkbox surface could catch it; the deferral survived only as TODO(spec-079/FR-002) code comments, which is how an outside contributor found it (#1081). RESOLVED 2026-08-29 in #1085; all five tasks are now done and the epic is complete.
+> Corrected CI-filtered telemetry (2026-07-02): ~60% of last-14d active installs run pre-v0.40; latest stable v0.46.0 only 18.7%. Turn the existing internal/updatecheck background poll into a universal, non-intrusive, channel-aware upgrade nudge across every surface. Never blocks/modals; silent offline/CI. 2026-08-29 truth-sync: this epic was marked done, but FR-002's release/age delta was never built — the four shipped tasks are US-slices and the FR belonged to none of them. Spec 079 has only spec.md (no plan.md/tasks.md), so no checkbox surface could catch it; the deferral survived only as TODO(spec-079/FR-002) code comments, which is how an outside contributor found it (#1081). RESOLVED 2026-08-29 in #1085; all five tasks are now done and the epic is complete. Released in v0.47.0 to v0.63.0.
 
 Spec: [079-upgrade-nudge](./specs/079-upgrade-nudge/)
 
@@ -957,7 +1074,7 @@ graph LR
 <details>
 <summary>🟢 Connect step trust: preview, visible backup, one-click undo — Done · P0</summary>
 
-> Legacy wizard telemetry APPEARED to show 72.4% of engaged users skipping the connect step - debunked 2026-07-06: an instrumentation artifact, genuine never-connected skip = 0% (the wizard stamped skipped on users who connected via ConnectModal/CLI/manual config); real cliff is one-and-done installs ~48% (day-1 return 31%, identity-deduped 2026-07-10), see specs/080. Completers retain ~50% at two weeks vs 6% for non-engaged (correlation with engagement, not causation by the connect step). Backups already exist (internal/connect/backup.go) but are invisible in the Web UI. Close the trust gap: preview the exact config diff, surface the backup, offer one-click undo, explain the macOS TCC prompt.
+> Legacy wizard telemetry APPEARED to show 72.4% of engaged users skipping the connect step - debunked 2026-07-06: an instrumentation artifact, genuine never-connected skip = 0% (the wizard stamped skipped on users who connected via ConnectModal/CLI/manual config); real cliff is one-and-done installs ~48% (day-1 return 31%, identity-deduped 2026-07-10), see specs/080. Completers retain ~50% at two weeks vs 6% for non-engaged (correlation with engagement, not causation by the connect step). Backups already exist (internal/connect/backup.go) but are invisible in the Web UI. Close the trust gap: preview the exact config diff, surface the backup, offer one-click undo, explain the macOS TCC prompt. Released in v0.47.0 to v0.53.0.
 
 Spec: [078-connect-trust-preview](./specs/078-connect-trust-preview/)
 
@@ -985,7 +1102,7 @@ graph LR
 <details>
 <summary>🟢 Spec 116 config commit consistency: one commit section, atomic removal, upstream retirement — Done · P0</summary>
 
-> Shipped 2026-10-12..10-14. Unticked tasks.md boxes are stale (the work merged); spec-gardener #1594 syncs them.
+> Shipped 2026-10-12..10-14. Unticked tasks.md boxes are stale (the work merged); spec-gardener #1594 syncs them. Released in v0.71.0.
 
 Spec: [116-config-commit-consistency](./specs/116-config-commit-consistency/) · PR: #1590 #1600 #1608 #1612 #1621
 
@@ -994,7 +1111,7 @@ Spec: [116-config-commit-consistency](./specs/116-config-commit-consistency/) ·
 <details>
 <summary>🟢 Spec 117 review-bound approvals: durable baselines, hash-bound approvals, ordered tool inventories — Done · P0</summary>
 
-> Shipped 2026-10-12..10-13 (PR-1..3).
+> Shipped 2026-10-12..10-13 (PR-1..3). Released in v0.71.0.
 
 Spec: [117-review-bound-approvals](./specs/117-review-bound-approvals/) · PR: #1604 #1605 #1609
 
@@ -1003,7 +1120,7 @@ Spec: [117-review-bound-approvals](./specs/117-review-bound-approvals/) · PR: #
 <details>
 <summary>🟢 Spec 118 profile pin as the visibility boundary for agent tokens on every REST/SSE read door — Done · P0</summary>
 
-> Shipped 2026-10-19..11-03: #1684 GET /servers held to the pin, #1688 spec, #1821 pin intersected into the shared enumeration predicate (AuthContext.BoundToPinReach). Shares number 118 with auto-rescan-on-change.
+> Shipped 2026-10-19..11-03: #1684 GET /servers held to the pin, #1688 spec, #1821 pin intersected into the shared enumeration predicate (AuthContext.BoundToPinReach). Shares number 118 with auto-rescan-on-change. Released in v0.72.0 to v0.73.0.
 
 Spec: [118-pin-visibility-boundary](./specs/118-pin-visibility-boundary/) · PR: #1684 #1688 #1821
 
@@ -1012,7 +1129,7 @@ Spec: [118-pin-visibility-boundary](./specs/118-pin-visibility-boundary/) · PR:
 <details>
 <summary>🟢 Spec 119 scan is the default trust mode; a clean-scanned contract change auto-approves — Done · P0</summary>
 
-> Shipped 2026-10-25. Manual trust mode still holds every change.
+> Shipped 2026-10-25. Manual trust mode still holds every change. Released in v0.72.0.
 
 Spec: [119-scan-default-trust](./specs/119-scan-default-trust/) · PR: #1740
 
@@ -1021,7 +1138,7 @@ Spec: [119-scan-default-trust](./specs/119-scan-default-trust/) · PR: #1740
 <details>
 <summary>🟢 Spec 120 structural change gate in front of the scan-mode approval — Done · P0</summary>
 
-> Shipped 2026-10-26. Hint changes, schema widening, output-schema changes and hash-equal dispatch-tier moves hold whatever the verdict.
+> Shipped 2026-10-26. Hint changes, schema widening, output-schema changes and hash-equal dispatch-tier moves hold whatever the verdict. Released in v0.72.0.
 
 Spec: [120-scan-structural-gate](./specs/120-scan-structural-gate/) · PR: #1781
 
@@ -1030,7 +1147,7 @@ Spec: [120-scan-structural-gate](./specs/120-scan-structural-gate/) · PR: #1781
 <details>
 <summary>🟢 Non-Docker sandbox isolation (Landlock) — Done · P1 · MCP-34</summary>
 
-> Landlock LSM + setrlimit native sandbox for stdio upstreams; no userns (Ubuntu 24.04 safe). Originated from roadmap item #11 (no dedicated spec — 054 is the unrelated security-gateway spec). Code in internal/sandbox/; PRs #754/#759/#768/#781/#782.
+> Landlock LSM + setrlimit native sandbox for stdio upstreams; no userns (Ubuntu 24.04 safe). Originated from roadmap item #11 (no dedicated spec — 054 is the unrelated security-gateway spec). Code in internal/sandbox/; PRs #754/#759/#768/#781/#782. Released in v0.46.0 to v0.47.0.
 
 ```mermaid
 graph LR
@@ -1062,7 +1179,7 @@ graph LR
 <details>
 <summary>🟢 Spec 076 deterministic offline tool-scanner — Done · P1 · MCP-3574</summary>
 
-> Deterministic offline signal pipeline replaces ~10%-recall scanner; scan-eval --gate (recall>=0.90 / FP<=5%) in CI.
+> Deterministic offline signal pipeline replaces ~10%-recall scanner; scan-eval --gate (recall>=0.90 / FP<=5%) in CI. Released in v0.47.0.
 
 Spec: [076-deterministic-tool-scanner](./specs/076-deterministic-tool-scanner/)
 
@@ -1100,7 +1217,7 @@ graph LR
 <details>
 <summary>🟢 Analytics dashboard as default page — Done · P1</summary>
 
-> Per-server / per-tool token-drain graphs; make the dashboard the default landing page. 2026-07-10 truth-sync: spec 069 is SHIPPED (25/26 — the only open task is a Playwright verification sweep), so the graphs half is done. 2026-08-31 audit: the default-landing half shipped too - frontend/src/router/index.ts routes path '/' to the Dashboard component, guarded by frontend/tests/unit/dashboard-default-landing.spec.ts. Spec 069's one remaining task (T023) is a local Playwright verification sweep that leaves no committed artifact: a human can run it and tick the box, but no code evidence can ever confirm it, so it cannot gate the epic. The epic is complete.
+> Per-server / per-tool token-drain graphs; make the dashboard the default landing page. 2026-07-10 truth-sync: spec 069 is SHIPPED (25/26 — the only open task is a Playwright verification sweep), so the graphs half is done. 2026-08-31 audit: the default-landing half shipped too - frontend/src/router/index.ts routes path '/' to the Dashboard component, guarded by frontend/tests/unit/dashboard-default-landing.spec.ts. Spec 069's one remaining task (T023) is a local Playwright verification sweep that leaves no committed artifact: a human can run it and tick the box, but no code evidence can ever confirm it, so it cannot gate the epic. The epic is complete. Released in v0.61.0.
 
 Spec: [069-observability-usage-graphs](./specs/069-observability-usage-graphs/)
 
@@ -1182,9 +1299,37 @@ graph LR
 </details>
 
 <details>
+<summary>🟢 tpa-db: versioned TPA signature database for the offline scanner — Done · P1</summary>
+
+> Vision pillar 'feel protected': the deterministic detect engine (Spec 076/077) ships with built-in checks but no updatable knowledge of in-the-wild Tool Poisoning Attacks. Build a versioned, offline-first signature/pattern database (known TPA campaigns, malicious phrase corpora, IoC hashes) that the engine consumes — bundled with the binary, refreshable out-of-band, community-contributable, and guarded by the existing scan-eval recall/FP CI gate. SPEC STAGE: specs/101-tpa-db MERGED as PR #1028 on 2026-08-27 (kept in this note, not in pr:, because pr: is implementation evidence and a docs(specs) merge is not that); 2026-10-20: US1 (tpa-db-format: signed four-key Ed25519 sidecar, verify-before-parse loader, per-authority anti-downgrade state, full-digest rollback, coverage degrade) shipped as #1701; US2 corpus in a sibling session (#1702, open); 2026-10-22: US3 (tpa-db-refresh, implements Spec 087 US1+US2: daily file+optional signed fetch refresh, activation self-check, freshness surfaces, cached re-protection sweep) shipped as #1720. Epic stays in_progress until the corpus (US2) lands. All three slices are in: US2 corpus merged as #1702. Released in v0.72.0 to v0.74.0. The publisher key set still ships empty.
+
+Spec: [101-tpa-db](./specs/101-tpa-db/)
+
+```mermaid
+graph LR
+  tpa_db_format["Signature DB format + loader (versioned, sign…"]
+  tpa_db_corpus["Seed corpus: catalog known public TPA campaig…"]
+  tpa_db_refresh["Out-of-band refresh (offline-friendly: manual…"]
+
+  tpa_db_format --> tpa_db_corpus
+  tpa_db_format --> tpa_db_refresh
+
+  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
+  class tpa_db_format,tpa_db_corpus,tpa_db_refresh done;
+```
+
+| Task | Status | Refs |
+| --- | --- | --- |
+| Signature DB format + loader (versioned, signed, bundled default) | 🟢 Done | #1701 |
+| Seed corpus: catalog known public TPA campaigns/patterns into the DB | 🟢 Done | #1702 |
+| Out-of-band refresh (offline-friendly: manual file drop + optional fetch), eval-gated | 🟢 Done | #1720 |
+
+</details>
+
+<details>
 <summary>🟢 Deferred-schema serialization for the direct tools/list surface (spec 102) — Done · P1</summary>
 
-> Direct mode enumerates every upstream tool but always ships full inputSchema (~30K tokens for a 100-tool fleet; Spec 083 profiling put ~77% of the payload in schemas agents rarely read). Deferred serialization keeps every tool name, description and annotation and appends the Spec 085 compact signature instead of the schema, with describe_tool on the direct surface to recover it and the shipped pre-dispatch validation turning a wrong guess into one self-healing retry. Not a new routing_mode — a serialization mode of the direct surface, on the same tool_response_mode axis that already governs retrieve_tools. Spec merged in #1035 (issue #971, maintainer-accepted direction). COMPLETE: all 89 tasks shipped in #1063; the settings UI for both serialization axes followed in #1082; #1083/#1084 fixed in #1086. MEASURED SAVINGS FELL WELL SHORT OF THE ~88% ORIGINALLY PROJECTED: 29.7% on the frozen 45-tool reference corpus and 34.8% on a 527-tool snapshot, with 38.9% the arithmetic ceiling even if both the schema and the signature were deleted. The projection assumed schemas dominate the payload; names, descriptions and annotations turn out to carry most of it. SC-001 was RESTATED per corpus shape (maintainer decision 2026-08-29): now >=25% on the 45-tool corpus and >=30% at fleet scale, both asserted in internal/server/mcp_routing_deferred_tokens_test.go, with the original 70% kept as an upper tripwire. Unblocks token-bench — and that measured shortfall is the first thing token-bench has to explain.
+> Direct mode enumerates every upstream tool but always ships full inputSchema (~30K tokens for a 100-tool fleet; Spec 083 profiling put ~77% of the payload in schemas agents rarely read). Deferred serialization keeps every tool name, description and annotation and appends the Spec 085 compact signature instead of the schema, with describe_tool on the direct surface to recover it and the shipped pre-dispatch validation turning a wrong guess into one self-healing retry. Not a new routing_mode — a serialization mode of the direct surface, on the same tool_response_mode axis that already governs retrieve_tools. Spec merged in #1035 (issue #971, maintainer-accepted direction). COMPLETE: all 89 tasks shipped in #1063; the settings UI for both serialization axes followed in #1082; #1083/#1084 fixed in #1086. MEASURED SAVINGS FELL WELL SHORT OF THE ~88% ORIGINALLY PROJECTED: 29.7% on the frozen 45-tool reference corpus and 34.8% on a 527-tool snapshot, with 38.9% the arithmetic ceiling even if both the schema and the signature were deleted. The projection assumed schemas dominate the payload; names, descriptions and annotations turn out to carry most of it. SC-001 was RESTATED per corpus shape (maintainer decision 2026-08-29): now >=25% on the 45-tool corpus and >=30% at fleet scale, both asserted in internal/server/mcp_routing_deferred_tokens_test.go, with the original 70% kept as an upper tripwire. Unblocks token-bench — and that measured shortfall is the first thing token-bench has to explain. Released in v0.63.0.
 
 Spec: [102-schema-deferred](./specs/102-schema-deferred/) · PR: #1063
 
@@ -1193,7 +1338,7 @@ Spec: [102-schema-deferred](./specs/102-schema-deferred/) · PR: #1063
 <details>
 <summary>🟢 Agent-token scope hardening: every MCP request authorized by its own scope (spec 105) — Done · P1</summary>
 
-> The Spec 104 cross-model review verified 'an agent token sees and uses only its granted servers, profile and tiers' against the code one surface at a time and found eight places where a legitimately narrow token could learn about or act on servers outside its grant: cached responses, set_profile and profile-URL responses, retrieve_tools metadata, direct-publication filtering, target-tier execution, aggregated prompts, per-server management ops, and refusal shapes. Spec 105 is the acceptance contract (19 astra rounds, ready-for-plan 2026-09-07). Five fix sessions ran in parallel from the review and MERGED 2026-09-08 (#1223 target tier, #1224 tail_log, #1225 set_profile, #1226 read_cache provenance, #1227 prompt owner + deleted-pin enumeration), each live-verified against a baseline binary and astra-reviewed to CLEAN. Each of those PR bodies carries a 'Follow-ups / Spec 105 gaps' checklist — the todo tasks below are those lists grouped by FR. Prerequisite for auto-routing-mode: Spec 104 FR-016 states the invariant these corrections make true.
+> The Spec 104 cross-model review verified 'an agent token sees and uses only its granted servers, profile and tiers' against the code one surface at a time and found eight places where a legitimately narrow token could learn about or act on servers outside its grant: cached responses, set_profile and profile-URL responses, retrieve_tools metadata, direct-publication filtering, target-tier execution, aggregated prompts, per-server management ops, and refusal shapes. Spec 105 is the acceptance contract (19 astra rounds, ready-for-plan 2026-09-07). Five fix sessions ran in parallel from the review and MERGED 2026-09-08 (#1223 target tier, #1224 tail_log, #1225 set_profile, #1226 read_cache provenance, #1227 prompt owner + deleted-pin enumeration), each live-verified against a baseline binary and astra-reviewed to CLEAN. Each of those PR bodies carries a 'Follow-ups / Spec 105 gaps' checklist — the todo tasks below are those lists grouped by FR. Prerequisite for auto-routing-mode: Spec 104 FR-016 states the invariant these corrections make true. Released in v0.66.0 to v0.68.0.
 
 Spec: [105-agent-scope-hardening](./specs/105-agent-scope-hardening/)
 
@@ -1248,9 +1393,34 @@ graph LR
 </details>
 
 <details>
+<summary>🟢 Auto routing mode: budget-fitted tool surface per session (spec 104) — Done · P1</summary>
+
+> routing_mode: auto measures, per session and on the catalog that session will actually see, the three candidate surfaces (direct full, direct deferred, retrieve compact — the Spec 103 bench cell names) with the real tokenizer and serves the richest rung under a 12,000-token budget, so the small-fleet developer gets the whole menu with schemas and the 1,000-tool fleet stays on search — the current default is strictly worse than no proxy for the first population. Decision record (rung, three measurements, budget, counts, scope label, reason, time) surfaces in the routing API, doctor, tray, Web UI and telemetry; hysteresis so a 1% catalog change never flips a live session. Spec: 14 astra rounds, ready-for-plan 2026-09-07; its fixed-surface corrections were split out as Spec 105 (FR-016 states the invariant 105 makes true), hence the hard dependency. P1 = US1-4 (rung selection, session stability, scoped measurement, routing API + doctor); P2 = US5-6 (hysteresis reporting, tray/Web UI rendering, telemetry). Released in v0.79.0 as an opt-in mode; the default routing mode is unchanged and changing it is a separate decision. Review follow-ups: issue #2428.
+
+Spec: [104-auto-routing-mode](./specs/104-auto-routing-mode/)
+
+```mermaid
+graph LR
+  auto_routing_p1["P1 (US1-4): per-session measurement of the th…"]
+  auto_routing_p2["P2 (US5-6): hysteresis reporting on catalog c…"]
+
+  auto_routing_p1 --> auto_routing_p2
+
+  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
+  class auto_routing_p1,auto_routing_p2 done;
+```
+
+| Task | Status | Refs |
+| --- | --- | --- |
+| P1 (US1-4): per-session measurement of the three candidates on the scoped catalog, rung selection under the budget, stable sessions, decision record in routing API + doctor | 🟢 Done | #2408 #2417 #2418 #2421 |
+| P2 (US5-6): hysteresis reporting on catalog change, tray + Web UI rendering of the decision, telemetry counters | 🟢 Done | #2436 #2438 |
+
+</details>
+
+<details>
 <summary>🟢 Spec 113 upstream resilience: OAuth refresh, discovery, call-error taxonomy, session re-init — Done · P1</summary>
 
-> Shipped 2026-10-06..10-17 (113-a..f, plus #1650 serializing session re-init with in-flight requests). tasks.md checkboxes were never ticked (0/100); spec-gardener #1594 syncs them.
+> Shipped 2026-10-06..10-17 (113-a..f, plus #1650 serializing session re-init with in-flight requests). tasks.md checkboxes were never ticked (0/100); spec-gardener #1594 syncs them. Released in v0.71.0.
 
 Spec: [113-upstream-resilience](./specs/113-upstream-resilience/) · PR: #1495 #1498 #1499 #1501 #1502 #1504 #1510 #1650
 
@@ -1259,7 +1429,7 @@ Spec: [113-upstream-resilience](./specs/113-upstream-resilience/) · PR: #1495 #
 <details>
 <summary>🟢 Spec 115 admin MCP credentials tool: client credentials + agent token lifecycle — Done · P1</summary>
 
-> Shipped 2026-10-10. #1579 (activity table fold + orphan seed honouring the Spec 115 guard) is an open follow-up fix.
+> Shipped 2026-10-10. #1579 (activity table fold + orphan seed honouring the Spec 115 guard) is an open follow-up fix. Released in v0.71.0.
 
 Spec: [115-mcp-credential-lifecycle](./specs/115-mcp-credential-lifecycle/) · PR: #1557
 
@@ -1268,7 +1438,7 @@ Spec: [115-mcp-credential-lifecycle](./specs/115-mcp-credential-lifecycle/) · P
 <details>
 <summary>🟢 Quarantine/approval testing pilot: independent policy model, scenario inventory, mutation gate — Done · P1</summary>
 
-> Shipped 2026-10-13..10-16: internal/qapilot model, S01-S26 scenarios, check ledger + mutation set run by quarantine-pilot.yml; #1634 fixed an approval-hash collision the pilot found. Docs: docs/development/quarantine-approval-pilot.md.
+> Shipped 2026-10-13..10-16: internal/qapilot model, S01-S26 scenarios, check ledger + mutation set run by quarantine-pilot.yml; #1634 fixed an approval-hash collision the pilot found. Docs: docs/development/quarantine-approval-pilot.md. Released in v0.71.0.
 
 PR: #1619 #1631 #1634
 
@@ -1277,7 +1447,7 @@ PR: #1619 #1631 #1634
 <details>
 <summary>🟢 Spec 118 automatic rescan after a tool-definition change (clean verdict recorded as hold evidence) — Done · P1</summary>
 
-> Shipped 2026-10-20. Switch security.auto_rescan_on_change (default on) AND auto_baseline_scan. No tasks.md (spec-only folder).
+> Shipped 2026-10-20. Switch security.auto_rescan_on_change (default on) AND auto_baseline_scan. No tasks.md (spec-only folder). Released in v0.72.0.
 
 Spec: [118-auto-rescan-on-change](./specs/118-auto-rescan-on-change/) · PR: #1689
 
@@ -1286,7 +1456,7 @@ Spec: [118-auto-rescan-on-change](./specs/118-auto-rescan-on-change/) · PR: #16
 <details>
 <summary>🟢 Spec 122 SkillSpector-informed checks for the built-in tool scanner — Done · P1</summary>
 
-> Shipped 2026-11-02: refusal.directive, padding.hidden, exfil.composite, payload.reconstructed, direct-prohibition cap. Review-gate corpus detect_review_corpus_v1.json.
+> Shipped 2026-11-02: refusal.directive, padding.hidden, exfil.composite, payload.reconstructed, direct-prohibition cap. Review-gate corpus detect_review_corpus_v1.json. Released in v0.73.0.
 
 Spec: [122-scanner-skillspector-checks](./specs/122-scanner-skillspector-checks/) · PR: #1818
 
@@ -1295,16 +1465,43 @@ Spec: [122-scanner-skillspector-checks](./specs/122-scanner-skillspector-checks/
 <details>
 <summary>🟢 Spec 123 encrypt upstream OAuth tokens at rest (opt-in key, doctor section, auth tokens commands) — Done · P1</summary>
 
-> Shipped 2026-11-12 (spec, storage-location doc fix, PR-2 sealing, PR-3 operator surfaces). tasks.md boxes (0/56) are unticked but the work merged; a spec-gardener pass should sync them.
+> Shipped 2026-11-12 (spec, storage-location doc fix, PR-2 sealing, PR-3 operator surfaces). tasks.md boxes (0/56) are unticked but the work merged; a spec-gardener pass should sync them. Released in v0.74.0.
 
 Spec: [123-oauth-token-encryption](./specs/123-oauth-token-encryption/) · PR: #1886 #1887 #1888 #1891
 
 </details>
 
 <details>
+<summary>🟢 Spec 124 work sessions and the failure timeline — Done · P1</summary>
+
+> Released in v0.74.0 (PR-1) and v0.76.0 (CLI and Web UI).
+
+Spec: [124-session-failure-timeline](./specs/124-session-failure-timeline/)
+
+```mermaid
+graph LR
+  session_failure_timeline_record["PR-1: record and keep (work sessions, attempt…"]
+  session_failure_timeline_cli["PR-2: CLI commands for work sessions and the…"]
+  session_failure_timeline_web["PR-3: Web UI session panel and timeline (unit…"]
+
+  session_failure_timeline_cli --> session_failure_timeline_web
+
+  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
+  class session_failure_timeline_record,session_failure_timeline_cli,session_failure_timeline_web done;
+```
+
+| Task | Status | Refs |
+| --- | --- | --- |
+| PR-1: record and keep (work sessions, attempt roles, upstream_event rows, session-aware retention, REST doors) | 🟢 Done | #1918 |
+| PR-2: CLI commands for work sessions and the timeline (cliclient methods, docs/cli/activity-commands.md) | 🟢 Done | #2074 |
+| PR-3: Web UI session panel and timeline (unit tests, Playwright sweep, docs/web-ui/) | 🟢 Done | #2073 |
+
+</details>
+
+<details>
 <summary>🟢 Spec 125 Skills over MCP: catalog, approval gate, read-only agent tools — Done · P1</summary>
 
-> Shipped 2026-11: catalog, approval gate, agent tools, native discovery on single-server endpoints, Web Skills tab and held-skill review. Follow-up UX passes are the skills-review-ux epic (Specs 130, 131).
+> Shipped 2026-11: catalog, approval gate, agent tools, native discovery on single-server endpoints, Web Skills tab and held-skill review. Follow-up UX passes are the skills-review-ux epic (Specs 130, 131). Released in v0.74.0 to v0.75.0.
 
 Spec: [125-skills-over-mcp](./specs/125-skills-over-mcp/)
 
@@ -1342,6 +1539,84 @@ graph LR
 </details>
 
 <details>
+<summary>🟢 Spec 127 argument rules in profiles (deny a value, narrow values, path prefix, forbid) — Done · P1</summary>
+
+> Superseded by Spec 149 (epic policy-language): never implemented on its own. Its argument rules shipped as policy matchers in #2277, released in v0.78.0.
+
+Spec: [127-profile-argument-rules](./specs/127-profile-argument-rules/)
+
+```mermaid
+graph LR
+  profile_argument_rules_spec["Agree on the specification"]
+
+
+  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
+  class profile_argument_rules_spec done;
+```
+
+| Task | Status | Refs |
+| --- | --- | --- |
+| Agree on the specification | 🟢 Done | #1943 |
+
+</details>
+
+<details>
+<summary>🟢 Spec 132 browser login for MCP clients: MCPProxy as an OAuth 2.1 authorization server — Done · P1</summary>
+
+> Opt-in (mcp_oauth_enabled), personal edition only. Backend, consent, management surfaces and the Connect choice have shipped; only claude-code is a verified browser-login client (verification/real-clients.md). Released in v0.76.0. Client metadata documents are epic cimd-client-registration. Issue #1971 is still open.
+
+Spec: [132-client-oauth-login](./specs/132-client-oauth-login/)
+
+```mermaid
+graph LR
+  client_oauth_login_spec["Agree on the specification (spec, consent con…"]
+  client_oauth_login_backend["PR-1a..1f: opt-in switch, protocol logic, sto…"]
+  client_oauth_login_consent["PR-2a..2c: consent page with client name sugg…"]
+  client_oauth_login_connect["PR-3: browser-login choice in Connect, sweep…"]
+
+  client_oauth_login_spec --> client_oauth_login_backend
+  client_oauth_login_backend --> client_oauth_login_consent
+  client_oauth_login_consent --> client_oauth_login_connect
+
+  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
+  class client_oauth_login_spec,client_oauth_login_backend,client_oauth_login_consent,client_oauth_login_connect done;
+```
+
+| Task | Status | Refs |
+| --- | --- | --- |
+| Agree on the specification (spec, consent contract after review) | 🟢 Done | #1996 #2011 |
+| PR-1a..1f: opt-in switch, protocol logic, storage, runtime service, HTTP endpoints, e2e script and docs | 🟢 Done | #1997 #2010 #2012 #2013 #2017 #2019 |
+| PR-2a..2c: consent page with client name suggestion, logins in Clients hub / CLI / MCP, sign-in requests in the macOS tray | 🟢 Done | #2020 #2021 #2022 |
+| PR-3: browser-login choice in Connect, sweep and real-client record | 🟢 Done | #2025 #2039 |
+
+</details>
+
+<details>
+<summary>🟢 Spec 134 Web UI simplification: problems first, no function lost — Done · P1</summary>
+
+> PR 1-8 merged 2026-11 (tokens and shell, Servers table, server detail/review/skills, Home, Activity calls view, Tools, Clients/tokens/usage, settings/profile editor/wizard). No tasks.md; completeness is tracked against specs/134-webui-simplify/function-inventory.md. Released in v0.76.0.
+
+Spec: [134-webui-simplify](./specs/134-webui-simplify/)
+
+```mermaid
+graph LR
+  webui_simplify_spec["Agree on the specification and function inven…"]
+  webui_simplify_impl["PR 1-8: redesigned shell, Servers, server det…"]
+
+  webui_simplify_spec --> webui_simplify_impl
+
+  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
+  class webui_simplify_spec,webui_simplify_impl done;
+```
+
+| Task | Status | Refs |
+| --- | --- | --- |
+| Agree on the specification and function inventory | 🟢 Done | #2046 |
+| PR 1-8: redesigned shell, Servers, server detail, Home, Activity, Tools, Clients, Settings | 🟢 Done | #2049 #2052 #2051 #2053 #2054 #2056 #2057 #2058 |
+
+</details>
+
+<details>
 <summary>🟢 Tray↔core decoupling: socket/REST API only, no config-file reads — Done · P2</summary>
 
 > Architecture rule (CLAUDE.md): the tray holds no state and talks to the core only via socket/REST + SSE. 2026-07-11 source-of-truth re-audit + fix: Swift tray was already clean (MCPProxyApp.swift opens the config in an external editor, never parses it); the Go tray's update-check gate was already reworked to core-API gating (#805). The last violation — config.LoadFromFile in the Go tray's OAuth login path, live since ff03db92 (2026-05-18, #477) — turned out to be FUNCTIONALLY DEAD: the loaded config fed only two debug log lines, while the actual trigger was already the core-API TriggerOAuthLogin. Deleted rather than ported to REST. Bootstrap reads (socket path, config PATH without parsing, CA cert) are allowed and remain. Now enforced by a test so the rule cannot silently rot.
@@ -1367,7 +1642,7 @@ graph LR
 <details>
 <summary>🟢 Spec 107 server edition SSO front door hardened for real IdPs — Done · P2</summary>
 
-> Generic OIDC, IdP-group -> server allowlist, attributable JSONL audit line; freeze the latent multiuser/credential-injection code. Research: docs/research/server-edition-2026-09-14 (#1281).
+> Generic OIDC, IdP-group -> server allowlist, attributable JSONL audit line; freeze the latent multiuser/credential-injection code. Research: docs/research/server-edition-2026-09-14 (#1281). Released in v0.68.0.
 
 Spec: [107-server-edition-sso-hardening](./specs/107-server-edition-sso-hardening/)
 
@@ -1398,9 +1673,54 @@ graph LR
 <details>
 <summary>🟢 Specs 130 + 131 Skills review UX: review navigation and a simpler review card — Done · P2</summary>
 
-> Spec 130 (review navigation) shipped as #1987, Spec 131 (specs/131-skills-card-ux, review card) as #1988; each PR carried its own spec folder.
+> Spec 130 (review navigation) shipped as #1987, Spec 131 (specs/131-skills-card-ux, review card) as #1988; each PR carried its own spec folder. Released in v0.76.0.
 
 Spec: [130-skills-review-ux](./specs/130-skills-review-ux/) · PR: #1987 #1988
+
+</details>
+
+<details>
+<summary>🟢 Spec 149 policy document: policy.yaml with argument rules, CEL conditions, limits, ask and proposals — Done</summary>
+
+> Released in v0.78.0; the rule shown on allowed and refused calls followed in v0.79.0 (#2407). Tracker #2264 stays open for T155 (docs check by an uninvolved person) and T156 (blog post).
+
+Spec: [149-policy-language](./specs/149-policy-language/) · PR: #2265 #2266 #2269 #2270 #2272 #2273 #2274 #2277 #2279 #2289 #2295 #2319 #2377 #2407
+
+</details>
+
+<details>
+<summary>🟢 Spec 145 remote browser login through your own tunnel — Done</summary>
+
+> Released in v0.77.0 (issue #2139); logging of refused remote requests in v0.78.0, client addresses in v0.79.0. Follow-ups: #2166, #2174, #2249.
+
+Spec: [145-remote-oauth-tunnel](./specs/145-remote-oauth-tunnel/) · PR: #2165 #2171 #2172 #2175 #2176 #2178 #2250 #2409
+
+</details>
+
+<details>
+<summary>🟢 Spec 146 reviewed upstream server instructions — Done</summary>
+
+> Released in v0.77.0: approval gate, Web UI review, delivery to agents on /mcp. Follow-ups: #2162, #2170.
+
+Spec: [146-instructions-approval](./specs/146-instructions-approval/) · PR: #2161 #2163 #2154
+
+</details>
+
+<details>
+<summary>🟢 Spec 141 mcpproxy stdio bridge command — Done</summary>
+
+> Released in v0.77.0; idle-session fixes in v0.79.1 (#2465) and v0.79.2 (#2468). tasks.md boxes (0/56) are unticked although the command shipped.
+
+Spec: [141-stdio-command](./specs/141-stdio-command/) · PR: #2129 #2465 #2468
+
+</details>
+
+<details>
+<summary>🟢 Helper services that servers depend on, and catalog recipes that bring them — Done</summary>
+
+> No spec folder. Released in v0.78.0. Docs: docs/features/services.md. Follow-ups: #2221.
+
+PR: #2128 #2135 #2141
 
 </details>
 
@@ -1411,31 +1731,42 @@ Spec: [130-skills-review-ux](./specs/130-skills-review-ux/) · PR: #1987 #1988
 | Web UI + macOS app UX audit | In progress | P0 | — |  |  |
 | Release qualification gate (auto-QA matrix blocks the tag) | In progress | P0 | 4/4 (100%) | [081-release-qa-gate](./specs/081-release-qa-gate/) |  |
 | Action log / transparency — info at a glance | In progress | P1 | — |  |  |
-| tpa-db: versioned TPA signature database for the offline scanner | In progress | P1 | 117/117 (100%) | [101-tpa-db](./specs/101-tpa-db/) |  |
-| Auto routing mode: budget-fitted tool surface per session (spec 104) | In progress | P1 | 34/34 (100%) | [104-auto-routing-mode](./specs/104-auto-routing-mode/) |  |
 | Token-efficiency benchmark: measured savings, published results | In progress | P1 | 62/64 (97%) | [103-token-bench](./specs/103-token-bench/) |  |
 | Telemetry identity & data quality (machine_id + CI-filter hardening) | In progress | P1 | — |  |  |
 | Telemetry v7: honest funnel + churn instrumentation | In progress | P1 | — | [080-telemetry-v7-churn](./specs/080-telemetry-v7-churn/) |  |
 | MCP protocol upgrade to 2026-07-28 revision | In progress | P1 | 41/81 (51%) | [058-mcp-2026-upgrade](./specs/058-mcp-2026-upgrade/) |  |
 | Spec 108 profiles v3: scoped profiles, client binding, scope-aware observability | In progress | P1 | 194/195 (99%) | [108-profiles-v3](./specs/108-profiles-v3/) |  |
 | Spec 109 navigation, scope filters and cross-surface UX consistency | In progress | P1 | 257/258 (100%) | [109-ux-navigation-consistency](./specs/109-ux-navigation-consistency/) |  |
-| Spec 124 work sessions and the failure timeline | In progress | P1 | 64/74 (86%) | [124-session-failure-timeline](./specs/124-session-failure-timeline/) |  |
-| Spec 132 browser login for MCP clients: MCPProxy as an OAuth 2.1 authorization server | In progress | P1 | 65/72 (90%) | [132-client-oauth-login](./specs/132-client-oauth-login/) |  |
 | Spec 133 admin_action audit events: who changed the rules, on the JSONL audit line | In progress | P1 | 26/66 (39%) | [133-admin-action-audit](./specs/133-admin-action-audit/) |  |
-| Spec 134 Web UI simplification: problems first, no function lost | In progress | P1 | — | [134-webui-simplify](./specs/134-webui-simplify/) |  |
 | Spec 135 OAuth client hardening: issuer checks on upstream sign-in (mix-up defence) | In progress | P1 | 18/39 (46%) | [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) |  |
 | Planning/docs truth automation | In progress | P2 | — |  |  |
+| Spec 137 preserve the new tool listing fields (titles, icons, output schema) with review and withholding | In progress | P2 | — | [137-tool-listing-fields](./specs/137-tool-listing-fields/) |  |
 | Discovery-quality eval harness (Spec 065 second half) | In progress | P3 | — | [065-evaluation-foundation](./specs/065-evaluation-foundation/) |  |
+| Spec 139 upstream resources on /mcp | In progress |  | 0/31 (0%) | [139-upstream-resources](./specs/139-upstream-resources/) |  |
+| Spec 138 long-running tool calls through MCP tasks | In progress |  | 9/32 (28%) | [138-tasks-extension](./specs/138-tasks-extension/) |  |
+| Spec 126 day-two activation (E3) | In progress |  | — |  | #1712 |
 | Spec 114 typed pending-call outcome + call correlation for long-running stdio tool calls | In review | P2 | — |  | #1536 |
 | Spec 121 install surfaces: registry packages, winget/scoop, agent install prompt, install-channel telemetry (E7) | In review | P2 | — |  | #1711 |
-| Spec 127 argument rules in profiles (deny a value, narrow values, path prefix, forbid) | Todo | P1 | — | [127-profile-argument-rules](./specs/127-profile-argument-rules/) |  |
+| Spec 147 client ID metadata documents (CIMD) for browser sign-in | In review |  | — |  | #2173 |
+| Spec 144 idle server sleep | In review |  | — |  | #2137 |
+| Spec 148 tool-authoring quality report, kept apart from security | In review |  | — |  | #2223 |
+| MCP Router importer (E4) | In review |  | — |  | #1710 |
+| Candidate: Spec 152 configuration as code | In review |  | — |  | #2411 |
 | Spec 128 server outcomes on retrieve_tools and tools/list (unavailable servers in reach, fixed vocabulary) | Todo | P1 | — | [128-server-list-outcomes](./specs/128-server-list-outcomes/) |  |
 | Spec 129 per-user upstream credentials (server edition): user slots, RFC 8693 / Entra OBO, injected oauth_connect | Todo | P1 | — | [129-per-user-upstream-credentials](./specs/129-per-user-upstream-credentials/) |  |
 | Windows native tray app `MCP-43` | Todo | P2 | — |  |  |
 | Remote access tunnel (feature-flagged MVP, spec 089) | Todo | P2 | — | [089-remote-access-tunnel](./specs/089-remote-access-tunnel/) |  |
 | Tool co-occurrence graph (experimental, feature-flagged) | Todo | P2 | — |  |  |
-| Spec 137 preserve the new tool listing fields (titles, icons, output schema) with review and withholding | Todo | P2 | — | [137-tool-listing-fields](./specs/137-tool-listing-fields/) |  |
 | Security gateway Tracks C/D (per-arg least-privilege + signature provenance) | Todo | P3 | — | [054-mcp-security-gateway](./specs/054-mcp-security-gateway/) |  |
+| Spec 151 review rules in the policy document | Todo |  | — | [151-policy-review-rules](./specs/151-policy-review-rules/) |  |
+| Spec 150 policy templates for popular MCP servers | Todo |  | — | [150-policy-templates](./specs/150-policy-templates/) |  |
+| Spec 136 user-defined tool labels | Todo |  | — | [136-tool-labels](./specs/136-tool-labels/) |  |
+| Spec 140 delegated review of held tools and skills | Todo |  | — | [140-delegated-review](./specs/140-delegated-review/) |  |
+| Candidate: serve the Web UI under a path prefix and allow framing | Todo |  | — | [149-webui-base-path-framing](./specs/149-webui-base-path-framing/) |  |
+| Candidate: proxy argument completion (completion/complete) | Todo |  | — |  |  |
+| Candidate: configurable DCR client_name per upstream | Todo |  | — |  |  |
+| Candidate: better distribution for Linux | Todo |  | — |  |  |
+| Candidate: tray icon for Linux | Todo |  | — |  |  |
 | Server marketplace `MCP-37` | Todo (parked) | P3 | — |  |  |
 | Audit SIEM integration `MCP-39` | Todo (parked) | P3 | — |  |  |
 | Paid-tier MVP (billing / seats / license) `MCP-40` | Todo (parked) | P3 | — |  |  |
@@ -1452,18 +1783,29 @@ Spec: [130-skills-review-ux](./specs/130-skills-review-ux/) · PR: #1987 #1988
 | Analytics dashboard as default page | Done | P1 | 25/26 (96%) | [069-observability-usage-graphs](./specs/069-observability-usage-graphs/) |  |
 | Registries — easier search + add-server | Done | P1 | 21/24 (88%) | [070-registry-easy-upstream-add](./specs/070-registry-easy-upstream-add/) |  |
 | Scanner simplification (deterministic default, opt-in deep scan) | Done | P1 | 38/42 (90%) | [077-scanner-simplification](./specs/077-scanner-simplification/) |  |
+| tpa-db: versioned TPA signature database for the offline scanner | Done | P1 | 117/117 (100%) | [101-tpa-db](./specs/101-tpa-db/) |  |
 | Deferred-schema serialization for the direct tools/list surface (spec 102) | Done | P1 | 89/89 (100%) | [102-schema-deferred](./specs/102-schema-deferred/) | #1063 |
 | Agent-token scope hardening: every MCP request authorized by its own scope (spec 105) | Done | P1 | 112/113 (99%) | [105-agent-scope-hardening](./specs/105-agent-scope-hardening/) |  |
+| Auto routing mode: budget-fitted tool surface per session (spec 104) | Done | P1 | 34/34 (100%) | [104-auto-routing-mode](./specs/104-auto-routing-mode/) |  |
 | Spec 113 upstream resilience: OAuth refresh, discovery, call-error taxonomy, session re-init | Done | P1 | 78/100 (78%) | [113-upstream-resilience](./specs/113-upstream-resilience/) | #1495 #1498 #1499 #1501 #1502 #1504 #1510 #1650 |
 | Spec 115 admin MCP credentials tool: client credentials + agent token lifecycle | Done | P1 | 86/87 (99%) | [115-mcp-credential-lifecycle](./specs/115-mcp-credential-lifecycle/) | #1557 |
 | Quarantine/approval testing pilot: independent policy model, scenario inventory, mutation gate | Done | P1 | — |  | #1619 #1631 #1634 |
 | Spec 118 automatic rescan after a tool-definition change (clean verdict recorded as hold evidence) | Done | P1 | — | [118-auto-rescan-on-change](./specs/118-auto-rescan-on-change/) | #1689 |
 | Spec 122 SkillSpector-informed checks for the built-in tool scanner | Done | P1 | 31/31 (100%) | [122-scanner-skillspector-checks](./specs/122-scanner-skillspector-checks/) | #1818 |
 | Spec 123 encrypt upstream OAuth tokens at rest (opt-in key, doctor section, auth tokens commands) | Done | P1 | 49/56 (88%) | [123-oauth-token-encryption](./specs/123-oauth-token-encryption/) | #1886 #1887 #1888 #1891 |
+| Spec 124 work sessions and the failure timeline | Done | P1 | 64/74 (86%) | [124-session-failure-timeline](./specs/124-session-failure-timeline/) |  |
 | Spec 125 Skills over MCP: catalog, approval gate, read-only agent tools | Done | P1 | 51/51 (100%) | [125-skills-over-mcp](./specs/125-skills-over-mcp/) |  |
+| Spec 127 argument rules in profiles (deny a value, narrow values, path prefix, forbid) | Done | P1 | — | [127-profile-argument-rules](./specs/127-profile-argument-rules/) |  |
+| Spec 132 browser login for MCP clients: MCPProxy as an OAuth 2.1 authorization server | Done | P1 | 65/72 (90%) | [132-client-oauth-login](./specs/132-client-oauth-login/) |  |
+| Spec 134 Web UI simplification: problems first, no function lost | Done | P1 | — | [134-webui-simplify](./specs/134-webui-simplify/) |  |
 | Tray↔core decoupling: socket/REST API only, no config-file reads | Done | P2 | — |  |  |
 | Spec 107 server edition SSO front door hardened for real IdPs | Done | P2 | 126/126 (100%) | [107-server-edition-sso-hardening](./specs/107-server-edition-sso-hardening/) |  |
 | Specs 130 + 131 Skills review UX: review navigation and a simpler review card | Done | P2 | 9/9 (100%) | [130-skills-review-ux](./specs/130-skills-review-ux/) | #1987 #1988 |
+| Spec 149 policy document: policy.yaml with argument rules, CEL conditions, limits, ask and proposals | Done |  | 155/157 (99%) | [149-policy-language](./specs/149-policy-language/) | #2265 #2266 #2269 #2270 #2272 #2273 #2274 #2277 #2279 #2289 #2295 #2319 #2377 #2407 |
+| Spec 145 remote browser login through your own tunnel | Done |  | — | [145-remote-oauth-tunnel](./specs/145-remote-oauth-tunnel/) | #2165 #2171 #2172 #2175 #2176 #2178 #2250 #2409 |
+| Spec 146 reviewed upstream server instructions | Done |  | — | [146-instructions-approval](./specs/146-instructions-approval/) | #2161 #2163 #2154 |
+| Spec 141 mcpproxy stdio bridge command | Done |  | 0/56 (0%) | [141-stdio-command](./specs/141-stdio-command/) | #2129 #2465 #2468 |
+| Helper services that servers depend on, and catalog recipes that bring them | Done |  | — |  | #2128 #2135 #2141 |
 
 ## Shipped (archived)
 

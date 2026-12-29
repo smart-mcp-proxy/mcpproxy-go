@@ -64,7 +64,7 @@ epics:
     priority: P1
     mcp: MCP-34
     depends_on: []
-    note: "Landlock LSM + setrlimit native sandbox for stdio upstreams; no userns (Ubuntu 24.04 safe). Originated from roadmap item #11 (no dedicated spec — 054 is the unrelated security-gateway spec). Code in internal/sandbox/; PRs #754/#759/#768/#781/#782."
+    note: "Landlock LSM + setrlimit native sandbox for stdio upstreams; no userns (Ubuntu 24.04 safe). Originated from roadmap item #11 (no dedicated spec — 054 is the unrelated security-gateway spec). Code in internal/sandbox/; PRs #754/#759/#768/#781/#782. Released in v0.46.0 to v0.47.0."
     tasks:
       - id: sandbox-spike
         title: Landlock sandbox spike (MCP-34.1)
@@ -104,7 +104,7 @@ epics:
     mcp: MCP-3574
     spec: specs/076-deterministic-tool-scanner
     depends_on: []
-    note: "Deterministic offline signal pipeline replaces ~10%-recall scanner; scan-eval --gate (recall>=0.90 / FP<=5%) in CI."
+    note: "Deterministic offline signal pipeline replaces ~10%-recall scanner; scan-eval --gate (recall>=0.90 / FP<=5%) in CI. Released in v0.47.0."
     tasks:
       - id: scanner-v2-foundation
         title: detect-engine foundation (T1)
@@ -267,7 +267,7 @@ epics:
     priority: P1
     spec: specs/069-observability-usage-graphs
     depends_on: [ux-audit]
-    note: "Per-server / per-tool token-drain graphs; make the dashboard the default landing page. 2026-07-10 truth-sync: spec 069 is SHIPPED (25/26 — the only open task is a Playwright verification sweep), so the graphs half is done. 2026-08-31 audit: the default-landing half shipped too - frontend/src/router/index.ts routes path '/' to the Dashboard component, guarded by frontend/tests/unit/dashboard-default-landing.spec.ts. Spec 069's one remaining task (T023) is a local Playwright verification sweep that leaves no committed artifact: a human can run it and tick the box, but no code evidence can ever confirm it, so it cannot gate the epic. The epic is complete."
+    note: "Per-server / per-tool token-drain graphs; make the dashboard the default landing page. 2026-07-10 truth-sync: spec 069 is SHIPPED (25/26 — the only open task is a Playwright verification sweep), so the graphs half is done. 2026-08-31 audit: the default-landing half shipped too - frontend/src/router/index.ts routes path '/' to the Dashboard component, guarded by frontend/tests/unit/dashboard-default-landing.spec.ts. Spec 069's one remaining task (T023) is a local Playwright verification sweep that leaves no committed artifact: a human can run it and tick the box, but no code evidence can ever confirm it, so it cannot gate the epic. The epic is complete. Released in v0.61.0."
     tasks:
       - id: analytics-token-drain-graphs
         title: Per-server / per-tool token-drain graphs
@@ -341,11 +341,11 @@ epics:
 
   - id: tpa-db
     title: "tpa-db: versioned TPA signature database for the offline scanner"
-    status: in_progress
+    status: done
     priority: P1
     spec: specs/101-tpa-db
     depends_on: [scanner-simplification]
-    note: "Vision pillar 'feel protected': the deterministic detect engine (Spec 076/077) ships with built-in checks but no updatable knowledge of in-the-wild Tool Poisoning Attacks. Build a versioned, offline-first signature/pattern database (known TPA campaigns, malicious phrase corpora, IoC hashes) that the engine consumes — bundled with the binary, refreshable out-of-band, community-contributable, and guarded by the existing scan-eval recall/FP CI gate. SPEC STAGE: specs/101-tpa-db MERGED as PR #1028 on 2026-08-27 (kept in this note, not in pr:, because pr: is implementation evidence and a docs(specs) merge is not that); 2026-10-20: US1 (tpa-db-format: signed four-key Ed25519 sidecar, verify-before-parse loader, per-authority anti-downgrade state, full-digest rollback, coverage degrade) shipped as #1701; US2 corpus in a sibling session (#1702, open); 2026-10-22: US3 (tpa-db-refresh, implements Spec 087 US1+US2: daily file+optional signed fetch refresh, activation self-check, freshness surfaces, cached re-protection sweep) shipped as #1720. Epic stays in_progress until the corpus (US2) lands."
+    note: "Vision pillar 'feel protected': the deterministic detect engine (Spec 076/077) ships with built-in checks but no updatable knowledge of in-the-wild Tool Poisoning Attacks. Build a versioned, offline-first signature/pattern database (known TPA campaigns, malicious phrase corpora, IoC hashes) that the engine consumes — bundled with the binary, refreshable out-of-band, community-contributable, and guarded by the existing scan-eval recall/FP CI gate. SPEC STAGE: specs/101-tpa-db MERGED as PR #1028 on 2026-08-27 (kept in this note, not in pr:, because pr: is implementation evidence and a docs(specs) merge is not that); 2026-10-20: US1 (tpa-db-format: signed four-key Ed25519 sidecar, verify-before-parse loader, per-authority anti-downgrade state, full-digest rollback, coverage degrade) shipped as #1701; US2 corpus in a sibling session (#1702, open); 2026-10-22: US3 (tpa-db-refresh, implements Spec 087 US1+US2: daily file+optional signed fetch refresh, activation self-check, freshness surfaces, cached re-protection sweep) shipped as #1720. Epic stays in_progress until the corpus (US2) lands. All three slices are in: US2 corpus merged as #1702. Released in v0.72.0 to v0.74.0. The publisher key set still ships empty."
     tasks:
       - id: tpa-db-format
         title: "Signature DB format + loader (versioned, signed, bundled default)"
@@ -369,11 +369,12 @@ epics:
     priority: P2
     spec: specs/089-remote-access-tunnel
     depends_on: [tpa-db, ux-audit, analytics-dashboard]
-    note: "One-button Web UI exposure of /mcp via external tunnel binary (cloudflared quick tunnel first) so Claude custom connectors (all tiers incl. Free, syncs to iOS/Android) can reach local MCP servers (e.g. Obsidian) — behind a feature flag, off by default, mandatory OAuth 2.1+PKCE+DCR gate, per-server exposure allowlist, remote-origin activity logging. Research: docs/research/remote-access-tunnel-research-2026-07-29.html (25/25 claims verified; niche unoccupied — Docker MCP Gateway lacks it). Sequenced after tpa-db (+ shipped scanner work 086-088), macOS tray redesign (ux-audit) and analytics-dashboard per owner decision 2026-07-29. No hosted relay/payments in MVP."
+    note: "2026-12-29: the first slice, bring your own tunnel, shipped as Spec 145 (epic remote-browser-login, v0.77.0) and covers the OAuth gate below. Left here: managed tunnels (start, supervise, URL) and their UI. Spec 145 uses a per-profile allow_remote switch, so re-check the per-server allowlist task before starting it. One-button Web UI exposure of /mcp via external tunnel binary (cloudflared quick tunnel first) so Claude custom connectors (all tiers incl. Free, syncs to iOS/Android) can reach local MCP servers (e.g. Obsidian) — behind a feature flag, off by default, mandatory OAuth 2.1+PKCE+DCR gate, per-server exposure allowlist, remote-origin activity logging. Research: docs/research/remote-access-tunnel-research-2026-07-29.html (25/25 claims verified; niche unoccupied — Docker MCP Gateway lacks it). Sequenced after tpa-db (+ shipped scanner work 086-088), macOS tray redesign (ux-audit) and analytics-dashboard per owner decision 2026-07-29. No hosted relay/payments in MVP."
     tasks:
       - id: tunnel-oauth-gate
         title: "OAuth 2.1 authorization-server gate for tunnel-origin traffic (PKCE, DCR, Anthropic callback allowlist, token lifecycle/revocation)"
-        status: todo
+        status: done
+        pr: ["#2165", "#2171"]
         depends_on: []
       - id: tunnel-orchestration
         title: "cloudflared quick-tunnel orchestration (detect/launch/supervise/parse URL) + feature flag + never-auto-start"
@@ -395,7 +396,7 @@ epics:
     spec: specs/102-schema-deferred
     pr: "#1063"
     depends_on: []
-    note: "Direct mode enumerates every upstream tool but always ships full inputSchema (~30K tokens for a 100-tool fleet; Spec 083 profiling put ~77% of the payload in schemas agents rarely read). Deferred serialization keeps every tool name, description and annotation and appends the Spec 085 compact signature instead of the schema, with describe_tool on the direct surface to recover it and the shipped pre-dispatch validation turning a wrong guess into one self-healing retry. Not a new routing_mode — a serialization mode of the direct surface, on the same tool_response_mode axis that already governs retrieve_tools. Spec merged in #1035 (issue #971, maintainer-accepted direction). COMPLETE: all 89 tasks shipped in #1063; the settings UI for both serialization axes followed in #1082; #1083/#1084 fixed in #1086. MEASURED SAVINGS FELL WELL SHORT OF THE ~88% ORIGINALLY PROJECTED: 29.7% on the frozen 45-tool reference corpus and 34.8% on a 527-tool snapshot, with 38.9% the arithmetic ceiling even if both the schema and the signature were deleted. The projection assumed schemas dominate the payload; names, descriptions and annotations turn out to carry most of it. SC-001 was RESTATED per corpus shape (maintainer decision 2026-08-29): now >=25% on the 45-tool corpus and >=30% at fleet scale, both asserted in internal/server/mcp_routing_deferred_tokens_test.go, with the original 70% kept as an upper tripwire. Unblocks token-bench — and that measured shortfall is the first thing token-bench has to explain."
+    note: "Direct mode enumerates every upstream tool but always ships full inputSchema (~30K tokens for a 100-tool fleet; Spec 083 profiling put ~77% of the payload in schemas agents rarely read). Deferred serialization keeps every tool name, description and annotation and appends the Spec 085 compact signature instead of the schema, with describe_tool on the direct surface to recover it and the shipped pre-dispatch validation turning a wrong guess into one self-healing retry. Not a new routing_mode — a serialization mode of the direct surface, on the same tool_response_mode axis that already governs retrieve_tools. Spec merged in #1035 (issue #971, maintainer-accepted direction). COMPLETE: all 89 tasks shipped in #1063; the settings UI for both serialization axes followed in #1082; #1083/#1084 fixed in #1086. MEASURED SAVINGS FELL WELL SHORT OF THE ~88% ORIGINALLY PROJECTED: 29.7% on the frozen 45-tool reference corpus and 34.8% on a 527-tool snapshot, with 38.9% the arithmetic ceiling even if both the schema and the signature were deleted. The projection assumed schemas dominate the payload; names, descriptions and annotations turn out to carry most of it. SC-001 was RESTATED per corpus shape (maintainer decision 2026-08-29): now >=25% on the 45-tool corpus and >=30% at fleet scale, both asserted in internal/server/mcp_routing_deferred_tokens_test.go, with the original 70% kept as an upper tripwire. Unblocks token-bench — and that measured shortfall is the first thing token-bench has to explain. Released in v0.63.0."
 
   - id: agent-scope-hardening
     title: "Agent-token scope hardening: every MCP request authorized by its own scope (spec 105)"
@@ -403,7 +404,7 @@ epics:
     priority: P1
     spec: specs/105-agent-scope-hardening
     depends_on: [schema-deferred]
-    note: "The Spec 104 cross-model review verified 'an agent token sees and uses only its granted servers, profile and tiers' against the code one surface at a time and found eight places where a legitimately narrow token could learn about or act on servers outside its grant: cached responses, set_profile and profile-URL responses, retrieve_tools metadata, direct-publication filtering, target-tier execution, aggregated prompts, per-server management ops, and refusal shapes. Spec 105 is the acceptance contract (19 astra rounds, ready-for-plan 2026-09-07). Five fix sessions ran in parallel from the review and MERGED 2026-09-08 (#1223 target tier, #1224 tail_log, #1225 set_profile, #1226 read_cache provenance, #1227 prompt owner + deleted-pin enumeration), each live-verified against a baseline binary and astra-reviewed to CLEAN. Each of those PR bodies carries a 'Follow-ups / Spec 105 gaps' checklist — the todo tasks below are those lists grouped by FR. Prerequisite for auto-routing-mode: Spec 104 FR-016 states the invariant these corrections make true."
+    note: "The Spec 104 cross-model review verified 'an agent token sees and uses only its granted servers, profile and tiers' against the code one surface at a time and found eight places where a legitimately narrow token could learn about or act on servers outside its grant: cached responses, set_profile and profile-URL responses, retrieve_tools metadata, direct-publication filtering, target-tier execution, aggregated prompts, per-server management ops, and refusal shapes. Spec 105 is the acceptance contract (19 astra rounds, ready-for-plan 2026-09-07). Five fix sessions ran in parallel from the review and MERGED 2026-09-08 (#1223 target tier, #1224 tail_log, #1225 set_profile, #1226 read_cache provenance, #1227 prompt owner + deleted-pin enumeration), each live-verified against a baseline binary and astra-reviewed to CLEAN. Each of those PR bodies carries a 'Follow-ups / Spec 105 gaps' checklist — the todo tasks below are those lists grouped by FR. Prerequisite for auto-routing-mode: Spec 104 FR-016 states the invariant these corrections make true. Released in v0.66.0 to v0.68.0."
     tasks:
       - id: scope-fix-target-tier
         title: "FR-009 (dispatch half): call_tool_* requires the TARGET tool's tier, fail closed on unresolved tiers; approval records keep exact ns:name identity"
@@ -487,20 +488,22 @@ epics:
 
   - id: auto-routing-mode
     title: "Auto routing mode: budget-fitted tool surface per session (spec 104)"
-    status: in_progress
+    status: done
     priority: P1
     spec: specs/104-auto-routing-mode
     depends_on: [agent-scope-hardening, schema-deferred, token-bench]
-    note: "routing_mode: auto measures, per session and on the catalog that session will actually see, the three candidate surfaces (direct full, direct deferred, retrieve compact — the Spec 103 bench cell names) with the real tokenizer and serves the richest rung under a 12,000-token budget, so the small-fleet developer gets the whole menu with schemas and the 1,000-tool fleet stays on search — the current default is strictly worse than no proxy for the first population. Decision record (rung, three measurements, budget, counts, scope label, reason, time) surfaces in the routing API, doctor, tray, Web UI and telemetry; hysteresis so a 1% catalog change never flips a live session. Spec: 14 astra rounds, ready-for-plan 2026-09-07; its fixed-surface corrections were split out as Spec 105 (FR-016 states the invariant 105 makes true), hence the hard dependency. P1 = US1-4 (rung selection, session stability, scoped measurement, routing API + doctor); P2 = US5-6 (hysteresis reporting, tray/Web UI rendering, telemetry)."
+    note: "routing_mode: auto measures, per session and on the catalog that session will actually see, the three candidate surfaces (direct full, direct deferred, retrieve compact — the Spec 103 bench cell names) with the real tokenizer and serves the richest rung under a 12,000-token budget, so the small-fleet developer gets the whole menu with schemas and the 1,000-tool fleet stays on search — the current default is strictly worse than no proxy for the first population. Decision record (rung, three measurements, budget, counts, scope label, reason, time) surfaces in the routing API, doctor, tray, Web UI and telemetry; hysteresis so a 1% catalog change never flips a live session. Spec: 14 astra rounds, ready-for-plan 2026-09-07; its fixed-surface corrections were split out as Spec 105 (FR-016 states the invariant 105 makes true), hence the hard dependency. P1 = US1-4 (rung selection, session stability, scoped measurement, routing API + doctor); P2 = US5-6 (hysteresis reporting, tray/Web UI rendering, telemetry). Released in v0.79.0 as an opt-in mode; the default routing mode is unchanged and changing it is a separate decision. Review follow-ups: issue #2428."
     tasks:
       - id: auto-routing-p1
         title: "P1 (US1-4): per-session measurement of the three candidates on the scoped catalog, rung selection under the budget, stable sessions, decision record in routing API + doctor"
-        status: in_progress
+        status: done
+        pr: ["#2408", "#2417", "#2418", "#2421"]
         priority: P1
         depends_on: []
       - id: auto-routing-p2
         title: "P2 (US5-6): hysteresis reporting on catalog change, tray + Web UI rendering of the decision, telemetry counters"
-        status: todo
+        status: done
+        pr: ["#2436", "#2438"]
         priority: P2
         depends_on: [auto-routing-p1]
 
@@ -564,7 +567,7 @@ epics:
     priority: P0
     spec: specs/079-upgrade-nudge
     depends_on: []
-    note: "Corrected CI-filtered telemetry (2026-07-02): ~60% of last-14d active installs run pre-v0.40; latest stable v0.46.0 only 18.7%. Turn the existing internal/updatecheck background poll into a universal, non-intrusive, channel-aware upgrade nudge across every surface. Never blocks/modals; silent offline/CI. 2026-08-29 truth-sync: this epic was marked done, but FR-002's release/age delta was never built — the four shipped tasks are US-slices and the FR belonged to none of them. Spec 079 has only spec.md (no plan.md/tasks.md), so no checkbox surface could catch it; the deferral survived only as TODO(spec-079/FR-002) code comments, which is how an outside contributor found it (#1081). RESOLVED 2026-08-29 in #1085; all five tasks are now done and the epic is complete."
+    note: "Corrected CI-filtered telemetry (2026-07-02): ~60% of last-14d active installs run pre-v0.40; latest stable v0.46.0 only 18.7%. Turn the existing internal/updatecheck background poll into a universal, non-intrusive, channel-aware upgrade nudge across every surface. Never blocks/modals; silent offline/CI. 2026-08-29 truth-sync: this epic was marked done, but FR-002's release/age delta was never built — the four shipped tasks are US-slices and the FR belonged to none of them. Spec 079 has only spec.md (no plan.md/tasks.md), so no checkbox surface could catch it; the deferral survived only as TODO(spec-079/FR-002) code comments, which is how an outside contributor found it (#1081). RESOLVED 2026-08-29 in #1085; all five tasks are now done and the epic is complete. Released in v0.47.0 to v0.63.0."
     tasks:
       - id: upgrade-nudge-status-log
         title: "US1 slice: update availability in mcpproxy status + deduped startup log"
@@ -601,7 +604,7 @@ epics:
     priority: P0
     spec: specs/078-connect-trust-preview
     depends_on: []
-    note: "Legacy wizard telemetry APPEARED to show 72.4% of engaged users skipping the connect step - debunked 2026-07-06: an instrumentation artifact, genuine never-connected skip = 0% (the wizard stamped skipped on users who connected via ConnectModal/CLI/manual config); real cliff is one-and-done installs ~48% (day-1 return 31%, identity-deduped 2026-07-10), see specs/080. Completers retain ~50% at two weeks vs 6% for non-engaged (correlation with engagement, not causation by the connect step). Backups already exist (internal/connect/backup.go) but are invisible in the Web UI. Close the trust gap: preview the exact config diff, surface the backup, offer one-click undo, explain the macOS TCC prompt."
+    note: "Legacy wizard telemetry APPEARED to show 72.4% of engaged users skipping the connect step - debunked 2026-07-06: an instrumentation artifact, genuine never-connected skip = 0% (the wizard stamped skipped on users who connected via ConnectModal/CLI/manual config); real cliff is one-and-done installs ~48% (day-1 return 31%, identity-deduped 2026-07-10), see specs/080. Completers retain ~50% at two weeks vs 6% for non-engaged (correlation with engagement, not causation by the connect step). Backups already exist (internal/connect/backup.go) but are invisible in the Web UI. Close the trust gap: preview the exact config diff, surface the backup, offer one-click undo, explain the macOS TCC prompt. Released in v0.47.0 to v0.53.0."
     tasks:
       - id: connect-trust-preview
         title: "US1: preview API + wizard diff UI (exact entry, API-key masking)"
@@ -664,7 +667,7 @@ epics:
     priority: P0
     spec: specs/081-release-qa-gate
     depends_on: []
-    note: "Attacks the return cliff (48% of installs are one-and-done; day-1 return 31% — corrected 2026-07-10, identity-deduped; the earlier '17.7% day-2' figure was un-deduped anonymous_id churn) and the one conceded competitor advantage: stability. No release tag until the surface x server-type matrix (MCP/REST/CLI/Web UI x stdio/http/sse/docker/oauth) plus invariants (activity-log/token counters move, quarantine flow, reconnect survival, in-place upgrade) pass automatically; macOS app smoke is advisory until promoted (3 consecutive passes, spec 081 US4). Assembles existing assets: test-api-e2e.sh, Playwright sweep, scan-eval gate, mcpproxy-ui-test."
+    note: "Attacks the return cliff (48% of installs are one-and-done; day-1 return 31% — corrected 2026-07-10, identity-deduped; the earlier '17.7% day-2' figure was un-deduped anonymous_id churn) and the one conceded competitor advantage: stability. No release tag until the surface x server-type matrix (MCP/REST/CLI/Web UI x stdio/http/sse/docker/oauth) plus invariants (activity-log/token counters move, quarantine flow, reconnect survival, in-place upgrade) pass automatically; macOS app smoke is advisory until promoted (3 consecutive passes, spec 081 US4). Assembles existing assets: test-api-e2e.sh, Playwright sweep, scan-eval gate, mcpproxy-ui-test. 2026-12-29: all four tasks shipped (v0.48.0 to v0.72.0); the epic stays open for promoting the advisory macOS smoke and Web UI sweep to blocking."
     tasks:
       - id: release-qa-gate-matrix
         title: "T1: tag-blocking release-gate workflow: server-type matrix (stdio/http/sse/docker/oauth) + invariants (activity-log/request-id, token+telemetry counters, quarantine flow, reconnect, upgrade-in-place), publish jobs gated on the verdict, scan-eval unconditional on tags"
@@ -818,7 +821,7 @@ epics:
     parked: true
     priority: P3
     depends_on: []
-    note: "PARKED. Migrate to the v1 MCP Go SDK surface."
+    note: "PARKED. Migrate to the v1 MCP Go SDK surface. 2026-12-29: mcp-go has been on v1 since #1204 (v0.65.0) and is pinned at v1.6.0 (#2070). If this entry meant mcp-go, it is done; if it meant the official Go SDK, it stays parked. Maintainer to decide."
 
   - id: sso
     title: Spec 107 server edition SSO front door hardened for real IdPs
@@ -826,7 +829,7 @@ epics:
     priority: P2
     spec: specs/107-server-edition-sso-hardening
     depends_on: []
-    note: "Generic OIDC, IdP-group -> server allowlist, attributable JSONL audit line; freeze the latent multiuser/credential-injection code. Research: docs/research/server-edition-2026-09-14 (#1281)."
+    note: "Generic OIDC, IdP-group -> server allowlist, attributable JSONL audit line; freeze the latent multiuser/credential-injection code. Research: docs/research/server-edition-2026-09-14 (#1281). Released in v0.68.0."
     tasks:
       - id: sso-pr-a-freeze-cut
         title: PR-A freeze/cut latent code + config normaliser + per-owner token cap (US5, US6)
@@ -859,7 +862,8 @@ epics:
     priority: P1
     spec: specs/058-mcp-2026-upgrade
     depends_on: []
-    note: 'STABLE GATE CLEARED 2026-09-02: mark3labs/mcp-go v1.0.0 (stable) released; go.mod still pins v0.57.0. Raised P3->P1 on the 2026-09-02 issue-prioritization
+    note: '2026-12-29: go.mod pins mcp-go v1.6.0 (#2070). Both hops still speak the legacy versions; the remote endpoint answers server/discover so that modern clients
+      fall back (#2175, v0.77.0). US1 is the next step. Earlier: STABLE GATE CLEARED 2026-09-02: mark3labs/mcp-go v1.0.0 (stable) released; go.mod still pins v0.57.0. Raised P3->P1 on the 2026-09-02 issue-prioritization
       pass — PLAN LANDED 2026-09-03 (research.md, plan.md, data-model.md, contracts/, quickstart.md) from a verified probe of mcp-go v1.0.0 STABLE. Production
       code compiles unchanged on both editions (only test symbol NewTestStreamableHTTPServer moved to server/servertest, 32 sites); the FULL internal/server
       suite under v1.0.0 fails on exactly the 2 known profile tests and nothing else. The bump ALONE flips the UPSTREAM-facing default to 2026-07-28 (connection_lifecycle.go:19
@@ -914,7 +918,7 @@ epics:
     priority: P3
     spec: specs/054-mcp-security-gateway
     depends_on: []
-    note: "Track A→Spec 056, Track B→Spec 059 (both shipped). UNBUILT: Track C per-ARGUMENT allow-listing (per-tool scope exists in mcp_direct_scope.go); Track D provenance + human-readable signature diff (SHA-256 pinning exists via Spec 032). Build ON 032/028, don't re-implement; honor the rug-pull re-quarantine interaction rule vs 032 auto-approve."
+    note: "2026-12-29: Track C is largely covered by Spec 149 argument rules (v0.78.0); Track D is still unbuilt. Track A→Spec 056, Track B→Spec 059 (both shipped). UNBUILT: Track C per-ARGUMENT allow-listing (per-tool scope exists in mcp_direct_scope.go); Track D provenance + human-readable signature diff (SHA-256 pinning exists via Spec 032). Build ON 032/028, don't re-implement; honor the rug-pull re-quarantine interaction rule vs 032 auto-approve."
   - id: discovery-eval-harness
     title: Discovery-quality eval harness (Spec 065 second half)
     status: in_progress
@@ -974,7 +978,7 @@ epics:
     spec: specs/113-upstream-resilience
     pr: ["#1495", "#1498", "#1499", "#1501", "#1502", "#1504", "#1510", "#1650"]
     depends_on: []
-    note: "Shipped 2026-10-06..10-17 (113-a..f, plus #1650 serializing session re-init with in-flight requests). tasks.md checkboxes were never ticked (0/100); spec-gardener #1594 syncs them."
+    note: "Shipped 2026-10-06..10-17 (113-a..f, plus #1650 serializing session re-init with in-flight requests). tasks.md checkboxes were never ticked (0/100); spec-gardener #1594 syncs them. Released in v0.71.0."
   - id: pending-call-outcome
     title: "Spec 114 typed pending-call outcome + call correlation for long-running stdio tool calls"
     status: in_review
@@ -989,7 +993,7 @@ epics:
     spec: specs/115-mcp-credential-lifecycle
     pr: "#1557"
     depends_on: [profiles-v3]
-    note: "Shipped 2026-10-10. #1579 (activity table fold + orphan seed honouring the Spec 115 guard) is an open follow-up fix."
+    note: "Shipped 2026-10-10. #1579 (activity table fold + orphan seed honouring the Spec 115 guard) is an open follow-up fix. Released in v0.71.0."
   - id: config-commit-consistency
     title: "Spec 116 config commit consistency: one commit section, atomic removal, upstream retirement"
     status: done
@@ -997,7 +1001,7 @@ epics:
     spec: specs/116-config-commit-consistency
     pr: ["#1590", "#1600", "#1608", "#1612", "#1621"]
     depends_on: []
-    note: "Shipped 2026-10-12..10-14. Unticked tasks.md boxes are stale (the work merged); spec-gardener #1594 syncs them."
+    note: "Shipped 2026-10-12..10-14. Unticked tasks.md boxes are stale (the work merged); spec-gardener #1594 syncs them. Released in v0.71.0."
   - id: review-bound-approvals
     title: "Spec 117 review-bound approvals: durable baselines, hash-bound approvals, ordered tool inventories"
     status: done
@@ -1005,14 +1009,14 @@ epics:
     spec: specs/117-review-bound-approvals
     pr: ["#1604", "#1605", "#1609"]
     depends_on: [config-commit-consistency]
-    note: "Shipped 2026-10-12..10-13 (PR-1..3)."
+    note: "Shipped 2026-10-12..10-13 (PR-1..3). Released in v0.71.0."
   - id: quarantine-approval-pilot
     title: "Quarantine/approval testing pilot: independent policy model, scenario inventory, mutation gate"
     status: done
     priority: P1
     pr: ["#1619", "#1631", "#1634"]
     depends_on: [review-bound-approvals]
-    note: "Shipped 2026-10-13..10-16: internal/qapilot model, S01-S26 scenarios, check ledger + mutation set run by quarantine-pilot.yml; #1634 fixed an approval-hash collision the pilot found. Docs: docs/development/quarantine-approval-pilot.md."
+    note: "Shipped 2026-10-13..10-16: internal/qapilot model, S01-S26 scenarios, check ledger + mutation set run by quarantine-pilot.yml; #1634 fixed an approval-hash collision the pilot found. Docs: docs/development/quarantine-approval-pilot.md. Released in v0.71.0."
   - id: auto-rescan-on-change
     title: "Spec 118 automatic rescan after a tool-definition change (clean verdict recorded as hold evidence)"
     status: done
@@ -1020,7 +1024,7 @@ epics:
     spec: specs/118-auto-rescan-on-change
     pr: "#1689"
     depends_on: [review-bound-approvals]
-    note: "Shipped 2026-10-20. Switch security.auto_rescan_on_change (default on) AND auto_baseline_scan. No tasks.md (spec-only folder)."
+    note: "Shipped 2026-10-20. Switch security.auto_rescan_on_change (default on) AND auto_baseline_scan. No tasks.md (spec-only folder). Released in v0.72.0."
   - id: pin-visibility-boundary
     title: "Spec 118 profile pin as the visibility boundary for agent tokens on every REST/SSE read door"
     status: done
@@ -1028,7 +1032,7 @@ epics:
     spec: specs/118-pin-visibility-boundary
     pr: ["#1684", "#1688", "#1821"]
     depends_on: [profiles-v3]
-    note: "Shipped 2026-10-19..11-03: #1684 GET /servers held to the pin, #1688 spec, #1821 pin intersected into the shared enumeration predicate (AuthContext.BoundToPinReach). Shares number 118 with auto-rescan-on-change."
+    note: "Shipped 2026-10-19..11-03: #1684 GET /servers held to the pin, #1688 spec, #1821 pin intersected into the shared enumeration predicate (AuthContext.BoundToPinReach). Shares number 118 with auto-rescan-on-change. Released in v0.72.0 to v0.73.0."
   - id: scan-default-trust
     title: "Spec 119 scan is the default trust mode; a clean-scanned contract change auto-approves"
     status: done
@@ -1036,7 +1040,7 @@ epics:
     spec: specs/119-scan-default-trust
     pr: "#1740"
     depends_on: [auto-rescan-on-change]
-    note: "Shipped 2026-10-25. Manual trust mode still holds every change."
+    note: "Shipped 2026-10-25. Manual trust mode still holds every change. Released in v0.72.0."
   - id: scan-structural-gate
     title: "Spec 120 structural change gate in front of the scan-mode approval"
     status: done
@@ -1044,14 +1048,14 @@ epics:
     spec: specs/120-scan-structural-gate
     pr: "#1781"
     depends_on: [scan-default-trust]
-    note: "Shipped 2026-10-26. Hint changes, schema widening, output-schema changes and hash-equal dispatch-tier moves hold whatever the verdict."
+    note: "Shipped 2026-10-26. Hint changes, schema widening, output-schema changes and hash-equal dispatch-tier moves hold whatever the verdict. Released in v0.72.0."
   - id: install-surfaces
     title: "Spec 121 install surfaces: registry packages, winget/scoop, agent install prompt, install-channel telemetry (E7)"
     status: in_review
     priority: P2
     pr: "#1711"
     depends_on: []
-    note: "PR #1711 open since 2026-10-25; its specs/121-install-surfaces folder lives on the PR branch only (no spec: link until it merges)."
+    note: "PR #1711 open since 2026-10-25; its specs/121-install-surfaces folder lives on the PR branch only (no spec: link until it merges). 2026-12-29: still open. The personal container image shipped separately (#2335, v0.78.0)."
   - id: scanner-skillspector-checks
     title: "Spec 122 SkillSpector-informed checks for the built-in tool scanner"
     status: done
@@ -1059,7 +1063,7 @@ epics:
     spec: specs/122-scanner-skillspector-checks
     pr: "#1818"
     depends_on: []
-    note: "Shipped 2026-11-02: refusal.directive, padding.hidden, exfil.composite, payload.reconstructed, direct-prohibition cap. Review-gate corpus detect_review_corpus_v1.json."
+    note: "Shipped 2026-11-02: refusal.directive, padding.hidden, exfil.composite, payload.reconstructed, direct-prohibition cap. Review-gate corpus detect_review_corpus_v1.json. Released in v0.73.0."
   - id: oauth-token-encryption
     title: "Spec 123 encrypt upstream OAuth tokens at rest (opt-in key, doctor section, auth tokens commands)"
     status: done
@@ -1067,14 +1071,14 @@ epics:
     spec: specs/123-oauth-token-encryption
     pr: ["#1886", "#1887", "#1888", "#1891"]
     depends_on: []
-    note: "Shipped 2026-11-12 (spec, storage-location doc fix, PR-2 sealing, PR-3 operator surfaces). tasks.md boxes (0/56) are unticked but the work merged; a spec-gardener pass should sync them."
+    note: "Shipped 2026-11-12 (spec, storage-location doc fix, PR-2 sealing, PR-3 operator surfaces). tasks.md boxes (0/56) are unticked but the work merged; a spec-gardener pass should sync them. Released in v0.74.0."
   - id: session-failure-timeline
     title: "Spec 124 work sessions and the failure timeline"
-    status: in_progress
+    status: done
     priority: P1
     spec: specs/124-session-failure-timeline
     depends_on: []
-    note: "PR-1 shipped 2026-11-19, PR-2 CLI shipped as #2074; PR-3 Web UI is open as #2073."
+    note: "Released in v0.74.0 (PR-1) and v0.76.0 (CLI and Web UI)."
     tasks:
       - id: session-failure-timeline-record
         title: "PR-1: record and keep (work sessions, attempt roles, upstream_event rows, session-aware retention, REST doors)"
@@ -1090,7 +1094,7 @@ epics:
         depends_on: []
       - id: session-failure-timeline-web
         title: "PR-3: Web UI session panel and timeline (unit tests, Playwright sweep, docs/web-ui/)"
-        status: in_review
+        status: done
         priority: P2
         pr: "#2073"
         depends_on: [session-failure-timeline-cli]
@@ -1100,7 +1104,7 @@ epics:
     priority: P1
     spec: specs/125-skills-over-mcp
     depends_on: [scan-structural-gate]
-    note: "Shipped 2026-11: catalog, approval gate, agent tools, native discovery on single-server endpoints, Web Skills tab and held-skill review. Follow-up UX passes are the skills-review-ux epic (Specs 130, 131)."
+    note: "Shipped 2026-11: catalog, approval gate, agent tools, native discovery on single-server endpoints, Web Skills tab and held-skill review. Follow-up UX passes are the skills-review-ux epic (Specs 130, 131). Released in v0.74.0 to v0.75.0."
     tasks:
       - id: skills-over-mcp-spec
         title: "Spec 125 Skills over MCP"
@@ -1146,11 +1150,11 @@ epics:
         depends_on: [skills-over-mcp-web]
   - id: profile-argument-rules
     title: "Spec 127 argument rules in profiles (deny a value, narrow values, path prefix, forbid)"
-    status: todo
+    status: done
     priority: P1
     spec: specs/127-profile-argument-rules
     depends_on: [profiles-v3]
-    note: "Spec-only PR. Idea 1 of the 2026-11-19 LiteLLM MCP Gateway comparison (LiteLLM allowed_params)."
+    note: "Superseded by Spec 149 (epic policy-language): never implemented on its own. Its argument rules shipped as policy matchers in #2277, released in v0.78.0."
     tasks:
       - id: profile-argument-rules-spec
         title: "Agree on the specification"
@@ -1193,14 +1197,14 @@ epics:
     spec: specs/130-skills-review-ux
     pr: ["#1987", "#1988"]
     depends_on: [skills-over-mcp]
-    note: "Spec 130 (review navigation) shipped as #1987, Spec 131 (specs/131-skills-card-ux, review card) as #1988; each PR carried its own spec folder."
+    note: "Spec 130 (review navigation) shipped as #1987, Spec 131 (specs/131-skills-card-ux, review card) as #1988; each PR carried its own spec folder. Released in v0.76.0."
   - id: client-oauth-login
     title: "Spec 132 browser login for MCP clients: MCPProxy as an OAuth 2.1 authorization server"
-    status: in_progress
+    status: done
     priority: P1
     spec: specs/132-client-oauth-login
     depends_on: []
-    note: "Opt-in (mcp_oauth_enabled), personal edition only. Backend, consent, management surfaces and the Connect choice have shipped; only claude-code is a verified browser-login client (verification/real-clients.md)."
+    note: "Opt-in (mcp_oauth_enabled), personal edition only. Backend, consent, management surfaces and the Connect choice have shipped; only claude-code is a verified browser-login client (verification/real-clients.md). Released in v0.76.0. Client metadata documents are epic cimd-client-registration. Issue #1971 is still open."
     tasks:
       - id: client-oauth-login-spec
         title: "Agree on the specification (spec, consent contract after review)"
@@ -1232,7 +1236,7 @@ epics:
     priority: P1
     spec: specs/133-admin-action-audit
     depends_on: []
-    note: "Spec merged as #2033. Implementation is sliced; PR-1a is open as #2064."
+    note: "PR-1a (event kind and agent-token lines) released in v0.77.0. The other doors are pending in internal/audit/admindoors_pending.go. Issue #1698."
     tasks:
       - id: admin-action-audit-spec
         title: "Agree on the specification"
@@ -1242,17 +1246,33 @@ epics:
         depends_on: []
       - id: admin-action-audit-pr1a
         title: "PR-1a: admin_action event kind and agent-token lines"
-        status: in_review
+        status: done
         priority: P1
         pr: "#2064"
         depends_on: [admin-action-audit-spec]
+      - id: admin-action-audit-pr1b
+        title: "PR-1b: client, login, Connect and keyring lines; commit delta"
+        status: todo
+        depends_on: [admin-action-audit-pr1a]
+      - id: admin-action-audit-approvals
+        title: "PR-2: approvals on the audit stream"
+        status: todo
+        depends_on: [admin-action-audit-pr1b]
+      - id: admin-action-audit-config
+        title: "PR-3 and PR-4: config, server and profile changes; server-edition doors"
+        status: todo
+        depends_on: [admin-action-audit-approvals]
+      - id: admin-action-audit-strict
+        title: "PR-5: strict registry, a pending door fails the test"
+        status: todo
+        depends_on: [admin-action-audit-config]
   - id: webui-simplify
     title: "Spec 134 Web UI simplification: problems first, no function lost"
-    status: in_progress
+    status: done
     priority: P1
     spec: specs/134-webui-simplify
     depends_on: [ux-navigation-consistency]
-    note: "PR 1-8 merged 2026-11 (tokens and shell, Servers table, server detail/review/skills, Home, Activity calls view, Tools, Clients/tokens/usage, settings/profile editor/wizard). No tasks.md; completeness is tracked against specs/134-webui-simplify/function-inventory.md."
+    note: "PR 1-8 merged 2026-11 (tokens and shell, Servers table, server detail/review/skills, Home, Activity calls view, Tools, Clients/tokens/usage, settings/profile editor/wizard). No tasks.md; completeness is tracked against specs/134-webui-simplify/function-inventory.md. Released in v0.76.0."
     tasks:
       - id: webui-simplify-spec
         title: "Agree on the specification and function inventory"
@@ -1272,7 +1292,7 @@ epics:
     priority: P1
     spec: specs/135-oauth-client-hardening
     depends_on: [oauth-token-encryption]
-    note: "PR-1 shipped; PR-2 (enforcement with the per-server opt-out) and PR-3 (surfaces, broker iss, docs, e2e) remain."
+    note: "Issue #2044. PR-1 and PR-2a (RFC 9207 iss check on sign-in responses) released in v0.76.0. Left: discovery issuer equality, issuer-bound rows and the opt-out (rest of PR-2), then PR-3."
     tasks:
       - id: oauth-client-hardening-spec
         title: "Agree on the specification"
@@ -1286,11 +1306,16 @@ epics:
         priority: P1
         pr: "#2070"
         depends_on: [oauth-client-hardening-spec]
+      - id: oauth-client-hardening-iss
+        title: "PR-2a: RFC 9207 iss check on authorization responses"
+        status: done
+        pr: "#2090"
+        depends_on: [oauth-client-hardening-pr1]
       - id: oauth-client-hardening-enforce
-        title: "PR-2: wrong-AS refusal, discovery issuer equality, issuer-bound rows, per-server opt-out"
+        title: "PR-2 (rest): discovery issuer equality, issuer-bound rows, per-server opt-out"
         status: todo
         priority: P1
-        depends_on: [oauth-client-hardening-pr1]
+        depends_on: [oauth-client-hardening-iss]
       - id: oauth-client-hardening-surfaces
         title: "PR-3: broker iss, surfaces and goldens, editor fields, docs, e2e"
         status: todo
@@ -1298,11 +1323,11 @@ epics:
         depends_on: [oauth-client-hardening-enforce]
   - id: tool-listing-fields
     title: "Spec 137 preserve the new tool listing fields (titles, icons, output schema) with review and withholding"
-    status: todo
+    status: in_progress
     priority: P2
     spec: specs/137-tool-listing-fields
     depends_on: [scan-structural-gate]
-    note: "Spec-only PR."
+    note: "Issue #2042. Capture (PR-1) released in v0.76.0, title review (PR-2a) in v0.77.0. The new fields are not sent to agents yet."
     tasks:
       - id: tool-listing-fields-spec
         title: "Agree on the specification"
@@ -1310,3 +1335,212 @@ epics:
         priority: P2
         pr: "#2062"
         depends_on: []
+      - id: tool-listing-fields-capture
+        title: "PR-1: capture and store the listing fields"
+        status: done
+        pr: "#2096"
+        depends_on: [tool-listing-fields-spec]
+      - id: tool-listing-fields-titles
+        title: "PR-2a: review tool titles before agents see them"
+        status: done
+        pr: "#2138"
+        depends_on: [tool-listing-fields-capture]
+      - id: tool-listing-fields-titles-rest
+        title: "PR-2b to 2e: stored copies, scanner input, scan-job hardening, list_changed follow-up"
+        status: todo
+        depends_on: [tool-listing-fields-titles]
+      - id: tool-listing-fields-emit
+        title: "PR-3: send the reviewed fields to agents"
+        status: todo
+        depends_on: [tool-listing-fields-titles-rest]
+      - id: tool-listing-fields-webui
+        title: "PR-4: icons and fields in the Web UI"
+        status: todo
+        depends_on: [tool-listing-fields-emit]
+
+  # ── Added 2026-12-29 truth-sync: specs that landed or opened after #2089 ──
+  # No priority: it is only set where the maintainer chose one.
+  - id: policy-language
+    title: "Spec 149 policy document: policy.yaml with argument rules, CEL conditions, limits, ask and proposals"
+    status: done
+    spec: specs/149-policy-language
+    pr: ["#2265", "#2266", "#2269", "#2270", "#2272", "#2273", "#2274", "#2277", "#2279", "#2289", "#2295", "#2319", "#2377", "#2407"]
+    depends_on: [profiles-v3]
+    note: "Released in v0.78.0; the rule shown on allowed and refused calls followed in v0.79.0 (#2407). Tracker #2264 stays open for T155 (docs check by an uninvolved person) and T156 (blog post)."
+  - id: policy-review-rules
+    title: "Spec 151 review rules in the policy document"
+    status: todo
+    spec: specs/151-policy-review-rules
+    depends_on: [policy-language]
+    note: "Spec #2320 and plan #2376 are merged; five PRs planned, none started."
+  - id: policy-templates
+    title: "Spec 150 policy templates for popular MCP servers"
+    status: todo
+    spec: specs/150-policy-templates
+    depends_on: [policy-language]
+    note: "Spec merged as #2318; not implemented."
+  - id: remote-browser-login
+    title: "Spec 145 remote browser login through your own tunnel"
+    status: done
+    spec: specs/145-remote-oauth-tunnel
+    pr: ["#2165", "#2171", "#2172", "#2175", "#2176", "#2178", "#2250", "#2409"]
+    depends_on: [client-oauth-login]
+    note: "Released in v0.77.0 (issue #2139); logging of refused remote requests in v0.78.0, client addresses in v0.79.0. Follow-ups: #2166, #2174, #2249."
+  - id: cimd-client-registration
+    title: "Spec 147 client ID metadata documents (CIMD) for browser sign-in"
+    status: in_review
+    pr: "#2173"
+    depends_on: [client-oauth-login, remote-browser-login]
+    note: "Draft spec PR only, with open questions for the maintainer."
+  - id: instructions-approval
+    title: "Spec 146 reviewed upstream server instructions"
+    status: done
+    spec: specs/146-instructions-approval
+    pr: ["#2161", "#2163", "#2154"]
+    depends_on: [scan-structural-gate]
+    note: "Released in v0.77.0: approval gate, Web UI review, delivery to agents on /mcp. Follow-ups: #2162, #2170."
+  - id: upstream-resources
+    title: "Spec 139 upstream resources on /mcp"
+    status: in_progress
+    spec: specs/139-upstream-resources
+    depends_on: [skills-over-mcp]
+    note: "Issue #1969. PR-1 released in v0.76.0, PR-2 in v0.77.0. tasks.md boxes are unticked although both merged."
+    tasks:
+      - id: upstream-resources-read
+        title: "PR-1: list and read upstream resources"
+        status: done
+        pr: "#2104"
+        depends_on: []
+      - id: upstream-resources-list-changed
+        title: "PR-2: list_changed forwarding and /mcp/s resources"
+        status: done
+        pr: "#2124"
+        depends_on: [upstream-resources-read]
+      - id: upstream-resources-subscribe
+        title: "PR-3: resources/subscribe and resources/updated"
+        status: todo
+        depends_on: [upstream-resources-list-changed]
+  - id: tasks-extension
+    title: "Spec 138 long-running tool calls through MCP tasks"
+    status: in_progress
+    spec: specs/138-tasks-extension
+    depends_on: [tool-listing-fields]
+    note: "Only the protocol model has shipped (v0.76.0); nothing calls it yet."
+    tasks:
+      - id: tasks-extension-model
+        title: "PR-1: task model of both protocol eras (internal/mcptasks)"
+        status: done
+        pr: "#2099"
+        depends_on: []
+      - id: tasks-extension-proxy-run
+        title: "PR-2: proxy-run tasks for clients"
+        status: todo
+        depends_on: [tasks-extension-model]
+      - id: tasks-extension-upstream
+        title: "PR-3: upstream tasks"
+        status: todo
+        depends_on: [tasks-extension-proxy-run]
+      - id: tasks-extension-input
+        title: "PR-4: input during a task"
+        status: todo
+        depends_on: [tasks-extension-upstream]
+      - id: tasks-extension-2026
+        title: "PR-5a and 5b: the 2026 protocol era on each leg"
+        status: todo
+        depends_on: [tasks-extension-proxy-run, mcp-2026-us1-negotiation]
+  - id: stdio-command
+    title: "Spec 141 mcpproxy stdio bridge command"
+    status: done
+    spec: specs/141-stdio-command
+    pr: ["#2129", "#2465", "#2468"]
+    depends_on: []
+    note: "Released in v0.77.0; idle-session fixes in v0.79.1 (#2465) and v0.79.2 (#2468). tasks.md boxes (0/56) are unticked although the command shipped."
+  - id: services
+    title: "Helper services that servers depend on, and catalog recipes that bring them"
+    status: done
+    pr: ["#2128", "#2135", "#2141"]
+    depends_on: []
+    note: "No spec folder. Released in v0.78.0. Docs: docs/features/services.md. Follow-ups: #2221."
+  - id: idle-server-sleep
+    title: "Spec 144 idle server sleep"
+    status: in_review
+    pr: "#2137"
+    depends_on: []
+    note: "Issue #2098. Draft spec PR #2137. #2191 is an independent contributor implementation that does not follow the spec yet."
+  - id: tool-authoring-quality
+    title: "Spec 148 tool-authoring quality report, kept apart from security"
+    status: in_review
+    pr: "#2223"
+    depends_on: []
+    note: "Issue #2208. Draft spec PR only."
+  - id: tool-labels
+    title: "Spec 136 user-defined tool labels"
+    status: todo
+    spec: specs/136-tool-labels
+    depends_on: []
+    note: "Issue #2045. Spec merged as #2055; not implemented."
+  - id: delegated-review
+    title: "Spec 140 delegated review of held tools and skills"
+    status: todo
+    spec: specs/140-delegated-review
+    depends_on: []
+    note: "Spec merged as #2100; not implemented."
+  - id: day-two-activation
+    title: "Spec 126 day-two activation (E3)"
+    status: in_progress
+    pr: "#1712"
+    depends_on: []
+    note: "Measurement released in v0.75.0. The spec folder exists only on draft PR #1712; the onboarding PRs are held (#1939)."
+    tasks:
+      - id: day-two-activation-measure
+        title: "PR-A: telemetry schema 17 instrumentation"
+        status: done
+        pr: "#1940"
+        depends_on: []
+      - id: day-two-activation-onboarding
+        title: "Onboarding starter and activity digest"
+        status: todo
+        depends_on: [day-two-activation-measure]
+  - id: mcp-router-import
+    title: "MCP Router importer (E4)"
+    status: in_review
+    pr: "#1710"
+    depends_on: []
+    note: "Draft spec PR only. It calls itself Spec 120, a number already taken on main, so it needs a new one."
+
+  # ── CANDIDATES (added 2026-12-29) ─────────────────────────────────────────
+  # Requests nobody has scheduled. Not commitments, not in priority order.
+  # OAuth client hardening (issue #2044) is not here: it is already the
+  # in-progress epic oauth-client-hardening above.
+  - id: config-as-code
+    title: "Candidate: Spec 152 configuration as code"
+    status: in_review
+    pr: "#2411"
+    depends_on: [policy-language]
+    note: "Candidate. Issue #1894. Spec PR open; several decisions wait for the maintainer."
+  - id: webui-path-prefix
+    title: "Candidate: serve the Web UI under a path prefix and allow framing"
+    status: todo
+    spec: specs/149-webui-base-path-framing
+    depends_on: []
+    note: "Candidate. Issue #2254. Spec merged (#2262, #2290) under the number 149, shared with policy-language; not implemented."
+  - id: completion-proxying
+    title: "Candidate: proxy argument completion (completion/complete)"
+    status: todo
+    depends_on: [upstream-resources]
+    note: "Candidate. Issue #1970. No spec."
+  - id: dcr-client-name
+    title: "Candidate: configurable DCR client_name per upstream"
+    status: todo
+    depends_on: []
+    note: "Candidate. Issue #2403. Needs a decision on presenting another product name to authorization servers, and on re-registration."
+  - id: linux-distribution
+    title: "Candidate: better distribution for Linux"
+    status: todo
+    depends_on: []
+    note: "Candidate. Issue #2398. The format is undecided."
+  - id: linux-tray
+    title: "Candidate: tray icon for Linux"
+    status: todo
+    depends_on: []
+    note: "Candidate. Issue #2397. Scope and timing are undecided."
