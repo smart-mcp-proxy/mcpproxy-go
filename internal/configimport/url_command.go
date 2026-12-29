@@ -72,10 +72,16 @@ func (p *CommandParser) Parse(content []byte) ([]*ParsedServer, error) {
 		fields["env"] = env
 	}
 
+	var warnings []string
+	if w := dockerRunEnvWarning(parts[0], parts[1:], env); w != "" {
+		warnings = append(warnings, w)
+	}
+
 	return []*ParsedServer{{
 		Name:         SuggestNameFromCommand(parts),
 		SourceFormat: FormatCommand,
 		Fields:       fields,
+		Warnings:     warnings,
 	}}, nil
 }
 

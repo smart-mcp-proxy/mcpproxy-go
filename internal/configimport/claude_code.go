@@ -14,7 +14,7 @@ type ClaudeCodeConfig struct {
 
 // ClaudeCodeServerConfig represents a single server in Claude Code config.
 type ClaudeCodeServerConfig struct {
-	Type    string            `json:"type,omitempty"` // stdio, http, sse, websocket
+	Type    lenientString     `json:"type,omitempty"` // stdio, http, sse, websocket
 	Command string            `json:"command,omitempty"`
 	Args    []string          `json:"args,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
@@ -96,7 +96,7 @@ func (p *ClaudeCodeParser) Parse(content []byte) ([]*ParsedServer, error) {
 	servers := make([]*ParsedServer, 0, len(cfg.MCPServers))
 	for name, serverCfg := range cfg.MCPServers {
 		// Determine protocol
-		protocol := serverCfg.Type
+		protocol := string(serverCfg.Type)
 		if protocol == "" {
 			if serverCfg.URL != "" {
 				protocol = "http"

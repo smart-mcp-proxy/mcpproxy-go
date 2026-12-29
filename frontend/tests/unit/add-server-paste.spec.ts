@@ -330,6 +330,25 @@ describe('PasteServer', () => {
 
   // #2425: a blank field used to be sent as an empty override, which wiped the
   // value parsed from the pasted text (Value) or made Add fail (Secret).
+  it('shows the warnings of the detected server in the preview', async () => {
+    const warning = 'AWS_SESSION_TOKEN will also be passed into the container'
+    vi.mocked(api.importServersFromJSON).mockResolvedValue({
+      success: true,
+      data: {
+        format: 'command', format_name: 'Command Line',
+        summary: { total: 1, imported: 1, skipped: 0, failed: 0 },
+        imported: [{ name: 'docker', protocol: 'stdio', source_format: 'command', original_name: 'docker', warnings: [warning] }],
+        skipped: [], failed: [], warnings: [],
+      },
+    })
+    const wrapper = await mountPaste()
+    await wrapper.find('[data-test="paste-textarea"]').setValue('AWS_SESSION_TOKEN=x docker run img')
+    await new Promise((r) => setTimeout(r, 450))
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="paste-warnings"]').text()).toContain(warning)
+  })
+
   describe('fields left blank', () => {
     const present = { value_present: true, empty_or_placeholder: false }
 
