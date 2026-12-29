@@ -52,6 +52,43 @@ func (r *Runtime) reindexAffectedProfiles(serverName string) {
 	}
 }
 
+// purgeServerFromProfiles deletes serverName's documents from every configured
+// per-profile index without re-copying from the shared index. Used when a
+// shared-index purge failed part-way so stale documents left in the shared
+// index are not copied back into profile indexes.
+func (r *Runtime) purgeServerFromProfiles(serverName string) {
+	if r.indexManager == nil {
+		return
+	}
+	desired := profileEffectiveServers(r.Config())
+	if len(desired) == 0 {
+		return
+	}
+
+	r.profileIndexMu.Lock()
+	defer r.profileIndexMu.Unlock()
+
+	for name, servers := range desired {
+		if !containsString(servers, serverName) {
+			continue
+		}
+		pm, err := r.indexManager.ForProfile(name)
+		if err != nil {
+			r.logger.Warn("Failed to open per-profile index for server purge",
+				zap.String("profile", name),
+				zap.String("server", serverName),
+				zap.Error(err))
+			continue
+		}
+		if err := pm.DeleteServerTools(serverName); err != nil {
+			r.logger.Warn("Failed to purge server tools from per-profile index",
+				zap.String("profile", name),
+				zap.String("server", serverName),
+				zap.Error(err))
+		}
+	}
+}
+
 // profileIndexInputsChanged reports whether an applied change set touched a
 // field that feeds the per-profile indexes. The names are the literals
 // DetectConfigChanges emits.

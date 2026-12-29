@@ -2868,8 +2868,7 @@ func (r *Runtime) reindexServerToolsAfterApprovalChange(serverName string) {
 // reconnected, or a newer capture with definitions was applied — so the caller
 // re-lists the server instead of re-applying older definitions.
 func (r *Runtime) reindexFromLastGoodSnapshot(serverName string) bool {
-	r.captureSnapLock(serverName).Lock()
-	defer r.captureSnapLock(serverName).Unlock()
+	defer r.lockCaptureSnap(serverName)()
 
 	snapshot, inv, seq, snapshotGen := r.lastGoodSnapshotWithCaptureGen(serverName)
 	if len(snapshot) == 0 {

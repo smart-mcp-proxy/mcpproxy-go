@@ -468,6 +468,7 @@ func (r *Runtime) discoverAndIndexTools(ctx context.Context, dueOnly bool) error
 		}
 
 		r.relistStaleSweepServers(ctx, staleEmpty)
+		r.cleanupOrphanedIndexEntries()
 		return nil
 	}
 
@@ -560,6 +561,11 @@ func (r *Runtime) discoverAndIndexTools(ctx context.Context, dueOnly bool) error
 	// reactive connect discovery may have been skipped by the in-progress
 	// dedup).
 	r.relistStaleSweepServers(ctx, stale)
+
+	// Reap any orphaned index entries (e.g. from a prior partial purge,
+	// periodic sweep, or config-file quarantine) before reconciling profiles
+	// so stale server tools cannot survive in shared or per-profile indexes.
+	r.cleanupOrphanedIndexEntries()
 
 	// Profiles v2 (Spec 057, T1): reconcile per-profile indexes against the
 	// current config — build new profiles, rebuild those whose membership changed
@@ -1150,8 +1156,7 @@ func (r *Runtime) persistQuarantinedToolDefinitionsAt(serverName string, tools [
 // applied for the server, or from a retired or reconnected client, persists
 // nothing.
 func (r *Runtime) persistInventoryDefinitions(serverName string, tools []*config.ToolMetadata, instanceGen int64, inv managed.InventoryCapture) (persisted bool, err error) {
-	r.captureSnapLock(serverName).Lock()
-	defer r.captureSnapLock(serverName).Unlock()
+	defer r.lockCaptureSnap(serverName)()
 	return r.persistToolDefinitionsLocked(serverName, tools, instanceGen, inv)
 }
 
@@ -1270,8 +1275,7 @@ func (r *Runtime) commitDiscoveredToolsAt(ctx context.Context, serverName string
 // re-lists the current client.
 func (r *Runtime) commitInventoryAt(ctx context.Context, serverName string, tools []*config.ToolMetadata, instanceGen int64, capture *supervisor.DiscoveryCapture, inv inventoryRef) (eligible, published bool, err error) {
 	r.inventoryBeforeApply(serverName, inv.capture)
-	r.captureSnapLock(serverName).Lock()
-	defer r.captureSnapLock(serverName).Unlock()
+	defer r.lockCaptureSnap(serverName)()
 	if !r.serverEligibleForIndexing(serverName) {
 		if _, perr := r.persistToolDefinitionsLocked(serverName, tools, instanceGen, inv.capture); perr != nil {
 			r.logger.Warn("Failed to capture review definitions for ineligible server",
@@ -2479,6 +2483,11 @@ func (r *Runtime) ReloadConfiguration() error {
 		r.reconcileProfileIndexes()
 	}
 
+	// Issue #2478: a config-file edit that quarantines, disables, or removes a
+	// server must also run orphan cleanup immediately rather than waiting for
+	// an explicit REST/MCP change or restart.
+	r.cleanupOrphanedIndexEntries()
+
 	// MCP-2482 (telemetry opt-out beacon) is covered by the commit's telemetry
 	// notification; the update checker is re-gated in the publish hook above.
 
@@ -3023,23 +3032,51 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 		// Serialize the re-check and delete against commitDiscoveredTools
 		// (which holds captureSnapLock while indexing) so a corrective commit
 		// that installed a client and indexed tools after findOrphanedIndexServers
-		// cannot have its fresh index entries wiped (issue #2427).
-		lock := r.captureSnapLock(indexedServer)
-		lock.Lock()
-		if r.disableOrphanCleanup.Load() || r.isIndexOwnerServer(indexedServer) {
-			lock.Unlock()
+		// cannot have its fresh index entries wiped (issue #2427). Delete one
+		// page per lock hold so captureSnapLock is never held across an entire
+		// multi-page scan/delete (issue #2478).
+		var (
+			totalDeleted int
+			deleteErr    error
+			skipped      bool
+		)
+		for {
+			unlock := r.lockCaptureSnap(indexedServer)
+			if r.disableOrphanCleanup.Load() || r.isIndexOwnerServer(indexedServer) {
+				unlock()
+				skipped = true
+				break
+			}
+			if totalDeleted == 0 {
+				r.logger.Info("Removing orphaned index entries for server with no client",
+					zap.String("server", indexedServer))
+			}
+			deleted, more, err := r.indexManager.DeleteServerToolsPage(indexedServer)
+			unlock()
+			totalDeleted += deleted
+			if err != nil {
+				deleteErr = err
+				break
+			}
+			if !more {
+				break
+			}
+		}
+		if skipped {
 			continue
 		}
-		r.logger.Info("Removing orphaned index entries for server with no client",
-			zap.String("server", indexedServer))
-		err := r.indexManager.DeleteServerTools(indexedServer)
-		lock.Unlock()
-		if err != nil {
+		if deleteErr != nil {
 			r.logger.Warn("Failed to delete orphaned index entries",
 				zap.String("server", indexedServer),
-				zap.Error(err))
+				zap.Int("deleted_before_error", totalDeleted),
+				zap.Error(deleteErr))
+			// Purge from per-profile indexes directly rather than rebuilding
+			// from the shared index so leftover docs from a partial failure are
+			// not copied back into profile indexes (issue #2478).
+			r.purgeServerFromProfiles(indexedServer)
 		} else {
 			removedCount++
+			r.reindexAffectedProfiles(indexedServer)
 		}
 	}
 
@@ -3237,8 +3274,7 @@ func configsEquivalent(a, b *config.Config) bool {
 // a tool changed, and applying the stale one afterwards would look like a
 // genuine revert and clear that hold.
 func (r *Runtime) reapplyLastGoodSnapshot(ctx context.Context, serverName string) {
-	r.captureSnapLock(serverName).Lock()
-	defer r.captureSnapLock(serverName).Unlock()
+	defer r.lockCaptureSnap(serverName)()
 
 	snapshot, inv, seq, snapshotGen := r.lastGoodSnapshotWithCaptureGen(serverName)
 	if len(snapshot) == 0 {

@@ -1,6 +1,7 @@
 package index
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -158,12 +159,50 @@ func (m *Manager) DeleteTool(serverName, toolName string) error {
 	return m.bleveIndex.DeleteTool(serverName, toolName)
 }
 
-// DeleteServerTools removes all tools from a specific server
+// DeleteServerTools removes all tools from a specific server from this index
+// and from any open per-profile sub-Managers. Even if the shared index purge
+// fails part-way, open profile indexes are still purged so they do not retain
+// stale documents.
 func (m *Manager) DeleteServerTools(serverName string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	return m.bleveIndex.DeleteServerTools(serverName)
+	err := m.bleveIndex.DeleteServerTools(serverName)
+	if profErr := m.deleteServerToolsFromOpenProfilesLocked(serverName); profErr != nil {
+		err = errors.Join(err, profErr)
+	}
+	return err
+}
+
+// DeleteServerToolsPage removes at most one search page of tools for
+// serverName from this index and reports how many documents were deleted and
+// whether more remain. When the final page is deleted or an error occurs, open
+// per-profile sub-Managers are also purged of serverName.
+func (m *Manager) DeleteServerToolsPage(serverName string) (int, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	deleted, more, err := m.bleveIndex.DeleteServerToolsPage(serverName)
+	if !more || err != nil {
+		if profErr := m.deleteServerToolsFromOpenProfilesLocked(serverName); profErr != nil {
+			err = errors.Join(err, profErr)
+		}
+	}
+	return deleted, more, err
+}
+
+func (m *Manager) deleteServerToolsFromOpenProfilesLocked(serverName string) error {
+	var errs []error
+	for slug, sub := range m.profiles {
+		if err := sub.DeleteServerTools(serverName); err != nil {
+			m.logger.Warn("Failed to delete server tools from profile index",
+				zap.String("profile", slug),
+				zap.String("server", serverName),
+				zap.Error(err))
+			errs = append(errs, fmt.Errorf("profile %q: %w", slug, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // GetDocumentCount returns the number of indexed documents

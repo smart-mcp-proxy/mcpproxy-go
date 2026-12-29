@@ -1,6 +1,10 @@
 package runtime
 
 import (
+	"context"
+	"encoding/json"
+	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -265,4 +269,128 @@ func TestKnownServerNamesForLastGoodPrune_IncludesConfiguredServerWithoutClient(
 	known := rt.knownServerNamesForLastGoodPrune()
 	_, ok := known[name]
 	assert.True(t, ok, "configured server without a registered client should stay in knownServerSet")
+}
+
+// Issue #2478 (item 1): orphan cleanup must also clear stale documents from
+// per-profile indexes while preserving unrelated servers in the same profile.
+func TestCleanupOrphanedIndexEntries_ReconcilesProfileIndexAfterPurge(t *testing.T) {
+	rt, _ := newSpec116Runtime(t, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{
+			{Name: "alpha", Servers: []string{"kept", "quarantined"}},
+		}
+	},
+		explicitServer(&config.ServerConfig{Name: "kept", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true}),
+		explicitServer(&config.ServerConfig{Name: "quarantined", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true, Quarantined: true}),
+	)
+
+	indexTwoTools(t, rt, "kept")
+	indexTwoTools(t, rt, "quarantined")
+	rt.reindexAffectedProfiles("kept")
+	rt.reindexAffectedProfiles("quarantined")
+
+	pm, err := rt.indexManager.ForProfile("alpha")
+	require.NoError(t, err)
+	staleBefore, err := pm.GetToolsByServer("quarantined")
+	require.NoError(t, err)
+	require.Len(t, staleBefore, 2, "precondition: profile holds stale quarantined tools")
+
+	rt.cleanupOrphanedIndexEntries()
+
+	sharedAfter, err := rt.indexManager.GetToolsByServer("quarantined")
+	require.NoError(t, err)
+	assert.Empty(t, sharedAfter)
+
+	profAfter, err := pm.GetToolsByServer("quarantined")
+	require.NoError(t, err)
+	assert.Empty(t, profAfter, "per-profile index must drop purged orphan server tools")
+
+	profKept, err := pm.GetToolsByServer("kept")
+	require.NoError(t, err)
+	assert.Len(t, profKept, 2, "unrelated server tools in profile index must remain")
+}
+
+// Issue #2478 (item 2a): quarantining a server by editing the config file on
+// disk and reloading must run orphan cleanup so stale indexed tools are purged.
+func TestReloadConfiguration_RunsOrphanCleanupOnConfigFileQuarantine(t *testing.T) {
+	const name = "file-quarantined"
+	rt, cfgPath := newSpec116Runtime(t, nil,
+		explicitServer(&config.ServerConfig{Name: name, URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true}),
+	)
+	indexTwoTools(t, rt, name)
+
+	// Simulate editing the config file on disk to quarantine the server.
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	var diskCfg config.Config
+	require.NoError(t, json.Unmarshal(raw, &diskCfg))
+	for _, sc := range diskCfg.Servers {
+		if sc != nil && sc.Name == name {
+			sc.Quarantined = true
+		}
+	}
+	updated, err := json.MarshalIndent(&diskCfg, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cfgPath, updated, 0600))
+
+	require.NoError(t, rt.ReloadConfiguration())
+	require.True(t, spec116Live(rt, name).Quarantined)
+
+	tools, err := rt.indexManager.GetToolsByServer(name)
+	require.NoError(t, err)
+	assert.Empty(t, tools, "config-file quarantine reload must leave no tools indexed")
+}
+
+// Issue #2478 (item 2b): the periodic discovery pass (discoverAndIndexTools
+// with onlyDue=true) must also run orphan cleanup.
+func TestDiscoverAndIndexTools_RunsOrphanCleanupOnPeriodicPass(t *testing.T) {
+	rt, _ := newSpec116Runtime(t, nil,
+		explicitServer(&config.ServerConfig{Name: "kept", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true}),
+		&config.ServerConfig{Name: "disabled-orphan", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: false},
+	)
+	indexTwoTools(t, rt, "kept")
+	indexTwoTools(t, rt, "disabled-orphan")
+
+	require.NoError(t, rt.discoverAndIndexTools(context.Background(), true))
+
+	orphanTools, err := rt.indexManager.GetToolsByServer("disabled-orphan")
+	require.NoError(t, err)
+	assert.Empty(t, orphanTools, "periodic discovery pass must clean up orphaned index entries")
+	keptTools, err := rt.indexManager.GetToolsByServer("kept")
+	require.NoError(t, err)
+	assert.Len(t, keptTools, 2)
+}
+
+// Issue #2478 (item 3): captureSnapLocks entries must be pruned once no
+// goroutine holds or waits on them so the map does not grow without bound.
+func TestCaptureSnapLock_PrunesEntriesWhenUnused(t *testing.T) {
+	rt, _ := newSpec116Runtime(t, nil,
+		&config.ServerConfig{Name: "orphan-a", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: false},
+		&config.ServerConfig{Name: "orphan-b", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: false},
+	)
+	indexTwoTools(t, rt, "orphan-a")
+	indexTwoTools(t, rt, "orphan-b")
+
+	rt.cleanupOrphanedIndexEntries()
+	assert.Equal(t, 0, rt.captureSnapLockCount(), "lock map must be empty after orphan cleanup finishes")
+
+	// Concurrent lock/rlock contention on the same server name must remain
+	// race-free and leave zero residual map entries.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for j := 0; j < 25; j++ {
+				if (i+j)%2 == 0 {
+					unlock := rt.lockCaptureSnap("contended")
+					unlock()
+				} else {
+					unlock := rt.rlockCaptureSnap("contended")
+					unlock()
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	assert.Equal(t, 0, rt.captureSnapLockCount(), "lock map must prune contended entries once all holders finish")
 }
