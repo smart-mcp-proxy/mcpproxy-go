@@ -32,7 +32,7 @@ func dockerRunEnvWarning(command string, args []string, env map[string]string) s
 		case strings.HasPrefix(arg, "--env="):
 			spec = strings.TrimPrefix(arg, "--env=")
 		case strings.HasPrefix(arg, "-e"):
-			spec = strings.TrimPrefix(arg, "-e")
+			spec = strings.TrimPrefix(strings.TrimPrefix(arg, "-e"), "=")
 		}
 		name, _, _ := strings.Cut(spec, "=")
 		passed[name] = true

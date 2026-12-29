@@ -8,11 +8,9 @@ type lenientString string
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (s *lenientString) UnmarshalJSON(data []byte) error {
-	var v any
-	if err := json.Unmarshal(data, &v); err != nil {
-		return err
+	*s = ""
+	if len(data) == 0 || data[0] != '"' {
+		return nil
 	}
-	str, _ := v.(string)
-	*s = lenientString(str)
-	return nil
+	return json.Unmarshal(data, (*string)(s))
 }

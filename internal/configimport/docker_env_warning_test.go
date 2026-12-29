@@ -19,6 +19,7 @@ func TestImport_DockerRunLeadingAssignmentWarning(t *testing.T) {
 		`TOKEN=hunter2 docker run -i -e TOKEN img`:                     nil,
 		`TOKEN=hunter2 docker run -i --env TOKEN img`:                  nil,
 		`TOKEN=hunter2 docker run -i --env=TOKEN img`:                  nil,
+		`TOKEN=hunter2 docker run -i -e=TOKEN img`:                     nil,
 		`TOKEN=hunter2 docker run -i -eTOKEN img`:                      nil,
 		`TOKEN=hunter2 docker run -i -e TOKEN=other img`:               nil,
 		`DOCKER_HOST=hunter2 TOKEN=hunter2 docker run -i -e TOKEN img`: {"DOCKER_HOST"},

@@ -44,3 +44,12 @@ func TestImport_NonStringTypeIsIgnoredForThatServer(t *testing.T) {
 		})
 	}
 }
+
+// A number outside the float64 range is valid JSON too.
+func TestImport_HugeNumberTypeIsIgnored(t *testing.T) {
+	for _, format := range []ConfigFormat{FormatClaudeCode, FormatCursor} {
+		result, err := Import([]byte(`{"mcpServers": {"bad": {"type": 1e400, "url": "https://example.com/a"}, "good": {"url": "https://example.com/b"}}}`), &ImportOptions{FormatHint: format})
+		require.NoError(t, err, format)
+		assert.Len(t, result.Imported, 2, format)
+	}
+}
