@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 )
 
@@ -103,20 +102,4 @@ func GetOrCreateHMACKey(dataDir string) ([]byte, error) {
 		return onDisk, nil
 	}
 	return nil, errors.New("failed to write HMAC key file: the key file is unreadable after writing")
-}
-
-// tightenHMACKeyMode puts an existing key file back to 0600 when something
-// outside the core loosened it (a macOS PKG update once swept the data dir to
-// 0755, #2499). Nothing else rewrites the key, so this is its only repair.
-// Best effort: a key the process cannot chmod is still a usable key. Windows
-// has no POSIX mode bits and is left alone.
-func tightenHMACKeyMode(keyPath string) {
-	if runtime.GOOS == "windows" {
-		return
-	}
-	info, err := os.Lstat(keyPath)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 == 0 {
-		return
-	}
-	_ = os.Chmod(keyPath, 0o600)
 }

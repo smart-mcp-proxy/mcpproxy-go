@@ -9,34 +9,28 @@ log() {
 }
 
 # >>> user-config-dir
-# setup_user_config_dir HOME USER BUNDLE_CERT_DIR puts the bundled CA where the
-# user's core looks for it. It sets modes only on what it creates or installs:
-# the core keeps mcp_config.json, .token_key, config.db and private keys at
-# 0600 inside a 0700 directory, and a recursive chmod here once made them
-# world-readable on every update (#2499). Tested by scripts/preinstall.test.sh.
+# setup_user_config_dir HOME BUNDLE_CERT_DIR puts the bundled CA where the
+# user's core looks for it. The installer runs it AS THE USER, never as root:
+# the home directory is user-writable, so a root cp/chmod/chown there could be
+# pointed at any file through a symlink, and files made by the user need no
+# chown. It sets modes only on what it creates or installs: the core keeps
+# mcp_config.json, .token_key, config.db and private keys at 0600 inside a 0700
+# directory, and a recursive chmod here once made them world-readable on every
+# update (#2499). Tested by scripts/preinstall.test.sh.
 setup_user_config_dir() {
-    local user_home="$1" user="$2" bundle_cert_dir="$3"
+    local user_home="$1" bundle_cert_dir="$2"
     local config_dir="$user_home/.mcpproxy"
     local cert_dir="$config_dir/certs"
 
     if [ ! -d "$config_dir" ]; then
-        mkdir -p "$config_dir"
-        chmod 700 "$config_dir"
-        chown "$user:staff" "$config_dir" 2>/dev/null || true
+        mkdir -p "$config_dir" && chmod 700 "$config_dir" || return 1
     fi
     if [ ! -d "$cert_dir" ]; then
-        mkdir -p "$cert_dir"
-        chmod 755 "$cert_dir"
-        chown "$user:staff" "$cert_dir" 2>/dev/null || true
+        mkdir -p "$cert_dir" && chmod 755 "$cert_dir" || return 1
     fi
-
     if [ -f "$bundle_cert_dir/ca.pem" ]; then
-        cp "$bundle_cert_dir/ca.pem" "$cert_dir/ca.pem"
-        chmod 644 "$cert_dir/ca.pem"
-        chown "$user:staff" "$cert_dir/ca.pem" 2>/dev/null || true
+        cp "$bundle_cert_dir/ca.pem" "$cert_dir/ca.pem" && chmod 644 "$cert_dir/ca.pem" || return 1
     fi
-
-    log "✅ User configuration directory ready: $config_dir"
 }
 # <<< user-config-dir
 
@@ -89,7 +83,14 @@ fi
 if [ -n "$USER" ] && [ "$USER" != "root" ]; then
     USER_HOME=$(eval echo "~$USER")
     if [ -d "$USER_HOME" ]; then
-        setup_user_config_dir "$USER_HOME" "$USER" "$BUNDLE_CERT_DIR"
+        # Drop to the user for everything under their home (see the function).
+        if /usr/bin/sudo -n -u "$USER" /bin/bash -c \
+            "$(declare -f setup_user_config_dir)"'; setup_user_config_dir "$1" "$2"' \
+            _ "$USER_HOME" "$BUNDLE_CERT_DIR"; then
+            log "✅ User configuration directory ready: $USER_HOME/.mcpproxy"
+        else
+            log "⚠️  Could not prepare $USER_HOME/.mcpproxy; the core creates it on first start"
+        fi
     fi
 fi
 

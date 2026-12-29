@@ -198,12 +198,10 @@ else
     echo pk  > "$H/.mcpproxy/certs/server.key"; chmod 600 "$H/.mcpproxy/certs/server.key"
     chmod 700 "$H/.mcpproxy"
     echo ca > "$TMP/bundle/ca.pem"
-    mode() { stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"; }
-    (
-        log() { :; }
-        eval "$step"
-        setup_user_config_dir "$H" "$(id -un)" "$TMP/bundle"
-    )
+    # GNU first: GNU `stat -f` prints filesystem details before failing, BSD
+    # `stat -c` prints nothing.
+    mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+    ( eval "$step"; setup_user_config_dir "$H" "$TMP/bundle" )
     for f in mcp_config.json .token_key certs/server.key; do
         m="$(mode "$H/.mcpproxy/$f")"
         if [ "$m" = "600" ]; then ok "postinstall keeps $f at 600"; else bad "postinstall changed $f to $m"; fi
@@ -214,14 +212,21 @@ else
     if [ "$m" = "644" ]; then ok "postinstall installs ca.pem as 644"; else bad "ca.pem mode is $m"; fi
     # A first install has no data dir yet: it must not be created world-readable.
     H2="$TMP/home2"; mkdir -p "$H2"
-    ( log() { :; }; eval "$step"; setup_user_config_dir "$H2" "$(id -un)" "$TMP/bundle" )
+    ( eval "$step"; setup_user_config_dir "$H2" "$TMP/bundle" )
     m="$(mode "$H2/.mcpproxy")"
     if [ "$m" = "700" ]; then ok "postinstall creates the data dir as 700"; else bad "new data dir mode is $m"; fi
 fi
-if grep -Eq 'chmod +-R' "$POST"; then
-    bad "postinstall.sh has a recursive chmod again (#2499)"
+if grep -Eq '^[^#]*ch(mod|own) +-R' "$POST"; then
+    bad "postinstall.sh has a recursive chmod or chown again (#2499)"
 else
-    ok "postinstall.sh has no recursive chmod"
+    ok "postinstall.sh has no recursive chmod or chown"
+fi
+# Root must not write under the user's home: the step runs through sudo -u, and
+# the function itself never chowns.
+if grep -Eq 'sudo -n -u "\$USER" /bin/bash -c' "$POST" && ! printf '%s' "$step" | grep -Eq '^[^#]*chown'; then
+    ok "postinstall runs the user-directory step as the user"
+else
+    bad "postinstall no longer drops to the user for the user-directory step"
 fi
 
 echo
