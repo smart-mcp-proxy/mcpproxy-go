@@ -8,6 +8,38 @@ log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') - $1"
 }
 
+# >>> user-config-dir
+# setup_user_config_dir HOME USER BUNDLE_CERT_DIR puts the bundled CA where the
+# user's core looks for it. It sets modes only on what it creates or installs:
+# the core keeps mcp_config.json, .token_key, config.db and private keys at
+# 0600 inside a 0700 directory, and a recursive chmod here once made them
+# world-readable on every update (#2499). Tested by scripts/preinstall.test.sh.
+setup_user_config_dir() {
+    local user_home="$1" user="$2" bundle_cert_dir="$3"
+    local config_dir="$user_home/.mcpproxy"
+    local cert_dir="$config_dir/certs"
+
+    if [ ! -d "$config_dir" ]; then
+        mkdir -p "$config_dir"
+        chmod 700 "$config_dir"
+        chown "$user:staff" "$config_dir" 2>/dev/null || true
+    fi
+    if [ ! -d "$cert_dir" ]; then
+        mkdir -p "$cert_dir"
+        chmod 755 "$cert_dir"
+        chown "$user:staff" "$cert_dir" 2>/dev/null || true
+    fi
+
+    if [ -f "$bundle_cert_dir/ca.pem" ]; then
+        cp "$bundle_cert_dir/ca.pem" "$cert_dir/ca.pem"
+        chmod 644 "$cert_dir/ca.pem"
+        chown "$user:staff" "$cert_dir/ca.pem" 2>/dev/null || true
+    fi
+
+    log "✅ User configuration directory ready: $config_dir"
+}
+# <<< user-config-dir
+
 log "Starting mcpproxy post-installation setup..."
 
 # 1. Create CLI symlink in /usr/local/bin (works without password)
@@ -57,23 +89,7 @@ fi
 if [ -n "$USER" ] && [ "$USER" != "root" ]; then
     USER_HOME=$(eval echo "~$USER")
     if [ -d "$USER_HOME" ]; then
-        USER_CONFIG_DIR="$USER_HOME/.mcpproxy"
-        USER_CERT_DIR="$USER_CONFIG_DIR/certs"
-
-        # Create user directories
-        mkdir -p "$USER_CERT_DIR"
-
-        # Copy CA certificate to user directory if bundled version exists
-        if [ -f "$BUNDLE_CERT_DIR/ca.pem" ]; then
-            cp "$BUNDLE_CERT_DIR/ca.pem" "$USER_CERT_DIR/ca.pem"
-        fi
-
-        # Set proper ownership and permissions
-        chown -R "$USER:staff" "$USER_CONFIG_DIR" 2>/dev/null || true
-        chmod -R 755 "$USER_CONFIG_DIR" 2>/dev/null || true
-        chmod 644 "$USER_CERT_DIR"/*.pem 2>/dev/null || true
-
-        log "✅ User configuration directory created: $USER_CONFIG_DIR"
+        setup_user_config_dir "$USER_HOME" "$USER" "$BUNDLE_CERT_DIR"
     fi
 fi
 
