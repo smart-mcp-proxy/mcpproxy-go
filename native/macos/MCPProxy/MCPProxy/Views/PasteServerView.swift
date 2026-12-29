@@ -100,7 +100,7 @@ struct PasteServerView: View {
                     }
 
                     ForEach($fields) { $field in
-                        SecretFieldToggleView(name: field.name, value: $field.value, mode: $field.mode, keyringAvailable: keyringAvailable, keyringReason: keyringReason)
+                        SecretFieldToggleView(name: field.name, value: $field.value, mode: $field.mode, keyringAvailable: keyringAvailable, keyringReason: keyringReason, hasPastedValue: field.hasPastedValue)
                     }
 
                     if let addError {
@@ -197,13 +197,15 @@ struct PasteServerView: View {
     /// an explicit registry flag) says the name looks like a credential.
     /// Extracted so it is unit-testable without a running app or API client.
     static func buildFields(from server: ImportPreviewServer) -> [SecretFieldInput] {
-        let envFields = (server.env ?? []).map {
-            SecretFieldInput(name: $0.name, kind: .env, value: "", mode: $0.secretLike ? .secret : .value)
+        func field(_ kind: SecretFieldInput.Kind) -> (ImportPreviewField) -> SecretFieldInput {
+            { f in
+                SecretFieldInput(
+                    name: f.name, kind: kind, value: "", mode: f.secretLike ? .secret : .value,
+                    pasted: !f.valuePresent ? .nothing : f.emptyOrPlaceholder ? .placeholder : .value
+                )
+            }
         }
-        let headerFields = (server.headers ?? []).map {
-            SecretFieldInput(name: $0.name, kind: .header, value: "", mode: $0.secretLike ? .secret : .value)
-        }
-        return envFields + headerFields
+        return (server.env ?? []).map(field(.env)) + (server.headers ?? []).map(field(.header))
     }
 
     // MARK: - Add
@@ -212,33 +214,39 @@ struct PasteServerView: View {
         guard let client = apiClient, let preview else { return }
         adding = true
         addError = nil
-        // Populated only once SecretFieldResolver.resolve has returned
-        // successfully, so the catch block below never double-rolls-back
-        // refs it already rolled back itself on a write failure.
-        var writtenRefs: [String] = []
         do {
-            let resolved = try await SecretFieldResolver.resolve(client: client, serverName: preview.name, fields: fields)
-            writtenRefs = resolved.writtenRefs
+            try await Self.add(client: client, rawContent: previewRawContent, serverName: preview.name, fields: fields)
+            onAdded(preview.name)
+        } catch {
+            addError = error.localizedDescription
+        }
+        adding = false
+    }
 
+    /// Everything Add sends to the core, without the view state, so the
+    /// requests are unit-testable.
+    static func add(client: APIClient, rawContent: String, serverName: String, fields: [SecretFieldInput]) async throws {
+        // On a keyring-write failure `resolve` has already rolled back what
+        // it wrote, so only a failure after it needs a rollback here.
+        let resolved = try await SecretFieldResolver.resolve(client: client, serverName: serverName, fields: fields)
+        do {
             // Apply against the ORIGINAL raw content, never against
             // `preview.url`/`.command`/`.args` — see `applyImportContent`'s
             // doc comment for why (F-A/F-D, review round 4).
             let applied = try await client.applyImportContent(
-                previewRawContent,
-                serverName: preview.name,
+                rawContent,
+                serverName: serverName,
                 envOverride: resolved.env,
-                headerOverride: resolved.headers
+                headerOverride: resolved.headers,
+                envSecrets: resolved.envSecrets,
+                headerSecrets: resolved.headerSecrets
             )
             guard !applied.imported.isEmpty else {
                 throw APIClientError.httpError(statusCode: 400, message: "Failed to add server")
             }
-            onAdded(preview.name)
         } catch {
-            if !writtenRefs.isEmpty {
-                await SecretFieldResolver.rollback(client: client, refs: writtenRefs)
-            }
-            addError = error.localizedDescription
+            await SecretFieldResolver.rollback(client: client, refs: resolved.writtenRefs)
+            throw error
         }
-        adding = false
     }
 }

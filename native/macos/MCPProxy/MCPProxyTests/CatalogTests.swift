@@ -259,7 +259,7 @@ final class CatalogTests: XCTestCase {
         let json = """
         {"format": "url", "imported": [{"name": "fetch", "protocol": "http", "url": "https://api.example.com/mcp",
          "summary": "https://api.example.com/mcp", "tags": ["remote"],
-         "headers": [{"name": "Authorization", "secret_like": true, "empty_or_placeholder": false}]}]}
+         "headers": [{"name": "Authorization", "value_present": true, "secret_like": true, "empty_or_placeholder": false}]}]}
         """
         let resp = try decode(ImportPreviewResponse.self, from: json)
         XCTAssertEqual(resp.format, "url")
@@ -274,7 +274,7 @@ final class CatalogTests: XCTestCase {
         let json = """
         {"format": "command", "imported": [{"name": "server-filesystem", "protocol": "stdio",
          "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem"],
-         "env": [{"name": "GITHUB_TOKEN", "secret_like": true, "empty_or_placeholder": true}]}]}
+         "env": [{"name": "GITHUB_TOKEN", "value_present": true, "secret_like": true, "empty_or_placeholder": true}]}]}
         """
         let resp = try decode(ImportPreviewResponse.self, from: json)
         XCTAssertEqual(resp.imported.first?.command, "npx")
