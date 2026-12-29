@@ -131,4 +131,47 @@ final class PasteServerApplyTests: XCTestCase {
 
         XCTAssertNil(try XCTUnwrap(requests.last).json["env_override"])
     }
+
+    func testBlankValueFieldWithNothingPastedIsNotSent() async throws {
+        let requests = try await add(env: [field("MODE", present: false, placeholder: true)])
+
+        XCTAssertNil(try XCTUnwrap(requests.last).json["env_override"])
+    }
+
+    func testRefusedBlankSecretStopsBeforeTheImport() async throws {
+        let blank = SecretFieldInput(name: "API_KEY", value: "", mode: .secret, pasted: .placeholder)
+        let requests = await requestsOfFailedAdd(fields: [blank], refusing: "/api/v1/secrets")
+
+        XCTAssertEqual(requests, ["GET /api/v1/secrets/refs", "POST /api/v1/secrets"])
+    }
+
+    func testFailedImportDeletesTheSecretThisAddStored() async throws {
+        let typed = SecretFieldInput(name: "API_KEY", value: "typed", mode: .secret, pasted: .value)
+        let kept = SecretFieldInput(name: "GITHUB_TOKEN", value: "", mode: .secret, pasted: .value)
+        let requests = await requestsOfFailedAdd(fields: [typed, kept], refusing: "/api/v1/servers/import/json")
+
+        XCTAssertEqual(requests, [
+            "GET /api/v1/secrets/refs", "POST /api/v1/secrets",
+            "POST /api/v1/servers/import/json", "DELETE /api/v1/secrets/demo-env-api-key",
+        ])
+    }
+
+    /// Adds against a core that answers 400 on one path, and returns every
+    /// request as "METHOD path".
+    @MainActor
+    private func requestsOfFailedAdd(fields: [SecretFieldInput], refusing path: String) async -> [String] {
+        ResolverStubURLProtocol.reset()
+        defer { ResolverStubURLProtocol.reset() }
+        ResolverStubURLProtocol.handler = { request in
+            request.url?.path == path
+                ? (400, Data(#"{"success":false,"error":"refused"}"#.utf8))
+                : (200, Data(#"{"success":true,"data":{"refs":[]}}"#.utf8))
+        }
+        do {
+            try await PasteServerView.add(
+                client: ResolverStubURLProtocol.makeClient(), rawContent: rawContent, serverName: "demo", fields: fields)
+            XCTFail("expected the add to fail")
+        } catch {}
+        return ResolverStubURLProtocol.requests.map { "\($0.httpMethod ?? "") \($0.url?.path ?? "")" }
+    }
 }
