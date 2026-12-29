@@ -24,18 +24,19 @@
     <span
       v-if="evidence.collapsedCount > 0"
       class="opacity-70"
-      :title="`${evidence.collapsedCount} more matched signal(s)`"
+      :title="t('tools.holdEvidence.moreSignals', { count: evidence.collapsedCount }, evidence.collapsedCount)"
       data-test="tool-hold-signal-more"
     >+{{ evidence.collapsedCount }}</span>
   </div>
   <!-- Details: the reason and the raw signal ids as text, not only as hover titles. -->
   <p v-if="evidence && expanded" class="text-xs text-base-content/70 mt-1 break-words" data-test="tool-hold-description">
-    {{ evidence.description }}<template v-if="evidence.signals.length"> Matched: {{ evidence.signals.map(x => x.raw).join(', ') }}<template v-if="evidence.collapsedCount > 0"> and {{ evidence.collapsedCount }} more</template>.</template>
+    {{ evidence.description }}<template v-if="evidence.signals.length"> {{ t('tools.holdEvidence.matched', { signals: evidence.signals.map(x => x.raw).join(', ') }) }}<template v-if="evidence.collapsedCount > 0"> {{ t('tools.holdEvidence.andMore', { total: evidence.collapsedCount }) }}</template>.</template>
   </p>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import UiIcon from '@/components/UiIcon.vue'
 import type { UiIconName } from '@/utils/uiIcons'
 import type { GlobalTool } from '@/types/api'
@@ -49,6 +50,7 @@ import { parseHoldEvidence, displaySignals, reasonPresentation, verdictPresentat
 const COMPACT_SIGNAL_CAP = 1
 
 const props = defineProps<{ tool: GlobalTool; expanded?: boolean }>()
+const { t } = useI18n()
 
 const evidence = computed(() => {
   const tool = props.tool

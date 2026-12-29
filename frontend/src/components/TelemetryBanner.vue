@@ -11,15 +11,15 @@
         <span data-test="telemetry-off-env">{{ telemetryOffLine(state) }}</span>
       </template>
       <template v-else>
-        MCPProxy sends anonymous usage statistics to help improve the product. No personal data is collected.
+        {{ t('misc.telemetryBanner.notice') }}
       </template>
-      <a href="https://mcpproxy.app/telemetry" target="_blank" rel="noopener noreferrer" class="link link-hover underline">Learn more</a>
+      <a href="https://mcpproxy.app/telemetry" target="_blank" rel="noopener noreferrer" class="link link-hover underline">{{ t('misc.telemetryBanner.learnMore') }}</a>
     </span>
     <button
       class="btn btn-ghost btn-xs"
       data-test="wizard-telemetry-notice-dismiss"
       @click="dismiss"
-    >Dismiss</button>
+    >{{ t('misc.telemetryBanner.dismiss') }}</button>
   </p>
 
   <!-- UX audit F14: a daisyUI alert is a GRID that flows in columns, so at 390px
@@ -46,19 +46,19 @@
         target="_blank"
         rel="noopener noreferrer"
         class="link link-hover underline"
-      > Learn more</a>
+      > {{ t('misc.telemetryBanner.learnMore') }}</a>
     </div>
     <div v-else class="flex-1 min-w-0">
-      <span>MCPProxy sends anonymous usage statistics to help improve the product. No personal data is collected. </span>
+      <span>{{ t('misc.telemetryBanner.notice') }} </span>
       <a
         href="https://mcpproxy.app/telemetry"
         target="_blank"
         rel="noopener noreferrer"
         class="link link-hover underline"
-      >Learn more</a>
+      >{{ t('misc.telemetryBanner.learnMore') }}</a>
       <!-- Transparency note (MCP-2482): disclose the one-time opt-out signal. -->
       <p class="text-xs mt-1" data-test="telemetry-banner-disclosure">
-        Disabling sends a single anonymous opt-out signal, then stops all telemetry.
+        {{ t('misc.telemetryBanner.disclosure') }}
       </p>
     </div>
     <div class="flex items-center gap-2 shrink-0">
@@ -69,9 +69,9 @@
         data-test="telemetry-banner-settings-link"
         @click="dismiss"
       >
-        Manage in Settings
+        {{ t('misc.telemetryBanner.manageSettings') }}
       </RouterLink>
-      <button class="btn btn-sm btn-ghost btn-square max-sm:h-11 max-sm:w-11" @click="dismiss" aria-label="Dismiss" data-test="telemetry-banner-dismiss">
+      <button class="btn btn-sm btn-ghost btn-square max-sm:h-11 max-sm:w-11" @click="dismiss" :aria-label="t('misc.telemetryBanner.dismiss')" data-test="telemetry-banner-dismiss">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
         </svg>
@@ -82,12 +82,14 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { useOnboardingStore } from '@/stores/onboarding'
 import { telemetryNoticeMode, telemetryOffLine } from '@/utils/telemetryState'
 
 const props = withDefaults(defineProps<{ variant?: 'banner' | 'inline' }>(), { variant: 'banner' })
 
+const { t } = useI18n()
 const onboarding = useOnboardingStore()
 
 const state = computed(() => onboarding.telemetryState)

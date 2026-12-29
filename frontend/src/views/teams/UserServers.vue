@@ -1,34 +1,34 @@
 <template>
   <div class="p-4 max-w-6xl mx-auto">
     <div class="flex justify-between items-center mb-6">
-      <h1 class="text-2xl font-bold">My Servers</h1>
+      <h1 class="text-2xl font-bold">{{ t('teams.userServers.title') }}</h1>
       <button class="btn btn-primary btn-sm" @click="showAddModal = true">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
         </svg>
-        Add Personal Server
+        {{ t('teams.userServers.addPersonal') }}
       </button>
     </div>
 
     <!-- Personal Servers -->
     <div class="mb-8">
-      <h2 class="text-lg font-semibold mb-3">Personal Servers</h2>
+      <h2 class="text-lg font-semibold mb-3">{{ t('teams.userServers.personal.title') }}</h2>
       <div v-if="loading" class="flex justify-center py-8">
         <span class="loading loading-spinner loading-lg"></span>
       </div>
       <div v-else-if="servers.personal.length === 0" class="text-base-content/50 py-8 text-center">
-        No personal servers yet. Click "Add Personal Server" to get started.
+        {{ t('teams.userServers.personal.empty') }}
       </div>
       <div v-else class="overflow-x-auto">
         <table class="table table-sm w-full">
           <thead>
             <tr class="text-xs uppercase text-base-content/50">
-              <th>Server</th>
-              <th>Protocol</th>
-              <th>Endpoint</th>
-              <th>Status</th>
-              <th>Tools</th>
-              <th class="text-right">Actions</th>
+              <th>{{ t('teams.userServers.columns.server') }}</th>
+              <th>{{ t('teams.userServers.columns.protocol') }}</th>
+              <th>{{ t('teams.userServers.columns.endpoint') }}</th>
+              <th>{{ t('teams.userServers.columns.status') }}</th>
+              <th>{{ t('teams.userServers.columns.tools') }}</th>
+              <th class="text-right">{{ t('teams.userServers.columns.actions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -67,10 +67,10 @@
                   </label>
                   <ul tabindex="0" class="dropdown-content z-[1] menu p-1 shadow-lg bg-base-100 rounded-lg w-40 border border-base-300">
                     <li><a @click="toggleServer(server)" :disabled="togglingServer === server.name">
-                      {{ server.enabled ? 'Disable' : 'Enable' }}
+                      {{ server.enabled ? t('teams.userServers.disable') : t('teams.userServers.enable') }}
                     </a></li>
                     <li class="border-t border-base-200 mt-1 pt-1"><a class="text-error" @click="confirmRemoveServer(server.name)" :disabled="removingServer === server.name">
-                      Remove
+                      {{ t('teams.userServers.remove') }}
                     </a></li>
                   </ul>
                 </div>
@@ -83,24 +83,24 @@
 
     <!-- Shared Servers -->
     <div>
-      <h2 class="text-lg font-semibold mb-3">Shared Servers</h2>
+      <h2 class="text-lg font-semibold mb-3">{{ t('teams.userServers.shared.title') }}</h2>
       <div v-if="servers.shared.length === 0" class="rounded-lg border border-base-300 bg-base-200/30 py-8 text-center">
         <svg class="w-10 h-10 mx-auto mb-3 text-base-content/30" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2" />
         </svg>
-        <p class="text-base-content/50 text-sm">No shared servers available.</p>
-        <p class="text-base-content/40 text-xs mt-1">Your administrator can share servers from the Server Management page.</p>
+        <p class="text-base-content/50 text-sm">{{ t('teams.userServers.shared.empty') }}</p>
+        <p class="text-base-content/40 text-xs mt-1">{{ t('teams.userServers.shared.hint') }}</p>
       </div>
       <div v-else class="overflow-x-auto">
         <table class="table table-sm w-full">
           <thead>
             <tr class="text-xs uppercase text-base-content/50">
-              <th>Server</th>
-              <th>Protocol</th>
-              <th>Endpoint</th>
-              <th>Status</th>
-              <th>Tools</th>
-              <th class="text-right">Actions</th>
+              <th>{{ t('teams.userServers.columns.server') }}</th>
+              <th>{{ t('teams.userServers.columns.protocol') }}</th>
+              <th>{{ t('teams.userServers.columns.endpoint') }}</th>
+              <th>{{ t('teams.userServers.columns.status') }}</th>
+              <th>{{ t('teams.userServers.columns.tools') }}</th>
+              <th class="text-right">{{ t('teams.userServers.columns.actions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -110,7 +110,7 @@
                 @click="navigateToDetail(server)">
               <td class="font-medium">
                 {{ server.name }}
-                <span class="badge badge-info badge-xs ml-1">shared</span>
+                <span class="badge badge-info badge-xs ml-1">{{ t('teams.userServers.badges.shared') }}</span>
               </td>
               <td>
                 <span class="badge badge-ghost badge-xs">{{ server.protocol }}</span>
@@ -120,7 +120,7 @@
               </td>
               <td>
                 <span v-if="isSharedDisabled(server) || !server.health?.status" class="badge badge-xs" :class="healthBadgeClass(server)">
-                  {{ isSharedDisabled(server) ? 'disabled by you' : healthLabel(server) }}
+                  {{ isSharedDisabled(server) ? t('teams.userServers.status.disabledByYou') : healthLabel(server) }}
                 </span>
                 <template v-else>
                   <StatusPill :status="server.health.status" :level="server.health.level" />
@@ -137,7 +137,7 @@
               <td class="text-right" @click.stop>
                 <button class="btn btn-ghost btn-xs" @click="toggleSharedServer(server)" :disabled="togglingServer === server.name">
                   <span v-if="togglingServer === server.name" class="loading loading-spinner loading-xs"></span>
-                  {{ isSharedDisabled(server) ? 'Enable' : 'Disable' }}
+                  {{ isSharedDisabled(server) ? t('teams.userServers.enable') : t('teams.userServers.disable') }}
                 </button>
               </td>
             </tr>
@@ -152,21 +152,21 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
       </svg>
       <span>{{ error }}</span>
-      <button class="btn btn-ghost btn-xs" @click="error = ''">Dismiss</button>
+      <button class="btn btn-ghost btn-xs" @click="error = ''">{{ t('teams.common.dismiss') }}</button>
     </div>
 
     <!-- Add Server Modal -->
     <dialog ref="addModalDialogEl" class="modal">
       <div class="modal-box">
-        <h3 class="font-bold text-lg mb-4">Add Personal Server</h3>
+        <h3 class="font-bold text-lg mb-4">{{ t('teams.userServers.addDialog.title') }}</h3>
         <form @submit.prevent="addServer">
           <div class="form-control mb-3">
-            <label class="label"><span class="label-text">Name</span></label>
-            <input v-model="newServer.name" type="text" class="input input-bordered" required placeholder="my-server" />
+            <label class="label"><span class="label-text">{{ t('teams.userServers.addDialog.name') }}</span></label>
+            <input v-model="newServer.name" type="text" class="input input-bordered" required placeholder="my-server" data-i18n-ignore />
           </div>
           <div class="form-control mb-3">
-            <label class="label"><span class="label-text">Protocol</span></label>
-            <select v-model="newServer.protocol" class="select select-bordered">
+            <label class="label"><span class="label-text">{{ t('teams.userServers.addDialog.protocol') }}</span></label>
+            <select v-model="newServer.protocol" class="select select-bordered" data-i18n-ignore>
               <option value="http">HTTP</option>
               <option value="sse">SSE</option>
               <option value="streamable-http">Streamable HTTP</option>
@@ -174,23 +174,23 @@
             </select>
           </div>
           <div v-if="newServer.protocol !== 'stdio'" class="form-control mb-3">
-            <label class="label"><span class="label-text">URL</span></label>
-            <input v-model="newServer.url" type="text" class="input input-bordered" placeholder="https://..." required />
+            <label class="label"><span class="label-text">{{ t('teams.userServers.addDialog.url') }}</span></label>
+            <input v-model="newServer.url" type="text" class="input input-bordered" placeholder="https://..." required data-i18n-ignore />
           </div>
           <div v-if="newServer.protocol === 'stdio'" class="form-control mb-3">
-            <label class="label"><span class="label-text">Command</span></label>
-            <input v-model="newServer.command" type="text" class="input input-bordered" placeholder="npx" required />
+            <label class="label"><span class="label-text">{{ t('teams.userServers.addDialog.command') }}</span></label>
+            <input v-model="newServer.command" type="text" class="input input-bordered" placeholder="npx" required data-i18n-ignore />
           </div>
           <div v-if="newServer.protocol === 'stdio'" class="form-control mb-3">
-            <label class="label"><span class="label-text">Arguments (one per line)</span></label>
-            <textarea v-model="newServer.args" class="textarea textarea-bordered" placeholder="@modelcontextprotocol/server-filesystem&#10;/path/to/dir" rows="3"></textarea>
+            <label class="label"><span class="label-text">{{ t('teams.userServers.addDialog.args') }}</span></label>
+            <textarea v-model="newServer.args" class="textarea textarea-bordered" placeholder="@modelcontextprotocol/server-filesystem&#10;/path/to/dir" rows="3" data-i18n-ignore></textarea>
           </div>
           <div v-if="addError" class="alert alert-error mb-3 text-sm">{{ addError }}</div>
           <div class="modal-action">
-            <button type="button" class="btn" @click="closeAddModal">Cancel</button>
+            <button type="button" class="btn" @click="closeAddModal">{{ t('common.actions.cancel') }}</button>
             <button type="submit" class="btn btn-primary" :disabled="adding">
               <span v-if="adding" class="loading loading-spinner loading-xs"></span>
-              {{ adding ? 'Adding...' : 'Add Server' }}
+              {{ adding ? t('teams.userServers.addDialog.adding') : t('teams.userServers.addDialog.addServer') }}
             </button>
           </div>
         </form>
@@ -201,13 +201,15 @@
     <!-- Remove Confirmation Modal -->
     <dialog ref="removeDialogEl" class="modal">
       <div class="modal-box">
-        <h3 class="font-bold text-lg">Remove Server</h3>
-        <p class="py-4">Are you sure you want to remove <strong>{{ serverToRemove }}</strong>? This action cannot be undone.</p>
+        <h3 class="font-bold text-lg">{{ t('teams.userServers.removeDialog.title') }}</h3>
+        <i18n-t keypath="teams.userServers.removeDialog.confirm" tag="p" class="py-4">
+          <template #name><strong>{{ serverToRemove }}</strong></template>
+        </i18n-t>
         <div class="modal-action">
-          <button class="btn" @click="serverToRemove = ''">Cancel</button>
+          <button class="btn" @click="serverToRemove = ''">{{ t('common.actions.cancel') }}</button>
           <button class="btn btn-error" @click="removeServer" :disabled="removingServer === serverToRemove">
             <span v-if="removingServer === serverToRemove" class="loading loading-spinner loading-xs"></span>
-            Remove
+            {{ t('teams.userServers.removeDialog.remove') }}
           </button>
         </div>
       </div>
@@ -218,6 +220,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, onMounted, computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useDialogOpen } from '@/composables/useDialogOpen'
 import { useRouter } from 'vue-router'
 import { healthStatusTextOrEmpty } from '@/utils/health'
@@ -245,6 +248,7 @@ interface UserServer {
 }
 
 const router = useRouter()
+const { t } = useI18n()
 const loading = ref(true)
 const error = ref('')
 const allServers = ref<UserServer[]>([])
@@ -307,7 +311,7 @@ function healthLabel(server: UserServer): string {
     const text = healthStatusTextOrEmpty(server.health)
     if (text) return text
   }
-  return server.enabled ? (server.connected ? 'connected' : 'disconnected') : 'disabled'
+  return server.enabled ? (server.connected ? t('teams.userServers.status.connected') : t('teams.userServers.status.disconnected')) : t('teams.userServers.status.disabled')
 }
 
 function navigateToDetail(server: UserServer) {
@@ -325,7 +329,7 @@ async function fetchServers() {
     const shared = (data.shared || []).map((s: any) => ({ ...s, owner_type: 'shared', user_enabled: s.user_enabled ?? null }))
     allServers.value = [...personal, ...shared]
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to load servers'
+    error.value = err instanceof Error ? err.message : t('teams.userServers.loadFailed')
   } finally {
     loading.value = false
   }
@@ -352,7 +356,7 @@ async function toggleSharedServer(server: UserServer) {
     }
     await fetchServers()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to update server'
+    error.value = err instanceof Error ? err.message : t('teams.userServers.updateFailed')
   } finally {
     togglingServer.value = ''
   }
@@ -373,7 +377,7 @@ async function toggleServer(server: UserServer) {
     }
     await fetchServers()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to update server'
+    error.value = err instanceof Error ? err.message : t('teams.userServers.updateFailed')
   } finally {
     togglingServer.value = ''
   }
@@ -400,7 +404,7 @@ async function removeServer() {
     serverToRemove.value = ''
     await fetchServers()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to remove server'
+    error.value = err instanceof Error ? err.message : t('teams.userServers.removeFailed')
   } finally {
     removingServer.value = ''
   }
@@ -436,7 +440,7 @@ async function addServer() {
     closeAddModal()
     await fetchServers()
   } catch (err) {
-    addError.value = err instanceof Error ? err.message : 'Failed to add server'
+    addError.value = err instanceof Error ? err.message : t('teams.userServers.addFailed')
   } finally {
     adding.value = false
   }

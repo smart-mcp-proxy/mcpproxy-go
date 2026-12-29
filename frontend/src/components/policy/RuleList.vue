@@ -1,26 +1,26 @@
 <template>
   <section class="space-y-2" aria-labelledby="policy-rules-heading" data-test="policy-rules">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 id="policy-rules-heading" class="font-semibold">Rules</h2>
-      <button v-if="!disabled" type="button" class="btn btn-outline btn-xs" data-test="policy-rule-add" @click="addRule">Add rule</button>
+      <h2 id="policy-rules-heading" class="font-semibold">{{ $t('policy.ruleList.heading') }}</h2>
+      <button v-if="!disabled" type="button" class="btn btn-outline btn-xs" data-test="policy-rule-add" @click="addRule">{{ $t('policy.ruleList.add') }}</button>
     </div>
-    <p class="text-xs opacity-70">Deny rules are checked first, then require rules; allow rules admit tools above the tier cap. The Allow and Deny switches in the tool table edit the simple rules here.</p>
-    <p v-if="!modelValue.length" class="text-sm opacity-70" data-test="policy-rules-empty">No rules. The servers and the tier cap decide.</p>
+    <p class="text-xs opacity-70">{{ $t('policy.ruleList.intro') }}</p>
+    <p v-if="!modelValue.length" class="text-sm opacity-70" data-test="policy-rules-empty">{{ $t('policy.ruleList.none') }}</p>
     <ul class="space-y-2">
       <li v-for="(draft, i) in modelValue" :key="draft.key" class="rounded-lg border border-base-300" :class="issueCount(i) ? 'border-error' : ''" :data-test="`policy-rule-${i}`">
         <div class="flex flex-wrap items-center gap-2 px-3 py-2">
           <code class="text-xs font-semibold" :data-test="`policy-rule-id-${i}`">{{ ruleId(draft) || '(no id)' }}</code>
           <span class="badge badge-sm" :class="effectClass(effectOf(draft))" :data-test="`policy-rule-effect-${i}`">{{ effectOf(draft) }}</span>
           <span class="text-xs opacity-80 break-all min-w-0 flex-1" :data-test="`policy-rule-summary-${i}`">{{ summaryOf(draft) }}</span>
-          <span v-if="draft.readOnly" class="badge badge-ghost badge-sm" :title="draft.readOnly" :data-test="`policy-rule-readonly-${i}`">Shown as source</span>
-          <span v-if="issueCount(i)" class="badge badge-error badge-sm" :data-test="`policy-rule-issue-count-${i}`">{{ issueCount(i) }} {{ issueCount(i) === 1 ? 'problem' : 'problems' }}</span>
-          <button type="button" class="btn btn-ghost btn-xs" :aria-expanded="isOpen(draft) ? 'true' : 'false'" :aria-controls="`policy-rule-body-${draft.key}`" :data-test="`policy-rule-toggle-${i}`" @click="toggle(draft)">{{ isOpen(draft) ? 'Close' : draft.readOnly || disabled ? 'View' : 'Edit' }}</button>
-          <button v-if="hasSource" type="button" class="btn btn-ghost btn-xs" :data-test="`policy-rule-show-source-${i}`" @click="emit('show-source', ruleId(draft))">Show in source</button>
-          <button v-if="!disabled" type="button" class="btn btn-ghost btn-xs text-error" :aria-label="`Remove rule ${ruleId(draft) || i + 1}`" :data-test="`policy-rule-remove-${i}`" @click="remove(i)">Remove</button>
+          <span v-if="draft.readOnly" class="badge badge-ghost badge-sm" :title="draft.readOnly" :data-test="`policy-rule-readonly-${i}`">{{ $t('policy.ruleList.shownAsSource') }}</span>
+          <span v-if="issueCount(i)" class="badge badge-error badge-sm" :data-test="`policy-rule-issue-count-${i}`">{{ issueCount(i) }} {{ issueCount(i) === 1 ? $t('policy.ruleList.problem') : $t('policy.ruleList.problems') }}</span>
+          <button type="button" class="btn btn-ghost btn-xs" :aria-expanded="isOpen(draft) ? 'true' : 'false'" :aria-controls="`policy-rule-body-${draft.key}`" :data-test="`policy-rule-toggle-${i}`" @click="toggle(draft)">{{ isOpen(draft) ? $t('policy.ruleList.close') : draft.readOnly || disabled ? $t('policy.ruleList.view') : $t('policy.ruleList.edit') }}</button>
+          <button v-if="hasSource" type="button" class="btn btn-ghost btn-xs" :data-test="`policy-rule-show-source-${i}`" @click="emit('show-source', ruleId(draft))">{{ $t('policy.ruleList.showInSource') }}</button>
+          <button v-if="!disabled" type="button" class="btn btn-ghost btn-xs text-error" :aria-label="`Remove rule ${ruleId(draft) || i + 1}`" :data-test="`policy-rule-remove-${i}`" @click="remove(i)">{{ $t('policy.ruleList.remove') }}</button>
         </div>
         <div v-if="isOpen(draft)" :id="`policy-rule-body-${draft.key}`" class="border-t border-base-300 px-3 py-3">
           <template v-if="draft.readOnly">
-            <p class="text-xs mb-2" :data-test="`policy-rule-readonly-note-${i}`">This rule uses something this editor cannot show ({{ draft.readOnly }}). It is shown as source and saved unchanged; edit it in the policy file or with <code>mcpproxy policy rule</code>.</p>
+            <p class="text-xs mb-2" :data-test="`policy-rule-readonly-note-${i}`">{{ $t('policy.ruleList.cannotShow', { readOnly: draft.readOnly }) }}</p>
             <PolicySource :source="readOnlySource(draft)" :test-id="`policy-rule-source-${i}`" max-height="max-h-48" />
           </template>
           <RuleForm

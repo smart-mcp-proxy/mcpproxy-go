@@ -1,5 +1,6 @@
 import { computed, reactive, type ComputedRef } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
+import { i18n } from '@/i18n'
 
 /**
  * Spec 109-k (activity-scope-filters). Single source of truth for the URL
@@ -299,7 +300,7 @@ function registerDefaultScopeParams(): void {
   registerScopeParam({ name: 'q', pages: ['tools', 'servers', 'catalog'], restPages: ['catalog'] })
   // Spec 134 FR-023: the Servers chip (not-online | all | online | disabled), client-side only.
   registerScopeParam({ name: 'filter', pages: ['servers'], restPages: [] })
-  registerScopeParam({ name: 'tier', pages: ['tools'], restPages: [], label: 'Tier' })
+  registerScopeParam({ name: 'tier', pages: ['tools'], restPages: [], label: i18n.global.t('misc.useScopeQuery.tier') })
   registerScopeParam({ name: 'risk', pages: ['tools'], restPages: [] }) // alias of tier, resolved by the page
   registerScopeParam({ name: 'approval', pages: ['tools'], restPages: [] })
   registerScopeParam({ name: 'auth_type', pages: ['activity'] })

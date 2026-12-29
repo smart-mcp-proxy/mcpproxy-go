@@ -1,29 +1,29 @@
 <template>
   <section class="space-y-2" aria-labelledby="policy-proposals-heading" data-test="policy-proposals">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 id="policy-proposals-heading" class="text-xl font-semibold">Proposals <span v-if="open.length" class="badge badge-warning align-middle" data-test="policy-proposals-count">{{ open.length }}</span></h2>
+      <h2 id="policy-proposals-heading" class="text-xl font-semibold">{{ $t('policy.proposals.heading') }} <span v-if="open.length" class="badge badge-warning align-middle" data-test="policy-proposals-count">{{ open.length }}</span></h2>
       <label class="label cursor-pointer gap-2 py-0">
         <input v-model="showClosed" type="checkbox" class="checkbox checkbox-xs" data-test="policy-proposals-show-closed" />
-        <span class="label-text text-sm">Show approved and rejected</span>
+        <span class="label-text text-sm">{{ $t('policy.proposals.showClosed') }}</span>
       </label>
     </div>
-    <p class="text-sm opacity-70">An agent whose profile may propose changes, or a change that widens access, waits here for an administrator.</p>
-    <p v-if="loading && !proposals.length" class="text-sm" aria-busy="true"><span class="loading loading-spinner loading-xs" /> Loading&hellip;</p>
+    <p class="text-sm opacity-70">{{ $t('policy.proposals.intro') }}</p>
+    <p v-if="loading && !proposals.length" class="text-sm" aria-busy="true">{{ $t('policy.proposals.loading') }}</p>
     <p v-else-if="error" role="alert" class="text-sm text-error" data-test="policy-proposals-error">{{ error }}</p>
     <p v-if="result" :role="resultKind === 'error' ? 'alert' : 'status'" class="text-sm" :class="resultKind === 'error' ? 'text-error' : resultKind === 'warning' ? 'text-warning' : 'text-success'" data-test="policy-proposals-result">{{ result }}</p>
-    <p v-if="linkMissing" role="status" class="text-sm text-warning" data-test="policy-proposal-link-missing">Proposal {{ linkMissing }} is not in the list: it may have been removed when the policy history was trimmed.</p>
-    <p v-if="!loading && !error && !shown.length" class="text-sm opacity-70" data-test="policy-proposals-empty">{{ showClosed ? 'No proposals.' : 'No pending proposals.' }}</p>
+    <p v-if="linkMissing" role="status" class="text-sm text-warning" data-test="policy-proposal-link-missing">{{ $t('policy.proposals.notInList', { linkMissing }) }}</p>
+    <p v-if="!loading && !error && !shown.length" class="text-sm opacity-70" data-test="policy-proposals-empty">{{ showClosed ? $t('policy.proposals.none') : $t('policy.proposals.nonePending') }}</p>
     <ul class="space-y-2">
       <li v-for="p in shown" :key="p.id" class="rounded-lg border border-base-300" :data-test="`policy-proposal-${p.id}`">
         <div class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
           <code class="text-xs font-semibold">{{ p.id }}</code>
           <span class="badge badge-sm" :class="stateClass(p.state)" :data-test="`policy-proposal-state-${p.id}`">{{ p.state }}</span>
           <span v-if="p.label" class="badge badge-sm" :class="p.label === 'widening' ? 'badge-warning' : 'badge-ghost'">{{ LABEL_TEXT[p.label] ?? p.label }}</span>
-          <span data-test="policy-proposal-proposer">from {{ proposer(p) }}</span>
-          <span v-if="p.proposer_revoked" class="badge badge-error badge-sm">credential revoked</span>
+          <span data-test="policy-proposal-proposer">{{ $t('policy.proposals.from') }} {{ proposer(p) }}</span>
+          <span v-if="p.proposer_revoked" class="badge badge-error badge-sm">{{ $t('policy.proposals.revoked') }}</span>
           <span class="opacity-80">· {{ p.door }} · {{ when(p.created) }}</span>
           <span class="flex-1" />
-          <button type="button" class="btn btn-ghost btn-xs" :aria-expanded="reviewId === p.id ? 'true' : 'false'" :data-test="`policy-proposal-review-${p.id}`" @click="toggleReview(p.id)">{{ reviewId === p.id ? 'Close' : p.state === 'pending' || p.state === 'stale' ? 'Review' : 'Details' }}</button>
+          <button type="button" class="btn btn-ghost btn-xs" :aria-expanded="reviewId === p.id ? 'true' : 'false'" :data-test="`policy-proposal-review-${p.id}`" @click="toggleReview(p.id)">{{ reviewId === p.id ? $t('policy.proposals.close') : p.state === 'pending' || p.state === 'stale' ? $t('policy.proposals.review') : $t('policy.proposals.details') }}</button>
         </div>
         <p v-if="p.reason" class="px-3 pb-1 text-sm">&ldquo;{{ p.reason }}&rdquo;</p>
         <p v-if="summaryText(p.summary)" class="px-3 pb-2 text-xs opacity-80">{{ summaryText(p.summary) }}</p>
@@ -31,28 +31,28 @@
           <p v-if="detailLoading" aria-busy="true"><span class="loading loading-spinner loading-xs" /></p>
           <p v-else-if="detailError" role="alert" class="text-sm text-error">{{ detailError }}</p>
           <template v-else-if="detail">
-            <p class="text-xs opacity-80">Made against revision {{ detail.base }}<template v-if="detail.whole_document"> as a whole document</template>.<template v-if="detail.state === 'stale'"> The policy changed since: approve is refused until it is rebased onto the current revision.</template></p>
+            <p class="text-xs opacity-80">{{ $t('policy.proposals.madeAgainst', { base: detail.base }) }}<template v-if="detail.whole_document"> {{ $t('policy.proposals.wholeDocument') }}</template>.<template v-if="detail.state === 'stale'"> {{ $t('policy.proposals.changedSince') }}</template></p>
             <ul v-if="detail.changes?.length" class="list-disc list-inside text-xs" :data-test="`policy-proposal-changes-${p.id}`">
               <li v-for="(c, i) in detail.changes" :key="i">{{ c.op }} {{ c.kind }} <code>{{ c.path }}</code></li>
             </ul>
-            <p v-if="detail.whole_document" class="text-xs text-warning" :data-test="`policy-proposal-whole-${p.id}`">This proposal replaces the whole document. This version lists only the places it changes, not the proposed values; review them with the proposer before approving.</p>
+            <p v-if="detail.whole_document" class="text-xs text-warning" :data-test="`policy-proposal-whole-${p.id}`">{{ $t('policy.proposals.replacesWhole') }}</p>
             <details v-if="detail.ops?.length" class="text-xs" open>
-              <summary class="cursor-pointer font-medium">Rule operations</summary>
+              <summary class="cursor-pointer font-medium">{{ $t('policy.proposals.ruleOperations') }}</summary>
               <pre class="overflow-x-auto mt-1" :data-test="`policy-proposal-ops-${p.id}`">{{ JSON.stringify(detail.ops, null, 2) }}</pre>
             </details>
             <template v-if="detail.state === 'pending' || detail.state === 'stale'">
-              <p class="text-xs opacity-80" data-test="policy-proposal-backup">Approving writes a new revision of the policy file; revision {{ head }} stays in the history (the last 50 are kept) and can be rolled back.</p>
+              <p class="text-xs opacity-80" data-test="policy-proposal-backup">{{ $t('policy.proposals.backup', { head }) }}</p>
               <div class="flex flex-wrap items-end gap-2">
-                <button v-if="detail.state === 'pending'" type="button" class="btn btn-primary btn-sm" :disabled="busy" :data-test="`policy-proposal-approve-${p.id}`" @click="approve(p.id)">Approve</button>
-                <button v-if="detail.state === 'stale' && !detail.whole_document" type="button" class="btn btn-outline btn-sm" :disabled="busy" :data-test="`policy-proposal-rebase-${p.id}`" @click="rebase(p.id)">Rebase onto revision {{ head }}</button>
+                <button v-if="detail.state === 'pending'" type="button" class="btn btn-primary btn-sm" :disabled="busy" :data-test="`policy-proposal-approve-${p.id}`" @click="approve(p.id)">{{ $t('policy.proposals.approve') }}</button>
+                <button v-if="detail.state === 'stale' && !detail.whole_document" type="button" class="btn btn-outline btn-sm" :disabled="busy" :data-test="`policy-proposal-rebase-${p.id}`" @click="rebase(p.id)">{{ $t('policy.proposals.rebase', { head }) }}</button>
                 <label class="form-control">
-                  <span class="label-text text-xs">Reason for rejecting (optional)</span>
+                  <span class="label-text text-xs">{{ $t('policy.proposals.rejectReason') }}</span>
                   <input v-model="rejectReason" maxlength="500" class="input input-bordered input-sm" :data-test="`policy-proposal-reject-reason-${p.id}`" />
                 </label>
-                <button type="button" class="btn btn-outline btn-error btn-sm" :disabled="busy" :data-test="`policy-proposal-reject-${p.id}`" @click="reject(p.id)">Reject</button>
+                <button type="button" class="btn btn-outline btn-error btn-sm" :disabled="busy" :data-test="`policy-proposal-reject-${p.id}`" @click="reject(p.id)">{{ $t('policy.proposals.reject') }}</button>
               </div>
             </template>
-            <p v-else-if="detail.applied" class="text-xs">Applied as revision {{ detail.applied }}.</p>
+            <p v-else-if="detail.applied" class="text-xs">{{ $t('policy.proposals.appliedAs', { applied: detail.applied }) }}</p>
           </template>
         </div>
       </li>

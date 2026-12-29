@@ -3,8 +3,8 @@
     <!-- Page Header -->
     <div class="flex justify-between items-center mb-6">
       <div>
-        <h1 class="text-2xl font-bold">Agent Tokens</h1>
-        <p class="text-sm text-base-content/60 mt-1">Create tokens for AI agents to act on your behalf</p>
+        <h1 class="text-2xl font-bold">{{ t('tokens.userTokens.title') }}</h1>
+        <p class="text-sm text-base-content/60 mt-1">{{ t('tokens.userTokens.subtitle') }}</p>
       </div>
       <div class="flex gap-2">
         <button @click="loadTokens" :disabled="loading" class="btn btn-ghost btn-sm">
@@ -16,7 +16,7 @@
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
           </svg>
-          Create Token
+          {{ t('tokens.userTokens.createToken') }}
         </button>
       </div>
     </div>
@@ -24,15 +24,15 @@
     <!-- Stats row -->
     <div class="grid grid-cols-3 gap-3 mb-6">
       <div class="stat bg-base-100 rounded-lg shadow-sm p-3">
-        <div class="stat-title text-xs">Total Tokens</div>
+        <div class="stat-title text-xs">{{ t('tokens.userTokens.stats.total') }}</div>
         <div class="stat-value text-lg">{{ tokens.length }}</div>
       </div>
       <div class="stat bg-base-100 rounded-lg shadow-sm p-3">
-        <div class="stat-title text-xs">Active</div>
+        <div class="stat-title text-xs">{{ t('tokens.userTokens.stats.active') }}</div>
         <div class="stat-value text-lg text-success">{{ activeCount }}</div>
       </div>
       <div class="stat bg-base-100 rounded-lg shadow-sm p-3">
-        <div class="stat-title text-xs">Expired / Revoked</div>
+        <div class="stat-title text-xs">{{ t('tokens.userTokens.stats.expiredOrRevoked') }}</div>
         <div class="stat-value text-lg text-warning">{{ expiredOrRevokedCount }}</div>
       </div>
     </div>
@@ -43,16 +43,16 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
       </svg>
       <div class="flex-1">
-        <h3 class="font-bold">Save this token now!</h3>
-        <p class="text-sm mb-2">This token cannot be retrieved again after you dismiss this message.</p>
+        <h3 class="font-bold">{{ t('tokens.userTokens.secret.saveNow') }}</h3>
+        <p class="text-sm mb-2">{{ t('tokens.userTokens.secret.warning') }}</p>
         <div class="flex items-center gap-2">
           <code class="text-sm bg-neutral text-neutral-content px-3 py-2 rounded font-mono break-all">{{ newTokenSecret }}</code>
           <button @click="copyToken" class="btn btn-sm btn-neutral shrink-0" :class="{ 'btn-success': copied }">
-            {{ copied ? 'Copied!' : 'Copy' }}
+            {{ copied ? t('tokens.userTokens.secret.copied') : t('common.actions.copy') }}
           </button>
         </div>
       </div>
-      <button @click="dismissTokenSecret" class="btn btn-sm btn-ghost shrink-0">Dismiss</button>
+      <button @click="dismissTokenSecret" class="btn btn-sm btn-ghost shrink-0">{{ t('tokens.common.dismiss') }}</button>
     </div>
 
     <!-- Loading State -->
@@ -66,10 +66,10 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
       </svg>
       <div>
-        <h3 class="font-bold">Failed to load tokens</h3>
+        <h3 class="font-bold">{{ t('tokens.userTokens.loadFailed') }}</h3>
         <div class="text-sm">{{ error }}</div>
       </div>
-      <button @click="loadTokens" class="btn btn-sm">Try Again</button>
+      <button @click="loadTokens" class="btn btn-sm">{{ t('tokens.common.tryAgain') }}</button>
     </div>
 
     <!-- Empty State -->
@@ -77,13 +77,13 @@
       <svg class="w-16 h-16 mx-auto mb-4 text-base-content/30" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
       </svg>
-      <h3 class="text-lg font-semibold mb-2">No agent tokens yet</h3>
-      <p class="text-base-content/50 text-sm mb-4">Create scoped tokens for your AI agents and automated workflows.</p>
+      <h3 class="text-lg font-semibold mb-2">{{ t('tokens.userTokens.empty.title') }}</h3>
+      <p class="text-base-content/50 text-sm mb-4">{{ t('tokens.userTokens.empty.hint') }}</p>
       <button @click="openCreateDialog" class="btn btn-primary btn-sm">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
         </svg>
-        Create Your First Token
+        {{ t('tokens.userTokens.empty.cta') }}
       </button>
     </div>
 
@@ -92,14 +92,14 @@
       <table class="table table-sm w-full">
         <thead>
           <tr class="text-xs uppercase text-base-content/50">
-            <th>Name</th>
-            <th>Prefix</th>
-            <th>Servers</th>
-            <th>Permissions</th>
-            <th>Expires</th>
-            <th>Last Used</th>
-            <th>Status</th>
-            <th class="text-right">Actions</th>
+            <th>{{ t('tokens.userTokens.table.name') }}</th>
+            <th>{{ t('tokens.userTokens.table.prefix') }}</th>
+            <th>{{ t('tokens.userTokens.table.servers') }}</th>
+            <th>{{ t('tokens.userTokens.table.permissions') }}</th>
+            <th>{{ t('tokens.userTokens.table.expires') }}</th>
+            <th>{{ t('tokens.userTokens.table.lastUsed') }}</th>
+            <th>{{ t('tokens.userTokens.table.status') }}</th>
+            <th class="text-right">{{ t('tokens.userTokens.table.actions') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -129,12 +129,12 @@
             </td>
             <td>
               <span v-if="token.last_used_at" class="text-xs">{{ formatDate(token.last_used_at) }}</span>
-              <span v-else class="text-base-content/40 text-xs">Never</span>
+              <span v-else class="text-base-content/40 text-xs">{{ t('tokens.userTokens.never') }}</span>
             </td>
             <td>
-              <span v-if="token.revoked" class="badge badge-error badge-xs">Revoked</span>
-              <span v-else-if="isExpired(token)" class="badge badge-warning badge-xs">Expired</span>
-              <span v-else class="badge badge-success badge-xs">Active</span>
+              <span v-if="token.revoked" class="badge badge-error badge-xs">{{ t('tokens.userTokens.state.revoked') }}</span>
+              <span v-else-if="isExpired(token)" class="badge badge-warning badge-xs">{{ t('tokens.userTokens.state.expired') }}</span>
+              <span v-else class="badge badge-success badge-xs">{{ t('tokens.userTokens.state.active') }}</span>
             </td>
             <td class="text-right">
               <div class="dropdown dropdown-end">
@@ -145,10 +145,10 @@
                 </label>
                 <ul tabindex="0" class="dropdown-content z-[1] menu p-1 shadow-lg bg-base-100 rounded-lg w-40 border border-base-300">
                   <li><a @click="handleRegenerate(token.name)" :class="{ 'opacity-50 pointer-events-none': token.revoked }">
-                    Regenerate
+                    {{ t('tokens.userTokens.actions.regenerate') }}
                   </a></li>
                   <li class="border-t border-base-200 mt-1 pt-1"><a class="text-error" @click="handleRevoke(token.name)" :class="{ 'opacity-50 pointer-events-none': token.revoked }">
-                    Revoke
+                    {{ t('tokens.userTokens.actions.revoke') }}
                   </a></li>
                 </ul>
               </div>
@@ -161,18 +161,18 @@
     <!-- Create Token Dialog -->
     <dialog ref="createDialogEl" class="modal">
       <div class="modal-box">
-        <h3 class="font-bold text-lg mb-4">Create Agent Token</h3>
+        <h3 class="font-bold text-lg mb-4">{{ t('tokens.userTokens.create.title') }}</h3>
 
         <div class="space-y-4">
           <!-- Name -->
           <div class="form-control">
             <label class="label">
-              <span class="label-text font-medium">Token Name</span>
+              <span class="label-text font-medium">{{ t('tokens.userTokens.create.name') }}</span>
             </label>
             <input
               v-model="createForm.name"
               type="text"
-              placeholder="e.g., ci-pipeline, dev-agent"
+              :placeholder="t('tokens.userTokens.create.namePlaceholder')"
               class="input input-bordered w-full"
               :class="{ 'input-error': createFormErrors.name }"
             />
@@ -180,14 +180,14 @@
               <span class="label-text-alt text-error">{{ createFormErrors.name }}</span>
             </label>
             <label class="label" v-else>
-              <span class="label-text-alt">Alphanumeric, hyphens, and underscores only</span>
+              <span class="label-text-alt">{{ t('tokens.userTokens.create.nameHint') }}</span>
             </label>
           </div>
 
           <!-- Allowed Servers -->
           <div class="form-control">
             <label class="label">
-              <span class="label-text font-medium">Allowed Servers</span>
+              <span class="label-text font-medium">{{ t('tokens.userTokens.create.allowedServers') }}</span>
             </label>
             <label class="flex items-center gap-2 cursor-pointer mb-2 px-1">
               <input
@@ -196,15 +196,15 @@
                 @change="toggleAllServers"
                 class="checkbox checkbox-sm checkbox-primary"
               />
-              <span class="text-sm font-medium">All servers</span>
-              <span class="badge badge-ghost badge-xs">wildcard</span>
+              <span class="text-sm font-medium">{{ t('tokens.userTokens.create.allServers') }}</span>
+              <span class="badge badge-ghost badge-xs">{{ t('tokens.userTokens.create.wildcard') }}</span>
             </label>
             <div
               v-if="!createForm.allServers"
               class="border border-base-300 rounded-lg p-3 max-h-48 overflow-y-auto space-y-1"
             >
               <div v-if="availableServers.length === 0" class="text-sm text-base-content/50 py-2 text-center">
-                No servers available
+                {{ t('tokens.userTokens.create.noServers') }}
               </div>
               <label
                 v-for="server in availableServers"
@@ -228,21 +228,21 @@
           <!-- Permissions -->
           <div class="form-control">
             <label class="label">
-              <span class="label-text font-medium">Permissions</span>
+              <span class="label-text font-medium">{{ t('tokens.userTokens.create.permissions') }}</span>
             </label>
             <div class="flex flex-col gap-2">
               <label class="flex items-center gap-2 cursor-not-allowed">
                 <input type="checkbox" checked disabled class="checkbox checkbox-sm checkbox-info" />
-                <span class="text-sm">read</span>
-                <span class="badge badge-info badge-xs">always included</span>
+                <span class="text-sm">{{ t('tokens.userTokens.create.permRead') }}</span>
+                <span class="badge badge-info badge-xs">{{ t('tokens.userTokens.create.alwaysIncluded') }}</span>
               </label>
               <label class="flex items-center gap-2 cursor-pointer">
                 <input v-model="createForm.permWrite" type="checkbox" class="checkbox checkbox-sm checkbox-warning" />
-                <span class="text-sm">write</span>
+                <span class="text-sm">{{ t('tokens.userTokens.create.permWrite') }}</span>
               </label>
               <label class="flex items-center gap-2 cursor-pointer">
                 <input v-model="createForm.permDestructive" type="checkbox" class="checkbox checkbox-sm checkbox-error" />
-                <span class="text-sm">destructive</span>
+                <span class="text-sm">{{ t('tokens.userTokens.create.permDestructive') }}</span>
               </label>
             </div>
           </div>
@@ -250,13 +250,13 @@
           <!-- Expiry -->
           <div class="form-control">
             <label class="label">
-              <span class="label-text font-medium">Expires In</span>
+              <span class="label-text font-medium">{{ t('tokens.userTokens.create.expiresIn') }}</span>
             </label>
             <select v-model="createForm.expiresIn" class="select select-bordered w-full">
-              <option value="168h">7 days</option>
-              <option value="720h">30 days</option>
-              <option value="2160h">90 days</option>
-              <option value="8760h">365 days</option>
+              <option value="168h">{{ t('tokens.userTokens.create.days7') }}</option>
+              <option value="720h">{{ t('tokens.userTokens.create.days30') }}</option>
+              <option value="2160h">{{ t('tokens.userTokens.create.days90') }}</option>
+              <option value="8760h">{{ t('tokens.userTokens.create.days365') }}</option>
             </select>
           </div>
         </div>
@@ -264,10 +264,10 @@
         <div v-if="createError" class="alert alert-error mt-4 text-sm">{{ createError }}</div>
 
         <div class="modal-action">
-          <button @click="closeCreateDialog" class="btn">Cancel</button>
+          <button @click="closeCreateDialog" class="btn">{{ t('common.actions.cancel') }}</button>
           <button @click="handleCreate" :disabled="creating" class="btn btn-primary">
             <span v-if="creating" class="loading loading-spinner loading-sm"></span>
-            {{ creating ? 'Creating...' : 'Create Token' }}
+            {{ creating ? t('tokens.userTokens.create.creating') : t('tokens.userTokens.createToken') }}
           </button>
         </div>
       </div>
@@ -278,6 +278,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useDialogOpen } from '@/composables/useDialogOpen'
 
 interface TokenInfo {
@@ -295,6 +296,7 @@ interface AvailableServer {
   name: string
 }
 
+const { t, locale } = useI18n()
 const loading = ref(true)
 const error = ref<string | null>(null)
 const tokens = ref<TokenInfo[]>([])
@@ -336,7 +338,7 @@ function isExpiringSoon(token: TokenInfo): boolean {
 
 function formatDate(dateStr: string): string {
   const date = new Date(dateStr)
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(locale.value, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -372,7 +374,7 @@ async function loadTokens() {
     const data = await res.json()
     tokens.value = data.tokens || []
   } catch (err: any) {
-    error.value = err.message || 'Failed to load tokens'
+    error.value = err.message || t('tokens.userTokens.loadFailed')
   } finally {
     loading.value = false
   }
@@ -417,17 +419,17 @@ async function handleCreate() {
   const name = createForm.value.name.trim()
 
   if (!name) {
-    createFormErrors.value.name = 'Token name is required'
+    createFormErrors.value.name = t('tokens.agentTokens.errors.nameRequired')
     return
   }
 
   if (!/^[a-zA-Z0-9_-]+$/.test(name)) {
-    createFormErrors.value.name = 'Only alphanumeric characters, hyphens, and underscores allowed'
+    createFormErrors.value.name = t('tokens.agentTokens.errors.nameInvalid')
     return
   }
 
   if (!createForm.value.allServers && createForm.value.selectedServers.length === 0) {
-    createFormErrors.value.servers = 'Select at least one server or choose "All servers"'
+    createFormErrors.value.servers = t('tokens.agentTokens.errors.serversRequired')
     return
   }
 
@@ -465,7 +467,7 @@ async function handleCreate() {
     closeCreateDialog()
     await loadTokens()
   } catch (err: any) {
-    createError.value = err.message || 'Failed to create token'
+    createError.value = err.message || t('tokens.userTokens.create.failed')
   } finally {
     creating.value = false
   }
@@ -473,7 +475,7 @@ async function handleCreate() {
 
 // Regenerate token
 async function handleRegenerate(name: string) {
-  if (!confirm(`Regenerate the secret for token "${name}"? The old secret will stop working immediately.`)) {
+  if (!confirm(t('tokens.agentTokens.confirms.regenerate', { name }))) {
     return
   }
 
@@ -492,13 +494,13 @@ async function handleRegenerate(name: string) {
     newTokenSecret.value = data.token
     copied.value = false
   } catch (err: any) {
-    error.value = err.message || 'Failed to regenerate token'
+    error.value = err.message || t('tokens.userTokens.regenerateFailed')
   }
 }
 
 // Revoke token
 async function handleRevoke(name: string) {
-  if (!confirm(`Revoke token "${name}"? This action cannot be undone.`)) {
+  if (!confirm(t('tokens.agentTokens.confirms.revoke', { name }))) {
     return
   }
 
@@ -515,7 +517,7 @@ async function handleRevoke(name: string) {
 
     await loadTokens()
   } catch (err: any) {
-    error.value = err.message || 'Failed to revoke token'
+    error.value = err.message || t('tokens.userTokens.revokeFailed')
   }
 }
 

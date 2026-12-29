@@ -13,14 +13,14 @@
     :data-test="`finding-chip-${state}`"
     class="badge badge-sm gap-1 shrink-0"
     :class="[presentation.badgeClass, expandable ? 'cursor-pointer hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2' : '']"
-    :title="expandable ? `${presentation.title} Select to see what it found.` : presentation.title"
+    :title="expandable ? `${presentation.title} ${t('misc.findingChip.selectToSee')}` : presentation.title"
     @click="expandable && emit('toggle')"
   >
     <span v-if="state === 'scanning'" class="loading loading-spinner loading-xs" aria-hidden="true"></span>
     <UiIcon v-else-if="presentation.iconName" :name="presentation.iconName" class="w-3 h-3" />
     <span v-else aria-hidden="true">{{ presentation.icon }}</span>
     <span>{{ presentation.label }}</span>
-    <span v-if="stale && state !== 'stale'" aria-hidden="true" title="Findings may predate the current description">⟳</span>
+    <span v-if="stale && state !== 'stale'" aria-hidden="true" :title="t('misc.findingChip.staleTitle')">⟳</span>
     <span v-if="expandable" aria-hidden="true" class="text-xs leading-none">{{ expanded ? '▴' : '▾' }}</span>
   </component>
 </template>
@@ -54,7 +54,10 @@ export type FindingChipState =
 <script setup lang="ts">
 import UiIcon from '@/components/UiIcon.vue'
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { UiIconName } from '@/utils/uiIcons'
+
+const { t } = useI18n()
 
 const props = withDefaults(
   defineProps<{
@@ -87,12 +90,11 @@ const state = computed(() => props.state)
 
 const presentation = computed<ChipPresentation | null>(() => {
   const n = props.count
-  const plural = n === 1 ? 'finding' : 'findings'
 
   switch (props.state) {
     case 'dangerous':
       return {
-        label: n > 0 ? `${n} ${plural}` : 'Flagged',
+        label: n > 0 ? t('misc.findingChip.findings', { count: n }) : t('misc.findingChip.flagged'),
         icon: '▲',
         badgeClass: 'badge-error',
         // UX audit F09: the trailing "Informational — it does not block the
@@ -101,41 +103,37 @@ const presentation = computed<ChipPresentation | null>(() => {
         // server approval (scanner/service.go isBlockingFinding). The soft-tier
         // branch below keeps its review-only reassurance, which is where the
         // reassurance was actually needed.
-        title:
-          'The security scan flagged this tool description with a hard-tier signal. Hard-tier findings block server approval.',
+        title: t('misc.findingChip.titleDangerous'),
       }
     case 'warning':
       return {
-        label: n > 0 ? `${n} ${plural}` : 'Review',
+        label: n > 0 ? t('misc.findingChip.findings', { count: n }) : t('misc.findingChip.review'),
         icon: '▮',
         badgeClass: 'badge-warning badge-outline',
-        title:
-          'The security scan raised a review-only (soft-tier) signal on this tool description.',
+        title: t('misc.findingChip.titleWarning'),
       }
     case 'stale':
       return {
-        label: 'Findings outdated',
+        label: t('misc.findingChip.findingsOutdated'),
         icon: '⟳',
         badgeClass: 'badge-ghost',
-        title:
-          'This description changed since the last scan, so the recorded findings may no longer apply. Rescan to refresh them.',
+        title: t('misc.findingChip.titleStale'),
       }
     case 'scanning':
       return {
-        label: 'Scanning…',
+        label: t('misc.findingChip.scanning'),
         icon: '',
         badgeClass: 'badge-ghost',
-        title: 'A security scan is running for this server.',
+        title: t('misc.findingChip.titleScanning'),
       }
     case 'failed':
       // Precaution tone — deliberately NOT badge-error.
       return {
-        label: 'Scan could not complete',
+        label: t('misc.findingChip.scanIncomplete'),
         icon: '',
         iconName: 'shield',
         badgeClass: 'badge-warning badge-outline',
-        title:
-          'The security scan could not be completed for this tool. This is not a threat verdict — retry the scan or review the description manually.',
+        title: t('misc.findingChip.titleFailed'),
       }
     default:
       return null

@@ -3,14 +3,14 @@
     <!-- Page Header with Summary -->
     <div class="flex flex-wrap justify-between items-start gap-4">
       <div>
-        <h1 class="text-3xl font-bold">Activity Log</h1>
-        <p class="text-base-content/70 mt-1">Monitor and analyze all activity across your MCP servers</p>
+        <h1 class="text-3xl font-bold">{{ t('activity.page.title') }}</h1>
+        <p class="text-base-content/70 mt-1">{{ t('activity.page.subtitle') }}</p>
       </div>
       <div class="flex items-center gap-4">
         <!-- Auto-refresh Toggle -->
         <div class="form-control">
           <label class="label cursor-pointer gap-2">
-            <span class="label-text text-sm">Auto-refresh</span>
+            <span class="label-text text-sm">{{ t('activity.page.autoRefresh') }}</span>
             <input type="checkbox" v-model="autoRefresh" class="toggle toggle-sm toggle-primary" />
           </label>
         </div>
@@ -18,7 +18,7 @@
         <div class="flex items-center gap-2">
           <div class="badge" :class="systemStore.connected ? 'badge-success' : 'badge-error'">
             <span class="w-2 h-2 rounded-full mr-1" :class="systemStore.connected ? 'bg-success animate-pulse' : 'bg-error'"></span>
-            {{ systemStore.connected ? 'Live' : 'Disconnected' }}
+            {{ systemStore.connected ? t('activity.page.live') : t('activity.page.disconnected') }}
           </div>
         </div>
         <!-- Manual Refresh -->
@@ -75,13 +75,13 @@
       data-test="activity-sessions-disabled-filters"
       class="flex flex-wrap items-center gap-2"
     >
-      <span class="text-xs text-base-content/50">Not applicable to Sessions:</span>
+      <span class="text-xs text-base-content/50">{{ t('activity.sessionsDisabled.label') }}</span>
       <span
         v-for="chip in sessionsDisabledChips"
         :key="chip.key"
         :data-test="`activity-sessions-disabled-chip-${chip.kind}`"
         class="badge badge-sm badge-ghost opacity-60"
-        title="This filter does not apply to the Sessions view"
+        :title="t('activity.sessionsDisabled.title')"
       >
         {{ chip.label }}
       </span>
@@ -127,7 +127,7 @@
                 v-else
                 :data-test="`activity-compact-${part.key}`"
                 :class="['text-sm', summaryToneClass(part.tone)]"
-                title="Calls the user made in the last 24h — the same count the Usage tab shows. The rest of the rows are events: security scans, quarantine changes, system start."
+                :title="t('activity.summary.callsTitle')"
               >
                 {{ part.label }}
               </span>
@@ -139,9 +139,9 @@
               class="link link-hover text-sm max-sm:min-h-11 max-sm:inline-flex max-sm:items-center"
               style="color: var(--ds-brand-text)"
               data-test="activity-show-all-events"
-              title="This view lists tool calls. Tool approvals, security scans and system events from the same period are in the All view."
+              :title="t('activity.summary.showAllEventsTitle')"
               @click="showAllEvents"
-            >Show all events</button>
+            >{{ t('activity.summary.showAllEvents') }}</button>
           </div>
 
           <div class="flex-1"></div>
@@ -161,19 +161,19 @@
             :disabled="!groupingApplies"
             :aria-pressed="groupRepeats && groupingApplies"
             :title="groupingApplies
-              ? 'Fold consecutive identical calls into one expandable row. A run never mixes outcomes.'
-              : 'Repeats fold only in time order — sort by Time to use this.'"
+              ? t('activity.group.titleOn')
+              : t('activity.group.titleOff')"
             @click="groupRepeats = !groupRepeats"
           >
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h7" />
             </svg>
-            <span :class="groupRepeats && groupingApplies ? '' : 'opacity-60'">Group repeats</span>
+            <span :class="groupRepeats && groupingApplies ? '' : 'opacity-60'">{{ t('activity.group.label') }}</span>
             <span
               v-if="foldedRowCount > 0"
               data-test="activity-folded-count"
               class="badge badge-xs badge-neutral"
-              :title="`${foldedRowCount} repeated rows folded into runs`"
+              :title="t('activity.group.foldedTitle', { count: foldedRowCount }, foldedRowCount)"
             >
               −{{ foldedRowCount }}
             </span>
@@ -195,7 +195,7 @@
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
             </svg>
-            Filters
+            {{ t('activity.filters.toggle') }}
             <span
               v-if="filterBadgeCount > 0"
               data-test="activity-filters-count"
@@ -222,11 +222,11 @@
               <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
               </svg>
-              Export
+              {{ t('activity.export.label') }}
             </div>
             <ul tabindex="0" class="dropdown-content z-[1] menu p-2 shadow-lg bg-base-200 rounded-box w-40">
-              <li><a @click="exportActivities('json')">Export as JSON</a></li>
-              <li><a @click="exportActivities('csv')">Export as CSV</a></li>
+              <li><a @click="exportActivities('json')">{{ t('activity.export.json') }}</a></li>
+              <li><a @click="exportActivities('csv')">{{ t('activity.export.csv') }}</a></li>
             </ul>
           </div>
         </div>
@@ -246,7 +246,7 @@
         id="activity-filter-popover"
         ref="filterPopoverEl"
         role="dialog"
-        aria-label="Activity filters"
+        :aria-label="t('activity.filters.popoverAria')"
         tabindex="-1"
         data-test="activity-filter-popover"
         @focusout="onPopoverFocusOut"
@@ -258,7 +258,7 @@
         data-test="kpi-card-total"
         :class="['stat text-left transition-colors cursor-pointer hover:bg-base-200/60 rounded-box border border-[var(--ds-border)] px-3 py-2 max-sm:min-h-11', filterStatus === '' ? 'bg-base-200 ring-2 ring-inset ring-primary/40' : '']"
         :aria-pressed="filterStatus === ''"
-        title="Every row in the last 24h. The tiles to the right split this number; the sub-count is how many of these rows are calls the user made — the figure the Usage tab reports."
+        :title="t('activity.summary.totalTitle')"
         @click="filterStatus = ''"
       >
         <!--
@@ -266,9 +266,9 @@
           of this, and a security scan or a quarantine auto-approval is one of
           these and not one of those (F1/F24, #1046).
         -->
-        <div class="stat-title">Events (24h)</div>
+        <div class="stat-title">{{ t('activity.summary.events') }}</div>
         <div class="stat-value text-2xl">{{ summary.total_count }}</div>
-        <div class="stat-desc">{{ summary.call_count }} {{ summary.call_count === 1 ? 'call' : 'calls' }}</div>
+        <div class="stat-desc">{{ t('activity.summary.callCount', { count: summary.call_count }, summary.call_count) }}</div>
       </button>
       <button
         v-for="tile in statusTiles"
@@ -291,7 +291,7 @@
           <!-- Type Filter (Multi-select dropdown) -->
           <div class="form-control min-w-[180px]">
             <label class="label py-1">
-              <span class="label-text text-xs">Type</span>
+              <span class="label-text text-xs">{{ t('activity.filters.type') }}</span>
             </label>
             <div class="dropdown dropdown-bottom">
               <div
@@ -299,22 +299,22 @@
                 role="button"
                 class="select select-bordered select-sm w-full text-left flex items-center justify-between"
               >
-                <span v-if="selectedTypes.length === 0">All Types</span>
-                <span v-else-if="selectedTypes.length === activityTypes.length">All Types</span>
-                <span v-else class="truncate">{{ selectedTypes.length }} selected</span>
+                <span v-if="selectedTypes.length === 0">{{ t('activity.filters.allTypes') }}</span>
+                <span v-else-if="selectedTypes.length === activityTypes.length">{{ t('activity.filters.allTypes') }}</span>
+                <span v-else class="truncate">{{ t('activity.filters.selected', { n: selectedTypes.length }) }}</span>
                 <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
                 </svg>
               </div>
               <ul tabindex="0" class="dropdown-content z-[10] menu p-2 shadow-lg bg-base-200 rounded-box w-56">
                 <li class="menu-title flex flex-row justify-between items-center">
-                  <span>Event Types</span>
+                  <span>{{ t('activity.filters.eventTypes') }}</span>
                   <button
                     v-if="selectedTypes.length > 0"
                     @click.stop="clearTypeFilter"
                     class="btn btn-xs max-sm:min-h-11 btn-ghost"
                   >
-                    Clear
+                    {{ t('activity.filters.clear') }}
                   </button>
                 </li>
                 <li v-for="type in activityTypes" :key="type.value">
@@ -336,10 +336,10 @@
           <!-- Server Filter -->
           <div class="form-control min-w-[150px]">
             <label class="label py-1">
-              <span class="label-text text-xs">Server</span>
+              <span class="label-text text-xs">{{ t('activity.filters.server') }}</span>
             </label>
-            <select v-model="filterServer" class="select select-bordered select-sm" aria-label="Filter by server">
-              <option value="">All Servers</option>
+            <select v-model="filterServer" class="select select-bordered select-sm" :aria-label="t('activity.filters.serverAria')">
+              <option value="">{{ t('activity.filters.allServers') }}</option>
               <option v-for="server in availableServers" :key="server" :value="server">
                 {{ server }}
               </option>
@@ -349,42 +349,42 @@
           <!-- Status Filter -->
           <div class="form-control min-w-[120px]">
             <label class="label py-1">
-              <span class="label-text text-xs">Status</span>
+              <span class="label-text text-xs">{{ t('activity.filters.status') }}</span>
             </label>
-            <select v-model="filterStatus" class="select select-bordered select-sm" aria-label="Filter by status">
-              <option value="">All</option>
-              <option value="success">Success</option>
-              <option value="error">Error</option>
-              <option value="blocked">Blocked</option>
-              <option value="rejected">Rejected</option>
+            <select v-model="filterStatus" class="select select-bordered select-sm" :aria-label="t('activity.filters.statusAria')">
+              <option value="">{{ t('activity.filters.all') }}</option>
+              <option value="success">{{ t('activity.status.success') }}</option>
+              <option value="error">{{ t('activity.status.error') }}</option>
+              <option value="blocked">{{ t('activity.status.blocked') }}</option>
+              <option value="rejected">{{ t('activity.status.rejected') }}</option>
               <!--
                 The residual of the status partition (F2): rows whose outcome is
                 not a tool-call status. Selectable, so the "Other / internal"
                 tile behaves like every other tile in the row.
               -->
-              <option :value="OTHER_STATUS">Other / internal</option>
+              <option :value="OTHER_STATUS">{{ t('activity.filters.otherStatus') }}</option>
             </select>
           </div>
 
           <!-- Auth Type Filter (Spec 028) -->
           <div class="form-control min-w-[120px]">
             <label class="label py-1">
-              <span class="label-text text-xs">Auth</span>
+              <span class="label-text text-xs">{{ t('activity.filters.auth') }}</span>
             </label>
-            <select v-model="filterAuthType" class="select select-bordered select-sm" aria-label="Filter by authentication type">
-              <option value="">All</option>
-              <option value="admin">Admin</option>
-              <option value="agent">Agent</option>
+            <select v-model="filterAuthType" class="select select-bordered select-sm" :aria-label="t('activity.filters.authAria')">
+              <option value="">{{ t('activity.filters.all') }}</option>
+              <option value="admin">{{ t('activity.filters.authAdmin') }}</option>
+              <option value="agent">{{ t('activity.filters.authAgent') }}</option>
             </select>
           </div>
 
           <!-- Agent Name Filter (Spec 028) -->
           <div v-if="filterAuthType === 'agent'" class="form-control min-w-[150px]">
             <label class="label py-1">
-              <span class="label-text text-xs">Agent</span>
+              <span class="label-text text-xs">{{ t('activity.filters.agent') }}</span>
             </label>
-            <select v-model="filterAgentName" class="select select-bordered select-sm" aria-label="Filter by agent">
-              <option value="">All Agents</option>
+            <select v-model="filterAgentName" class="select select-bordered select-sm" :aria-label="t('activity.filters.agentAria')">
+              <option value="">{{ t('activity.filters.allAgents') }}</option>
               <option v-for="agent in availableAgents" :key="agent" :value="agent">
                 {{ agent }}
               </option>
@@ -394,36 +394,36 @@
           <!-- Sensitive Data Filter (Spec 026) -->
           <div class="form-control min-w-[140px]">
             <label class="label py-1">
-              <span class="label-text text-xs">Sensitive Data</span>
+              <span class="label-text text-xs">{{ t('activity.filters.sensitiveData') }}</span>
             </label>
-            <select v-model="filterSensitiveData" class="select select-bordered select-sm" aria-label="Filter by sensitive data">
-              <option value="">All</option>
-              <option value="true">Detected</option>
-              <option value="false">Clean</option>
+            <select v-model="filterSensitiveData" class="select select-bordered select-sm" :aria-label="t('activity.filters.sensitiveDataAria')">
+              <option value="">{{ t('activity.filters.all') }}</option>
+              <option value="true">{{ t('activity.filters.detected') }}</option>
+              <option value="false">{{ t('activity.filters.clean') }}</option>
             </select>
           </div>
 
           <!-- Severity Filter (Spec 026) -->
           <div v-if="filterSensitiveData === 'true'" class="form-control min-w-[120px]">
             <label class="label py-1">
-              <span class="label-text text-xs">Severity</span>
+              <span class="label-text text-xs">{{ t('activity.filters.severity') }}</span>
             </label>
-            <select v-model="filterSeverity" class="select select-bordered select-sm" aria-label="Filter by severity">
-              <option value="">All</option>
-              <option value="critical">Critical</option>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
+            <select v-model="filterSeverity" class="select select-bordered select-sm" :aria-label="t('activity.filters.severityAria')">
+              <option value="">{{ t('activity.filters.all') }}</option>
+              <option value="critical">{{ t('activity.severity.critical') }}</option>
+              <option value="high">{{ t('activity.severity.high') }}</option>
+              <option value="medium">{{ t('activity.severity.medium') }}</option>
+              <option value="low">{{ t('activity.severity.low') }}</option>
             </select>
           </div>
 
           <!-- Session Filter -->
           <div class="form-control min-w-[180px]">
             <label class="label py-1">
-              <span class="label-text text-xs">Session</span>
+              <span class="label-text text-xs">{{ t('activity.filters.session') }}</span>
             </label>
-            <select v-model="filterSession" class="select select-bordered select-sm" aria-label="Filter by session">
-              <option value="">All Sessions</option>
+            <select v-model="filterSession" class="select select-bordered select-sm" :aria-label="t('activity.filters.sessionAria')">
+              <option value="">{{ t('activity.filters.allSessions') }}</option>
               <option v-for="session in availableSessions" :key="session.id" :value="session.id">
                 {{ session.label }}
               </option>
@@ -439,7 +439,7 @@
                so the hint states the format the table itself prints (F35). -->
           <div class="form-control min-w-[160px]">
             <label class="label py-1" for="activity-filter-from">
-              <span class="label-text text-xs">From</span>
+              <span class="label-text text-xs">{{ t('activity.filters.from') }}</span>
             </label>
             <input
               id="activity-filter-from"
@@ -447,12 +447,12 @@
               v-model="filterStartDate"
               class="input input-bordered input-sm"
               :title="dateTimeFormatHint"
-              aria-label="Filter activity from date and time"
+              :aria-label="t('activity.filters.fromAria')"
             />
           </div>
           <div class="form-control min-w-[160px]">
             <label class="label py-1" for="activity-filter-to">
-              <span class="label-text text-xs">To</span>
+              <span class="label-text text-xs">{{ t('activity.filters.to') }}</span>
             </label>
             <input
               id="activity-filter-to"
@@ -460,7 +460,7 @@
               v-model="filterEndDate"
               class="input input-bordered input-sm"
               :title="dateTimeFormatHint"
-              aria-label="Filter activity to date and time"
+              :aria-label="t('activity.filters.toAria')"
             />
           </div>
 
@@ -470,7 +470,7 @@
             @click="clearFilters"
             class="btn btn-sm max-sm:min-h-11 btn-ghost"
           >
-            Clear Filters
+            {{ t('activity.filters.clearFilters') }}
           </button>
         </div>
 
@@ -486,23 +486,23 @@
           class="flex flex-wrap gap-x-6 gap-y-2 pt-3 mt-2 border-t border-base-300 text-xs text-base-content/60"
         >
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span class="font-medium text-base-content/70">Intent:</span>
+            <span class="font-medium text-base-content/70">{{ t('activity.legend.intent') }}</span>
             <span v-for="entry in INTENT_LEGEND" :key="entry.term" :title="entry.description">
               <UiIcon :name="entry.icon" class="w-4 h-4 inline" /> {{ entry.term }}
             </span>
           </div>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span class="font-medium text-base-content/70">Sensitive data:</span>
+            <span class="font-medium text-base-content/70">{{ t('activity.legend.sensitiveData') }}</span>
             <span v-for="entry in SENSITIVE_LEGEND" :key="entry.term" :title="entry.description">
               <UiIcon :name="entry.icon" class="w-4 h-4 inline" /> {{ entry.term }}
             </span>
-            <span class="opacity-70">— the number is how many detections that row carries.</span>
+            <span class="opacity-70">{{ t('activity.legend.sensitiveCount') }}</span>
           </div>
         </div>
         </div>
 
         <div class="flex justify-end">
-          <button type="button" class="btn btn-sm max-sm:min-h-11 btn-primary max-sm:min-h-11" data-test="activity-filters-close" @click="closeFilterPopover(true)">Done</button>
+          <button type="button" class="btn btn-sm max-sm:min-h-11 btn-primary max-sm:min-h-11" data-test="activity-filters-close" @click="closeFilterPopover(true)">{{ t('common.actions.done') }}</button>
         </div>
       </div>
     </div>
@@ -521,7 +521,7 @@
           aria-atomic="true"
           data-test="activity-live-region"
         >
-          Showing {{ displayRows.length }} of {{ sortedActivities.length }} activity records
+          {{ t('activity.table.liveRegion', { shown: displayRows.length, total: sortedActivities.length }) }}
         </p>
 
         <!-- Contradictory server/tool (rule 8, zcode review round 1, F2): no
@@ -530,8 +530,8 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
-          <span>Server and tool filters don't match — <code>server={{ filterServer }}</code> and <code>tool={{ filterTool }}</code> name different servers. Remove one to continue.</span>
-          <button class="btn btn-sm max-sm:min-h-11 btn-ghost" data-test="activity-scope-conflict-clear" @click="clearFilters">Clear filters</button>
+          <span>{{ t('activity.table.scopeConflict', { server: filterServer, tool: filterTool }) }}</span>
+          <button class="btn btn-sm max-sm:min-h-11 btn-ghost" data-test="activity-scope-conflict-clear" @click="clearFilters">{{ t('activity.table.clearFilters') }}</button>
         </div>
 
         <!-- Loading State -->
@@ -545,7 +545,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
           <span>{{ error }}</span>
-          <button @click="loadActivities" class="btn btn-sm max-sm:min-h-11 btn-ghost">Retry</button>
+          <button @click="loadActivities" class="btn btn-sm max-sm:min-h-11 btn-ghost">{{ t('common.actions.retry') }}</button>
         </div>
 
         <!-- Empty State -->
@@ -553,20 +553,20 @@
           <svg class="w-16 h-16 mx-auto mb-4 opacity-30" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
           </svg>
-          <p class="text-lg">{{ hasActiveFilters || scopeApplied ? 'No matching activities' : 'No activity records found' }}</p>
-          <p class="text-sm mt-1">{{ hasActiveFilters || scopeApplied ? 'Try adjusting your filters, or remove a profile, client or token chip above' : 'Activity will appear here as tools are called and actions are taken' }}</p>
+          <p class="text-lg">{{ hasActiveFilters || scopeApplied ? t('activity.table.emptyFiltered') : t('activity.table.empty') }}</p>
+          <p class="text-sm mt-1">{{ hasActiveFilters || scopeApplied ? t('activity.table.emptyFilteredHint') : t('activity.table.emptyHint') }}</p>
           <!-- T168: a refused attempt is a `policy_decision` row. The Tool calls
                view lists it by default; a Type filter without "Policy decision"
                hides it, so when the window holds some, say so. -->
           <div v-if="showBlockedOffer" class="mt-3" data-test="activity-empty-blocked-offer">
-            <p class="text-sm">Refused attempts are policy decisions, which the Type filter leaves out.</p>
+            <p class="text-sm">{{ t('activity.table.blockedOffer') }}</p>
             <button
               type="button"
               class="btn btn-sm max-sm:min-h-11 btn-outline mt-2"
               data-test="activity-empty-show-blocked"
               @click="showBlockedAttempts"
             >
-              Show {{ blockedAttemptCount }} blocked attempt{{ blockedAttemptCount === 1 ? '' : 's' }}
+              {{ t('activity.table.showBlocked', { count: blockedAttemptCount }, blockedAttemptCount) }}
             </button>
           </div>
         </div>
@@ -582,55 +582,55 @@
                tool name push Status off the edge (F14). -->
           <table class="table table-sm w-full" :class="isCalls ? 'table-fixed max-sm:[&_td]:px-1.5 max-sm:[&_th]:px-1.5' : 'table-fixed sm:table-auto'" data-test="activity-table">
             <caption class="sr-only">
-              Activity log — one row per proxied call, newest first. Updates automatically.
+              {{ t('activity.table.caption') }}
             </caption>
             <thead>
               <tr>
                 <th class="cursor-pointer hover:bg-base-200" :class="isCalls ? 'w-[4.75rem] sm:w-[11rem]' : ''" @click="sortBy('timestamp')">
-                  Time {{ getSortIndicator('timestamp') }}
+                  {{ t('activity.table.time') }} {{ getSortIndicator('timestamp') }}
                 </th>
                 <!-- Calls view (Spec 134 FR-045): time, tool, result, client, duration
                      and the row-open action. Everything else is in the row detail. -->
                 <template v-if="isCalls">
-                  <th data-test="activity-col-tool">Tool</th>
+                  <th data-test="activity-col-tool">{{ t('activity.table.tool') }}</th>
                   <th class="cursor-pointer hover:bg-base-200 w-[5rem] sm:w-24 xl:w-32" data-test="activity-col-result" @click="sortBy('status')">
-                    Result {{ getSortIndicator('status') }}
+                    {{ t('activity.table.result') }} {{ getSortIndicator('status') }}
                   </th>
-                  <th class="hidden md:table-cell md:w-36 xl:w-48" data-test="activity-col-client">Client</th>
+                  <th class="hidden md:table-cell md:w-36 xl:w-48" data-test="activity-col-client">{{ t('activity.table.client') }}</th>
                   <th class="hidden sm:table-cell sm:w-28 cursor-pointer hover:bg-base-200 whitespace-nowrap" data-test="activity-col-duration" @click="sortBy('duration_ms')">
-                    Duration {{ getSortIndicator('duration_ms') }}
+                    {{ t('activity.table.duration') }} {{ getSortIndicator('duration_ms') }}
                   </th>
                 </template>
                 <template v-else>
                 <th class="cursor-pointer hover:bg-base-200" :class="typeColumnClass" @click="sortBy('type')">
-                  Type {{ getSortIndicator('type') }}
+                  {{ t('activity.table.type') }} {{ getSortIndicator('type') }}
                 </th>
                 <th class="hidden sm:table-cell cursor-pointer hover:bg-base-200" @click="sortBy('server_name')">
-                  Server {{ getSortIndicator('server_name') }}
+                  {{ t('activity.table.server') }} {{ getSortIndicator('server_name') }}
                 </th>
                 <!-- Spec 108-j J10: who made the call and under which profile.
                      Folded away below lg (1024px); the detail drawer carries the same
                      chips in an "Attribution" section. From lg to xl the card is
                      ~670-790px with the sidebar open, so while Scope shows there,
                      Type and Duration fold instead (typeColumnClass). -->
-                <th v-if="hasScopeColumn" class="hidden lg:table-cell" data-test="activity-scope-col">Scope</th>
-                <th>Details</th>
-                <th v-if="hasSensitiveColumn" class="hidden lg:table-cell">Sensitive</th>
+                <th v-if="hasScopeColumn" class="hidden lg:table-cell" data-test="activity-scope-col">{{ t('activity.table.scope') }}</th>
+                <th>{{ t('activity.table.details') }}</th>
+                <th v-if="hasSensitiveColumn" class="hidden lg:table-cell">{{ t('activity.table.sensitive') }}</th>
                 <!-- Intent carries the declared reason, not a 52px icon slot. -->
-                <th v-if="hasIntentColumn" class="hidden lg:table-cell min-w-[11rem]">Intent</th>
+                <th v-if="hasIntentColumn" class="hidden lg:table-cell min-w-[11rem]">{{ t('activity.table.intent') }}</th>
                 <!-- A `success` row renders an sr-only label (zero width); floor the
                      column at the widest pill (F14 follow-up). -->
                 <th class="cursor-pointer hover:bg-base-200 min-w-[5.5rem]" @click="sortBy('status')">
-                  Status {{ getSortIndicator('status') }}
+                  {{ t('activity.table.status') }} {{ getSortIndicator('status') }}
                 </th>
                 <!-- A run's span ("120ms – 4.2s") must not wrap and clip (109-k scenario 6). -->
                 <th class="cursor-pointer hover:bg-base-200 min-w-[4.5rem] whitespace-nowrap" :class="durationColumnClass" @click="sortBy('duration_ms')">
-                  Duration {{ getSortIndicator('duration_ms') }}
+                  {{ t('activity.table.duration') }} {{ getSortIndicator('duration_ms') }}
                 </th>
                 </template>
                 <!-- Row-open chevron. Kept at every width: it is the actual
                      named, keyboard-operable control for the row (F30). -->
-                <th class="w-12 max-sm:w-14"><span class="sr-only">Open details</span></th>
+                <th class="w-12 max-sm:w-14"><span class="sr-only">{{ t('activity.table.openDetails') }}</span></th>
               </tr>
             </thead>
             <!--
@@ -676,14 +676,14 @@
                       v-if="isChildCall(row.activity)"
                       data-test="activity-child-badge"
                       class="badge badge-xs badge-ghost shrink-0 font-normal text-base-content/60"
-                      title="Sub-call dispatched by a code_execution run"
-                    >↳ via code_execution</span>
+                      :title="t('activity.row.subCallTitle')"
+                    >{{ t('activity.row.viaCodeExecution') }}</span>
                     <span
                       v-if="isCodeExecutionActivity(row.activity)"
                       data-test="activity-parent-badge"
                       class="text-sm opacity-60 shrink-0"
-                      title="Sandboxed script run — may have dispatched sub-calls"
-                    ><UiIcon name="puzzle" class="w-4 h-4" label="Sandboxed script run" /></span>
+                      :title="t('activity.row.sandboxedTitle')"
+                    ><UiIcon name="puzzle" class="w-4 h-4" :label="t('activity.row.sandboxedLabel')" /></span>
                     <span
                       v-if="row.activity.type === 'tool_quarantine_change' && row.runCount > 1"
                       class="text-sm truncate"
@@ -714,8 +714,8 @@
                       class="badge badge-sm badge-ghost shrink-0 gap-1 hover:bg-base-300 max-sm:min-h-11 max-sm:px-3"
                       :aria-expanded="isRunExpanded(row.key)"
                       :title="isRunExpanded(row.key)
-                        ? 'Collapse these repeated calls'
-                        : `${row.runCount} consecutive identical calls — click to expand`"
+                        ? t('activity.row.collapseRun')
+                        : t('activity.row.expandRun', { count: row.runCount }, row.runCount)"
                       @click.stop="toggleRun(row.key)"
                     >
                       ×{{ row.runCount }}
@@ -726,7 +726,7 @@
                       v-if="row.reasonsVary"
                       data-test="activity-run-reasons-vary"
                       class="text-xs text-base-content/40 shrink-0"
-                      title="Calls in this run declared different reasons — expand the run and open a call to read them"
+                      :title="t('activity.row.reasonsVaryCalls')"
                     >+…</span>
                   </div>
                 </td>
@@ -750,17 +750,17 @@
                       v-if="isChildCall(row.activity)"
                       data-test="activity-child-badge"
                       class="badge badge-xs badge-ghost w-fit font-normal text-base-content/60"
-                      title="Sub-call dispatched by a code_execution run"
+                      :title="t('activity.row.subCallTitle')"
                     >
-                      ↳ via code_execution
+                      {{ t('activity.row.viaCodeExecution') }}
                     </span>
                     <span
                       v-else-if="showParentBadgeInTypeColumn(row.activity)"
                       data-test="activity-parent-badge"
                       class="badge badge-xs badge-ghost w-fit font-normal text-base-content/60"
-                      title="Sandboxed script run — may have dispatched sub-calls"
+                      :title="t('activity.row.sandboxedTitle')"
                     >
-                      <UiIcon name="puzzle" class="w-3 h-3 inline" /> code_execution
+                      <UiIcon name="puzzle" class="w-3 h-3 inline" /> <span data-i18n-ignore>code_execution</span>
                     </span>
                   </div>
                 </td>
@@ -797,9 +797,9 @@
                       v-if="isCodeExecutionActivity(row.activity) && !showParentBadgeInTypeColumn(row.activity)"
                       data-test="activity-parent-badge"
                       class="text-sm opacity-50 shrink-0"
-                      title="Sandboxed script run — may have dispatched sub-calls"
+                      :title="t('activity.row.sandboxedTitle')"
                     >
-                      <UiIcon name="puzzle" class="w-4 h-4" label="Sandboxed script run" />
+                      <UiIcon name="puzzle" class="w-4 h-4" :label="t('activity.row.sandboxedLabel')" />
                     </span>
                     <!--
                       Acceptance scenario 6 (Spec 109-k): a folded
@@ -860,8 +860,8 @@
                       class="badge badge-sm badge-ghost shrink-0 gap-1 hover:bg-base-300"
                       :aria-expanded="isRunExpanded(row.key)"
                       :title="isRunExpanded(row.key)
-                        ? 'Collapse these repeated calls'
-                        : `${row.runCount} consecutive identical calls — click to expand`"
+                        ? t('activity.row.collapseRun')
+                        : t('activity.row.expandRun', { count: row.runCount }, row.runCount)"
                       @click.stop="toggleRun(row.key)"
                     >
                       ×{{ row.runCount }}
@@ -885,7 +885,7 @@
                         panel carries the visible legend.
                       -->
                       <span class="sr-only">
-                        {{ row.activity.max_severity || 'unknown' }}-severity sensitive data detected
+                        {{ t('activity.row.sensitiveDetected', { severity: row.activity.max_severity || t('activity.severity.unknown') }) }}
                       </span>
                     </span>
                   </div>
@@ -925,7 +925,7 @@
                       v-if="row.reasonsVary"
                       data-test="activity-run-reasons-vary"
                       class="text-xs text-base-content/40 shrink-0"
-                      title="Calls in this run declared different reasons — expand to read them"
+                      :title="t('activity.row.reasonsVaryExpand')"
                     >
                       +…
                     </span>
@@ -964,7 +964,7 @@
                     fill="currentColor"
                     aria-hidden="true"
                   >
-                    <title>Success</title>
+                    <title>{{ t('activity.status.success') }}</title>
                     <path fill-rule="evenodd" d="M16.7 5.3a1 1 0 010 1.4l-7.5 7.5a1 1 0 01-1.4 0L3.3 9.7a1 1 0 111.4-1.4l3.8 3.8 6.8-6.8a1 1 0 011.4 0z" clip-rule="evenodd" />
                   </svg>
                   <span v-if="!statusPresentation(row.activity.status).pill" data-test="activity-status" class="sr-only">
@@ -978,20 +978,20 @@
                     type="button"
                     class="btn btn-ghost btn-xs min-h-6 hidden xl:inline-flex ml-1"
                     :data-test="`activity-row-why-${row.activity.id}`"
-                    :aria-label="`Why was ${row.activity.tool_name} blocked?`"
+                    :aria-label="t('activity.row.whyAria', { tool: row.activity.tool_name })"
                     @click.stop="openExplain(row.activity)"
-                  >Why?</button>
+                  >{{ t('activity.row.why') }}</button>
                   <!-- The Sensitive column's at-a-glance mark; the detail has the rest. -->
                   <span
                     v-if="isCalls && row.activity.has_sensitive_data"
                     data-test="activity-sensitive-mark"
                     class="inline-flex align-middle ml-1"
                     :class="row.activity.max_severity === 'critical' ? 'text-error' : 'text-warning'"
-                    :title="`${row.activity.max_severity || 'unknown'}-severity sensitive data detected`"
+                    :title="t('activity.row.sensitiveDetected', { severity: row.activity.max_severity || t('activity.severity.unknown') })"
                   >
                     <UiIcon :name="getSeverityIcon(row.activity.max_severity)" class="w-4 h-4" />
                     <span class="text-xs ml-0.5" aria-hidden="true">{{ row.activity.detection_types?.length || 0 }}</span>
-                    <span class="sr-only">{{ row.activity.max_severity || 'unknown' }}-severity sensitive data detected, {{ row.activity.detection_types?.length || 0 }} detection types</span>
+                    <span class="sr-only">{{ t('activity.row.sensitiveDetectedWithTypes', { severity: row.activity.max_severity || t('activity.severity.unknown'), n: row.activity.detection_types?.length || 0 }) }}</span>
                   </span>
                 </td>
                 <td v-if="isCalls" class="hidden md:table-cell" data-test="activity-cell-client">
@@ -999,7 +999,7 @@
                 </td>
                 <td class="whitespace-nowrap" :class="isCalls ? 'hidden sm:table-cell' : durationColumnClass">
                   <!-- A run reports the SPAN its members took, not one member's. -->
-                  <span v-if="row.runDuration" class="text-sm whitespace-nowrap" :title="`${row.runCount} calls`">
+                  <span v-if="row.runDuration" class="text-sm whitespace-nowrap" :title="t('activity.row.runCalls', { count: row.runCount }, row.runCount)">
                     {{ row.runDuration }}
                   </span>
                   <span v-else-if="activityDurationMs(row.activity) !== undefined" class="text-sm whitespace-nowrap" data-test="activity-duration">
@@ -1010,7 +1010,7 @@
                 <td class="w-12 max-sm:w-14">
                   <button
                     class="btn btn-xs max-sm:min-h-11 btn-ghost max-sm:min-h-11 max-sm:min-w-11"
-                    :aria-label="`Open details for ${formatType(row.activity.type)} at ${formatTimestamp(row.activity.timestamp)}`"
+                    :aria-label="t('activity.row.openDetailsAria', { type: formatType(row.activity.type), time: formatTimestamp(row.activity.timestamp) })"
                     :data-test="`activity-open-${row.activity.id}`"
                     @click.stop="selectActivity(row.activity)"
                   >
@@ -1032,9 +1032,9 @@
               log would be its own small lie.
             -->
             <div class="text-sm text-base-content/60" data-test="activity-pagination-summary">
-              Showing {{ (currentPage - 1) * pageSize + 1 }}-{{ Math.min(currentPage * pageSize, runs.length) }} of {{ runs.length }}
+              {{ t('activity.pagination.showing', { from: (currentPage - 1) * pageSize + 1, to: Math.min(currentPage * pageSize, runs.length), total: runs.length }) }}
               <span v-if="foldedRowCount > 0">
-                ({{ sortedActivities.length }} rows, repeats folded)
+                {{ t('activity.pagination.folded', { count: sortedActivities.length }, sortedActivities.length) }}
               </span>
             </div>
             <div class="join">
@@ -1074,12 +1074,12 @@
               <select
                 v-model.number="pageSize"
                 class="select select-bordered select-sm"
-                aria-label="Rows per page"
+                :aria-label="t('activity.pagination.rowsPerPage')"
               >
-                <option :value="10">10 / page</option>
-                <option :value="25">25 / page</option>
-                <option :value="50">50 / page</option>
-                <option :value="100">100 / page</option>
+                <option :value="10">{{ t('activity.pagination.perPage', { n: 10 }) }}</option>
+                <option :value="25">{{ t('activity.pagination.perPage', { n: 25 }) }}</option>
+                <option :value="50">{{ t('activity.pagination.perPage', { n: 50 }) }}</option>
+                <option :value="100">{{ t('activity.pagination.perPage', { n: 100 }) }}</option>
               </select>
             </div>
           </div>
@@ -1094,7 +1094,7 @@
       :open="explain !== null"
       :subject="explain?.subject ?? { kind: 'client', name: '' }"
       :tool="explain?.tool"
-      title="Why is this blocked?"
+      :title="t('activity.drawer.whyBlockedTitle')"
       :note="explain?.note"
       @close="explain = null"
     />
@@ -1102,7 +1102,7 @@
     <div class="drawer drawer-end">
       <input id="activity-detail-drawer" type="checkbox" class="drawer-toggle" v-model="showDetailDrawer" />
       <div class="drawer-side z-50">
-        <label for="activity-detail-drawer" aria-label="close sidebar" class="drawer-overlay"></label>
+        <label for="activity-detail-drawer" :aria-label="t('activity.drawer.closeSidebar')" class="drawer-overlay"></label>
         <div ref="detailPanelEl" tabindex="-1" class="bg-base-100 w-full max-w-[500px] min-h-full p-6 focus:outline-none" data-test="activity-detail-panel">
           <div v-if="selectedActivity" class="space-y-4">
             <!-- Header -->
@@ -1123,7 +1123,7 @@
 
             <!-- Status — same quiet-success treatment as the table column. -->
             <div class="flex items-center gap-2">
-              <span class="text-sm text-base-content/60">Status:</span>
+              <span class="text-sm text-base-content/60">{{ t('activity.drawer.status') }}</span>
               <span
                 data-test="activity-detail-status"
                 :class="statusPresentation(selectedActivity.status).className"
@@ -1135,22 +1135,22 @@
             <!-- Metadata -->
             <div class="space-y-3">
               <div v-if="selectedActivity.id" class="flex gap-2">
-                <span class="text-sm text-base-content/60 w-24 shrink-0">ID:</span>
+                <span class="text-sm text-base-content/60 w-24 shrink-0">{{ t('activity.drawer.id') }}</span>
                 <code class="text-xs bg-base-200 px-2 py-1 rounded break-all">{{ selectedActivity.id }}</code>
               </div>
               <!-- Spec 134 FR-049: the cells the calls table no longer has. -->
               <div class="flex gap-2" data-test="activity-detail-type">
-                <span class="text-sm text-base-content/60 w-24 shrink-0">Type:</span>
+                <span class="text-sm text-base-content/60 w-24 shrink-0">{{ t('activity.drawer.type') }}</span>
                 <span class="text-sm flex items-center gap-1.5">
                   <UiIcon :name="getTypeIcon(selectedActivity.type)" class="w-4 h-4" />{{ formatType(selectedActivity.type) }}
                 </span>
               </div>
               <div v-if="detailsSummary(selectedActivity)" class="flex gap-2" data-test="activity-detail-details">
-                <span class="text-sm text-base-content/60 w-24 shrink-0">Details:</span>
+                <span class="text-sm text-base-content/60 w-24 shrink-0">{{ t('activity.drawer.details') }}</span>
                 <span class="text-sm break-words min-w-0">{{ detailsSummary(selectedActivity) }}</span>
               </div>
               <div v-if="selectedActivity.server_name" class="flex gap-2">
-                <span class="text-sm text-base-content/60 w-24 shrink-0">Server:</span>
+                <span class="text-sm text-base-content/60 w-24 shrink-0">{{ t('activity.drawer.server') }}</span>
                 <router-link :to="serverDetailPath(selectedActivity.server_name)" class="link link-primary text-sm">
                   {{ selectedActivity.server_name }}
                 </router-link>
@@ -1159,14 +1159,14 @@
                   :to="serverDetailPath(selectedActivity.server_name, 'instructions')"
                   class="link text-sm"
                   data-test="activity-open-instructions"
-                >Open instructions</router-link>
+                >{{ t('activity.drawer.openInstructions') }}</router-link>
               </div>
               <div v-if="selectedActivity.tool_name" class="flex gap-2">
-                <span class="text-sm text-base-content/60 w-24 shrink-0">Tool:</span>
+                <span class="text-sm text-base-content/60 w-24 shrink-0">{{ t('activity.drawer.tool') }}</span>
                 <code class="text-sm bg-base-200 px-2 py-1 rounded">{{ selectedActivity.tool_name }}</code>
               </div>
               <div v-if="activityDurationMs(selectedActivity) !== undefined" class="flex gap-2">
-                <span class="text-sm text-base-content/60 w-24 shrink-0">Duration:</span>
+                <span class="text-sm text-base-content/60 w-24 shrink-0">{{ t('activity.drawer.duration') }}</span>
                 <span class="text-sm" data-test="activity-detail-duration">{{ formatDuration(activityDurationMs(selectedActivity)!) }}</span>
               </div>
               <!--
@@ -1176,7 +1176,7 @@
                 and offers the Sessions page that owns it.
               -->
               <div v-if="selectedActivity.session_id" class="flex gap-2 items-start">
-                <span class="text-sm text-base-content/60 w-24 shrink-0">Session:</span>
+                <span class="text-sm text-base-content/60 w-24 shrink-0">{{ t('activity.drawer.session') }}</span>
                 <div class="flex flex-wrap items-center gap-2 min-w-0">
                   <code class="text-xs bg-base-200 px-2 py-1 rounded break-all">{{ selectedActivity.session_id }}</code>
                   <button
@@ -1185,14 +1185,14 @@
                     class="btn btn-xs max-sm:min-h-11 btn-outline"
                     @click="filterBySession(selectedActivity)"
                   >
-                    Filter this log
+                    {{ t('activity.drawer.filterThisLog') }}
                   </button>
                   <router-link
                     data-test="activity-view-session"
                     class="btn btn-xs max-sm:min-h-11 btn-outline"
                     :to="{ name: 'sessions' }"
                   >
-                    Open Sessions
+                    {{ t('activity.drawer.openSessions') }}
                   </router-link>
                 </div>
               </div>
@@ -1200,26 +1200,26 @@
                    and upstream events around it. Not for a row of a type the
                    timeline never holds (a client request, a skill row). -->
               <div v-if="hasTimelineRow(selectedActivity)" class="flex gap-2 items-start">
-                <span class="text-sm text-base-content/60 w-24 shrink-0">Timeline:</span>
+                <span class="text-sm text-base-content/60 w-24 shrink-0">{{ t('activity.drawer.timeline') }}</span>
                 <router-link
                   data-test="activity-open-timeline"
                   class="btn btn-xs max-sm:min-h-11 btn-outline"
                   :to="timelineLinkFor(selectedActivity)"
                   @click="onOpenTimelineClick"
                 >
-                  Open in session timeline
+                  {{ t('activity.drawer.openInTimeline') }}
                 </router-link>
               </div>
               <div v-if="selectedActivity.source" class="flex gap-2">
-                <span class="text-sm text-base-content/60 w-24 shrink-0">Source:</span>
+                <span class="text-sm text-base-content/60 w-24 shrink-0">{{ t('activity.drawer.source') }}</span>
                 <span class="badge badge-sm badge-outline">{{ selectedActivity.source }}</span>
               </div>
               <div v-if="selectedActivity.request_id" class="flex gap-2">
-                <span class="text-sm text-base-content/60 w-24 shrink-0">Request ID:</span>
+                <span class="text-sm text-base-content/60 w-24 shrink-0">{{ t('activity.drawer.requestId') }}</span>
                 <code class="text-xs bg-base-200 px-2 py-1 rounded break-all">{{ selectedActivity.request_id }}</code>
               </div>
               <div v-if="selectedActivity.parent_id" class="flex gap-2">
-                <span class="text-sm text-base-content/60 w-24 shrink-0">Parent call:</span>
+                <span class="text-sm text-base-content/60 w-24 shrink-0">{{ t('activity.drawer.parentCall') }}</span>
                 <code class="text-xs bg-base-200 px-2 py-1 rounded break-all">{{ selectedActivity.parent_id }}</code>
               </div>
             </div>
@@ -1228,7 +1228,7 @@
                  for a blocked call the two ways forward. Below md this is the
                  only place the chips and the actions appear. -->
             <div class="space-y-2" data-test="activity-drawer-attribution">
-              <h4 class="text-sm font-semibold text-base-content/70">Attribution</h4>
+              <h4 class="text-sm font-semibold text-base-content/70">{{ t('activity.drawer.attribution') }}</h4>
               <AttributionChips :record="selectedActivity" :test-id="`drawer-${selectedActivity.id}`" />
               <div v-if="canExplain(selectedActivity) || profileAction(selectedActivity)" class="flex flex-wrap items-center gap-2">
                 <router-link
@@ -1241,14 +1241,14 @@
                   v-else-if="missingProfileName(selectedActivity)"
                   class="text-sm text-base-content/60"
                   data-test="activity-profile-missing"
-                >Profile {{ missingProfileName(selectedActivity) }} no longer exists</span>
+                >{{ t('activity.drawer.profileMissing', { profile: missingProfileName(selectedActivity) }) }}</span>
                 <button
                   v-if="canExplain(selectedActivity)"
                   type="button"
                   class="btn btn-sm max-sm:min-h-11 btn-outline"
                   :data-test="`activity-why-${selectedActivity.id}`"
                   @click="openExplain(selectedActivity)"
-                >Why?</button>
+                >{{ t('activity.row.why') }}</button>
               </div>
             </div>
 
@@ -1267,7 +1267,7 @@
                 class="btn btn-sm max-sm:min-h-11 btn-outline"
                 @click="viewSubCalls(selectedActivity)"
               >
-                ↳ View sub-calls ({{ subCallCount(selectedActivity) }})
+                {{ t('activity.drawer.viewSubCalls', { n: subCallCount(selectedActivity) }) }}
               </button>
               <button
                 v-if="isChildCall(selectedActivity)"
@@ -1275,7 +1275,7 @@
                 class="btn btn-sm max-sm:min-h-11 btn-outline"
                 @click="viewParentCall(selectedActivity)"
               >
-                ↰ View parent call
+                {{ t('activity.drawer.viewParentCall') }}
               </button>
             </div>
 
@@ -1283,22 +1283,22 @@
             <div v-if="selectedActivity.has_sensitive_data">
               <h4 class="font-semibold mb-2 text-warning flex items-center gap-2">
                 <UiIcon :name="getSeverityIcon(selectedActivity.max_severity)" class="w-4 h-4" />
-                Sensitive Data Detected
+                {{ t('activity.sensitive.heading') }}
               </h4>
               <div class="alert" :class="selectedActivity.max_severity === 'critical' ? 'alert-error' : 'alert-warning'">
                 <div class="flex flex-col gap-2 w-full text-inherit">
                   <div class="flex items-center gap-2">
-                    <span class="font-semibold">Severity:</span>
+                    <span class="font-semibold">{{ t('activity.sensitive.severity') }}</span>
                     <span class="badge" :class="getSeverityBadgeClass(selectedActivity.max_severity)">
-                      <UiIcon :name="getSeverityIcon(selectedActivity.max_severity)" class="w-3 h-3 inline" /> {{ selectedActivity.max_severity || 'unknown' }}
+                      <UiIcon :name="getSeverityIcon(selectedActivity.max_severity)" class="w-3 h-3 inline" /> {{ selectedActivity.max_severity || t('activity.severity.unknown') }}
                     </span>
                   </div>
                   <div class="flex items-center gap-2" data-test="activity-detail-sensitive-count">
-                    <span class="font-semibold">Detections on this row:</span>
+                    <span class="font-semibold">{{ t('activity.sensitive.detectionsOnRow') }}</span>
                     <span>{{ selectedActivity.detection_types?.length || 0 }}</span>
                   </div>
                   <div v-if="selectedActivity.detection_types && selectedActivity.detection_types.length > 0" class="flex flex-col gap-1">
-                    <span class="font-semibold">Detection Types:</span>
+                    <span class="font-semibold">{{ t('activity.sensitive.detectionTypes') }}</span>
                     <div class="flex flex-wrap gap-1">
                       <span
                         v-for="dtype in selectedActivity.detection_types"
@@ -1310,7 +1310,7 @@
                     </div>
                   </div>
                   <div v-if="selectedActivity.metadata?.sensitive_data_detection" class="flex flex-col gap-1">
-                    <span class="font-semibold">Detections:</span>
+                    <span class="font-semibold">{{ t('activity.sensitive.detections') }}</span>
                     <div class="text-sm space-y-1">
                       <div
                         v-for="(detection, idx) in (selectedActivity.metadata.sensitive_data_detection.detections || [])"
@@ -1321,8 +1321,8 @@
                           {{ detection.severity }}
                         </span>
                         <span class="font-mono text-xs text-inherit">{{ detection.type }}</span>
-                        <span class="text-inherit/70 text-xs">in {{ detection.location }}</span>
-                        <span v-if="detection.is_likely_example" class="badge badge-xs badge-ghost">example</span>
+                        <span class="text-inherit/70 text-xs">{{ t('activity.sensitive.inLocation', { location: detection.location }) }}</span>
+                        <span v-if="detection.is_likely_example" class="badge badge-xs badge-ghost">{{ t('activity.sensitive.example') }}</span>
                       </div>
                     </div>
                   </div>
@@ -1332,9 +1332,8 @@
                        screenshot and screen-share. Say so, so the mask does not
                        read as a rendering glitch. -->
                   <div class="text-xs text-inherit/80" data-test="sensitive-mask-note">
-                    Detected values are masked below (e.g. <code class="font-mono">AKIA…****</code>). Full values are
-                    only available from the explicit export:
-                    <code class="font-mono">mcpproxy activity export --include-bodies</code>.
+                    {{ t('activity.sensitive.maskNoteBefore') }} <code class="font-mono">AKIA…****</code>{{ t('activity.sensitive.maskNoteMiddle') }}
+                    <code class="font-mono">mcpproxy activity export --include-bodies</code>{{ t('activity.sensitive.maskNoteAfter') }}
                   </div>
                 </div>
               </div>
@@ -1350,24 +1349,23 @@
             <div v-if="isSecurityScanActivity(selectedActivity)" data-test="activity-scan-verdict">
               <h4 class="font-semibold mb-2 flex items-center gap-2">
                 <UiIcon name="shield" class="w-4 h-4" />
-                Scan Verdict
+                {{ t('activity.scan.heading') }}
               </h4>
               <div class="bg-base-200 rounded p-3 space-y-3">
                 <div class="flex items-center gap-2 flex-wrap">
-                  <span class="text-sm text-base-content/60">Result:</span>
+                  <span class="text-sm text-base-content/60">{{ t('activity.scan.result') }}</span>
                   <span
                     class="badge badge-sm"
                     :class="selectedActivity.status === 'error' ? 'badge-error' : 'badge-success'"
                   >
-                    {{ selectedActivity.status === 'error' ? 'scan failed' : 'scan completed' }}
+                    {{ selectedActivity.status === 'error' ? t('activity.scan.failed') : t('activity.scan.completed') }}
                   </span>
                   <span
                     v-if="selectedActivity.status !== 'error' && hasScanFindingsSummary(selectedActivity.metadata)"
                     class="text-sm"
                     :class="scanFindingsTotal(selectedActivity.metadata) > 0 ? 'text-warning' : 'text-base-content/60'"
                   >
-                    {{ scanFindingsTotal(selectedActivity.metadata) }}
-                    finding{{ scanFindingsTotal(selectedActivity.metadata) === 1 ? '' : 's' }}
+                    {{ t('activity.scan.findingCount', { count: scanFindingsTotal(selectedActivity.metadata) }, scanFindingsTotal(selectedActivity.metadata)) }}
                   </span>
                 </div>
                 <!--
@@ -1383,7 +1381,7 @@
                   class="flex items-center gap-1 flex-wrap"
                 >
                   <span class="text-sm text-base-content/60">
-                    {{ selectedActivity.status === 'error' ? 'Found before the failure:' : 'By severity:' }}
+                    {{ selectedActivity.status === 'error' ? t('activity.scan.foundBeforeFailure') : t('activity.scan.bySeverity') }}
                   </span>
                   <span
                     v-for="entry in scanFindingsRollup(selectedActivity.metadata)"
@@ -1397,7 +1395,7 @@
                     v-if="selectedActivity.status === 'error'"
                     class="text-xs text-base-content/50 basis-full"
                   >
-                    The scan did not complete, so this is not the whole picture.
+                    {{ t('activity.scan.incomplete') }}
                   </span>
                 </div>
                 <!--
@@ -1412,15 +1410,14 @@
                   data-test="activity-scan-clean"
                   class="text-sm text-base-content/60"
                 >
-                  No findings — the scanners had nothing to report for this server.
+                  {{ t('activity.scan.clean') }}
                 </p>
                 <p
                   v-else-if="selectedActivity.status !== 'error'"
                   data-test="activity-scan-no-summary"
                   class="text-sm text-base-content/60"
                 >
-                  This record carries no findings summary, which is not the same as a clean
-                  result — open the Security page for the current verdict.
+                  {{ t('activity.scan.noSummary') }}
                 </p>
                 <div class="flex flex-wrap gap-2 pt-1">
                   <router-link
@@ -1429,14 +1426,14 @@
                     class="btn btn-sm max-sm:min-h-11 btn-outline"
                     :to="serverDetailPath(selectedActivity.server_name)"
                   >
-                    Open {{ selectedActivity.server_name }}
+                    {{ t('activity.scan.openServer', { server: selectedActivity.server_name }) }}
                   </router-link>
                   <router-link
                     data-test="activity-scan-open-security"
                     class="btn btn-sm max-sm:min-h-11 btn-outline"
                     to="/security"
                   >
-                    Security &amp; scan reports
+                    {{ t('activity.scan.openSecurity') }}
                   </router-link>
                 </div>
               </div>
@@ -1446,36 +1443,36 @@
             <div v-if="isPreflightActivity(selectedActivity)">
               <h4 class="font-semibold mb-2 flex items-center gap-2">
                 <UiIcon name="send" class="w-4 h-4" />
-                Preflight Verdict
+                {{ t('activity.preflight.heading') }}
               </h4>
               <div class="bg-base-200 rounded p-3 space-y-3">
                 <div class="flex items-center gap-2 flex-wrap">
-                  <span class="text-sm text-base-content/60">Verdict:</span>
+                  <span class="text-sm text-base-content/60">{{ t('activity.preflight.verdict') }}</span>
                   <span
                     class="badge badge-sm"
                     :class="getPreflightVerdictBadgeClass(selectedActivity.metadata?.verdict)"
                   >
-                    {{ selectedActivity.metadata?.verdict || 'unknown' }}
+                    {{ selectedActivity.metadata?.verdict || t('activity.severity.unknown') }}
                   </span>
                   <span class="text-sm text-base-content/60">
-                    {{ preflightIdsCount(selectedActivity.metadata) }} tool(s) checked
+                    {{ t('activity.preflight.toolsChecked', { count: preflightIdsCount(selectedActivity.metadata) }, preflightIdsCount(selectedActivity.metadata)) }}
                   </span>
                 </div>
                 <div
                   v-if="preflightReasonRollup(selectedActivity.metadata).length > 0"
                   class="flex items-center gap-1 flex-wrap"
                 >
-                  <span class="text-sm text-base-content/60">Reasons:</span>
+                  <span class="text-sm text-base-content/60">{{ t('activity.preflight.reasons') }}</span>
                   <span
                     v-for="entry in preflightReasonRollup(selectedActivity.metadata)"
                     :key="entry.reason"
                     class="badge badge-sm badge-outline"
                   >
-                    {{ entry.reason }} x{{ entry.count }}
+                    {{ entry.reason }} <span data-i18n-ignore>x{{ entry.count }}</span>
                   </span>
                 </div>
                 <div v-if="preflightPerTool(selectedActivity.metadata).length > 0" class="space-y-1">
-                  <span class="text-sm text-base-content/60">Tools:</span>
+                  <span class="text-sm text-base-content/60">{{ t('activity.preflight.tools') }}</span>
                   <div
                     v-for="(tool, idx) in preflightPerTool(selectedActivity.metadata)"
                     :key="`${tool.id}-${idx}`"
@@ -1505,8 +1502,8 @@
               <h4 class="font-semibold">{{ profileChangeLabel(selectedActivity.metadata) }}</h4>
               <p class="text-sm">{{ credentialLifecycleSummary(selectedActivity.metadata) }}</p>
               <div class="flex flex-wrap gap-x-3 text-sm">
-                <router-link v-if="credentialLifecycleLinks(selectedActivity.metadata).identity" class="link" data-test="activity-credential-identity-link" :to="credentialLifecycleLinks(selectedActivity.metadata).identity!">Open identity</router-link>
-                <router-link v-if="credentialLifecycleLinks(selectedActivity.metadata).profile" class="link" data-test="activity-credential-profile-link" :to="`/profiles/${encodeURIComponent(credentialLifecycleLinks(selectedActivity.metadata).profile!)}`">Open profile</router-link>
+                <router-link v-if="credentialLifecycleLinks(selectedActivity.metadata).identity" class="link" data-test="activity-credential-identity-link" :to="credentialLifecycleLinks(selectedActivity.metadata).identity!">{{ t('activity.drawer.openIdentity') }}</router-link>
+                <router-link v-if="credentialLifecycleLinks(selectedActivity.metadata).profile" class="link" data-test="activity-credential-profile-link" :to="`/profiles/${encodeURIComponent(credentialLifecycleLinks(selectedActivity.metadata).profile!)}`">{{ t('activity.drawer.openProfile') }}</router-link>
               </div>
             </div>
             <div v-if="!isPreflightActivity(selectedActivity) && (selectedActivity.type === 'policy_decision' || selectedActivity.status === 'blocked')">
@@ -1514,24 +1511,24 @@
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                 </svg>
-                Policy Decision
+                {{ t('activity.policy.heading') }}
               </h4>
               <div class="alert alert-warning">
                 <div class="flex flex-col gap-2 w-full">
                   <div class="flex items-center gap-2">
-                    <span class="font-semibold">Decision:</span>
+                    <span class="font-semibold">{{ t('activity.policy.decision') }}</span>
                     <span class="badge badge-warning" data-test="activity-policy-decision">{{ policyDecisionLabel(selectedActivity.metadata?.decision || selectedActivity.status) }}</span>
                   </div>
                   <div v-if="selectedActivity.metadata?.reason" class="flex flex-col gap-1">
-                    <span class="font-semibold">Reason:</span>
+                    <span class="font-semibold">{{ t('activity.policy.reason') }}</span>
                     <span class="text-sm">{{ selectedActivity.metadata.reason }}</span>
                   </div>
                   <div v-else-if="selectedActivity.metadata?.policy_rule" class="flex flex-col gap-1">
-                    <span class="font-semibold">Policy Rule:</span>
+                    <span class="font-semibold">{{ t('activity.policy.policyRule') }}</span>
                     <span class="text-sm">{{ selectedActivity.metadata.policy_rule }}</span>
                   </div>
                   <div v-else class="text-sm italic">
-                    Tool call was blocked by security policy
+                    {{ t('activity.policy.blockedByPolicy') }}
                   </div>
                 </div>
               </div>
@@ -1539,60 +1536,60 @@
                    link and Fix this. Only a row carrying policy_rule: the server
                    leaves it out for a reader that may not see the rule. -->
               <div v-if="selectedActivity.policy_rule" class="mt-3 rounded-box border border-base-300 p-3">
-                <h5 class="font-semibold text-sm mb-2">Policy rule</h5>
+                <h5 class="font-semibold text-sm mb-2">{{ t('activity.policyChange.heading') }}</h5>
                 <RuleReference :key="selectedActivity.id" :refusal="selectedActivity.policy_rule" :decision-id="selectedActivity.id" :can-fix="isPolicyRefusal(selectedActivity.status)" />
               </div>
             </div>
 
             <!-- Spec 149 FR-046: one attempt to change the policy. -->
             <div v-if="selectedActivity.type === 'policy_change' && selectedActivity.policy_change" class="space-y-2" data-test="activity-policy-change">
-              <h4 class="font-semibold">Policy change</h4>
+              <h4 class="font-semibold">{{ t('activity.policyChange.heading') }}</h4>
               <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-                <dt class="font-semibold">Outcome</dt>
+                <dt class="font-semibold">{{ t('activity.policyChange.outcome') }}</dt>
                 <dd data-test="activity-policy-change-outcome">{{ policyChangeOutcomeText(selectedActivity.policy_change.outcome) }}</dd>
-                <dt class="font-semibold">Door</dt>
+                <dt class="font-semibold">{{ t('activity.policyChange.door') }}</dt>
                 <dd>{{ selectedActivity.policy_change.door }}</dd>
                 <template v-if="selectedActivity.policy_change.actor_kind || selectedActivity.policy_change.actor_name">
-                  <dt class="font-semibold">By</dt>
+                  <dt class="font-semibold">{{ t('activity.policyChange.by') }}</dt>
                   <dd>{{ [selectedActivity.policy_change.actor_kind, selectedActivity.policy_change.actor_name].filter(Boolean).join(' ') }}</dd>
                 </template>
                 <template v-if="selectedActivity.policy_change.base">
-                  <dt class="font-semibold">Base</dt>
-                  <dd>revision {{ selectedActivity.policy_change.base }}</dd>
+                  <dt class="font-semibold">{{ t('activity.policyChange.base') }}</dt>
+                  <dd>{{ t('activity.policyChange.revisionLabel', { n: selectedActivity.policy_change.base }) }}</dd>
                 </template>
                 <template v-if="selectedActivity.policy_change.revision">
-                  <dt class="font-semibold">New</dt>
-                  <dd>revision {{ selectedActivity.policy_change.revision }}</dd>
+                  <dt class="font-semibold">{{ t('activity.policyChange.new') }}</dt>
+                  <dd>{{ t('activity.policyChange.revisionLabel', { n: selectedActivity.policy_change.revision }) }}</dd>
                 </template>
                 <template v-if="selectedActivity.policy_change.label">
-                  <dt class="font-semibold">Label</dt>
+                  <dt class="font-semibold">{{ t('activity.policyChange.label') }}</dt>
                   <dd>{{ LABEL_TEXT[selectedActivity.policy_change.label] ?? selectedActivity.policy_change.label }}</dd>
                 </template>
                 <template v-if="selectedActivity.policy_change.proposal_id">
-                  <dt class="font-semibold">Proposal</dt>
+                  <dt class="font-semibold">{{ t('activity.policyChange.proposal') }}</dt>
                   <dd><code class="text-xs">{{ selectedActivity.policy_change.proposal_id }}</code></dd>
                 </template>
               </dl>
               <p v-if="policyChangeSummaryText(selectedActivity.policy_change)" class="text-xs opacity-80" data-test="activity-policy-change-summary">{{ policyChangeSummaryText(selectedActivity.policy_change) }}</p>
               <p v-if="selectedActivity.policy_change.error" role="status" class="text-sm text-error break-words" data-test="activity-policy-change-error">{{ selectedActivity.policy_change.error }}</p>
               <div class="flex flex-wrap gap-x-3 text-sm">
-                <router-link v-if="policyChangeLinks(selectedActivity.policy_change).revision" class="link" :to="policyChangeLinks(selectedActivity.policy_change).revision!" data-test="activity-policy-change-revision-link">Open the diff of revision {{ selectedActivity.policy_change.revision }}</router-link>
-                <router-link v-if="policyChangeLinks(selectedActivity.policy_change).proposal" class="link" :to="policyChangeLinks(selectedActivity.policy_change).proposal!" data-test="activity-policy-change-proposal-link">Open proposal {{ selectedActivity.policy_change.proposal_id }}</router-link>
+                <router-link v-if="policyChangeLinks(selectedActivity.policy_change).revision" class="link" :to="policyChangeLinks(selectedActivity.policy_change).revision!" data-test="activity-policy-change-revision-link">{{ t('activity.policyChange.openDiff', { revision: selectedActivity.policy_change.revision }) }}</router-link>
+                <router-link v-if="policyChangeLinks(selectedActivity.policy_change).proposal" class="link" :to="policyChangeLinks(selectedActivity.policy_change).proposal!" data-test="activity-policy-change-proposal-link">{{ t('activity.policyChange.openProposal', { id: selectedActivity.policy_change.proposal_id }) }}</router-link>
               </div>
             </div>
 
             <!-- Arguments (Request) -->
             <div v-if="selectedActivity.arguments && Object.keys(selectedActivity.arguments).length > 0">
               <h4 class="font-semibold mb-2 flex items-center gap-2">
-                Request Arguments
-                <span class="badge badge-sm badge-info">JSON</span>
+                {{ t('activity.bodies.requestArguments') }}
+                <span class="badge badge-sm badge-info" data-i18n-ignore>JSON</span>
                 <span
                   v-if="selectedActivity.has_sensitive_data"
                   class="badge badge-sm badge-warning"
-                  title="Detected secrets are masked by the server before this view receives them"
+                  :title="t('activity.bodies.maskedTitle')"
                   data-test="arguments-masked-badge"
                 >
-                  Masked
+                  {{ t('activity.bodies.masked') }}
                 </span>
               </h4>
               <JsonViewer :data="selectedActivity.arguments" max-height="12rem" />
@@ -1601,16 +1598,16 @@
             <!-- Response -->
             <div v-if="selectedActivity.response">
               <h4 class="font-semibold mb-2 flex items-center gap-2">
-                Response Body
-                <span class="badge badge-sm badge-info">JSON</span>
-                <span v-if="selectedActivity.response_truncated" class="badge badge-sm badge-warning">Truncated</span>
+                {{ t('activity.bodies.responseBody') }}
+                <span class="badge badge-sm badge-info" data-i18n-ignore>JSON</span>
+                <span v-if="selectedActivity.response_truncated" class="badge badge-sm badge-warning">{{ t('activity.bodies.truncated') }}</span>
                 <span
                   v-if="selectedActivity.has_sensitive_data"
                   class="badge badge-sm badge-warning"
-                  title="Detected secrets are masked by the server before this view receives them"
+                  :title="t('activity.bodies.maskedTitle')"
                   data-test="response-masked-badge"
                 >
-                  Masked
+                  {{ t('activity.bodies.masked') }}
                 </span>
               </h4>
               <JsonViewer :data="parseResponseData(selectedActivity.response)" max-height="16rem" />
@@ -1618,7 +1615,7 @@
 
             <!-- Error -->
             <div v-if="selectedActivity.error_message">
-              <h4 class="font-semibold mb-2 text-error">Error Message</h4>
+              <h4 class="font-semibold mb-2 text-error">{{ t('activity.bodies.errorMessage') }}</h4>
               <div class="alert alert-error">
                 <span class="text-sm break-words">{{ selectedActivity.error_message }}</span>
               </div>
@@ -1626,20 +1623,20 @@
 
             <!-- Intent (if present) -->
             <div v-if="selectedActivity.metadata?.intent">
-              <h4 class="font-semibold mb-2">Intent Declaration</h4>
+              <h4 class="font-semibold mb-2">{{ t('activity.intent.heading') }}</h4>
               <div class="bg-base-200 rounded p-3 space-y-2">
                 <div v-if="selectedActivity.metadata.intent.operation_type" class="flex gap-2">
-                  <span class="text-sm text-base-content/60">Operation:</span>
+                  <span class="text-sm text-base-content/60">{{ t('activity.intent.operation') }}</span>
                   <span class="badge badge-sm" :class="getIntentBadgeClass(selectedActivity.metadata.intent.operation_type)">
                     <UiIcon :name="getIntentIcon(selectedActivity.metadata.intent.operation_type)" class="w-3 h-3 inline" /> {{ selectedActivity.metadata.intent.operation_type }}
                   </span>
                 </div>
                 <div v-if="selectedActivity.metadata.intent.data_sensitivity" class="flex gap-2">
-                  <span class="text-sm text-base-content/60">Sensitivity:</span>
+                  <span class="text-sm text-base-content/60">{{ t('activity.intent.sensitivity') }}</span>
                   <span class="text-sm">{{ selectedActivity.metadata.intent.data_sensitivity }}</span>
                 </div>
                 <div v-if="selectedActivity.metadata.intent.reason" class="flex gap-2">
-                  <span class="text-sm text-base-content/60">Reason:</span>
+                  <span class="text-sm text-base-content/60">{{ t('activity.intent.reason') }}</span>
                   <span class="text-sm">{{ selectedActivity.metadata.intent.reason }}</span>
                 </div>
               </div>
@@ -1648,8 +1645,8 @@
             <!-- Additional Metadata (for debugging/detailed view) -->
             <div v-if="hasAdditionalMetadata(selectedActivity)">
               <h4 class="font-semibold mb-2 flex items-center gap-2">
-                Additional Details
-                <span class="badge badge-sm badge-ghost">JSON</span>
+                {{ t('activity.bodies.additionalDetails') }}
+                <span class="badge badge-sm badge-ghost" data-i18n-ignore>JSON</span>
               </h4>
               <JsonViewer :data="getAdditionalMetadata(selectedActivity)" max-height="12rem" />
             </div>
@@ -1667,6 +1664,7 @@ import { activityColumnClasses } from '@/utils/activityColumns'
 import { serverDetailPath } from '@/utils/serverRoute'
 import { instructionsActivitySummary } from '@/utils/instructions'
 import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { useSystemStore } from '@/stores/system'
 import { useAuthStore } from '@/stores/auth'
@@ -1753,6 +1751,7 @@ import {
 import type { ActivityView } from '@/types/contracts'
 import JsonViewer from '@/components/JsonViewer.vue'
 
+const { t } = useI18n()
 const route = useRoute()
 const systemStore = useSystemStore()
 const authStore = useAuthStore()
@@ -2345,11 +2344,11 @@ const sessionsFailedOnly = computed(() => activeView.value === 'sessions' && sco
 // One session's timeline is open (the Sessions view with `ws` in the address).
 const timelineOpen = computed(() => activeView.value === 'sessions' && !!scopeQuery.state.ws)
 /** Why the chips of the page filters are marked "not applied" while a timeline is open. */
-const TIMELINE_SCOPE_NOT_APPLIED: Record<string, string> = {
-  profile: 'a timeline shows one whole session',
-  client: 'a timeline shows one whole session',
-  token: 'a timeline shows one whole session',
-}
+const TIMELINE_SCOPE_NOT_APPLIED = computed<Record<string, string>>(() => ({
+  profile: t('activity.scope.timelineNotApplied'),
+  client: t('activity.scope.timelineNotApplied'),
+  token: t('activity.scope.timelineNotApplied'),
+}))
 
 const hasActiveFilters = computed(() => {
   return sessionsFailedOnly.value || selectedTypes.value.length > 0 || filterServer.value || filterTool.value || filterSession.value || filterStatus.value || filterSensitiveData.value || filterSeverity.value || filterAuthType.value || filterAgentName.value || filterStartDate.value || filterEndDate.value || filterParentId.value
@@ -2421,8 +2420,7 @@ const summaryParts = computed(() => compactSummaryParts(summary.value))
 
 // T168: refused attempts (`policy_decision`, status `blocked`) are rows of the
 // Tool calls view, so the blocked chip narrows the table to them.
-const BLOCKED_CALLS_TITLE =
-  'Blocked call attempts in the last 24 h, including calls a profile or token refused. Click to show only them.'
+const BLOCKED_CALLS_TITLE = computed(() => t('activity.summary.blockedCallsTitle'))
 const blockedAttemptCount = computed(() => summary.value?.blocked_count ?? 0)
 // An explicit `type` filter overrides the view's attempts selection, so one that
 // excludes `policy_decision` hides refused attempts. The offer drops the type
@@ -2565,16 +2563,16 @@ const clearChip = (chip: ActiveFilterChip) => {
 const sessionsDisabledChips = computed<ActiveFilterChip[]>(() => {
   if (activeView.value !== 'sessions') return []
   const chips: ActiveFilterChip[] = []
-  if (filterStartDate.value) chips.push({ kind: 'start', key: 'start', label: `From: ${filterStartDate.value}` })
-  if (filterEndDate.value) chips.push({ kind: 'end', key: 'end', label: `To: ${filterEndDate.value}` })
-  if (filterServer.value) chips.push({ kind: 'server', key: 'server', label: `Server: ${filterServer.value}` })
-  if (filterTool.value) chips.push({ kind: 'tool', key: 'tool', label: `Tool: ${filterTool.value}` })
-  if (filterStatus.value) chips.push({ kind: 'status', key: 'status', label: `Status: ${filterStatus.value}` })
+  if (filterStartDate.value) chips.push({ kind: 'start', key: 'start', label: t('activity.disabledChips.from', { value: filterStartDate.value }) })
+  if (filterEndDate.value) chips.push({ kind: 'end', key: 'end', label: t('activity.disabledChips.to', { value: filterEndDate.value }) })
+  if (filterServer.value) chips.push({ kind: 'server', key: 'server', label: t('activity.disabledChips.server', { value: filterServer.value }) })
+  if (filterTool.value) chips.push({ kind: 'tool', key: 'tool', label: t('activity.disabledChips.tool', { value: filterTool.value }) })
+  if (filterStatus.value) chips.push({ kind: 'status', key: 'status', label: t('activity.disabledChips.status', { value: filterStatus.value }) })
   if (selectedTypes.value.length > 0) {
-    chips.push({ kind: 'type', key: 'type', label: `Type: ${selectedTypes.value.map(formatType).join(', ')}` })
+    chips.push({ kind: 'type', key: 'type', label: t('activity.disabledChips.type', { value: selectedTypes.value.map(formatType).join(', ') }) })
   }
   if (filterAuthType.value) {
-    chips.push({ kind: 'auth', key: 'auth', label: `Auth: ${filterAuthType.value === 'admin' ? 'Admin' : 'Agent'}` })
+    chips.push({ kind: 'auth', key: 'auth', label: t('activity.disabledChips.auth', { value: filterAuthType.value === 'admin' ? t('activity.filters.authAdmin') : t('activity.filters.authAgent') }) })
   }
   return chips
 })
@@ -2918,7 +2916,7 @@ function openExplain(record: ActivityRecord) {
   explain.value = {
     subject,
     tool: `${record.server_name}:${record.tool_name}`,
-    note: `Evaluated against the current configuration; the call was blocked on ${formatDateTime(record.timestamp)}.`,
+    note: t('activity.explain.note', { time: formatDateTime(record.timestamp) }),
   }
 }
 
@@ -2928,9 +2926,9 @@ function profileAction(record: ActivityRecord | null): { to: ReturnType<typeof p
   if (!profilesStore.byName.has(record.profile)) return null
   const kind = blockedProfileAction(record.block_reason)
   if (kind === 'allow' && record.server_name && record.tool_name) {
-    return { to: profileEditorLink(record.profile, `${record.server_name}:${record.tool_name}`), label: 'Allow in profile…' }
+    return { to: profileEditorLink(record.profile, `${record.server_name}:${record.tool_name}`), label: t('activity.profileAction.allow') }
   }
-  if (kind) return { to: profileEditorLink(record.profile), label: 'Open profile…' }
+  if (kind) return { to: profileEditorLink(record.profile), label: t('activity.profileAction.open') }
   return null
 }
 
@@ -2983,10 +2981,10 @@ const loadActivities = async () => {
       if (response.success && response.data) {
         activities.value = response.data.items || []
       } else {
-        error.value = response.error || 'Failed to load activity'
+        error.value = response.error || t('activity.errors.loadActivity')
       }
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Unknown error'
+      error.value = err instanceof Error ? err.message : t('activity.errors.unknown')
     } finally {
       loading.value = false
     }
@@ -3044,7 +3042,7 @@ const loadActivities = async () => {
     if (activitiesResponse.success && activitiesResponse.data) {
       activities.value = activitiesResponse.data.activities || []
     } else {
-      error.value = activitiesResponse.error || 'Failed to load activities'
+      error.value = activitiesResponse.error || t('activity.errors.loadActivities')
     }
 
     if (summaryResponse.success && summaryResponse.data) {
@@ -3052,7 +3050,7 @@ const loadActivities = async () => {
     }
   } catch (err) {
     if (seq !== activitiesLoadSeq) return
-    error.value = err instanceof Error ? err.message : 'Unknown error'
+    error.value = err instanceof Error ? err.message : t('activity.errors.unknown')
   } finally {
     if (seq === activitiesLoadSeq) loading.value = false
   }
@@ -3196,8 +3194,8 @@ const viewParentCall = async (child: ActivityRecord) => {
   // silently doing nothing, but never blank the table over it.
   systemStore.addToast({
     type: 'warning',
-    title: 'Parent call not found',
-    message: `No activity record with request id ${parentId} is still available.`,
+    title: t('activity.parentLookup.title'),
+    message: t('activity.parentLookup.message', { id: parentId }),
   })
 }
 
@@ -3390,11 +3388,11 @@ const formatRelativeTime = (timestamp: string): string => {
   const time = new Date(timestamp).getTime()
   const diff = now - time
 
-  if (diff < 1000) return 'Just now'
-  if (diff < 60000) return `${Math.floor(diff / 1000)}s ago`
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`
-  return `${Math.floor(diff / 86400000)}d ago`
+  if (diff < 1000) return t('activity.relative.justNow')
+  if (diff < 60000) return t('activity.relative.secondsAgo', { n: Math.floor(diff / 1000) })
+  if (diff < 3600000) return t('activity.relative.minutesAgo', { n: Math.floor(diff / 60000) })
+  if (diff < 86400000) return t('activity.relative.hoursAgo', { n: Math.floor(diff / 3600000) })
+  return t('activity.relative.daysAgo', { n: Math.floor(diff / 86400000) })
 }
 
 // Type / status / intent renderers are imported from @/utils/activity so the

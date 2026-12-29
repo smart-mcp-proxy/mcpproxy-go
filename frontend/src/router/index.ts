@@ -1,5 +1,7 @@
-import { createRouter, createWebHistory, type NavigationGuard } from 'vue-router'
+import { watch } from 'vue'
+import { createRouter, createWebHistory, type NavigationGuard, type RouteLocationNormalized } from 'vue-router'
 import Home from '@/views/Home.vue'
+import { i18n } from '@/i18n'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -9,7 +11,7 @@ const router = createRouter({
       path: '/login',
       name: 'login',
       component: () => import('@/views/teams/Login.vue'),
-      meta: { title: 'Sign In', public: true },
+      meta: { title: 'Sign In', public: true }, // i18n-ignore
     },
     // Existing routes (admin/personal)
     //
@@ -24,7 +26,7 @@ const router = createRouter({
       name: 'home',
       component: Home,
       meta: {
-        title: 'Home',
+        title: 'Home', // i18n-ignore
       },
     },
     {
@@ -32,19 +34,19 @@ const router = createRouter({
       name: 'usage',
       component: () => import('@/views/Usage.vue'),
       meta: {
-        title: 'Usage Analytics',
+        title: 'Usage Analytics', // i18n-ignore
       },
     },
     // Spec 132: consent page for a browser sign-in request (`?request=<id>`).
-    { path: '/authorize', name: 'authorize', component: () => import('@/views/AuthorizeRequest.vue'), meta: { title: 'Sign-in request' } },
-    { path: '/services', name: 'services', component: () => import('@/views/Services.vue'), meta: { title: 'Services' } },
-    { path: '/clients', name: 'clients', component: () => import('@/views/Clients.vue'), meta: { title: 'Clients' } },
+    { path: '/authorize', name: 'authorize', component: () => import('@/views/AuthorizeRequest.vue'), meta: { title: 'Sign-in request' } }, // i18n-ignore
+    { path: '/services', name: 'services', component: () => import('@/views/Services.vue'), meta: { title: 'Services' } }, // i18n-ignore
+    { path: '/clients', name: 'clients', component: () => import('@/views/Clients.vue'), meta: { title: 'Clients' } }, // i18n-ignore
     // Spec 108-i I4: two SIBLING top-level routes. The Spec 109-i gate on the
     // sidebar item, the Add menu item and the palette action compares
     // `route.path === '/profiles'` exactly, so the editor must not be nested
     // under it.
-    { path: '/profiles', name: 'profiles', component: () => import('@/views/Profiles.vue'), meta: { title: 'Profiles' } },
-    { path: '/profiles/:name', name: 'profile-editor', component: () => import('@/views/ProfileEditor.vue'), props: true, meta: { title: 'Profile' } },
+    { path: '/profiles', name: 'profiles', component: () => import('@/views/Profiles.vue'), meta: { title: 'Profiles' } }, // i18n-ignore
+    { path: '/profiles/:name', name: 'profile-editor', component: () => import('@/views/ProfileEditor.vue'), props: true, meta: { title: 'Profile' } }, // i18n-ignore
     {
       // Query and hash are kept explicitly (navigation-map.md "Redirects"),
       // not left to vue-router's implicit carry-over for named redirects.
@@ -56,7 +58,7 @@ const router = createRouter({
       name: 'servers',
       component: () => import('@/views/Servers.vue'),
       meta: {
-        title: 'Servers',
+        title: 'Servers', // i18n-ignore
       },
     },
     {
@@ -65,7 +67,7 @@ const router = createRouter({
       component: () => import('@/views/ServerDetail.vue'),
       props: true,
       meta: {
-        title: 'Server Details',
+        title: 'Server Details', // i18n-ignore
       },
     },
     {
@@ -73,7 +75,7 @@ const router = createRouter({
       name: 'add-server',
       component: () => import('@/views/AddServer.vue'),
       meta: {
-        title: 'Add Server',
+        title: 'Add Server', // i18n-ignore
       },
     },
     // Spec 109 FR-062: adding a server now starts at /add-server (outside the
@@ -98,13 +100,13 @@ const router = createRouter({
       name: 'review-server',
       component: () => import('@/views/Review.vue'),
       props: true,
-      meta: { title: 'Review server' },
+      meta: { title: 'Review server' }, // i18n-ignore
     },
     {
       path: '/review',
       name: 'review',
       component: () => import('@/views/Review.vue'),
-      meta: { title: 'Review queue' },
+      meta: { title: 'Review queue' }, // i18n-ignore
     },
     {
       path: '/settings',
@@ -114,7 +116,7 @@ const router = createRouter({
         // Spec 109 FR-056: named "Settings" everywhere (sidebar, route title,
         // heading, document title) — "Configuration" was one more of the
         // three names this page had accumulated (audit W5).
-        title: 'Settings',
+        title: 'Settings', // i18n-ignore
       },
     },
     {
@@ -122,7 +124,7 @@ const router = createRouter({
       name: 'feedback',
       component: () => import('@/views/Feedback.vue'),
       meta: {
-        title: 'Send Feedback',
+        title: 'Send Feedback', // i18n-ignore
       },
     },
     {
@@ -130,7 +132,7 @@ const router = createRouter({
       name: 'secrets',
       component: () => import('@/views/Secrets.vue'),
       meta: {
-        title: 'Secrets',
+        title: 'Secrets', // i18n-ignore
       },
     },
     {
@@ -149,7 +151,7 @@ const router = createRouter({
       name: 'tools',
       component: () => import('@/views/Tools.vue'),
       meta: {
-        title: 'Tools',
+        title: 'Tools', // i18n-ignore
       },
     },
     {
@@ -157,7 +159,7 @@ const router = createRouter({
       name: 'activity',
       component: () => import('@/views/Activity.vue'),
       meta: {
-        title: 'Activity Log',
+        title: 'Activity Log', // i18n-ignore
       },
     },
     {
@@ -170,7 +172,7 @@ const router = createRouter({
       component: () => import('@/views/ScanReport.vue'),
       props: true,
       meta: {
-        title: 'Scan Report',
+        title: 'Scan Report', // i18n-ignore
       },
     },
     { path: '/tokens', name: 'tokens', redirect: (to) => ({ path: '/clients', query: { ...to.query, tab: 'tokens' } }) },
@@ -179,44 +181,44 @@ const router = createRouter({
       path: '/my/servers',
       name: 'user-servers',
       component: () => import('@/views/teams/UserServers.vue'),
-      meta: { title: 'My Servers', requiresAuth: true },
+      meta: { title: 'My Servers', requiresAuth: true }, // i18n-ignore
     },
     {
       path: '/my/activity',
       name: 'user-activity',
       component: () => import('@/views/teams/UserActivity.vue'),
-      meta: { title: 'My Activity', requiresAuth: true },
+      meta: { title: 'My Activity', requiresAuth: true }, // i18n-ignore
     },
     {
       path: '/my/diagnostics',
       name: 'user-diagnostics',
       component: () => import('@/views/teams/UserDiagnostics.vue'),
-      meta: { title: 'Diagnostics', requiresAuth: true },
+      meta: { title: 'Diagnostics', requiresAuth: true }, // i18n-ignore
     },
     {
       path: '/my/tokens',
       name: 'user-tokens',
       component: () => import('@/views/teams/UserTokens.vue'),
-      meta: { title: 'Agent Tokens', requiresAuth: true },
+      meta: { title: 'Agent Tokens', requiresAuth: true }, // i18n-ignore
     },
     // Server edition admin routes
     {
       path: '/admin/dashboard',
       name: 'admin-dashboard',
       component: () => import('@/views/teams/AdminDashboard.vue'),
-      meta: { title: 'Admin Dashboard', requiresAuth: true, requiresAdmin: true },
+      meta: { title: 'Admin Dashboard', requiresAuth: true, requiresAdmin: true }, // i18n-ignore
     },
     {
       path: '/admin/users',
       name: 'admin-users',
       component: () => import('@/views/teams/AdminUsers.vue'),
-      meta: { title: 'Users', requiresAuth: true, requiresAdmin: true },
+      meta: { title: 'Users', requiresAuth: true, requiresAdmin: true }, // i18n-ignore
     },
     {
       path: '/admin/servers',
       name: 'admin-servers',
       component: () => import('@/views/teams/AdminServers.vue'),
-      meta: { title: 'Servers', requiresAuth: true, requiresAdmin: true },
+      meta: { title: 'Servers', requiresAuth: true, requiresAdmin: true }, // i18n-ignore
     },
     // 404 - keep at end
     {
@@ -224,11 +226,53 @@ const router = createRouter({
       name: 'not-found',
       component: () => import('@/views/NotFound.vue'),
       meta: {
-        title: 'Page Not Found',
+        title: 'Page Not Found', // i18n-ignore
       },
     },
   ],
 })
+
+// Document titles by route name (Spec 147). `meta.title` stays the English
+// source; the map only adds the catalog key, so a locale switch can retitle the
+// current page without a navigation.
+const ROUTE_TITLE_KEYS: Record<string, string> = {
+  login: 'nav.routes.login',
+  home: 'nav.routes.home',
+  usage: 'nav.routes.usage',
+  authorize: 'nav.routes.authorize',
+  clients: 'nav.routes.clients',
+  services: 'nav.routes.services',
+  profiles: 'nav.routes.profiles',
+  'profile-editor': 'nav.routes.profile',
+  servers: 'nav.routes.servers',
+  'server-detail': 'nav.routes.serverDetail',
+  'add-server': 'nav.routes.addServer',
+  'review-server': 'nav.routes.reviewServer',
+  review: 'nav.routes.review',
+  settings: 'nav.routes.settings',
+  feedback: 'nav.routes.feedback',
+  secrets: 'nav.routes.secrets',
+  tools: 'nav.routes.tools',
+  activity: 'nav.routes.activity',
+  'scan-report': 'nav.routes.scanReport',
+  'user-servers': 'nav.routes.userServers',
+  'user-activity': 'nav.routes.userActivity',
+  'user-diagnostics': 'nav.routes.userDiagnostics',
+  'user-tokens': 'nav.routes.userTokens',
+  'admin-dashboard': 'nav.routes.adminDashboard',
+  'admin-users': 'nav.routes.adminUsers',
+  'admin-servers': 'nav.routes.adminServers',
+  'not-found': 'nav.routes.notFound',
+}
+
+function applyDocumentTitle(to: RouteLocationNormalized): void {
+  const key = typeof to.name === 'string' ? ROUTE_TITLE_KEYS[to.name] : undefined
+  const title = key ? i18n.global.t(key) : (to.meta.title as string | undefined)
+  if (title) document.title = i18n.global.t('nav.documentTitle', { page: title })
+}
+
+// Retitle the current page immediately when the locale changes (FR-002).
+watch(i18n.global.locale, () => applyDocumentTitle(router.currentRoute.value))
 
 // Auth guard. Exported so tests can mount it on a memory-history router with
 // stub views and replay a hard reload (App.vue's mount-time checkAuth racing
@@ -254,10 +298,7 @@ export const authGuard: NavigationGuard = async (to) => {
       return { name: 'home' }
     }
     // Update title for personal edition
-    const title = to.meta.title as string
-    if (title) {
-      document.title = `${title} - MCPProxy Control Panel`
-    }
+    applyDocumentTitle(to)
     return
   }
 
@@ -280,10 +321,7 @@ export const authGuard: NavigationGuard = async (to) => {
   }
 
   // Update title
-  const title = to.meta.title as string
-  if (title) {
-    document.title = `${title} - MCPProxy Control Panel`
-  }
+  applyDocumentTitle(to)
 }
 
 router.beforeEach(authGuard)

@@ -1,18 +1,19 @@
 <template>
   <div data-test="paste-server">
     <label class="label">
-      <span class="label-text font-semibold">Paste a URL, a command line, or a JSON/TOML config</span>
+      <span class="label-text font-semibold">{{ t('misc.pasteServer.pasteLabel') }}</span>
     </label>
     <textarea
       v-model="content"
       rows="4"
       class="textarea textarea-bordered w-full font-mono text-sm"
       placeholder="https://api.example.com/mcp&#10;or: npx -y @modelcontextprotocol/server-filesystem /tmp&#10;or: { &quot;mcpServers&quot;: { ... } }"
+      data-i18n-ignore
       data-test="paste-textarea"
     />
 
     <div v-if="loading" class="flex items-center gap-2 py-3 text-sm text-base-content/70" data-test="paste-loading">
-      <span class="loading loading-spinner loading-xs" /> Detecting…
+      <span class="loading loading-spinner loading-xs" /> {{ t('misc.pasteServer.detecting') }}
     </div>
     <div v-else-if="error" class="alert alert-error text-sm mt-3" data-test="paste-error">{{ error }}</div>
 
@@ -53,13 +54,13 @@
       </div>
 
       <div v-if="hasUnavailableSecret" class="alert alert-warning text-sm" data-test="paste-keyring-unavailable">
-        {{ keyringReason || 'OS keyring unavailable' }} — a field set to Secret cannot be stored. Switch it to Value to add it as plain configuration.
+        {{ t('misc.pasteServer.unavailable', { reason: keyringReason || t('misc.secretToggle.keyringUnavailable') }) }}
       </div>
 
       <div v-if="addError" class="alert alert-error text-sm" data-test="paste-add-error">{{ addError }}</div>
 
       <button type="button" class="btn btn-primary" :disabled="adding || hasUnavailableSecret" data-test="paste-add-button" @click="handleAdd">
-        {{ adding ? 'Adding…' : 'Add to MCPProxy' }}
+        {{ adding ? t('misc.pasteServer.adding') : t('misc.pasteServer.addToMcpProxy') }}
       </button>
     </div>
   </div>
@@ -68,6 +69,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import type { ImportedServer } from '@/types'
 import SecretToggle from '@/components/SecretToggle.vue'
@@ -76,6 +78,7 @@ import { useServersStore } from '@/stores/servers'
 import { serverDetailPath } from '@/utils/serverRoute'
 
 const emit = defineEmits<{ added: [name: string] }>()
+const { t } = useI18n()
 
 const content = ref('')
 const loading = ref(false)
@@ -100,11 +103,11 @@ const serversStore = useServersStore()
 const formatLabel = computed(() => {
   switch (format.value) {
     case 'url':
-      return 'Remote URL'
+      return t('misc.pasteServer.remoteUrl')
     case 'command':
-      return 'Command line'
+      return t('misc.pasteServer.commandLine')
     default:
-      return format.value || 'Config'
+      return format.value || t('misc.pasteServer.config')
   }
 })
 
@@ -137,7 +140,7 @@ async function runPreview() {
   try {
     const resp = await api.importServersFromJSON({ content: raw, preview: true, allow_paste_fallback: true })
     if (!resp.success || !resp.data || resp.data.imported.length === 0) {
-      error.value = resp.error || 'Could not detect a server from this input'
+      error.value = resp.error || t('misc.pasteServer.detectFailed')
       preview.value = null
       return
     }
@@ -149,7 +152,7 @@ async function runPreview() {
     for (const f of preview.value.env || []) modes[`env:${f.name}`] = f.secret_like ? 'secret' : 'value'
     for (const f of preview.value.headers || []) modes[`header:${f.name}`] = f.secret_like ? 'secret' : 'value'
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Preview failed'
+    error.value = e instanceof Error ? e.message : t('misc.pasteServer.previewFailed')
     preview.value = null
   } finally {
     loading.value = false
@@ -212,7 +215,7 @@ async function handleAdd() {
       allow_paste_fallback: true,
     })
     if (!resp.success || !resp.data || resp.data.imported.length === 0) {
-      throw new Error(resp.error || 'Failed to add server')
+      throw new Error(resp.error || t('misc.pasteServer.addFailed'))
     }
 
     await serversStore.fetchServers()
@@ -223,7 +226,7 @@ async function handleAdd() {
     // don't leave an orphaned keyring entry behind, and let a retry reuse
     // the same ref name instead of computing a new -2-suffixed one.
     if (writtenRefs.length > 0) await rollbackSecrets(writtenRefs)
-    addError.value = e instanceof Error ? e.message : 'Failed to add server'
+    addError.value = e instanceof Error ? e.message : t('misc.pasteServer.addFailed')
   } finally {
     adding.value = false
   }

@@ -2,27 +2,27 @@
   <div class="p-4 max-w-7xl mx-auto">
     <div class="flex justify-between items-center mb-6">
       <div>
-        <h1 class="text-2xl font-bold">Server Management</h1>
-        <p class="text-sm text-base-content/60 mt-1">Manage upstream MCP servers. Shared servers are available to all users.</p>
+        <h1 class="text-2xl font-bold">{{ t('teams.adminServers.title') }}</h1>
+        <p class="text-sm text-base-content/60 mt-1">{{ t('teams.adminServers.subtitle') }}</p>
       </div>
     </div>
 
     <!-- Stats row -->
     <div class="grid grid-cols-4 gap-3 mb-6">
       <div class="stat bg-base-100 rounded-lg shadow-sm p-3">
-        <div class="stat-title text-xs">Total</div>
+        <div class="stat-title text-xs">{{ t('teams.adminServers.stats.total') }}</div>
         <div class="stat-value text-lg">{{ servers.length }}</div>
       </div>
       <div class="stat bg-base-100 rounded-lg shadow-sm p-3">
-        <div class="stat-title text-xs">Connected</div>
+        <div class="stat-title text-xs">{{ t('teams.adminServers.stats.connected') }}</div>
         <div class="stat-value text-lg text-success">{{ connectedCount }}</div>
       </div>
       <div class="stat bg-base-100 rounded-lg shadow-sm p-3">
-        <div class="stat-title text-xs">Shared</div>
+        <div class="stat-title text-xs">{{ t('teams.adminServers.stats.shared') }}</div>
         <div class="stat-value text-lg text-info">{{ sharedCount }}</div>
       </div>
       <div class="stat bg-base-100 rounded-lg shadow-sm p-3">
-        <div class="stat-title text-xs">Disabled</div>
+        <div class="stat-title text-xs">{{ t('teams.adminServers.stats.disabled') }}</div>
         <div class="stat-value text-lg text-base-content/40">{{ disabledCount }}</div>
       </div>
     </div>
@@ -35,22 +35,22 @@
     <template v-else>
       <!-- Search/filter bar -->
       <div class="flex gap-2 mb-4">
-        <input v-model="searchQuery" type="text" placeholder="Filter servers..." class="input input-bordered input-sm flex-1" />
+        <input v-model="searchQuery" type="text" :placeholder="t('teams.adminServers.filterPlaceholder')" class="input input-bordered input-sm flex-1" />
         <select v-model="statusFilter" class="select select-bordered select-sm">
-          <option value="">All Status</option>
-          <option value="enabled">Enabled</option>
-          <option value="disabled">Disabled</option>
+          <option value="">{{ t('teams.adminServers.allStatus') }}</option>
+          <option value="enabled">{{ t('teams.adminServers.enabled') }}</option>
+          <option value="disabled">{{ t('teams.adminServers.disabled') }}</option>
         </select>
         <select v-model="shareFilter" class="select select-bordered select-sm">
-          <option value="">All</option>
-          <option value="shared">Shared</option>
-          <option value="private">Private</option>
+          <option value="">{{ t('teams.adminServers.all') }}</option>
+          <option value="shared">{{ t('teams.adminServers.shared') }}</option>
+          <option value="private">{{ t('teams.adminServers.private') }}</option>
         </select>
       </div>
 
       <!-- Empty state -->
       <div v-if="servers.length === 0" class="text-base-content/50 py-8 text-center">
-        No servers configured. Add servers in the configuration file.
+        {{ t('teams.adminServers.empty') }}
       </div>
 
       <!-- Server table -->
@@ -58,13 +58,13 @@
         <table class="table table-sm w-full">
           <thead>
             <tr class="text-xs uppercase text-base-content/50">
-              <th>Server</th>
-              <th>Protocol</th>
-              <th>Endpoint</th>
-              <th>Status</th>
-              <th>Sharing</th>
-              <th>Groups</th>
-              <th class="text-right">Actions</th>
+              <th>{{ t('teams.adminServers.columns.server') }}</th>
+              <th>{{ t('teams.adminServers.columns.protocol') }}</th>
+              <th>{{ t('teams.adminServers.columns.endpoint') }}</th>
+              <th>{{ t('teams.adminServers.columns.status') }}</th>
+              <th>{{ t('teams.adminServers.columns.sharing') }}</th>
+              <th>{{ t('teams.adminServers.columns.groups') }}</th>
+              <th class="text-right">{{ t('teams.adminServers.columns.actions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -94,8 +94,8 @@
                 </span>
               </td>
               <td>
-                <span v-if="server.shared" class="badge badge-info badge-xs">shared</span>
-                <span v-else class="badge badge-ghost badge-xs">private</span>
+                <span v-if="server.shared" class="badge badge-info badge-xs">{{ t('teams.adminServers.badges.shared') }}</span>
+                <span v-else class="badge badge-ghost badge-xs">{{ t('teams.adminServers.badges.private') }}</span>
               </td>
               <td @click.stop>
                 <!-- Spec 107 FR-007/FR-041: read-only view of
@@ -107,14 +107,14 @@
                     v-for="group in groupsForServer(server.name)"
                     :key="group"
                     class="badge badge-sm badge-ghost"
-                    :title="`Granted via access.group_servers.${group}`"
+                    :title="t('teams.adminServers.grantedViaGroup', { group })"
                   >{{ group }}</span>
                 </div>
                 <span
                   v-else-if="isDefaultGrantServer(server.name)"
                   class="badge badge-sm badge-ghost"
-                  title="Granted via access.default_servers (the grant for any user whose stored groups match no key)"
-                >default</span>
+                  :title="t('teams.adminServers.grantedViaDefault')"
+                >{{ t('teams.adminServers.badges.default') }}</span>
                 <span v-else class="text-xs text-base-content/40">&mdash;</span>
               </td>
               <td class="text-right" @click.stop>
@@ -126,13 +126,13 @@
                   </label>
                   <ul tabindex="0" class="dropdown-content z-[1] menu p-1 shadow-lg bg-base-100 rounded-lg w-48 border border-base-300">
                     <li><a @click="toggleEnabled(server)">
-                      {{ server.enabled ? 'Disable' : 'Enable' }}
+                      {{ t(server.enabled ? 'teams.adminServers.disable' : 'teams.adminServers.enable') }}
                     </a></li>
                     <li><a @click="restartServer(server)" :class="{ 'opacity-50': !server.enabled }">
-                      Restart
+                      {{ t('teams.adminServers.restart') }}
                     </a></li>
                     <li class="border-t border-base-200 mt-1 pt-1"><a @click="toggleShared(server)">
-                      {{ server.shared ? 'Make Private' : 'Share with Users' }}
+                      {{ t(server.shared ? 'teams.adminServers.makePrivate' : 'teams.adminServers.shareWithUsers') }}
                     </a></li>
                   </ul>
                 </div>
@@ -146,7 +146,7 @@
     <!-- Error alert -->
     <div v-if="error" class="alert alert-error mt-4">
       <span>{{ error }}</span>
-      <button class="btn btn-ghost btn-xs" @click="error = ''">Dismiss</button>
+      <button class="btn btn-ghost btn-xs" @click="error = ''">{{ t('teams.common.dismiss') }}</button>
     </div>
 
     <!-- Success toast -->
@@ -161,6 +161,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import { healthStatusLabel, healthStatusTextOrEmpty } from '@/utils/health'
 import StatusPill from '@/components/StatusPill.vue'
@@ -183,6 +184,7 @@ interface AdminServer {
 }
 
 const router = useRouter()
+const { t } = useI18n()
 const loading = ref(true)
 const error = ref('')
 const successMsg = ref('')
@@ -335,7 +337,7 @@ function statusLabel(server: AdminServer): string {
   if (!server.enabled) {
     return healthStatusLabel('disabled')
   }
-  return server.connected ? 'connected' : 'disconnected'
+  return server.connected ? t('teams.adminServers.status.connected') : t('teams.adminServers.status.disconnected')
 }
 
 function navigateToDetail(server: AdminServer) {
@@ -358,7 +360,7 @@ async function fetchServers() {
       servers.value = []
     }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to load servers'
+    error.value = err instanceof Error ? err.message : t('teams.adminServers.loadFailed')
   } finally {
     loading.value = false
   }
@@ -377,11 +379,11 @@ async function toggleEnabled(server: AdminServer) {
       const data = await res.json().catch(() => ({}))
       throw new Error(data.message || data.error || `HTTP ${res.status}`)
     }
-    successMsg.value = `Server "${server.name}" ${server.enabled ? 'disabled' : 'enabled'}.`
+    successMsg.value = t(server.enabled ? 'teams.adminServers.messages.serverDisabled' : 'teams.adminServers.messages.serverEnabled', { name: server.name })
     await fetchServers()
     clearSuccessAfterDelay()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to update server'
+    error.value = err instanceof Error ? err.message : t('teams.adminServers.updateFailed')
   }
 }
 
@@ -398,11 +400,11 @@ async function restartServer(server: AdminServer) {
       const data = await res.json().catch(() => ({}))
       throw new Error(data.message || data.error || `HTTP ${res.status}`)
     }
-    successMsg.value = `Server "${server.name}" restarted.`
+    successMsg.value = t('teams.adminServers.messages.serverRestarted', { name: server.name })
     await fetchServers()
     clearSuccessAfterDelay()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to restart server'
+    error.value = err instanceof Error ? err.message : t('teams.adminServers.restartFailed')
   }
 }
 
@@ -421,11 +423,11 @@ async function toggleShared(server: AdminServer) {
       const data = await res.json().catch(() => ({}))
       throw new Error(data.message || data.error || `HTTP ${res.status}`)
     }
-    successMsg.value = `Server "${server.name}" is now ${newShared ? 'shared with all users' : 'private'}.`
+    successMsg.value = t(newShared ? 'teams.adminServers.messages.serverShared' : 'teams.adminServers.messages.serverPrivate', { name: server.name })
     await fetchServers()
     clearSuccessAfterDelay()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to update server'
+    error.value = err instanceof Error ? err.message : t('teams.adminServers.updateFailed')
   }
 }
 

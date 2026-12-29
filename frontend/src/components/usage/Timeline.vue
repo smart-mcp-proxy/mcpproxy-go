@@ -1,11 +1,11 @@
 <template>
   <div data-test="usage-timeline">
     <div class="flex items-center justify-between mb-2">
-      <h3 class="font-semibold text-sm">Activity over time</h3>
+      <h3 class="font-semibold text-sm">{{ t('usage.timeline.title') }}</h3>
       <span class="text-xs text-base-content/60">{{ windowLabel }}</span>
     </div>
     <div v-if="buckets.length === 0" class="text-sm text-base-content/60 py-8 text-center" data-test="usage-timeline-empty">
-      No activity in this window.
+      {{ t('usage.timeline.empty') }}
     </div>
     <div v-else class="relative" style="height: 220px">
       <Bar :data="chartData" :options="chartOptions" />
@@ -15,6 +15,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Bar } from 'vue-chartjs'
 import {
   Chart as ChartJS,
@@ -33,6 +34,7 @@ ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip, Legend)
 
 const props = defineProps<{ buckets: UsageTimeBucket[]; window: UsageWindow }>()
 const colors = useChartColors()
+const { t, locale } = useI18n()
 
 // Spec 109-k, T119: link map "Usage chart bar (tool x bucket)" -> the calls
 // behind the bar. A bucket carries only its own `start`; `end` is the next
@@ -54,9 +56,9 @@ function bucketRange(index: number): { start: string; end: string } {
 
 const windowLabel = computed(() => {
   switch (props.window) {
-    case '24h': return 'Last 24 hours'
-    case '7d': return 'Last 7 days'
-    default: return 'All time'
+    case '24h': return t('usage.timeline.last24h')
+    case '7d': return t('usage.timeline.last7d')
+    default: return t('usage.timeline.allTime')
   }
 })
 
@@ -65,23 +67,23 @@ function bucketLabel(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   if (props.window === '24h') {
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    return d.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
   }
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  return d.toLocaleDateString(locale.value, { month: 'short', day: 'numeric' })
 }
 
 const chartData = computed(() => ({
   labels: props.buckets.map(b => bucketLabel(b.start)),
   datasets: [
     {
-      label: 'Calls',
+      label: t('usage.timeline.callsSeries'),
       data: props.buckets.map(b => b.calls - b.errors),
       backgroundColor: colors.value.brand,
       borderWidth: 0,
       stack: 'activity',
     },
     {
-      label: 'Errors',
+      label: t('usage.timeline.errorsSeries'),
       data: props.buckets.map(b => b.errors),
       backgroundColor: colors.value.error,
       borderWidth: 0,
@@ -107,7 +109,7 @@ const chartOptions = computed<ChartOptions<'bar'>>(() => ({
       callbacks: {
         footer: (items) => {
           const b = props.buckets[items[0]?.dataIndex ?? -1]
-          return b ? `Total: ${formatNumber(b.calls)} calls` : ''
+          return b ? t('usage.timeline.footer', { calls: formatNumber(b.calls) }) : ''
         },
       },
     },

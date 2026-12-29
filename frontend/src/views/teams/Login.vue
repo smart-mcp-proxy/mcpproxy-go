@@ -2,8 +2,8 @@
   <div class="min-h-screen flex items-center justify-center bg-base-200">
     <div class="card w-96 bg-base-100 shadow-xl">
       <div class="card-body items-center text-center">
-        <h1 class="card-title text-2xl font-bold">MCPProxy Server</h1>
-        <p class="text-base-content/70 mb-4">Sign in to access your MCP tools</p>
+        <h1 class="card-title text-2xl font-bold">{{ t('teams.login.title') }}</h1>
+        <p class="text-base-content/70 mb-4">{{ t('teams.login.subtitle') }}</p>
         <p v-if="authStore.bootstrapError" class="text-sm text-error" data-test="auth-bootstrap-error">
           {{ authStore.bootstrapError }}
         </p>
@@ -12,13 +12,13 @@
           class="btn btn-primary w-full"
           @click="handleLogin"
         >
-          Sign in with {{ providerName }}
+          {{ t('teams.login.signInWith', { provider: providerName }) }}
         </button>
         <button v-if="authStore.bootstrapError" class="btn btn-ghost btn-sm w-full" @click="retry">
-          Retry
+          {{ t('common.actions.retry') }}
         </button>
         <p class="text-sm text-base-content/50 mt-4">
-          Powered by MCPProxy
+          {{ t('teams.login.poweredBy') }}
         </p>
       </div>
     </div>
@@ -28,9 +28,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useSystemStore } from '@/stores/system'
 
+const { t } = useI18n()
 const authStore = useAuthStore()
 const systemStore = useSystemStore()
 const router = useRouter()
@@ -40,7 +42,7 @@ const route = useRoute()
 // (GET /api/v1/auth/provider → {display_name}: oauth.display_name, falling
 // back to the provider family name on the server). The generic fallback only
 // shows while the probe is still in flight.
-const providerName = computed(() => authStore.provider?.display_name || 'your organization')
+const providerName = computed(() => authStore.provider?.display_name || t('teams.login.defaultProvider'))
 
 function handleLogin() {
   authStore.login()

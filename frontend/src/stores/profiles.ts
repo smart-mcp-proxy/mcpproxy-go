@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, onScopeDispose } from 'vue'
 import type { ProfileView } from '@/types'
 import api from '@/services/api'
+import { i18n } from '@/i18n'
 
 // Profiles v3 (Spec 108-i). The list behind the Profiles page, the Viewing chip
 // in the header, every profile picker and the anonymous-callers setting.
@@ -28,7 +29,7 @@ export const useProfilesStore = defineStore('profiles', () => {
   // The human label of a profile name; unknown names (a dangling pin) fall back
   // to the slug so nothing renders empty.
   function titleFor(name: string | undefined): string {
-    if (!name) return 'All servers'
+    if (!name) return i18n.global.t('errors.profiles.allServers')
     const profile = byName.value.get(name)
     return profile?.title || name
   }
@@ -49,7 +50,7 @@ export const useProfilesStore = defineStore('profiles', () => {
       loaded.value = true
     } catch (err) {
       if (ticket !== fetchTicket) return
-      error.value = err instanceof Error ? err.message : 'Failed to load profiles'
+      error.value = err instanceof Error ? err.message : i18n.global.t('errors.profiles.loadFailed')
       errorStatus.value = (err as { status?: number })?.status ?? 0
     } finally {
       if (ticket === fetchTicket) loading.value = false

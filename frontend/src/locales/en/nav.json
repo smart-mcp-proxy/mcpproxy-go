@@ -1,0 +1,125 @@
+{
+  "home": "Home",
+  "servers": "Servers",
+  "services": "Services",
+  "tools": "Tools",
+  "clients": "Clients",
+  "profiles": "Profiles",
+  "review": "Review",
+  "secrets": "Secrets",
+  "activity": "Activity",
+  "usage": "Usage",
+  "settings": "Settings",
+  "groups": {
+    "protect": "Protect",
+    "monitor": "Monitor"
+  },
+  "footer": {
+    "docs": "Docs",
+    "feedback": "Feedback",
+    "theme": "Theme",
+    "homepage": "Homepage",
+    "github": "GitHub",
+    "discussions": "Discussions",
+    "projectLinks": "Project links"
+  },
+  "addMenu": {
+    "server": "Server",
+    "client": "Client",
+    "token": "Token",
+    "profile": "Profile",
+    "personalServer": "Personal server"
+  },
+  "palette": {
+    "addServer": "Add server",
+    "connectClient": "Connect client",
+    "createToken": "Create agent token",
+    "openReview": "Open review queue",
+    "createProfile": "Create profile"
+  },
+  "teams": {
+    "myServers": "My Servers",
+    "myActivity": "My Activity",
+    "agentTokens": "Agent Tokens",
+    "diagnostics": "Diagnostics",
+    "dashboard": "Dashboard",
+    "serverManagement": "Server Management",
+    "activityAll": "Activity (All)",
+    "users": "Users",
+    "sessions": "Sessions"
+  },
+  "shell": {
+    "skipToContent": "Skip to content"
+  },
+  "header": {
+    "openMenu": "Open navigation menu",
+    "home": "MCPProxy home",
+    "searchAria": "Search servers, tools, settings",
+    "searchPlaceholder": "Search servers, tools, settings…",
+    "attentionAria": "{count} need attention",
+    "needAttention": "{count}need attention",
+    "seeAll": "See all",
+    "addServer": "Add server"
+  },
+  "sidebar": {
+    "logoAlt": "MCPProxy Logo",
+    "serverBadge": "Server",
+    "collapse": "Collapse sidebar",
+    "expand": "Expand sidebar",
+    "myWorkspace": "My Workspace",
+    "administration": "Administration",
+    "setup": "Setup",
+    "setupDone": "Setup ✓",
+    "setupRemaining": "Setup ({count} step remaining) | Setup ({count} steps remaining)",
+    "signOut": "Sign out"
+  },
+  "theme": {
+    "menuLabel": "Choose theme",
+    "system": "System",
+    "dark": "dark",
+    "light": "light",
+    "moreThemes": "More themes"
+  },
+  "updates": {
+    "badge": "update",
+    "latestRelease": "Latest release: {version}",
+    "available": "Update available",
+    "viewReleaseAria": "Update available — view release",
+    "check": "Check for updates",
+    "checking": "Checking…",
+    "viewRelease": "View release",
+    "checkShort": "Check",
+    "checkOnGithub": "Check for updates on GitHub",
+    "lastChecked": "Last checked {date}"
+  },
+  "routes": {
+    "login": "Sign In",
+    "home": "Home",
+    "usage": "Usage Analytics",
+    "authorize": "Sign-in request",
+    "clients": "Clients",
+    "profiles": "Profiles",
+    "profile": "Profile",
+    "servers": "Servers",
+    "serverDetail": "Server Details",
+    "addServer": "Add Server",
+    "reviewServer": "Review server",
+    "review": "Review queue",
+    "settings": "Settings",
+    "feedback": "Send Feedback",
+    "secrets": "Secrets",
+    "tools": "Tools",
+    "activity": "Activity Log",
+    "scanReport": "Scan Report",
+    "userServers": "My Servers",
+    "userActivity": "My Activity",
+    "userDiagnostics": "Diagnostics",
+    "userTokens": "Agent Tokens",
+    "adminDashboard": "Admin Dashboard",
+    "adminUsers": "Users",
+    "adminServers": "Servers",
+    "services": "Services",
+    "notFound": "Page Not Found"
+  },
+  "documentTitle": "{page} - MCPProxy Control Panel"
+}

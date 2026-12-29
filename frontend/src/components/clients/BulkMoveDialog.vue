@@ -1,49 +1,49 @@
 <template>
-  <BaseDialog :open="open" title="Move clients" test-id="bulk-move-dialog" @close="emit('close')">
+  <BaseDialog :open="open" :title="t('clients.bulkMove.title')" test-id="bulk-move-dialog" @close="emit('close')">
     <form v-if="!result" class="space-y-3" @submit.prevent="submit">
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div class="form-control">
-          <label class="label" for="bulk-from"><span class="label-text font-medium">From</span></label>
+          <label class="label" for="bulk-from"><span class="label-text font-medium">{{ t('clients.bulkMove.from') }}</span></label>
           <select id="bulk-from" v-model="from" class="select select-bordered select-sm w-full" data-test="bulk-from">
-            <option value="">All servers</option>
+            <option value="">{{ t('clients.bulkMove.allServers') }}</option>
             <option v-for="profile in profiles.profiles" :key="profile.name" :value="profile.name">{{ profile.title || profile.name }}</option>
           </select>
         </div>
         <div class="form-control">
-          <label class="label" for="bulk-to"><span class="label-text font-medium">To</span></label>
+          <label class="label" for="bulk-to"><span class="label-text font-medium">{{ t('clients.bulkMove.to') }}</span></label>
           <select id="bulk-to" v-model="to" class="select select-bordered select-sm w-full" data-test="bulk-to">
-            <option value="">All servers</option>
+            <option value="">{{ t('clients.bulkMove.allServers') }}</option>
             <option v-for="profile in profiles.profiles" :key="profile.name" :value="profile.name">{{ profile.title || profile.name }}</option>
           </select>
         </div>
       </div>
       <fieldset class="form-control">
-        <legend class="label-text font-medium mb-1">Mode</legend>
-        <label class="label cursor-pointer justify-start gap-2"><input v-model="mode" type="radio" class="radio radio-sm" value="" data-test="bulk-mode-keep" /><span class="label-text">Keep each client's mode</span></label>
-        <label class="label cursor-pointer justify-start gap-2"><input v-model="mode" type="radio" class="radio radio-sm" value="locked" :disabled="!to" data-test="bulk-mode-locked" /><span class="label-text">Lock</span></label>
-        <label class="label cursor-pointer justify-start gap-2"><input v-model="mode" type="radio" class="radio radio-sm" value="switchable" data-test="bulk-mode-switchable" /><span class="label-text">Switchable</span></label>
+        <legend class="label-text font-medium mb-1">{{ t('clients.bulkMove.mode') }}</legend>
+        <label class="label cursor-pointer justify-start gap-2"><input v-model="mode" type="radio" class="radio radio-sm" value="" data-test="bulk-mode-keep" /><span class="label-text">{{ t('clients.bulkMove.keepMode') }}</span></label>
+        <label class="label cursor-pointer justify-start gap-2"><input v-model="mode" type="radio" class="radio radio-sm" value="locked" :disabled="!to" data-test="bulk-mode-locked" /><span class="label-text">{{ t('clients.bulkMove.lock') }}</span></label>
+        <label class="label cursor-pointer justify-start gap-2"><input v-model="mode" type="radio" class="radio radio-sm" value="switchable" data-test="bulk-mode-switchable" /><span class="label-text">{{ t('clients.bulkMove.switchable') }}</span></label>
       </fieldset>
       <p class="text-sm" data-test="bulk-preview-line" aria-live="polite">{{ previewLine }}</p>
       <div v-if="loadFailed" class="flex items-center gap-2 text-sm text-error" data-test="bulk-count-failed">
-        <span>Could not count every client.</span>
-        <button type="button" class="btn btn-ghost btn-xs" data-test="bulk-count-retry" @click="loadAllClients">Retry</button>
+        <span>{{ t('clients.bulkMove.countFailed') }}</span>
+        <button type="button" class="btn btn-ghost btn-xs" data-test="bulk-count-retry" @click="loadAllClients">{{ t('common.actions.retry') }}</button>
       </div>
       <div v-if="error" role="alert" class="alert alert-error text-sm" data-test="bulk-error">{{ error }}</div>
       <div class="modal-action">
-        <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">Cancel</button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">{{ t('common.actions.cancel') }}</button>
         <button type="submit" class="btn btn-primary btn-sm" :disabled="busy || countPending || from === to || affected.length === 0" data-test="bulk-submit">
           <span v-if="busy" class="loading loading-spinner loading-xs" />
-          <template v-if="countPending">Counting...</template>
-          <template v-else>Move {{ affected.length }} client{{ affected.length === 1 ? '' : 's' }}</template>
+          <template v-if="countPending">{{ t('clients.bulkMove.counting') }}</template>
+          <template v-else>{{ t('clients.bulkMove.submit', { count: affected.length }, affected.length) }}</template>
         </button>
       </div>
     </form>
     <div v-else class="space-y-3" role="status" aria-live="polite" data-test="bulk-result">
       <p class="text-sm">
-        <strong>{{ result.moved.length }}</strong> moved<template v-if="result.moved.length">: {{ result.moved.join(', ') }}</template>.
+        <strong>{{ result.moved.length }}</strong> {{ t('clients.bulkMove.moved') }}<template v-if="result.moved.length">: {{ result.moved.join(', ') }}</template>.
       </p>
       <div v-if="result.skipped.length" class="space-y-2">
-        <p class="text-sm font-medium">Skipped</p>
+        <p class="text-sm font-medium">{{ t('clients.bulkMove.skipped') }}</p>
         <ul class="space-y-2" data-test="bulk-skipped">
           <li v-for="item in result.skipped" :key="item.client_id" class="text-sm" :data-test="`bulk-skipped-${item.client_id}`">
             <span class="font-medium">{{ item.client_id }}</span>:
@@ -52,13 +52,14 @@
           </li>
         </ul>
       </div>
-      <div class="modal-action"><button type="button" class="btn btn-primary btn-sm" data-test="bulk-close" @click="emit('close')">Close</button></div>
+      <div class="modal-action"><button type="button" class="btn btn-primary btn-sm" data-test="bulk-close" @click="emit('close')">{{ t('common.actions.close') }}</button></div>
     </div>
   </BaseDialog>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/BaseDialog.vue'
 import GuardRefusal from '@/components/GuardRefusal.vue'
 import api from '@/services/api'
@@ -72,6 +73,7 @@ import type { BulkAssignResponse, ClientPresence } from '@/types/api'
 const props = defineProps<{ open: boolean; clients: ClientPresence[]; initialFrom?: string }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done'): void }>()
 const profiles = useProfilesStore()
+const { t } = useI18n()
 const from = ref('')
 const to = ref('')
 const mode = ref<'' | 'locked' | 'switchable'>('')
@@ -120,14 +122,13 @@ async function loadAllClients() {
 const countPending = computed(() => allClients.value === null)
 const affected = computed(() => (allClients.value ?? []).filter(client => client.credential_state === 'client' && (client.profile ?? '') === from.value))
 const previewLine = computed(() => {
-  const name = from.value ? profiles.titleFor(from.value) : 'All servers'
-  if (countPending.value) return loadFailed.value ? `Count unavailable for ${name}` : `Counting clients that use ${name}...`
-  const n = affected.value.length
-  return `${n} client${n === 1 ? ' uses' : 's use'} ${name}`
+  const name = from.value ? profiles.titleFor(from.value) : t('clients.bulkMove.allServers')
+  if (countPending.value) return loadFailed.value ? t('clients.bulkMove.countUnavailable', { name }) : t('clients.bulkMove.countingClients', { name })
+  return t('clients.bulkMove.preview', { count: affected.value.length, name }, affected.value.length)
 })
 
 function skipText(item: { code: string; error?: string }): string {
-  if (item.code === 'no_client_credential') return 'no client credential'
+  if (item.code === 'no_client_credential') return t('clients.bulkMove.noCredential')
   return item.error || item.code.replaceAll('_', ' ')
 }
 

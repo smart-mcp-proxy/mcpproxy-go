@@ -1,0 +1,268 @@
+{
+  "common": {
+    "tryAgain": "Try Again",
+    "dismiss": "Dismiss"
+  },
+  "relativeTime": {
+    "justNow": "Just now",
+    "secondsAgo": "{count}s ago",
+    "minutesAgo": "{count}m ago",
+    "hoursAgo": "{count}h ago",
+    "daysAgo": "{count}d ago",
+    "never": "Never"
+  },
+  "login": {
+    "title": "MCPProxy Server",
+    "subtitle": "Sign in to access your MCP tools",
+    "signInWith": "Sign in with {provider}",
+    "defaultProvider": "your organization",
+    "poweredBy": "Powered by MCPProxy"
+  },
+  "adminDashboard": {
+    "title": "Admin Dashboard",
+    "subtitle": "Server overview and system health",
+    "stats": {
+      "totalUsers": "Total Users",
+      "activeUsers": "{count} active",
+      "activeSessions": "Active Sessions",
+      "currentConnections": "Current connections",
+      "totalServers": "Total Servers",
+      "healthyServers": "{count} healthy",
+      "toolCalls": "Tool Calls (24h)",
+      "errorRate": "{count}% error rate"
+    },
+    "recentUsers": {
+      "title": "Recent Users",
+      "empty": "No users yet"
+    },
+    "recentActivity": {
+      "title": "Recent Activity",
+      "empty": "No recent activity",
+      "onServer": "on {server}",
+      "systemUser": "system"
+    },
+    "viewAll": "View All",
+    "loadFailed": "Failed to load dashboard data"
+  },
+  "adminUsers": {
+    "title": "Users",
+    "subtitle": "Manage users and their access",
+    "stats": {
+      "total": "Total Users",
+      "active": "Active",
+      "disabled": "Disabled"
+    },
+    "empty": "No users found",
+    "searchPlaceholder": "Search by email or name...",
+    "columns": {
+      "user": "User",
+      "provider": "Provider",
+      "groups": "Groups",
+      "lastLogin": "Last Login",
+      "status": "Status",
+      "actions": "Actions"
+    },
+    "groupGrant": "Group grant: {group}",
+    "noStoredGroup": "No stored group — the default grant applies",
+    "none": "none",
+    "status": {
+      "active": "Active",
+      "disabled": "Disabled"
+    },
+    "enableUser": "Enable user",
+    "disableUser": "Disable user",
+    "enable": "Enable",
+    "disable": "Disable",
+    "viewActivity": "View user's activity",
+    "activity": "Activity",
+    "noMatch": "No users match \"{query}\"",
+    "loadFailed": "Failed to load users",
+    "updateFailed": "Failed to update user"
+  },
+  "adminServers": {
+    "title": "Server Management",
+    "subtitle": "Manage upstream MCP servers. Shared servers are available to all users.",
+    "stats": {
+      "total": "Total",
+      "connected": "Connected",
+      "shared": "Shared",
+      "disabled": "Disabled"
+    },
+    "filterPlaceholder": "Filter servers...",
+    "allStatus": "All Status",
+    "all": "All",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "shared": "Shared",
+    "private": "Private",
+    "empty": "No servers configured. Add servers in the configuration file.",
+    "columns": {
+      "server": "Server",
+      "protocol": "Protocol",
+      "endpoint": "Endpoint",
+      "status": "Status",
+      "sharing": "Sharing",
+      "groups": "Groups",
+      "actions": "Actions"
+    },
+    "badges": {
+      "shared": "shared",
+      "private": "private",
+      "default": "default"
+    },
+    "grantedViaGroup": "Granted via access.group_servers.{group}",
+    "grantedViaDefault": "Granted via access.default_servers (the grant for any user whose stored groups match no key)",
+    "disable": "Disable",
+    "enable": "Enable",
+    "restart": "Restart",
+    "makePrivate": "Make Private",
+    "shareWithUsers": "Share with Users",
+    "status": {
+      "connected": "connected",
+      "disconnected": "disconnected"
+    },
+    "messages": {
+      "serverEnabled": "Server \"{name}\" enabled.",
+      "serverDisabled": "Server \"{name}\" disabled.",
+      "serverRestarted": "Server \"{name}\" restarted.",
+      "serverShared": "Server \"{name}\" is now shared with all users.",
+      "serverPrivate": "Server \"{name}\" is now private."
+    },
+    "loadFailed": "Failed to load servers",
+    "updateFailed": "Failed to update server",
+    "restartFailed": "Failed to restart server"
+  },
+  "userActivity": {
+    "title": "My Activity",
+    "subtitle": "Tool calls and activity for your sessions",
+    "allServers": "All Servers",
+    "allStatuses": "All Statuses",
+    "status": {
+      "success": "Success",
+      "error": "Error"
+    },
+    "allTypes": "All Types",
+    "types": {
+      "toolCall": "Tool Calls",
+      "connection": "Connections",
+      "auth": "Authentication"
+    },
+    "clearFilters": "Clear Filters",
+    "empty": {
+      "title": "No activity yet",
+      "hint": "Activity will appear here once you start using tools"
+    },
+    "columns": {
+      "time": "Time",
+      "tool": "Tool",
+      "server": "Server",
+      "status": "Status",
+      "duration": "Duration"
+    },
+    "pagination": {
+      "showing": "Showing {shown} of {total} activities",
+      "previous": "Previous",
+      "next": "Next"
+    },
+    "detail": {
+      "title": "Activity Details",
+      "type": "Type",
+      "status": "Status",
+      "server": "Server",
+      "tool": "Tool",
+      "time": "Time",
+      "duration": "Duration",
+      "error": "Error"
+    },
+    "loadFailed": "Failed to load activity"
+  },
+  "userDiagnostics": {
+    "title": "Diagnostics",
+    "subtitle": "Server health for your accessible MCP servers",
+    "stats": {
+      "totalServers": "Total Servers"
+    },
+    "health": {
+      "healthy": "Healthy",
+      "degraded": "Degraded",
+      "unhealthy": "Unhealthy"
+    },
+    "empty": {
+      "title": "No servers found",
+      "hint": "You don't have any accessible servers yet"
+    },
+    "badges": {
+      "connected": "connected",
+      "disconnected": "disconnected"
+    },
+    "tools": "{count} tools",
+    "healthSummary": {
+      "connected": "Connected",
+      "notConnected": "Not connected",
+      "disabled": "Disabled"
+    },
+    "actions": {
+      "login": "Login",
+      "restart": "Restart",
+      "enable": "Enable",
+      "approve": "Approve",
+      "viewLogs": "View Logs",
+      "setSecret": "Set Secret",
+      "configure": "Configure"
+    },
+    "actionFailed": "Action failed",
+    "loadFailed": "Failed to load diagnostics"
+  },
+  "userServers": {
+    "title": "My Servers",
+    "addPersonal": "Add Personal Server",
+    "personal": {
+      "title": "Personal Servers",
+      "empty": "No personal servers yet. Click \"Add Personal Server\" to get started."
+    },
+    "shared": {
+      "title": "Shared Servers",
+      "empty": "No shared servers available.",
+      "hint": "Your administrator can share servers from the Server Management page."
+    },
+    "columns": {
+      "server": "Server",
+      "protocol": "Protocol",
+      "endpoint": "Endpoint",
+      "status": "Status",
+      "tools": "Tools",
+      "actions": "Actions"
+    },
+    "badges": {
+      "shared": "shared"
+    },
+    "status": {
+      "connected": "connected",
+      "disconnected": "disconnected",
+      "disabled": "disabled",
+      "disabledByYou": "disabled by you"
+    },
+    "enable": "Enable",
+    "disable": "Disable",
+    "remove": "Remove",
+    "addDialog": {
+      "title": "Add Personal Server",
+      "name": "Name",
+      "protocol": "Protocol",
+      "url": "URL",
+      "command": "Command",
+      "args": "Arguments (one per line)",
+      "addServer": "Add Server",
+      "adding": "Adding..."
+    },
+    "removeDialog": {
+      "title": "Remove Server",
+      "confirm": "Are you sure you want to remove {name}? This action cannot be undone.",
+      "remove": "Remove"
+    },
+    "loadFailed": "Failed to load servers",
+    "updateFailed": "Failed to update server",
+    "removeFailed": "Failed to remove server",
+    "addFailed": "Failed to add server"
+  }
+}

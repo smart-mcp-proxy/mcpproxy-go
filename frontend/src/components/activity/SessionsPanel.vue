@@ -26,12 +26,12 @@
               :checked="failedOnly"
               @change="setFailedOnly(($event.target as HTMLInputElement).checked)"
             />
-            <span class="label-text text-sm">Failed only</span>
+            <span class="label-text text-sm">{{ t('activity.sessionsPanel.failedOnly') }}</span>
           </label>
           <label
             v-if="failedOnly"
             class="label cursor-pointer gap-2 p-0 max-sm:min-h-11"
-            title="A call MCPProxy itself refused (quarantine, a profile, a rate limit) is a policy block. Off: only sessions with another kind of failure."
+            :title="t('activity.sessionsPanel.includeBlockedHint')"
           >
             <input
               type="checkbox"
@@ -40,22 +40,22 @@
               :checked="includeBlocked"
               @change="setIncludeBlocked(($event.target as HTMLInputElement).checked)"
             />
-            <span class="label-text text-sm">Include blocked</span>
+            <span class="label-text text-sm">{{ t('activity.sessionsPanel.includeBlocked') }}</span>
           </label>
 
           <div class="flex-1"></div>
 
           <label class="flex items-center gap-2 text-sm">
-            <span class="text-base-content/70">Sort</span>
+            <span class="text-base-content/70">{{ t('activity.sort.label') }}</span>
             <select
               class="select select-bordered select-sm max-sm:min-h-11"
-              aria-label="Sort sessions"
+              :aria-label="t('activity.sessionsPanel.sortAria')"
               data-test="work-sessions-sort"
               :value="sortBy"
               @change="setSort(($event.target as HTMLSelectElement).value)"
             >
-              <option value="last_activity">Last activity</option>
-              <option value="last_failure">Last failure</option>
+              <option value="last_activity">{{ t('activity.sessionsPanel.sort.lastActivity') }}</option>
+              <option value="last_failure">{{ t('activity.sessionsPanel.sort.lastFailure') }}</option>
             </select>
           </label>
           <button
@@ -67,7 +67,7 @@
             @click="refresh()"
           >
             <UiIcon name="refresh" class="w-4 h-4" :class="{ 'animate-spin': loading }" />
-            Refresh
+            {{ t('common.actions.refresh') }}
           </button>
         </div>
 
@@ -76,7 +76,7 @@
         </p>
 
         <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {{ (loading || (!loaded && !error)) ? 'Loading sessions' : error ? `Could not load the sessions: ${error}` : sessions.length === 0 ? 'No sessions to show' : `Showing sessions ${rangeText}` }}
+          {{ (loading || (!loaded && !error)) ? t('activity.sessionsPanel.status.loading') : error ? t('activity.sessionsPanel.status.error', { error }) : sessions.length === 0 ? t('activity.sessionsPanel.status.none') : t('activity.sessionsPanel.status.showing', { range: rangeText }) }}
         </p>
 
         <div v-if="error" class="alert alert-error" data-test="work-sessions-error">
@@ -91,7 +91,7 @@
             @click="refresh()"
           >
             <span v-if="loading" class="loading loading-spinner loading-xs" aria-hidden="true"></span>
-            {{ loading ? 'Retrying' : 'Retry' }}
+            {{ loading ? t('activity.sessionsPanel.retrying') : t('common.actions.retry') }}
           </button>
         </div>
 
@@ -116,7 +116,7 @@
         >
           <table class="table table-sm w-full table-fixed max-sm:[&_td]:px-1.5 max-sm:[&_th]:px-1.5" data-test="work-sessions-table">
             <caption class="sr-only">
-              Work sessions: one row per agent run, with its calls, failures and the last failure.
+              {{ t('activity.sessionsPanel.table.caption') }}
             </caption>
             <!-- Nine facts in cells of two lines, and the table never scrolls
                  sideways (Spec 134 SC-006). The page's sidebar takes 16rem, so
@@ -127,13 +127,13 @@
                  Fixed widths go to the cells whose content has a known size. -->
             <thead>
               <tr>
-                <th class="hidden 2xl:table-cell 2xl:w-[13%]">Agent token</th>
-                <th class="xl:w-[22%] 2xl:w-[18%]"><span class="2xl:hidden">Agent · Client</span><span class="max-2xl:hidden">Client · Project</span></th>
-                <th class="hidden md:table-cell md:w-[10rem]">Started · Duration</th>
-                <th class="hidden sm:table-cell sm:w-[4rem] text-right">Calls</th>
-                <th class="hidden sm:table-cell sm:w-[5.5rem] text-right">Failures</th>
-                <th class="hidden xl:table-cell">Last failure · Reason</th>
-                <th class="w-[5.75rem] sm:w-[6.5rem]"><span class="sr-only">Open timeline</span></th>
+                <th class="hidden 2xl:table-cell 2xl:w-[13%]">{{ t('activity.sessionsPanel.table.agentToken') }}</th>
+                <th class="xl:w-[22%] 2xl:w-[18%]"><span class="2xl:hidden">{{ t('activity.sessionsPanel.table.agentClient') }}</span><span class="max-2xl:hidden">{{ t('activity.sessionsPanel.table.clientProject') }}</span></th>
+                <th class="hidden md:table-cell md:w-[11rem]">{{ t('activity.sessionsPanel.table.startedDuration') }}</th>
+                <th class="hidden sm:table-cell sm:w-[4.5rem] text-right">{{ t('activity.sessionsPanel.table.calls') }}</th>
+                <th class="hidden sm:table-cell sm:w-[5.5rem] text-right">{{ t('activity.sessionsPanel.table.failures') }}</th>
+                <th class="hidden xl:table-cell">{{ t('activity.sessionsPanel.table.lastFailureReason') }}</th>
+                <th class="w-[5.75rem] sm:w-[6.5rem]"><span class="sr-only">{{ t('activity.sessionsPanel.table.openTimeline') }}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -144,7 +144,7 @@
                     :to="tokenLink(sessionTokenName(ws))"
                     class="link link-hover text-sm break-words"
                   >{{ sessionTokenName(ws) }}</router-link>
-                  <span v-else class="text-base-content/60" title="No agent token: the call used the API key or a client credential">—</span>
+                  <span v-else class="text-base-content/60" :title="t('activity.sessionsPanel.noTokenTitle')">—</span>
                 </td>
                 <td>
                   <!-- Below 2xl the token column folds into this cell. -->
@@ -157,16 +157,16 @@
                       :to="scopeQuery.linkTo('clients', { client: ws.client_id, profile: '', token: '' })"
                       class="link link-hover text-sm font-medium break-words"
                     >{{ clientLabel(ws.client_id) }}</router-link>
-                    <span v-else class="text-sm font-medium break-words">{{ ws.client_id ? clientLabel(ws.client_id) : ws.client_name ? `~${ws.client_name} (reported)` : (ws.surface || '—') }}</span>
+                    <span v-else class="text-sm font-medium break-words">{{ ws.client_id ? clientLabel(ws.client_id) : ws.client_name ? t('activity.attribution.reported', { name: ws.client_name }) : (ws.surface || '—') }}</span>
                     <div v-if="clientNote(ws)" class="text-xs text-base-content/70 break-words">{{ clientNote(ws) }}</div>
                   </div>
                   <!-- The project, when the client disclosed one. -->
                   <div v-if="ws.project_name" class="text-xs text-base-content/70 break-words">
-                    project: <span data-test="ws-project">{{ ws.project_name }}</span>
+                    {{ t('activity.sessionsPanel.projectLabel') }} <span data-test="ws-project">{{ ws.project_name }}</span>
                   </div>
                   <!-- Below md the Started cell folds into this one. -->
                   <div class="md:hidden text-xs text-base-content/70 break-words mt-0.5" data-test="ws-started-narrow">
-                    <span class="whitespace-nowrap">{{ formatDateTime(ws.started_at) }}</span> · <span class="whitespace-nowrap">{{ formatSessionDuration(ws.duration_ms) }} · {{ ws.status === 'active' ? 'active' : 'ended' }}</span>
+                    <span class="whitespace-nowrap">{{ formatDateTime(ws.started_at) }}</span> · <span class="whitespace-nowrap">{{ formatSessionDuration(ws.duration_ms) }} · {{ ws.status === 'active' ? t('activity.sessionsPanel.statusWord.active') : t('activity.sessionsPanel.statusWord.ended') }}</span>
                   </div>
                   <!-- Below sm the Calls and Failures cells fold into this one.
                        The count stays the FR-065 link to the session's calls. -->
@@ -175,25 +175,25 @@
                       :to="callsLink(ws)"
                       @click="onCallsClick($event, ws.id)"
                       class="link inline-flex min-h-11 items-center whitespace-nowrap"
-                      :aria-label="`${ws.attempts} calls: open the Tool calls of session ${sessionLabel(ws)}`"
+                      :aria-label="t('activity.sessionsPanel.callsLinkAria', { count: ws.attempts, session: sessionLabel(ws) }, ws.attempts)"
                       :data-test="`ws-narrow-calls-link-${ws.id}`"
-                    >{{ ws.attempts }} {{ ws.attempts === 1 ? 'call' : 'calls' }}</router-link>
-                    <span class="whitespace-nowrap" data-test="ws-failures-narrow"><span :class="failureClass(ws)">{{ ws.failures }} {{ ws.failures === 1 ? 'failure' : 'failures' }}</span><template v-if="ws.policy_blocks > 0"> · {{ ws.policy_blocks }} blocked</template></span>
+                    >{{ t('activity.sessionsPanel.callCount', { count: ws.attempts }, ws.attempts) }}</router-link>
+                    <span class="whitespace-nowrap" data-test="ws-failures-narrow"><span :class="failureClass(ws)">{{ t('activity.sessionsPanel.failureCount', { count: ws.failures }, ws.failures) }}</span><template v-if="ws.policy_blocks > 0"> · {{ t('activity.sessionsPanel.blockedCount', { count: ws.policy_blocks }, ws.policy_blocks) }}</template></span>
                   </div>
                   <!-- Below xl the last-failure cell folds into this one. -->
                   <div v-if="ws.last_failure" class="xl:hidden text-xs mt-0.5" data-test="ws-reason-narrow">
                     <div class="break-words">{{ reasonText(ws) }}</div>
                     <div v-if="reasonWhere(ws)" class="text-base-content/70 break-words">{{ reasonWhere(ws) }}</div>
                     <div class="text-base-content/70 whitespace-nowrap">{{ formatDateTimeMillis(ws.last_failure.at) }}</div>
-                    <div v-if="firstFailure(ws)" class="text-base-content/70 break-words">first failure <span class="whitespace-nowrap">{{ firstFailure(ws) }}</span></div>
+                    <div v-if="firstFailure(ws)" class="text-base-content/70 break-words">{{ t('activity.sessionsPanel.firstFailure') }} <span class="whitespace-nowrap">{{ firstFailure(ws) }}</span></div>
                   </div>
                   <!-- FR-061: in the cell that shows at every width. -->
                   <div v-if="ws.truncated_start_at" class="mt-0.5">
                     <StateTag
                       tone="review"
                       data-test="ws-truncated"
-                      :title="`Rows before ${formatDateTime(ws.truncated_start_at)} are no longer in the timeline of this session: retention dropped them from it`"
-                    >Start trimmed</StateTag>
+                      :title="t('activity.sessionsPanel.startTrimmedTitle', { date: formatDateTime(ws.truncated_start_at) })"
+                    >{{ t('activity.sessionsPanel.startTrimmed') }}</StateTag>
                   </div>
                   <!-- FR-014: the token above is one of several on this id. -->
                   <div v-if="ws.ownerless" class="mt-0.5">
@@ -201,22 +201,22 @@
                       tone="off"
                       data-test="ws-ownerless"
                       :title="OWNERLESS_NOTE"
-                    >No single owner</StateTag>
+                    >{{ t('activity.sessionsPanel.noSingleOwner') }}</StateTag>
                   </div>
                   <!-- The one case where the counts are not lifetime facts. -->
                   <div v-if="ws.rebuilt" class="mt-0.5">
                     <StateTag
                       tone="off"
                       data-test="ws-rebuilt"
-                      title="The summary of this session was lost and rebuilt from the rows still in the log: its counts cover those rows only"
-                    >Rebuilt from rows</StateTag>
+                      :title="t('activity.sessionsPanel.rebuiltTitle')"
+                    >{{ t('activity.sessionsPanel.rebuilt') }}</StateTag>
                   </div>
                 </td>
                 <td class="hidden md:table-cell">
                   <div class="text-sm whitespace-nowrap" data-test="ws-started">{{ formatDateTime(ws.started_at) }}</div>
                   <div class="text-xs text-base-content/70 whitespace-nowrap">
-                    <span class="sr-only">Duration: </span><span data-test="ws-duration">{{ formatSessionDuration(ws.duration_ms) }}</span>
-                    · {{ ws.status === 'active' ? 'active' : 'ended' }}
+                    <span class="sr-only">{{ t('activity.sessionsPanel.durationLabel') }}</span><span data-test="ws-duration">{{ formatSessionDuration(ws.duration_ms) }}</span>
+                    · {{ ws.status === 'active' ? t('activity.sessionsPanel.statusWord.active') : t('activity.sessionsPanel.statusWord.ended') }}
                   </div>
                 </td>
                 <!-- FR-065: the count is the link to the session's rows in the
@@ -226,14 +226,14 @@
                     :to="callsLink(ws)"
                     @click="onCallsClick($event, ws.id)"
                     class="link font-mono"
-                    :title="`Tool calls of this session`"
-                    :aria-label="`${ws.attempts} calls: open the Tool calls of session ${sessionLabel(ws)}`"
+                    :title="t('activity.sessionsPanel.callsTitle')"
+                    :aria-label="t('activity.sessionsPanel.callsLinkAria', { count: ws.attempts, session: sessionLabel(ws) }, ws.attempts)"
                     :data-test="`ws-calls-link-${ws.id}`"
                   ><span data-test="ws-calls">{{ ws.attempts }}</span></router-link>
                 </td>
                 <td class="hidden sm:table-cell text-right" data-test="ws-failures">
                   <span class="font-mono" :class="failureClass(ws)">{{ ws.failures }}</span>
-                  <div v-if="ws.policy_blocks > 0" class="text-xs text-base-content/70 whitespace-nowrap">{{ ws.policy_blocks }} blocked</div>
+                  <div v-if="ws.policy_blocks > 0" class="text-xs text-base-content/70 whitespace-nowrap">{{ t('activity.sessionsPanel.blockedCount', { count: ws.policy_blocks }, ws.policy_blocks) }}</div>
                 </td>
                 <td class="hidden xl:table-cell">
                   <template v-if="ws.last_failure">
@@ -251,7 +251,7 @@
                     </div>
                     <!-- With more than one failure, when the first one happened. -->
                     <div v-if="firstFailure(ws)" class="text-xs text-base-content/70 break-words" data-test="ws-first-failure">
-                      first failure <span class="whitespace-nowrap">{{ firstFailure(ws) }}</span>
+                      {{ t('activity.sessionsPanel.firstFailure') }} <span class="whitespace-nowrap">{{ firstFailure(ws) }}</span>
                     </div>
                   </template>
                   <span v-else class="text-base-content/60" data-test="ws-last-failure">—</span>
@@ -260,9 +260,9 @@
                   <router-link
                     :to="timelineLink(ws)"
                     class="btn btn-sm btn-primary whitespace-nowrap max-sm:min-h-11"
-                    :aria-label="`Open the timeline of session ${sessionLabel(ws)}`"
+                    :aria-label="t('activity.sessionsPanel.openTimelineAria', { session: sessionLabel(ws) })"
                     :data-test="`ws-open-${ws.id}`"
-                  >Timeline</router-link>
+                  >{{ t('activity.sessionsPanel.timeline') }}</router-link>
                 </td>
               </tr>
             </tbody>
@@ -279,7 +279,7 @@
               :aria-disabled="loading || atFirstPage ? 'true' : undefined"
               :class="{ 'btn-disabled': loading || atFirstPage }"
               @click="atFirstPage || goTo(shownOffset - PAGE_SIZE)"
-            >Previous</button>
+            >{{ t('activity.sessionsPanel.previous') }}</button>
             <button
               type="button"
               class="btn btn-sm join-item max-sm:min-h-11"
@@ -287,23 +287,21 @@
               :aria-disabled="loading || atLastPage ? 'true' : undefined"
               :class="{ 'btn-disabled': loading || atLastPage }"
               @click="atLastPage || goTo(shownOffset + PAGE_SIZE)"
-            >Next</button>
+            >{{ t('common.actions.next') }}</button>
           </div>
         </div>
 
         <p class="text-xs text-base-content/70 max-w-[68ch]" data-test="work-sessions-note">
-          A work session is one agent's run of work: one credential, one client, one project, until it has been idle for 30 minutes.
-          <template v-if="isTenant">Counts are of the whole session, but only the calls to servers you can use, and are not reduced when retention removes rows.</template>
-          <template v-else>Counts cover the whole session and are not reduced when retention removes rows.</template> Three kinds of session count only the rows they
-          still know of: one marked "Rebuilt from rows", one that resumed after it had left this list, and one recorded before the upgrade
-          that added this list, which was summarised then from the rows still in the log.
+          {{ t('activity.sessionsPanel.note.intro') }}
+          <template v-if="isTenant">{{ t('activity.sessionsPanel.note.tenant') }}</template>
+          <template v-else>{{ t('activity.sessionsPanel.note.all') }}</template> {{ t('activity.sessionsPanel.note.rebuilt') }}
         </p>
       </div>
     </div>
 
     <details class="card bg-base-100 shadow-sm" data-test="sessions-connections">
       <summary class="cursor-pointer px-4 py-3 text-sm font-medium max-sm:min-h-11">
-        Client connections ({{ props.sessions.length }})
+        {{ t('activity.sessionsPanel.clientConnections', { n: props.sessions.length }) }}
       </summary>
       <div class="px-4 pb-4">
         <SessionConnections :sessions="props.sessions" />
@@ -314,6 +312,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, type RouteLocationRaw } from 'vue-router'
 import api from '@/services/api'
 import type { MCPSession, WorkSession, WorkSessionListParams } from '@/types/api'
@@ -345,6 +344,7 @@ const props = withDefaults(defineProps<{
 const PAGE_SIZE = 25
 const REFRESH_MS = 30_000
 
+const { t } = useI18n()
 const route = useRoute()
 const scopeQuery = useScopeQuery('activity')
 const { valueLabel, chipLabel } = useScopeLabels()
@@ -419,9 +419,10 @@ const scopeParams = computed(() => {
 })
 const unattributedNote = computed(() => {
   const skipped = scopeChips.value.filter(notApplied).map(chip => chipLabel(chip.name as ScopeName, chip.value))
-  return skipped.length > 0
-    ? `Not applied to work sessions: ${skipped.join(', ')}. The list below is not narrowed by ${skipped.length === 1 ? 'it' : 'them'}.`
-    : ''
+  if (skipped.length === 0) return ''
+  return skipped.length === 1
+    ? t('activity.sessionsPanel.unattributed.one', { names: skipped.join(', ') })
+    : t('activity.sessionsPanel.unattributed.many', { names: skipped.join(', ') })
 })
 const scopeSummary = computed(() =>
   scopeChips.value
@@ -543,7 +544,7 @@ async function load(): Promise<void> {
     }
   } catch (err) {
     if (seq !== loadSeq) return
-    error.value = err instanceof Error && err.message ? err.message : 'Failed to load sessions'
+    error.value = err instanceof Error && err.message ? err.message : t('activity.sessionsPanel.loadFailed')
   } finally {
     if (seq === loadSeq) loading.value = false
   }
@@ -668,8 +669,12 @@ onUnmounted(() => {
 })
 
 const rangeText = computed(() => {
-  if (sessions.value.length === 0) return `0 of ${total.value}`
-  return `${shownOffset.value + 1}–${shownOffset.value + sessions.value.length} of ${total.value}`
+  if (sessions.value.length === 0) return t('activity.sessionsPanel.range.zero', { total: total.value })
+  return t('activity.sessionsPanel.range.span', {
+    from: shownOffset.value + 1,
+    to: shownOffset.value + sessions.value.length,
+    total: total.value,
+  })
 })
 
 /** What an empty answer means under the filters as they are now. */
@@ -677,24 +682,24 @@ function emptyText(): { title: string; hint: string } {
   if (scopeSummary.value && failedOnly.value) {
     // The filters may match sessions that did not fail: the switch first.
     return {
-      title: `No failed sessions for ${scopeSummary.value}`,
+      title: t('activity.sessionsPanel.empty.noFailedForScope', { scope: scopeSummary.value }),
       hint: includeBlocked.value
-        ? 'Switch off "Failed only" to see every session of these filters, or remove a filter chip above.'
-        : 'Switch on "Include blocked" to count policy blocks, switch off "Failed only", or remove a filter chip above.',
+        ? t('activity.sessionsPanel.empty.hintSwitchOff')
+        : t('activity.sessionsPanel.empty.hintBlocked'),
     }
   }
   if (scopeSummary.value) {
-    return { title: `No sessions for ${scopeSummary.value}`, hint: 'Remove a filter chip above to see more.' }
+    return { title: t('activity.sessions.emptyFor', { scope: scopeSummary.value }), hint: t('activity.sessions.emptyHintFiltered') }
   }
   if (failedOnly.value) {
     return {
-      title: 'No failed sessions',
+      title: t('activity.sessionsPanel.empty.noFailed'),
       hint: includeBlocked.value
-        ? 'No session in the log has a failure. Switch off "Failed only" to see every session.'
-        : 'No session has a failure other than a policy block. Switch on "Include blocked" to count those.',
+        ? t('activity.sessionsPanel.empty.hintNoFailure')
+        : t('activity.sessionsPanel.empty.hintOnlyBlocks'),
     }
   }
-  return { title: 'No work sessions yet', hint: 'A session appears here when an agent or a script calls a tool.' }
+  return { title: t('activity.sessionsPanel.empty.noneYet'), hint: t('activity.sessionsPanel.empty.hintNoneYet') }
 }
 
 // ---- row text --------------------------------------------------------------
@@ -704,8 +709,8 @@ const clientLabel = (id: string): string => valueLabel('client', id)
 /** The second line of the client cell: what the client reported, and the run name. */
 function clientNote(ws: WorkSession): string {
   const parts: string[] = []
-  if (ws.client_id && ws.client_name) parts.push(`~${ws.client_name} (reported)`)
-  if (ws.run_name) parts.push(`run: ${ws.run_name}`)
+  if (ws.client_id && ws.client_name) parts.push(t('activity.attribution.reported', { name: ws.client_name }))
+  if (ws.run_name) parts.push(t('activity.sessionsPanel.runName', { name: ws.run_name }))
   return parts.join(' · ')
 }
 
@@ -723,10 +728,10 @@ function sessionLabel(ws: WorkSession): string {
   const token = sessionTokenName(ws)
   const client = ws.client_id ? clientLabel(ws.client_id) : (ws.client_name || '')
   const parts = [name]
-  if (token && token !== name) parts.push(`token ${token}`)
-  if (client && client !== name) parts.push(`client ${client}`)
-  if (ws.project_name) parts.push(`project ${ws.project_name}`)
-  parts.push(`started ${formatDateTimeMillis(ws.started_at)}`)
+  if (token && token !== name) parts.push(t('activity.sessionsPanel.label.token', { token }))
+  if (client && client !== name) parts.push(t('activity.sessionsPanel.label.client', { client }))
+  if (ws.project_name) parts.push(t('activity.sessionsPanel.label.project', { project: ws.project_name }))
+  parts.push(t('activity.sessionsPanel.label.started', { date: formatDateTimeMillis(ws.started_at) }))
   return parts.join(', ')
 }
 
@@ -770,8 +775,8 @@ function reasonText(ws: WorkSession): string {
   const failure = ws.last_failure
   if (!failure) return ''
   if (failure.reason) return failure.reason
-  if (failure.policy_block) return 'Blocked by MCPProxy'
-  return failure.error_class || failure.error_code || 'Failed'
+  if (failure.policy_block) return t('activity.sessionsPanel.reason.blocked')
+  return failure.error_class || failure.error_code || t('activity.sessionsPanel.reason.failed')
 }
 
 /** The error class, unless the reason line is that class already. */

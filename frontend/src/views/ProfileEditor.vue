@@ -1,14 +1,14 @@
 <template>
   <div ref="rootEl" class="space-y-4" data-test="profile-editor">
-    <router-link class="link text-sm" :to="{ name: 'profiles' }" data-test="profile-editor-back">&larr; All profiles</router-link>
+    <router-link class="link text-sm" :to="{ name: 'profiles' }" data-test="profile-editor-back">{{ t('profiles.editor.back') }}</router-link>
 
     <!-- Spec 149 T123: opened from a refusal's rule link at an older revision
          (also when the profile is no longer in the policy). -->
     <div v-if="linkedRule && linkedOlder" role="status" class="rounded-box border border-base-300 p-3 space-y-2 text-sm" data-test="policy-rule-link-older">
-      <p v-if="linkedOlder.loading" aria-busy="true"><span class="loading loading-spinner loading-xs" /> Loading rule {{ linkedRule }} as it was in revision {{ linkedRevision }}&hellip;</p>
+      <p v-if="linkedOlder.loading" aria-busy="true"><span class="loading loading-spinner loading-xs" /> {{ $t('profiles.editor.linkingRule', { rule: linkedRule, revision: linkedRevision }) }}</p>
       <p v-else-if="linkedOlder.error">{{ linkedOlder.error }}</p>
       <template v-else-if="linkedOlder.view">
-        <p>You followed a link to rule <code class="text-xs">{{ linkedRule }}</code> as it was in revision {{ linkedOlder.view.revision }}. <template v-if="linkedOlder.view.current">It reads the same now (revision {{ policyData?.revision }}).</template><template v-else-if="policyData?.revision">The current policy differs (revision {{ policyData?.revision }}): this is the rule as it was.</template><template v-else>The current policy differs: this is the rule as it was.</template></p>
+        <p><i18n-t keypath="profiles.editor.followedLink" tag="span" :revision="linkedOlder.view.revision"><template #rule><code class="text-xs">{{ linkedRule }}</code></template></i18n-t><span v-if="linkedOlder.view.current">{{ $t('profiles.editor.linkedSame', { revision: policyData?.revision }) }}</span><span v-else-if="policyData?.revision">{{ $t('profiles.editor.linkedDiffers', { revision: policyData?.revision }) }}</span><span v-else>{{ $t('profiles.editor.linkedDiffersPlain') }}</span></p>
         <PolicySource :source="linkedOlder.view.yaml" :first-line="linkedOlder.view.lines.start || 1" :caption="`policy.yaml — revision ${linkedOlder.view.revision}`" test-id="policy-rule-link-older-source" max-height="max-h-48" />
       </template>
     </div>
@@ -17,13 +17,13 @@
     </div>
 
     <div v-else-if="notFound" role="alert" class="alert alert-warning" data-test="profile-editor-not-found">
-      <span>Profile not found</span>
-      <router-link class="btn btn-sm" :to="{ name: 'profiles' }">Back to profiles</router-link>
+      <span>{{ t('profiles.editor.notFound') }}</span>
+      <router-link class="btn btn-sm" :to="{ name: 'profiles' }">{{ t('profiles.editor.backToProfiles') }}</router-link>
     </div>
 
     <div v-else-if="loadError" role="alert" class="alert alert-error" data-test="profile-editor-error">
       <span>{{ loadError }}</span>
-      <button type="button" class="btn btn-sm" @click="load()">Retry</button>
+      <button type="button" class="btn btn-sm" @click="load()">{{ t('common.actions.retry') }}</button>
     </div>
 
     <template v-else-if="saved">
@@ -33,18 +33,18 @@
           <p class="text-xs font-mono opacity-70">{{ saved.name }}</p>
         </div>
         <div v-if="canEdit" class="flex gap-2">
-          <button type="button" class="btn btn-sm btn-outline" data-test="profile-rename" @click="renameOpen = true">Rename&hellip;</button>
-          <button type="button" class="btn btn-sm btn-outline btn-error" data-test="profile-delete" @click="deleteOpen = true">Delete&hellip;</button>
+          <button type="button" class="btn btn-sm btn-outline" data-test="profile-rename" @click="renameOpen = true">{{ t('profiles.editor.rename') }}</button>
+          <button type="button" class="btn btn-sm btn-outline btn-error" data-test="profile-delete" @click="deleteOpen = true">{{ t('profiles.editor.delete') }}</button>
         </div>
       </div>
 
       <div v-if="changedElsewhere" role="status" class="alert alert-info text-sm" data-test="profile-changed-elsewhere">
-        <span>This profile changed elsewhere</span>
-        <button type="button" class="btn btn-sm" data-test="profile-reload" @click="reloadFromServer">Reload</button>
+        <span>{{ t('profiles.editor.changedElsewhere') }}</span>
+        <button type="button" class="btn btn-sm" data-test="profile-reload" @click="reloadFromServer">{{ t('profiles.editor.reload') }}</button>
       </div>
       <div v-if="focusServerMissing" role="status" class="alert alert-warning text-sm" data-test="profile-focus-add-server">
-        <span>{{ focusServerMissing }} is not in this profile, so {{ route.query.focus }} is hidden.</span>
-        <button v-if="canEdit" type="button" class="btn btn-sm" @click="addServer(focusServerMissing)">Add {{ focusServerMissing }} to this profile</button>
+        <span>{{ t('profiles.editor.focusMissing', { server: focusServerMissing, focus: route.query.focus }) }}</span>
+        <button v-if="canEdit" type="button" class="btn btn-sm" @click="addServer(focusServerMissing)">{{ t('profiles.editor.addServer', { server: focusServerMissing }) }}</button>
       </div>
       <p class="sr-only" aria-live="polite" data-test="profile-focus-announce">{{ announcement }}</p>
       <div v-for="warning in warnings" :key="warning" role="status" class="alert alert-warning text-sm" data-test="profile-warning">{{ warning }}</div>
@@ -54,39 +54,39 @@
         <form id="profile-edit-form" class="space-y-5" data-test="profile-form" @submit.prevent="save">
           <fieldset :disabled="!canEdit" class="space-y-5">
             <div class="form-control">
-              <label class="label" for="profile-title"><span class="label-text font-medium">Title</span><span class="label-text-alt text-base-content/80">{{ draft.title.length }} / 80</span></label>
+              <label class="label" for="profile-title"><span class="label-text font-medium">{{ t('profiles.editor.title') }}</span><span class="label-text-alt text-base-content/80">{{ draft.title.length }} / 80</span></label>
               <input id="profile-title" v-model="draft.title" maxlength="80" class="input input-bordered input-sm w-full" :class="fieldErrors.title && 'input-error'" data-test="profile-title" />
               <span v-if="fieldErrors.title" class="text-error text-xs mt-1">{{ fieldErrors.title }}</span>
             </div>
             <div class="form-control">
-              <label class="label" for="profile-description"><span class="label-text font-medium">Description</span><span class="label-text-alt text-base-content/80">{{ draft.description.length }} / 500</span></label>
+              <label class="label" for="profile-description"><span class="label-text font-medium">{{ t('profiles.editor.description') }}</span><span class="label-text-alt text-base-content/80">{{ draft.description.length }} / 500</span></label>
               <textarea id="profile-description" v-model="draft.description" maxlength="500" rows="2" class="textarea textarea-bordered w-full" :class="fieldErrors.description && 'textarea-error'" data-test="profile-description" />
               <span v-if="fieldErrors.description" class="text-error text-xs mt-1">{{ fieldErrors.description }}</span>
             </div>
 
             <fieldset class="form-control" :class="fieldErrors.servers && 'border border-error rounded p-2'" data-test="profile-servers">
-              <legend class="label-text font-medium mb-1">Servers</legend>
+              <legend class="label-text font-medium mb-1">{{ $t('profiles.editor.servers') }}</legend>
               <!-- Issue #2315: every server, present and future, as servers: ["*"]. -->
               <label class="flex items-center gap-2 cursor-pointer px-1 mb-1">
                 <input v-model="allServers" type="checkbox" class="checkbox checkbox-sm checkbox-primary" data-test="profile-servers-all" />
-                <span class="text-sm font-medium">All servers</span>
-                <span class="text-xs opacity-70">including servers added later</span>
+                <span class="text-sm font-medium">{{ $t('profiles.card.allServers') }}</span>
+                <span class="text-xs opacity-70">{{ $t('profiles.card.allServersHint') }}</span>
               </label>
-              <p v-if="allServers" class="text-xs opacity-70 px-1" data-test="profile-servers-all-note">Every server is in scope, now and later. Quarantine, tool approval, the tier cap and the rules below still apply.</p>
+              <p v-if="allServers" class="text-xs opacity-70 px-1" data-test="profile-servers-all-note">{{ $t('profiles.editor.allServersNote') }}</p>
               <div v-else class="max-h-44 overflow-y-auto space-y-1 border border-base-300 rounded-lg p-2">
-                <p v-if="!serverChoices.length" class="text-sm opacity-70 text-center py-1">No servers configured</p>
+                <p v-if="!serverChoices.length" class="text-sm opacity-70 text-center py-1">{{ $t('profiles.editor.noServers') }}</p>
                 <label v-for="choice in serverChoices" :key="choice.name" class="flex items-center gap-2 cursor-pointer px-1">
                   <input v-model="draft.servers" type="checkbox" class="checkbox checkbox-sm" :value="choice.name" :data-test="`profile-server-${choice.name}`" />
                   <span class="text-sm">{{ choice.name }}</span>
-                  <span v-if="choice.unknown" class="badge badge-warning badge-xs" :data-test="`profile-server-unknown-${choice.name}`">not a configured server</span>
+                  <span v-if="choice.unknown" class="badge badge-warning badge-xs" :data-test="`profile-server-unknown-${choice.name}`">{{ t('profiles.editor.unknownServer') }}</span>
                 </label>
               </div>
               <span v-if="fieldErrors.servers" class="text-error text-xs mt-1">{{ fieldErrors.servers }}</span>
             </fieldset>
 
             <fieldset class="form-control" data-test="profile-max-tier">
-              <legend class="label-text font-medium mb-1">Max tool tier</legend>
-              <div class="join flex-wrap" role="radiogroup" aria-label="Max tool tier">
+              <legend class="label-text font-medium mb-1">{{ t('profiles.editor.maxToolTier') }}</legend>
+              <div class="join flex-wrap" role="radiogroup" :aria-label="t('profiles.editor.maxToolTier')">
                 <label v-for="option in MAX_TIER_OPTIONS" :key="option.value || 'none'" class="join-item btn btn-sm" :class="draft.max_tier === option.value ? 'btn-primary' : 'btn-outline'">
                   <input v-model="draft.max_tier" type="radio" class="sr-only" :value="option.value" name="max-tier" :data-test="`profile-tier-${option.value || 'none'}`" />
                   {{ option.label }}
@@ -94,11 +94,11 @@
               </div>
               <span v-if="fieldErrors.max_tier" class="text-error text-xs mt-1">{{ fieldErrors.max_tier }}</span>
               <!-- Spec 115 UI-003: what the saved profile actually admits, exceptions included. -->
-              <span v-if="saved.max_tier" class="text-xs opacity-70 mt-1" data-test="profile-tier-summary">Saved: {{ tierPhrase(saved.max_tier, saved.tool_counts) }}</span>
+              <span v-if="saved.max_tier" class="text-xs opacity-70 mt-1" data-test="profile-tier-summary">{{ t('profiles.editor.savedTier', { tier: tierPhrase(saved.max_tier, saved.tool_counts) }) }}</span>
             </fieldset>
 
             <fieldset class="form-control" data-test="profile-unannotated">
-              <legend class="label-text font-medium mb-1">Unannotated tools</legend>
+              <legend class="label-text font-medium mb-1">{{ t('profiles.editor.unannotatedTools') }}</legend>
               <div class="flex flex-wrap gap-3">
                 <label v-for="option in unannotatedChoices" :key="option.value || 'default'" class="label cursor-pointer gap-2 py-0">
                   <input v-model="draft.unannotated" type="radio" class="radio radio-sm" :value="option.value" name="unannotated" :data-test="`profile-unannotated-${option.value || 'default'}`" />
@@ -109,7 +109,7 @@
             </fieldset>
 
             <fieldset class="form-control" data-test="profile-code-execution">
-              <legend class="label-text font-medium mb-1">Code execution</legend>
+              <legend class="label-text font-medium mb-1">{{ t('profiles.editor.codeExecution') }}</legend>
               <div class="flex flex-wrap gap-3">
                 <label v-for="option in tristate('code execution', saved.effective_code_execution, saved.code_execution)" :key="option.value" class="label cursor-pointer gap-2 py-0">
                   <input v-model="draft.code_execution" type="radio" class="radio radio-sm" :value="option.value" name="code-execution" :data-test="`profile-code-execution-${option.value}`" />
@@ -120,51 +120,51 @@
             </fieldset>
 
             <fieldset class="form-control" data-test="profile-management-tools">
-              <legend class="label-text font-medium mb-1">Management tools</legend>
+              <legend class="label-text font-medium mb-1">{{ t('profiles.editor.managementTools') }}</legend>
               <div class="flex flex-wrap gap-3">
                 <label v-for="option in tristate('management tools')" :key="option.value" class="label cursor-pointer gap-2 py-0">
                   <input v-model="draft.management_tools" type="radio" class="radio radio-sm" :value="option.value" name="management-tools" :data-test="`profile-management-tools-${option.value}`" />
                   <span class="label-text">{{ option.label }}</span>
                 </label>
               </div>
-              <span class="text-xs opacity-70 mt-1">Add, change and restart servers from an MCP client.</span>
+              <span class="text-xs opacity-70 mt-1">{{ t('profiles.editor.managementToolsHint') }}</span>
               <span v-if="fieldErrors.management_tools" class="text-error text-xs mt-1">{{ fieldErrors.management_tools }}</span>
             </fieldset>
 
             <fieldset class="form-control" data-test="profile-response-limit">
-              <legend class="label-text font-medium mb-1">Tool response limit</legend>
+              <legend class="label-text font-medium mb-1">{{ t('profiles.editor.responseLimit') }}</legend>
               <div class="flex flex-wrap gap-3">
-                <label class="label cursor-pointer gap-2 py-0"><input v-model="draft.response_limit_mode" type="radio" class="radio radio-sm" value="inherit" name="response-limit-mode" data-test="profile-response-limit-inherit" /><span class="label-text">Inherit</span></label>
-                <label class="label cursor-pointer gap-2 py-0"><input v-model="draft.response_limit_mode" type="radio" class="radio radio-sm" value="none" name="response-limit-mode" data-test="profile-response-limit-none" /><span class="label-text">No limit</span></label>
-                <label class="label cursor-pointer gap-2 py-0"><input v-model="draft.response_limit_mode" type="radio" class="radio radio-sm" value="custom" name="response-limit-mode" data-test="profile-response-limit-custom" /><span class="label-text">Custom</span></label>
+                <label class="label cursor-pointer gap-2 py-0"><input v-model="draft.response_limit_mode" type="radio" class="radio radio-sm" value="inherit" name="response-limit-mode" data-test="profile-response-limit-inherit" /><span class="label-text">{{ t('profiles.editor.inherit') }}</span></label>
+                <label class="label cursor-pointer gap-2 py-0"><input v-model="draft.response_limit_mode" type="radio" class="radio radio-sm" value="none" name="response-limit-mode" data-test="profile-response-limit-none" /><span class="label-text">{{ t('profiles.editor.noLimit') }}</span></label>
+                <label class="label cursor-pointer gap-2 py-0"><input v-model="draft.response_limit_mode" type="radio" class="radio radio-sm" value="custom" name="response-limit-mode" data-test="profile-response-limit-custom" /><span class="label-text">{{ t('profiles.editor.custom') }}</span></label>
               </div>
               <label v-if="draft.response_limit_mode === 'custom'" class="flex items-center gap-2 mt-1">
-                <input v-model.number="draft.response_limit" type="number" min="1" step="1" class="input input-bordered input-sm w-40" aria-label="Tool response limit in characters" :aria-invalid="fieldErrors.tool_response_limit ? 'true' : undefined" :aria-describedby="fieldErrors.tool_response_limit ? 'profile-response-limit-error' : undefined" data-test="profile-response-limit-value" />
-                <span class="text-sm opacity-70">characters</span>
+                <input v-model.number="draft.response_limit" type="number" min="1" step="1" class="input input-bordered input-sm w-40" :aria-label="t('profiles.editor.responseLimitAria')" :aria-invalid="fieldErrors.tool_response_limit ? 'true' : undefined" :aria-describedby="fieldErrors.tool_response_limit ? 'profile-response-limit-error' : undefined" data-test="profile-response-limit-value" />
+                <span class="text-sm opacity-70">{{ t('profiles.editor.characters') }}</span>
               </label>
-              <span class="text-xs opacity-70 mt-1">Replaces the global limit for calls under this profile. Use "No limit" for scripts that parse whole results.</span>
+              <span class="text-xs opacity-70 mt-1">{{ t('profiles.editor.responseLimitHint') }}</span>
               <span v-if="fieldErrors.tool_response_limit" id="profile-response-limit-error" role="alert" class="text-error text-xs mt-1">{{ fieldErrors.tool_response_limit }}</span>
             </fieldset>
 
             <fieldset class="form-control" data-test="profile-allow-remote">
-              <legend class="label-text font-medium mb-1">Remote access</legend>
+              <legend class="label-text font-medium mb-1">{{ t('profiles.editor.remoteAccess') }}</legend>
               <label class="label cursor-pointer justify-start gap-2 py-0">
                 <input v-model="draft.allow_remote" type="checkbox" class="checkbox checkbox-sm" data-test="profile-allow-remote-input" @change="onRemoteToggle" />
-                <span class="label-text">Allow remote connection through the tunnel</span>
+                <span class="label-text">{{ t('profiles.editor.allowRemote') }}</span>
               </label>
-              <span class="text-xs opacity-70 mt-1">Off by default. Remote clients can sign in to this profile only when this is on and remote mode is on.</span>
+              <span class="text-xs opacity-70 mt-1">{{ t('profiles.editor.remoteHint') }}</span>
               <span v-if="fieldErrors.allow_remote" role="alert" class="text-error text-xs mt-1" data-test="profile-allow-remote-error">{{ fieldErrors.allow_remote }}</span>
             </fieldset>
 
             <fieldset class="form-control" data-test="profile-switchable">
-              <legend class="label-text font-medium mb-1">Agent may switch to</legend>
+              <legend class="label-text font-medium mb-1">{{ t('profiles.editor.switchTo') }}</legend>
               <div class="flex flex-wrap gap-3 mb-1">
-                <label class="label cursor-pointer gap-2 py-0"><input v-model="draft.switch_mode" type="radio" class="radio radio-sm" value="unset" name="switch-mode" data-test="profile-switch-unset" /><span class="label-text">Not set (legacy)</span></label>
-                <label class="label cursor-pointer gap-2 py-0"><input v-model="draft.switch_mode" type="radio" class="radio radio-sm" value="none" name="switch-mode" data-test="profile-switch-none" /><span class="label-text">None</span></label>
-                <label class="label cursor-pointer gap-2 py-0"><input v-model="draft.switch_mode" type="radio" class="radio radio-sm" value="list" name="switch-mode" data-test="profile-switch-list" /><span class="label-text">Only these</span></label>
+                <label class="label cursor-pointer gap-2 py-0"><input v-model="draft.switch_mode" type="radio" class="radio radio-sm" value="unset" name="switch-mode" data-test="profile-switch-unset" /><span class="label-text">{{ t('profiles.editor.switchUnset') }}</span></label>
+                <label class="label cursor-pointer gap-2 py-0"><input v-model="draft.switch_mode" type="radio" class="radio radio-sm" value="none" name="switch-mode" data-test="profile-switch-none" /><span class="label-text">{{ t('profiles.editor.switchNone') }}</span></label>
+                <label class="label cursor-pointer gap-2 py-0"><input v-model="draft.switch_mode" type="radio" class="radio radio-sm" value="list" name="switch-mode" data-test="profile-switch-list" /><span class="label-text">{{ t('profiles.editor.switchList') }}</span></label>
               </div>
               <div v-if="draft.switch_mode === 'list'" class="space-y-1 border border-base-300 rounded-lg p-2">
-                <p v-if="!otherProfiles.length" class="text-sm opacity-70">No other profiles</p>
+                <p v-if="!otherProfiles.length" class="text-sm opacity-70">{{ t('profiles.editor.noOtherProfiles') }}</p>
                 <label v-for="other in otherProfiles" :key="other.name" class="flex items-center gap-2 cursor-pointer px-1">
                   <input v-model="draft.switchable_to" type="checkbox" class="checkbox checkbox-sm" :value="other.name" :data-test="`profile-switch-${other.name}`" />
                   <span class="text-sm">{{ other.title || other.name }}</span>
@@ -175,10 +175,10 @@
           </fieldset>
 
           <!-- Spec 149 FR-040: the profile's rules, from the policy document. -->
-          <p v-if="policyError" role="alert" class="text-sm text-error" data-test="policy-load-error">{{ policyError }}. Saving is blocked until the policy can be read. <button v-if="!dirty" type="button" class="btn btn-ghost btn-xs" @click="retryPolicy">Retry</button><template v-else> Discard your edits to retry.</template></p>
+          <p v-if="policyError" role="alert" class="text-sm text-error" data-test="policy-load-error">{{ policyError }}. <span>{{ $t('profiles.editor.policySaveBlocked') }}</span> <button v-if="!dirty" type="button" class="btn btn-ghost btn-xs" @click="retryPolicy">{{ $t('profiles.editor.reload') }}</button><template v-else>{{ $t('profiles.editor.policyDiscardRetry') }}</template></p>
           <template v-if="policyMode">
             <!-- Spec 149 T123: opened from a refusal's rule link (?rule=&revision=). -->
-            <p v-if="linkedRule && linkedRuleMissing" role="status" class="alert alert-warning text-sm" data-test="policy-rule-link-missing">Rule {{ linkedRule }} is not in the current policy of this profile: it was removed or renamed after revision {{ linkedRevision || '?' }}.</p>
+            <p v-if="linkedRule && linkedRuleMissing" role="status" class="alert alert-warning text-sm" data-test="policy-rule-link-missing">{{ $t('profiles.editor.policyRuleMissing', { rule: linkedRule, revision: linkedRevision || '?' }) }}</p>
             <RuleList
               v-model="rules"
               :issues="ruleIssues"
@@ -196,9 +196,9 @@
               <p v-for="(issue, i) in otherIssues" :key="i"><code class="text-xs">{{ issue.path }}</code> {{ issue.message }}</p>
             </div>
             <details ref="sourceEl" class="rounded-box border border-base-300" :open="sourceOpen" data-test="policy-source-section" @toggle="sourceOpen = ($event.target as HTMLDetailsElement).open">
-              <summary class="cursor-pointer px-3 py-2 text-sm font-medium">Policy source (revision {{ policyData?.revision }}, as saved)</summary>
+              <summary class="cursor-pointer px-3 py-2 text-sm font-medium">{{ $t('profiles.editor.policySource', { revision: policyData?.revision }) }}</summary>
               <div class="p-2">
-                <p class="text-xs opacity-70 mb-2">The whole policy file, read only. This profile's lines are marked; the form above writes them.</p>
+                <p class="text-xs opacity-70 mb-2">{{ $t('profiles.editor.policyReadOnly') }}</p>
                 <PolicySource v-if="sourceOpen" :source="policyData?.yaml ?? ''" :highlight="sourceHighlight" :caption="`policy.yaml — revision ${policyData?.revision}`" test-id="policy-source" />
               </div>
             </details>
@@ -207,29 +207,29 @@
 
           <!-- Assigned to: who points at this profile (administrators only). -->
           <section v-if="saved.used_by" class="space-y-2" aria-labelledby="profile-assigned-heading" data-test="profile-assigned">
-            <h2 id="profile-assigned-heading" class="font-semibold">Assigned to</h2>
-            <p v-if="!usedByAny" class="text-sm opacity-70">Nothing yet.</p>
+            <h2 id="profile-assigned-heading" class="font-semibold">{{ t('profiles.editor.assignedTo') }}</h2>
+            <p v-if="!usedByAny" class="text-sm opacity-70">{{ t('profiles.editor.nothingYet') }}</p>
             <ul class="space-y-1 text-sm">
               <li v-for="client in saved.used_by.clients" :key="client.id" class="flex flex-wrap items-center gap-2" :data-test="`profile-assigned-client-${client.id}`">
-                <span>Client {{ clientName(client.id) }}</span><span class="badge badge-sm">{{ modeLabel(client.mode) }}</span>
-                <router-link class="link text-xs" :to="{ path: '/clients', query: { client: client.id } }" :data-test="`profile-assigned-client-open-${client.id}`">Open</router-link>
-                <button v-if="canEdit" type="button" class="btn btn-xs btn-ghost" :data-test="`profile-unassign-${client.id}`" @click="unassign(client.id)">Unassign</button>
+                <span>{{ t('profiles.editor.client', { name: clientName(client.id) }) }}</span><span class="badge badge-sm">{{ modeLabel(client.mode) }}</span>
+                <router-link class="link text-xs" :to="{ path: '/clients', query: { client: client.id } }" :data-test="`profile-assigned-client-open-${client.id}`">{{ t('profiles.editor.open') }}</router-link>
+                <button v-if="canEdit" type="button" class="btn btn-xs btn-ghost" :data-test="`profile-unassign-${client.id}`" @click="unassign(client.id)">{{ t('profiles.editor.unassign') }}</button>
               </li>
               <li v-for="token in saved.used_by.tokens" :key="token" class="flex flex-wrap items-center gap-2" :data-test="`profile-assigned-token-${token}`">
-                <span>Token {{ token }}</span>
-                <router-link class="link text-xs" :to="{ name: 'tokens', query: { token } }">Open</router-link>
+                <span>{{ t('profiles.impact.token', { token }) }}</span>
+                <router-link class="link text-xs" :to="{ name: 'tokens', query: { token } }">{{ t('profiles.editor.open') }}</router-link>
               </li>
-              <li v-if="saved.used_by.anonymous_profile" data-test="profile-assigned-anonymous">Anonymous callers</li>
+              <li v-if="saved.used_by.anonymous_profile" data-test="profile-assigned-anonymous">{{ t('profiles.impact.anonymous') }}</li>
             </ul>
             <div v-if="assignError" role="alert" class="text-sm text-error">{{ assignError }}</div>
-            <button v-if="canEdit" type="button" class="btn btn-sm btn-outline" data-test="profile-assign" @click="assignOpen = true">Assign to client&hellip;</button>
+            <button v-if="canEdit" type="button" class="btn btn-sm btn-outline" data-test="profile-assign" @click="assignOpen = true">{{ t('profiles.editor.assignToClient') }}</button>
           </section>
 
           <div ref="refusalEl">
             <GuardRefusal v-if="guard" :refusal="guard" />
             <div v-else-if="saveConflict" role="alert" class="alert alert-warning text-sm" tabindex="-1" data-test="policy-save-conflict">
               <span>{{ saveConflict }}</span>
-              <button type="button" class="btn btn-sm" data-test="policy-save-reload" @click="reloadFromServer">Reload</button>
+              <button type="button" class="btn btn-sm" data-test="policy-save-reload" @click="reloadFromServer">{{ $t('profiles.editor.reload') }}</button>
             </div>
             <div v-else-if="saveError" role="alert" class="alert alert-error text-sm" tabindex="-1" data-test="profile-save-error">{{ saveError }}</div>
             <div v-if="proposalNote" role="status" class="alert alert-info text-sm" data-test="policy-save-proposal">{{ proposalNote }}</div>
@@ -266,12 +266,12 @@
            rules, in normal flow so it covers nothing. It stays a submit button of
            the form (the `form` attribute), so Enter in a field still saves. -->
       <div v-if="canEdit" class="border-t border-base-300 pt-4 flex flex-wrap items-center justify-between gap-2" data-test="profile-editor-footer">
-        <span class="text-sm" aria-live="polite" data-test="profile-save-status">{{ dirty ? 'Unsaved changes' : savedNote }}</span>
+        <span class="text-sm" aria-live="polite" data-test="profile-save-status">{{ dirty ? t('profiles.editor.unsavedChanges') : savedNote }}</span>
         <div class="flex gap-2">
-          <button type="button" class="btn btn-ghost btn-sm" :disabled="!dirty || saving" data-test="profile-editor-discard" @click="discard">Discard</button>
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="!dirty || saving" data-test="profile-editor-discard" @click="discard">{{ t('profiles.editor.discard') }}</button>
           <button type="submit" form="profile-edit-form" class="btn btn-primary btn-sm" :disabled="!dirty || saving" data-test="profile-editor-save">
             <span v-if="saving" class="loading loading-spinner loading-xs" />
-            Save
+            {{ t('profiles.editor.save') }}
           </button>
         </div>
       </div>
@@ -300,6 +300,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import GuardRefusal from '@/components/GuardRefusal.vue'
 import ProfileToolTable from '@/components/profiles/ProfileToolTable.vue'
 import ProfileTryPanel from '@/components/profiles/ProfileTryPanel.vue'
@@ -331,6 +332,7 @@ import type { ApiError } from '@/services/api'
 const props = defineProps<{ name: string }>()
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 const auth = useAuthStore()
 const profiles = useProfilesStore()
 const clients = useClientsStore()
@@ -556,13 +558,15 @@ const usedByAny = computed(() => {
 const otherProfiles = computed(() => profiles.profiles.filter(other => other.name !== props.name))
 const unannotatedChoices = computed(() => [
   ...UNANNOTATED_OPTIONS,
-  { value: '' as const, label: `Default (${unannotatedLabel(saved.value?.effective_unannotated)})` },
+  { value: '' as const, label: t('profiles.editor.unannotatedDefault', { value: unannotatedLabel(saved.value?.effective_unannotated) }) },
 ])
 
 // On / Off / Inherit. Inherit names what it resolves to while nothing is set.
 function tristate(_label: string, effective?: boolean, explicit?: boolean): Array<{ value: Tri; label: string }> {
-  const inherit = explicit === undefined && effective !== undefined ? `Inherit (${effective ? 'on' : 'off'}, from the global setting)` : 'Inherit'
-  return [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }, { value: 'inherit', label: inherit }]
+  const inherit = explicit === undefined && effective !== undefined
+    ? t('profiles.editor.inheritResolved', { state: effective ? t('profiles.editor.on') : t('profiles.editor.off') })
+    : t('profiles.editor.inherit')
+  return [{ value: 'on', label: t('profiles.editor.on') }, { value: 'off', label: t('profiles.editor.off') }, { value: 'inherit', label: inherit }]
 }
 
 // The all-servers scope (issue #2315): servers: ["*"]. Turning it off brings
@@ -601,7 +605,7 @@ const focusServerMissing = computed(() => {
   return saved.value && server !== ALL_SERVERS && !allServers.value && !draft.servers.includes(server) ? server : ''
 })
 watch([focusKey, tools], () => {
-  if (focusKey.value && tools.value?.tools.some(row => `${row.server}:${row.tool}` === focusKey.value)) announcement.value = `Focused ${focusKey.value}`
+  if (focusKey.value && tools.value?.tools.some(row => `${row.server}:${row.tool}` === focusKey.value)) announcement.value = t('profiles.editor.focused', { key: focusKey.value })
 })
 
 function clearErrors() {
@@ -656,7 +660,7 @@ async function loadProfile(ticket: number = ++loadTicket, adoptPolicy = false, f
   } catch (err) {
     if (ticket !== loadTicket) return false
     if ((err as ApiError).status === 404) notFound.value = true
-    else loadError.value = describeError(err, 'Failed to load the profile')
+    else loadError.value = describeError(err, t('profiles.editor.errors.loadFailed'))
     saved.value = null
   }
   return true
@@ -669,9 +673,9 @@ async function loadPolicy(): Promise<{ data: PolicyDocumentData | null; error: s
   if (!canEdit.value) return { data: null, error: '' }
   try {
     const data = await api.getPolicy()
-    if (!data || typeof data.revision !== 'number') return { data: null, error: 'The policy answer had no revision' }
+    if (!data || typeof data.revision !== 'number') return { data: null, error: t('profiles.editor.errors.policyNoRevision') }
     policyNote.value = data?.revision ? '' : 'Rules with conditions need a policy file; it is created with the first profile change.'
-    if (data?.revision && !data.document) return { data: null, error: `Policy revision ${data.revision} came without its document` }
+    if (data?.revision && !data.document) return { data: null, error: t('profiles.editor.errors.policyRevisionWithoutDocument', { revision: data.revision }) }
     return { data: data?.revision ? data : null, error: '' }
   } catch (err) {
     policyNote.value = ''
@@ -706,7 +710,7 @@ async function loadTools(ticket: number) {
   } catch (err) {
     if (ticket !== loadTicket) return
     tools.value = null
-    toolsError.value = (err as ApiError).status === 503 ? 'Profile evaluation is unavailable; retry in a moment' : describeError(err, 'Failed to load the tools')
+    toolsError.value = (err as ApiError).status === 503 ? t('profiles.editor.errors.toolsUnavailable') : describeError(err, t('profiles.editor.errors.toolsFailed'))
   } finally {
     if (ticket === loadTicket) toolsLoading.value = false
   }
@@ -758,7 +762,7 @@ async function save() {
   // An empty or non-positive custom limit would otherwise be sent as 0, which
   // means "no limit": refuse it here instead of widening the profile silently.
   if (draft.response_limit_mode === 'custom' && !validResponseLimit(draft.response_limit)) {
-    fieldErrors.tool_response_limit = 'Enter a whole number of characters, 1 or more'
+    fieldErrors.tool_response_limit = t('profiles.editor.errors.invalidLimit')
     void revealRefusal()
     return
   }
@@ -807,7 +811,7 @@ async function save() {
     // base, so a stale one is refused with 409.
     else if (remoteBase.value === null || draft.allow_remote === remoteBase.value || draft.allow_remote === viewAllowRemote(result.profile)) { draft.allow_remote = viewAllowRemote(result.profile); remoteBase.value = null }
     warnings.value = result.warnings ?? []
-    savedNote.value = 'Saved'
+    savedNote.value = t('profiles.editor.saved')
     void profiles.fetchProfiles()
     await loadTools(loadTicket)
   } catch (err) {
@@ -815,7 +819,7 @@ async function save() {
     const refused = err as ApiError
     if (isGuardRefusal(err)) guard.value = refused
     else if (refused.field) fieldErrors[refused.field] = refused.message
-    else saveError.value = describeError(err, 'Failed to save the profile')
+    else saveError.value = describeError(err, t('profiles.editor.errors.saveFailed'))
     // The draft stays: nothing was written. Bring the reason into view: it sits
     // under the form, away from the action row, and the row alone only says
     // "Unsaved changes".

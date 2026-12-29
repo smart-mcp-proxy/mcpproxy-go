@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import type { OnboardingStateResponse, OnboardingMarkRequest, TelemetryState } from '@/types'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { i18n } from '@/i18n'
 
 /**
  * Adaptive onboarding wizard store (Spec 046).
@@ -155,7 +156,7 @@ export const useOnboardingStore = defineStore('onboarding', () => {
         state.value = res.data
         return res.data
       }
-      error.value = res.error ?? 'Failed to fetch onboarding state'
+      error.value = res.error ?? i18n.global.t('onboarding.store.fetchFailed')
       return null
     } catch (err) {
       error.value = (err as Error).message
@@ -177,7 +178,7 @@ export const useOnboardingStore = defineStore('onboarding', () => {
         state.value = res.data
         return res.data
       }
-      error.value = res.error ?? 'Failed to update onboarding state'
+      error.value = res.error ?? i18n.global.t('onboarding.store.updateFailed')
       return null
     } catch (err) {
       error.value = (err as Error).message

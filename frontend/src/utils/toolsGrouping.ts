@@ -1,4 +1,5 @@
 import type { GlobalTool } from '@/types/api'
+import { i18n } from '@/i18n'
 import { toolApprovalLabel } from '@/utils/toolQuarantine'
 import { formatDate } from '@/utils/datetime'
 
@@ -34,15 +35,16 @@ export const toolTier = (tool: GlobalTool): string => tool.tier || 'unannotated'
  * call the tool.
  */
 export function toolExceptions(tool: GlobalTool): ToolException[] {
+  const t = i18n.global.t
   const out: ToolException[] = []
   const tier = toolTier(tool)
-  if (tier === 'write') out.push({ key: 'writes', label: 'Writes', tone: 'warning', title: 'Tier: write (from the tool annotations)' })
-  else if (tier === 'destructive') out.push({ key: 'destructive', label: 'Destructive', tone: 'error', title: 'Tier: destructive (the tool is annotated destructive)' })
-  else if (tier === 'unannotated') out.push({ key: 'unannotated', label: 'Unannotated', tone: 'neutral', title: 'The tool carries no annotations, so its tier is unknown' })
-  if (tool.approval_status === 'pending') out.push({ key: 'pending', label: toolApprovalLabel('pending'), tone: 'review', title: 'Held until it is approved' })
-  else if (tool.approval_status === 'changed') out.push({ key: 'changed', label: toolApprovalLabel('changed'), tone: 'review', title: 'Held until the change is approved' })
-  if (tool.config_denied) out.push({ key: 'config_denied', label: 'Denied by config', tone: 'error', title: 'Denied by the layered configuration' })
-  else if (tool.disabled) out.push({ key: 'disabled', label: 'Disabled', tone: 'neutral', title: 'Switched off for this tool' })
+  if (tier === 'write') out.push({ key: 'writes', label: t('misc.toolsGrouping.writes'), tone: 'warning', title: t('misc.toolsGrouping.writesTitle') })
+  else if (tier === 'destructive') out.push({ key: 'destructive', label: t('misc.toolsGrouping.destructive'), tone: 'error', title: t('misc.toolsGrouping.destructiveTitle') })
+  else if (tier === 'unannotated') out.push({ key: 'unannotated', label: t('misc.toolsGrouping.unannotated'), tone: 'neutral', title: t('misc.toolsGrouping.unannotatedTitle') })
+  if (tool.approval_status === 'pending') out.push({ key: 'pending', label: toolApprovalLabel('pending'), tone: 'review', title: t('misc.toolsGrouping.heldUntilApproved') })
+  else if (tool.approval_status === 'changed') out.push({ key: 'changed', label: toolApprovalLabel('changed'), tone: 'review', title: t('misc.toolsGrouping.heldUntilChangeApproved') })
+  if (tool.config_denied) out.push({ key: 'config_denied', label: t('misc.toolsGrouping.deniedByConfig'), tone: 'error', title: t('misc.toolsGrouping.deniedByConfigTitle') })
+  else if (tool.disabled) out.push({ key: 'disabled', label: t('misc.toolsGrouping.disabled'), tone: 'neutral', title: t('misc.toolsGrouping.disabledTitle') })
   return out
 }
 
@@ -94,9 +96,9 @@ export function groupToolsByServer(
 /** Relative time for "Last used": minutes, hours, days, then a date. */
 export function formatRelativeTime(ts: string): string {
   const diff = Date.now() - new Date(ts).getTime()
-  if (diff < 60_000) return 'just now'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`
-  if (diff < 30 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d ago`
+  if (diff < 60_000) return i18n.global.t('misc.toolsGrouping.justNow')
+  if (diff < 3_600_000) return i18n.global.t('misc.toolsGrouping.minutesAgo', { minutes: Math.floor(diff / 60_000) })
+  if (diff < 86_400_000) return i18n.global.t('misc.toolsGrouping.hoursAgo', { hours: Math.floor(diff / 3_600_000) })
+  if (diff < 30 * 86_400_000) return i18n.global.t('misc.toolsGrouping.daysAgo', { days: Math.floor(diff / 86_400_000) })
   return formatDate(ts)
 }

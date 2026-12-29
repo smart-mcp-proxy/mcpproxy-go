@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import { authApi, type ProviderInfo, type UserProfile } from '@/services/auth-api'
 import api from '@/services/api'
+import { i18n } from '@/i18n'
 
 /**
  * Spec 107 PR-C, T088 (data-model.md "Frontend surfaces").
@@ -102,7 +103,7 @@ export const useAuthStore = defineStore('auth', () => {
         isTeamsEdition.value = true
         provider.value = null
         user.value = null
-        bootstrapError.value = 'Unable to determine sign-in status. Please retry.'
+        bootstrapError.value = i18n.global.t('errors.auth.bootstrapFailed')
         return
       }
       provider.value = probe
@@ -119,13 +120,13 @@ export const useAuthStore = defineStore('auth', () => {
       // evolved client must not turn a truthy value into an authenticated
       // browser session.
       if (!session || typeof session.authenticated !== 'boolean') {
-        throw new Error('Invalid session status response')
+        throw new Error(i18n.global.t('errors.auth.invalidSession'))
       }
       user.value = session.authenticated ? await authApi.getMe() : null
       authResolvedSuccessfully.value = true
     } catch {
       user.value = null
-      bootstrapError.value = 'Unable to determine sign-in status. Please retry.'
+      bootstrapError.value = i18n.global.t('errors.auth.bootstrapFailed')
     }
   }
 

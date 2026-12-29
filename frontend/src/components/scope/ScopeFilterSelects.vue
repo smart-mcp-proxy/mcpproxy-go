@@ -1,7 +1,7 @@
 <template>
   <div v-if="shown.length > 0" class="flex flex-wrap items-end gap-4" data-test="scope-selects">
     <div v-if="shown.includes('profile')" class="form-control min-w-[150px]">
-      <label class="label py-1" :for="`${uid}-profile`"><span class="label-text text-xs">Profile</span></label>
+      <label class="label py-1" :for="`${uid}-profile`"><span class="label-text text-xs">{{ t('misc.scopeFilterSelects.profile') }}</span></label>
       <select
         :id="`${uid}-profile`"
         class="select select-bordered select-sm"
@@ -9,14 +9,14 @@
         data-test="scope-select-profile"
         @change="pick('profile', $event)"
       >
-        <option value="">All profiles</option>
-        <option v-if="allowUnattributed" value="-">Unattributed</option>
+        <option value="">{{ t('misc.scopeFilterSelects.allProfiles') }}</option>
+        <option v-if="allowUnattributed" value="-">{{ t('misc.scopeFilterSelects.unattributed') }}</option>
         <option v-for="profile in profiles.profiles" :key="profile.name" :value="profile.name">{{ profile.title || profile.name }}</option>
         <option v-if="orphan('profile', profileNames)" :value="current('profile')">{{ current('profile') }}</option>
       </select>
     </div>
     <div v-if="shown.includes('client')" class="form-control min-w-[150px]">
-      <label class="label py-1" :for="`${uid}-client`"><span class="label-text text-xs">Client</span></label>
+      <label class="label py-1" :for="`${uid}-client`"><span class="label-text text-xs">{{ t('misc.scopeFilterSelects.client') }}</span></label>
       <select
         :id="`${uid}-client`"
         class="select select-bordered select-sm"
@@ -24,14 +24,14 @@
         data-test="scope-select-client"
         @change="pick('client', $event)"
       >
-        <option value="">All clients</option>
-        <option v-if="allowUnattributed" value="-">Unattributed</option>
+        <option value="">{{ t('misc.scopeFilterSelects.allClients') }}</option>
+        <option v-if="allowUnattributed" value="-">{{ t('misc.scopeFilterSelects.unattributed') }}</option>
         <option v-for="client in clientOptions" :key="client.id" :value="client.id">{{ client.display_name }}</option>
         <option v-if="orphan('client', clientOptions.map(client => client.id))" :value="current('client')">{{ current('client') }}</option>
       </select>
     </div>
     <div v-if="shown.includes('token')" class="form-control min-w-[150px]">
-      <label class="label py-1" :for="`${uid}-token`"><span class="label-text text-xs">Token</span></label>
+      <label class="label py-1" :for="`${uid}-token`"><span class="label-text text-xs">{{ t('misc.scopeFilterSelects.token') }}</span></label>
       <select
         :id="`${uid}-token`"
         class="select select-bordered select-sm"
@@ -39,8 +39,8 @@
         data-test="scope-select-token"
         @change="pick('token', $event)"
       >
-        <option value="">All tokens</option>
-        <option v-if="allowUnattributed" value="-">Unattributed</option>
+        <option value="">{{ t('misc.scopeFilterSelects.allTokens') }}</option>
+        <option v-if="allowUnattributed" value="-">{{ t('misc.scopeFilterSelects.unattributed') }}</option>
         <option v-for="name in tokenNames" :key="name" :value="name">{{ name }}</option>
         <option v-if="orphan('token', tokenNames)" :value="current('token')">{{ current('token') }}</option>
       </select>
@@ -50,6 +50,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useClientsStore } from '@/stores/clients'
@@ -76,6 +77,7 @@ const props = defineProps<{
 type ScopeName = 'profile' | 'client' | 'token'
 
 const uid = `scope-${useId()}`
+const { t } = useI18n()
 const auth = useAuthStore()
 const profiles = useProfilesStore()
 const clients = useClientsStore()

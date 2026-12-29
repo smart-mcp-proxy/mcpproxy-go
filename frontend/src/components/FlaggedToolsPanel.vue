@@ -12,7 +12,7 @@
         <div>
           <h3 class="font-semibold text-sm flex items-center gap-2">
             <UiIcon name="search" class="w-4 h-4" />
-            <span>Flagged tool descriptions ({{ groups.length }})</span>
+            <span>{{ t('review.flagged.title', { total: groups.length }) }}</span>
           </h3>
           <!-- UX audit F09. This used to read "Informational — these findings
                do not block the tool.", from non-goal 9 of
@@ -29,8 +29,7 @@
                about this server's current state — only the one thing that is
                unconditionally true about the tier. -->
           <p class="text-xs text-base-content/60 mt-0.5" data-test="flagged-tools-informational">
-            Findings on this server's tool descriptions. Dangerous (hard-tier) findings block
-            server approval.
+            {{ t('review.flagged.informational') }}
           </p>
         </div>
         <slot name="actions" />
@@ -41,8 +40,8 @@
       </div>
 
       <div v-else-if="error" class="alert alert-warning py-2" data-test="flagged-tools-error">
-        <span class="text-sm">Could not load scan findings.</span>
-        <button type="button" class="btn btn-xs" @click="emit('retry')">Retry</button>
+        <span class="text-sm">{{ t('review.flagged.loadError') }}</span>
+        <button type="button" class="btn btn-xs" @click="emit('retry')">{{ t('common.actions.retry') }}</button>
       </div>
 
       <template v-else>
@@ -52,7 +51,7 @@
           data-test="flagged-tools-stale"
         >
           <span aria-hidden="true">⟳</span>
-          <span>Some findings predate the current tool descriptions.</span>
+          <span>{{ t('review.flagged.stale') }}</span>
         </p>
 
         <ul class="space-y-2">
@@ -88,14 +87,14 @@
               :data-test="`flagged-tool-show-${group.tool}`"
               @click="emit('show-in-description', group.tool)"
             >
-              Show in description
+              {{ t('review.flagged.showInDescription') }}
             </button>
             <span
               v-else
               class="text-xs text-base-content/50 self-center"
               :data-test="`flagged-tool-absent-${group.tool}`"
-              title="The finding predates the server's current tool list, or the server is not connected."
-            >Not in the current tool list</span>
+              :title="t('review.flagged.absentTitle')"
+            >{{ t('review.flagged.absent') }}</span>
           </li>
         </ul>
       </template>
@@ -106,6 +105,7 @@
 <script setup lang="ts">
 import UiIcon from '@/components/UiIcon.vue'
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import FindingChip from '@/components/FindingChip.vue'
 import type { FlaggedToolGroup } from '@/utils/toolLocation'
 
@@ -138,6 +138,7 @@ const emit = defineEmits<{
 }>()
 
 const groups = computed(() => props.groups ?? [])
+const { t } = useI18n()
 
 // The loading and error states keep the header, because in both cases the
 // operator asked a question we have not answered yet. Only "nothing found"
@@ -160,7 +161,7 @@ function detailLine(group: FlaggedToolGroup): string {
   const detail = first?.description?.trim() || first?.title?.trim()
   if (detail) return detail
   return group.level === 'dangerous'
-    ? 'The scan flagged this tool description.'
-    : 'The scan raised a review-only signal on this tool description.'
+    ? t('review.flagged.detailDangerous')
+    : t('review.flagged.detailReview')
 }
 </script>

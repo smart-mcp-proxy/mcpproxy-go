@@ -11,18 +11,18 @@
         :class="collapsed ? 'px-2 py-4 justify-center' : 'px-4 py-4 justify-between'"
       >
         <router-link to="/" class="flex items-center gap-2 min-w-0" :title="logoTitle">
-          <img src="/src/assets/logo.svg" alt="MCPProxy Logo" class="w-8 h-8 shrink-0" />
+          <img src="/src/assets/logo.svg" :alt="t('nav.sidebar.logoAlt')" class="w-8 h-8 shrink-0" />
           <div v-show="!collapsed" class="min-w-0">
-            <span class="text-lg font-bold truncate block leading-tight">MCPProxy</span>
-            <span v-if="authStore.isTeamsEdition" class="badge badge-xs badge-primary">Server</span>
+            <span class="text-lg font-bold truncate block leading-tight" data-i18n-ignore>MCPProxy</span>
+            <span v-if="authStore.isTeamsEdition" class="badge badge-xs badge-primary">{{ t('nav.sidebar.serverBadge') }}</span>
           </div>
         </router-link>
         <button
           v-show="!collapsed"
           @click="systemStore.toggleSidebar"
           class="btn btn-ghost btn-xs btn-square text-base-content/40 hover:text-base-content"
-          aria-label="Collapse sidebar"
-          title="Collapse sidebar"
+          :aria-label="t('nav.sidebar.collapse')"
+          :title="t('nav.sidebar.collapse')"
         >
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
@@ -34,8 +34,8 @@
         v-if="collapsed"
         @click="systemStore.toggleSidebar"
         class="mx-auto mt-2 mb-1 btn btn-ghost btn-xs btn-square text-base-content/40 hover:text-base-content"
-        aria-label="Expand sidebar"
-        title="Expand sidebar"
+        :aria-label="t('nav.sidebar.expand')"
+        :title="t('nav.sidebar.expand')"
       >
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 5l7 7-7 7M5 5l7 7-7 7" />
@@ -52,7 +52,7 @@
         <template v-if="authStore.isTeamsEdition">
           <ul class="menu menu-sm w-full gap-0.5 p-0">
             <li v-if="authStore.isAdmin && !collapsed" class="menu-title px-3 !py-1">
-              <span class="text-xs font-semibold uppercase tracking-[0.12em] text-base-content/40">My Workspace</span>
+              <span class="text-xs font-semibold uppercase tracking-[0.12em] text-base-content/40">{{ t('nav.sidebar.myWorkspace') }}</span>
             </li>
             <li v-for="item in teamsUserMenu" :key="item.path">
               <router-link
@@ -71,7 +71,7 @@
             <div class="divider my-2 px-2"></div>
             <ul class="menu menu-sm w-full gap-0.5 p-0">
               <li v-if="!collapsed" class="menu-title px-3 !py-1">
-                <span class="text-xs font-semibold uppercase tracking-[0.12em] text-base-content/40">Administration</span>
+                <span class="text-xs font-semibold uppercase tracking-[0.12em] text-base-content/40">{{ t('nav.sidebar.administration') }}</span>
               </li>
               <li v-for="item in teamsAdminMenu" :key="item.path">
                 <router-link
@@ -123,9 +123,9 @@
                   ></span>
                 </span>
                 <span v-show="!collapsed" class="flex-1">
-                  <span v-if="setupIncomplete || !setupStateKnown">Setup</span>
+                  <span v-if="setupIncomplete || !setupStateKnown">{{ t('nav.sidebar.setup') }}</span>
                   <span v-else class="inline-flex items-center gap-1">
-                    <span>Setup</span>
+                    <span>{{ t('nav.sidebar.setup') }}</span>
                     <span class="text-success text-xs">✓</span>
                   </span>
                 </span>
@@ -239,7 +239,7 @@
               <div v-if="authStore.user?.email" class="text-xs text-base-content/50 truncate">{{ authStore.user.email }}</div>
             </div>
           </div>
-          <button @click="handleLogout" class="btn btn-ghost btn-xs" title="Sign out" aria-label="Sign out">
+          <button @click="handleLogout" class="btn btn-ghost btn-xs" :title="t('nav.sidebar.signOut')" :aria-label="t('nav.sidebar.signOut')">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
             </svg>
@@ -294,16 +294,16 @@
             <summary
               class="btn btn-ghost btn-sm font-normal gap-1.5 px-2 list-none"
               :class="collapsed ? 'btn-square w-full' : ''"
-              :title="collapsed ? THEME_LABEL : ''"
-              :aria-label="collapsed ? THEME_LABEL : undefined"
+              :title="collapsed ? t(THEME_LABEL_KEY) : ''"
+              :aria-label="collapsed ? t(THEME_LABEL_KEY) : undefined"
               data-test="sidebar-item-theme"
             >
               <component :is="icons.theme" class="w-4 h-4 shrink-0" />
-              <span v-show="!collapsed" class="text-xs">{{ THEME_LABEL }}</span>
+              <span v-show="!collapsed" class="text-xs">{{ t(THEME_LABEL_KEY) }}</span>
             </summary>
-            <ul class="dropdown-content z-[1] menu flex-nowrap p-2 shadow-2xl bg-base-300 rounded-box w-72 max-h-96 overflow-y-auto mb-2" aria-label="Choose theme">
+            <ul class="dropdown-content z-[1] menu flex-nowrap p-2 shadow-2xl bg-base-300 rounded-box w-72 max-h-96 overflow-y-auto mb-2" :aria-label="t('nav.theme.menuLabel')">
               <li class="menu-title">
-                <span>Choose theme</span>
+                <span>{{ t('nav.theme.menuLabel') }}</span>
               </li>
               <!-- Default: follow the OS light/dark setting (UX audit F29). -->
               <li>
@@ -315,14 +315,14 @@
                   @click="chooseTheme('system')"
                 >
                   <span :data-theme="systemStore.resolvedTheme" class="bg-base-100 rounded-badge w-4 h-4 mr-2"></span>
-                  System
+                  {{ t('nav.theme.system') }}
                   <span class="ml-auto text-xs text-base-content/70">
-                    {{ systemStore.resolvedTheme === 'dark' ? 'dark' : 'light' }}
+                    {{ systemStore.resolvedTheme === 'dark' ? t('nav.theme.dark') : t('nav.theme.light') }}
                   </span>
                 </button>
               </li>
               <li class="menu-title pt-2">
-                <span>More themes</span>
+                <span>{{ t('nav.theme.moreThemes') }}</span>
               </li>
               <li v-for="theme in explicitThemes" :key="theme.name">
                 <button
@@ -334,6 +334,37 @@
                 >
                   <span :data-theme="theme.name" class="bg-base-100 rounded-badge w-4 h-4 mr-2"></span>
                   {{ theme.displayName }}
+                </button>
+              </li>
+            </ul>
+          </details>
+
+          <!-- Language menu. Same native <details> pattern as the theme menu
+               above (Spec 147 D7): keyboard-open, Escape closes and restores
+               focus to the summary, every choice is a real button. -->
+          <details ref="localeMenu" class="dropdown dropdown-top" :class="collapsed ? 'w-full' : ''" data-test="locale-menu" @keydown.esc="onLocaleEscape">
+            <summary
+              class="btn btn-ghost btn-sm font-normal gap-1.5 px-2 list-none"
+              :class="collapsed ? 'btn-square w-full' : ''"
+              :title="collapsed ? t('common.locale.label') : ''"
+              :aria-label="collapsed ? t('common.locale.label') : undefined"
+            >
+              <component :is="IconGlobe" class="w-4 h-4 shrink-0" />
+              <span v-show="!collapsed" class="text-xs">{{ t('common.locale.label') }}</span>
+            </summary>
+            <ul class="dropdown-content z-[1] menu flex-nowrap p-2 shadow-2xl bg-base-300 rounded-box w-56 mb-2" :aria-label="t('common.locale.menuLabel')">
+              <li class="menu-title">
+                <span>{{ t('common.locale.menuLabel') }}</span>
+              </li>
+              <li v-for="option in localeOptions" :key="option.value">
+                <button
+                  type="button"
+                  :data-test="`locale-option-${option.value}`"
+                  :aria-current="systemStore.locale === option.value ? 'true' : undefined"
+                  :class="{ 'active': systemStore.locale === option.value }"
+                  @click="chooseLocale(option.value)"
+                >
+                  {{ option.label }}
                 </button>
               </li>
             </ul>
@@ -351,6 +382,7 @@
           <span
             class="font-mono text-xs text-base-content/60 shrink-0"
             data-testid="sidebar-version"
+            data-i18n-ignore
           >
             v{{ displayVersion }}
           </span>
@@ -359,7 +391,7 @@
             class="badge badge-xs badge-primary shrink-0"
             :title="latestVersionTitle"
           >
-            update
+            {{ t('nav.updates.badge') }}
           </span>
           <button
             type="button"
@@ -391,7 +423,10 @@
 <script setup lang="ts">
 import { computed, h, onMounted, onUnmounted, ref, watch, type FunctionalComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useSystemStore } from '@/stores/system'
+import type { LocalePreference } from '@/i18n/locale'
+import { SUPPORTED_LOCALES } from '@/i18n/supported-locales'
 import { formatDateTime } from '@/utils/datetime'
 import { useAuthStore } from '@/stores/auth'
 import { useOnboardingStore } from '@/stores/onboarding'
@@ -408,13 +443,14 @@ import {
   SIDEBAR_SETTINGS,
   TEAMS_ADMIN_MENU,
   TEAMS_USER_MENU,
-  THEME_LABEL,
+  THEME_LABEL_KEY,
   type NavIcon,
   type NavItem,
 } from '@/navigation/navModel'
 
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 const systemStore = useSystemStore()
 const authStore = useAuthStore()
 const onboardingStore = useOnboardingStore()
@@ -448,10 +484,8 @@ const setupIncomplete = computed(
 const setupStateKnown = computed(() => onboardingStore.state !== null)
 
 const setupTitleAttr = computed(() => {
-  if (setupIncomplete.value) {
-    return `Setup (${setupCount.value} step${setupCount.value === 1 ? '' : 's'} remaining)`
-  }
-  return setupStateKnown.value ? 'Setup ✓' : 'Setup'
+  if (setupIncomplete.value) return t('nav.sidebar.setupRemaining', setupCount.value)
+  return setupStateKnown.value ? t('nav.sidebar.setupDone') : t('nav.sidebar.setup')
 })
 
 function onClickSetup() {
@@ -531,27 +565,46 @@ watch(() => systemStore.authEpoch, () => {
 
 const collapsed = computed(() => systemStore.sidebarCollapsed)
 
-// Theme menu (a <details>): closes after a choice, on Escape (focus back to the
-// summary) and on a click anywhere outside it.
+// Theme and language menus are <details>: each closes after a choice, on
+// Escape (focus back to the summary) and on a click anywhere outside it.
 const themeMenu = ref<HTMLDetailsElement | null>(null)
-function closeThemeMenu(returnFocus = false) {
-  const el = themeMenu.value
-  if (!el?.open) return
-  el.open = false
-  if (returnFocus) el.querySelector<HTMLElement>('summary')?.focus()
+const localeMenu = ref<HTMLDetailsElement | null>(null)
+
+function closeMenu(menu: HTMLDetailsElement | null, returnFocus = false) {
+  if (!menu?.open) return
+  menu.open = false
+  if (returnFocus) menu.querySelector<HTMLElement>('summary')?.focus()
 }
-function onThemeEscape(event: KeyboardEvent) {
-  // Escape dismisses one layer: the open theme menu, not also the phone drawer.
-  if (!themeMenu.value?.open) return
+
+function onMenuEscape(event: KeyboardEvent, menu: HTMLDetailsElement | null) {
+  // Escape dismisses one layer: the open menu, not also the phone drawer.
+  if (!menu?.open) return
   event.stopPropagation()
-  closeThemeMenu(true)
+  closeMenu(menu, true)
 }
+
+const onThemeEscape = (event: KeyboardEvent) => onMenuEscape(event, themeMenu.value)
+const onLocaleEscape = (event: KeyboardEvent) => onMenuEscape(event, localeMenu.value)
+
 function chooseTheme(name: string) {
   systemStore.setTheme(name)
-  closeThemeMenu(true)
+  closeMenu(themeMenu.value, true)
 }
+
+async function chooseLocale(preference: LocalePreference) {
+  closeMenu(localeMenu.value, true)
+  await systemStore.setLocale(preference)
+}
+
+const localeOptions = computed<{ value: LocalePreference; label: string }[]>(() => [
+  { value: 'auto', label: t('common.locale.auto') },
+  ...SUPPORTED_LOCALES.map(({ code, nativeName }) => ({ value: code, label: nativeName })),
+])
+
 function onDocumentPointerDown(event: Event) {
-  if (themeMenu.value?.open && !themeMenu.value.contains(event.target as Node)) closeThemeMenu()
+  const target = event.target as Node
+  if (themeMenu.value?.open && !themeMenu.value.contains(target)) closeMenu(themeMenu.value)
+  if (localeMenu.value?.open && !localeMenu.value.contains(target)) closeMenu(localeMenu.value)
 }
 onMounted(() => document.addEventListener('pointerdown', onDocumentPointerDown))
 onUnmounted(() => document.removeEventListener('pointerdown', onDocumentPointerDown))
@@ -574,25 +627,25 @@ const logoTitle = computed(() => {
 
 const latestVersionTitle = computed(() => {
   const latest = systemStore.latestVersion
-  return latest ? `Latest release: ${latest}` : 'Update available'
+  return latest ? t('nav.updates.latestRelease', { version: latest }) : t('nav.updates.available')
 })
 
 // Full button label, used as aria-label and full tooltip state.
 const updateButtonLabel = computed(() =>
-  systemStore.updateAvailable ? 'Update available — view release' : 'Check for updates'
+  systemStore.updateAvailable ? t('nav.updates.viewReleaseAria') : t('nav.updates.check')
 )
 
 // Compact label used in the sidebar row so the button fits on the same line
 // as the version string.
 const updateCompactLabel = computed(() => {
-  if (systemStore.checkingForUpdates) return 'Checking…'
-  return systemStore.updateAvailable ? 'View release' : 'Check'
+  if (systemStore.checkingForUpdates) return t('nav.updates.checking')
+  return systemStore.updateAvailable ? t('nav.updates.viewRelease') : t('nav.updates.checkShort')
 })
 
 const updateStatusTitle = computed(() => {
   const ts = systemStore.updateCheckedAt
-  if (!ts) return 'Check for updates on GitHub'
-  return `Last checked ${formatDateTime(ts)}`
+  if (!ts) return t('nav.updates.checkOnGithub')
+  return t('nav.updates.lastChecked', { date: formatDateTime(ts) })
 })
 
 async function handleCheckForUpdates() {
@@ -667,6 +720,9 @@ const IconChat = makeIcon(
 )
 const IconSun = makeIcon(
   'M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z'
+)
+const IconGlobe = makeIcon(
+  'M12 21a9 9 0 100-18 9 9 0 000 18zM3.6 9h16.8M3.6 15h16.8M12 3a15 15 0 010 18M12 3a15 15 0 000 18'
 )
 
 // Icon key (navModel.ts) -> component.

@@ -12,7 +12,7 @@
     >
       <div class="card-body py-2 px-4 gap-0">
         <div class="text-xl font-bold leading-none">{{ loaded ? summary.call_count : '—' }}</div>
-        <div class="text-xs text-base-content/70 mt-1">calls</div>
+        <div class="text-xs text-base-content/70 mt-1">{{ t('misc.usageSummaryStrip.calls') }}</div>
       </div>
     </router-link>
     <router-link
@@ -22,7 +22,7 @@
     >
       <div class="card-body py-2 px-4 gap-0">
         <div class="text-xl font-bold leading-none">{{ loaded ? summary.blocked_count : '—' }}</div>
-        <div class="text-xs text-base-content/70 mt-1">blocked</div>
+        <div class="text-xs text-base-content/70 mt-1">{{ t('misc.usageSummaryStrip.blocked') }}</div>
       </div>
     </router-link>
     <router-link
@@ -32,7 +32,7 @@
     >
       <div class="card-body py-2 px-4 gap-0">
         <div class="text-xl font-bold leading-none">{{ loaded ? callErrors : '—' }}</div>
-        <div class="text-xs text-base-content/70 mt-1">errors</div>
+        <div class="text-xs text-base-content/70 mt-1">{{ t('misc.usageSummaryStrip.errors') }}</div>
       </div>
     </router-link>
     <!-- Review finding F3: Home keeps its own way into the full Usage page
@@ -43,7 +43,7 @@
       data-test="usage-strip-view-usage"
     >
       <div class="card-body py-3 px-4 flex-row items-center gap-1">
-        <span class="text-sm font-medium">View usage</span>
+        <span class="text-sm font-medium">{{ t('misc.usageSummaryStrip.viewUsage') }}</span>
         <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
         </svg>
@@ -51,17 +51,19 @@
     </router-link>
   </div>
   <!-- The three figures cover a rolling 24 hours, not the calendar day. -->
-  <p class="text-xs text-base-content/70 mt-1" data-test="usage-strip-window">Usage in the last 24 hours (rolling window)</p>
+  <p class="text-xs text-base-content/70 mt-1" data-test="usage-strip-window">{{ t('misc.usageSummaryStrip.window') }}</p>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useScopeQuery } from '@/composables/useScopeQuery'
 import api from '@/services/api'
 import { activityViewTypes } from '@/utils/activity'
 
+const { t } = useI18n()
 const authStore = useAuthStore()
 // Spec 109 FR-058: links go through linkTo so sticky scope (from/to and, once
 // available, profile/client/token) carries from Home into Activity.

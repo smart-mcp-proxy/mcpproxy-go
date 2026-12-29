@@ -6,10 +6,10 @@
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
         </svg>
-        Review queue
+        {{ $t('security.scanReport.reviewQueue') }}
       </router-link>
       <div class="flex-1">
-        <h1 class="text-3xl font-bold">Scan Report</h1>
+        <h1 class="text-3xl font-bold">{{ $t('security.scanReport.title') }}</h1>
         <div v-if="report" class="flex items-center gap-2 mt-1">
           <router-link
             :to="{ name: 'server-detail', params: { serverName: report.server_name } }"
@@ -18,7 +18,7 @@
           <span v-if="report.risk_score !== undefined"
             class="badge"
             :class="riskScoreClass"
-          >Risk: {{ report.risk_score }}/100</span>
+          >{{ $t('security.scanReport.risk', { score: report.risk_score }) }}</span>
         </div>
       </div>
     </div>
@@ -26,39 +26,39 @@
     <!-- Loading -->
     <div v-if="loading" class="text-center py-12">
       <span class="loading loading-spinner loading-lg"></span>
-      <p class="mt-4">Loading scan report...</p>
+      <p class="mt-4">{{ $t('security.scanReport.loading') }}</p>
     </div>
 
     <!-- Error -->
     <div v-else-if="error" class="alert alert-error">
       <div>
-        <h3 class="font-bold">Error</h3>
+        <h3 class="font-bold">{{ $t('common.states.error') }}</h3>
         <div class="text-sm">{{ error }}</div>
       </div>
-      <button @click="loadReport" class="btn btn-sm">Retry</button>
+      <button @click="loadReport" class="btn btn-sm">{{ $t('common.actions.retry') }}</button>
     </div>
 
     <template v-else-if="report">
       <!-- Metadata Card -->
       <div class="card bg-base-100 shadow-xl">
         <div class="card-body">
-          <h2 class="card-title text-lg">Scan Metadata</h2>
+          <h2 class="card-title text-lg">{{ $t('security.scanReport.metadata.title') }}</h2>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
             <div>
-              <div class="text-xs text-base-content/50">Scan ID</div>
+              <div class="text-xs text-base-content/50">{{ $t('security.scanReport.metadata.scanId') }}</div>
               <code class="font-mono text-sm select-all break-all">{{ report.job_id }}</code>
             </div>
             <div>
-              <div class="text-xs text-base-content/50">Status</div>
+              <div class="text-xs text-base-content/50">{{ $t('security.scanReport.metadata.status') }}</div>
               <span class="badge badge-sm" :class="statusBadgeClass">{{ reportStatus }}</span>
             </div>
             <div>
-              <div class="text-xs text-base-content/50">Scanned At</div>
+              <div class="text-xs text-base-content/50">{{ $t('security.scanReport.metadata.scannedAt') }}</div>
               <span class="text-sm">{{ formatDate(report.scanned_at) }}</span>
             </div>
             <div>
-              <div class="text-xs text-base-content/50">Scanners</div>
-              <span class="text-sm">{{ report.scanners_run ?? 0 }} run, {{ report.scanners_failed ?? 0 }} failed, {{ report.scanners_total ?? 0 }} total</span>
+              <div class="text-xs text-base-content/50">{{ $t('security.scanReport.metadata.scanners') }}</div>
+              <span class="text-sm">{{ $t('security.scanReport.metadata.scannersLine', { run: report.scanners_run ?? 0, failed: report.scanners_failed ?? 0, total: report.scanners_total ?? 0 }) }}</span>
             </div>
           </div>
         </div>
@@ -67,22 +67,22 @@
       <!-- Scan Context Card -->
       <div v-if="scanContext" class="card bg-base-100 shadow-xl">
         <div class="card-body">
-          <h2 class="card-title text-lg">Scan Context</h2>
+          <h2 class="card-title text-lg">{{ $t('security.scanReport.context.title') }}</h2>
           <div class="flex flex-wrap gap-2 mt-2">
             <span v-if="scanContext.source_method" class="badge badge-outline badge-sm">
-              Source: {{ scanContext.source_method }}
+              {{ $t('security.scanReport.context.source', { method: scanContext.source_method }) }}
             </span>
             <span v-if="scanContext.docker_isolation" class="badge badge-info badge-sm">
-              Docker Isolated
+              {{ $t('security.scanReport.context.dockerIsolated') }}
             </span>
             <span v-if="!scanContext.docker_isolation" class="badge badge-warning badge-sm">
-              Local (no Docker)
+              {{ $t('security.scanReport.context.localNoDocker') }}
             </span>
             <span v-if="scanContext.server_protocol" class="badge badge-outline badge-sm">
-              Protocol: {{ scanContext.server_protocol }}
+              {{ $t('security.scanReport.context.protocol', { protocol: scanContext.server_protocol }) }}
             </span>
             <span v-if="scanContext.total_files" class="badge badge-outline badge-sm">
-              {{ scanContext.total_files }} files
+              {{ $t('security.scanReport.context.files', { count: scanContext.total_files }) }}
             </span>
             <span v-if="scanContext.container_image" class="badge badge-ghost badge-sm font-mono">
               {{ scanContext.container_image }}
@@ -95,25 +95,25 @@
       <div class="flex flex-wrap gap-3">
         <div class="stats shadow bg-base-100">
           <div class="stat py-3 px-4">
-            <div class="stat-title text-xs">Dangerous</div>
+            <div class="stat-title text-xs">{{ $t('security.scanReport.threat.dangerous') }}</div>
             <div class="stat-value text-lg text-error">{{ threatCounts.dangerous }}</div>
           </div>
         </div>
         <div class="stats shadow bg-base-100">
           <div class="stat py-3 px-4">
-            <div class="stat-title text-xs">Warnings</div>
+            <div class="stat-title text-xs">{{ $t('security.scanReport.threat.warnings') }}</div>
             <div class="stat-value text-lg text-warning">{{ threatCounts.warnings }}</div>
           </div>
         </div>
         <div class="stats shadow bg-base-100">
           <div class="stat py-3 px-4">
-            <div class="stat-title text-xs">Info</div>
+            <div class="stat-title text-xs">{{ $t('security.scanReport.threat.info') }}</div>
             <div class="stat-value text-lg text-info">{{ threatCounts.info }}</div>
           </div>
         </div>
         <div class="stats shadow bg-base-100">
           <div class="stat py-3 px-4">
-            <div class="stat-title text-xs">Total</div>
+            <div class="stat-title text-xs">{{ $t('security.scanReport.threat.total') }}</div>
             <div class="stat-value text-lg">{{ threatCounts.total }}</div>
           </div>
         </div>
@@ -125,8 +125,7 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
         </svg>
         <span class="text-xs text-base-content/60">
-          The risk score is an experimental heuristic combining findings from multiple scanners using logarithmic aggregation.
-          There is no industry standard for scoring MCP security risks. Treat the score as directional guidance, not a definitive safety assessment.
+          {{ $t('security.scanReport.riskDisclaimer') }}
         </span>
       </div>
 
@@ -138,13 +137,11 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
         </svg>
         <div>
-          <div class="font-semibold">Deep scan (optional)</div>
+          <div class="font-semibold">{{ $t('security.scanReport.deepScan.title') }}</div>
           <span v-if="(report.deep_scan.scanners_failed?.length ?? 0) > 0" class="text-sm">
-            {{ report.deep_scan.scanners_failed!.length }} deep scanner(s) were unavailable this run
-            ({{ report.deep_scan.scanners_failed!.map((f: { id: string; reason: string }) => f.id).join(', ') }}).
-            This does not affect the baseline verdict shown above.
+            {{ $t('security.scanReport.deepScan.unavailable', { count: report.deep_scan.scanners_failed!.length, ids: report.deep_scan.scanners_failed!.map((f: { id: string; reason: string }) => f.id).join(', ') }) }}
           </span>
-          <span v-else class="text-sm">Deep scan ran. Its findings are merged into the report above.</span>
+          <span v-else class="text-sm">{{ $t('security.scanReport.deepScan.ran') }}</span>
         </div>
       </div>
 
@@ -154,8 +151,8 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
         </svg>
         <div>
-          <div class="font-semibold">No Files Scanned</div>
-          <span>Scanners ran but found no files to analyze. The server may have been disconnected during source extraction.</span>
+          <div class="font-semibold">{{ $t('security.scanReport.noFiles.title') }}</div>
+          <span>{{ $t('security.scanReport.noFiles.body') }}</span>
         </div>
       </div>
       <div v-else-if="report.scan_complete === false" class="alert alert-error">
@@ -163,8 +160,8 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
         </svg>
         <div>
-          <div class="font-semibold">Scan Incomplete</div>
-          <span>{{ report.scanners_failed ?? 0 }} of {{ report.scanners_total ?? 0 }} scanner(s) failed. Check scanner logs for details.</span>
+          <div class="font-semibold">{{ $t('security.scanReport.incomplete.title') }}</div>
+          <span>{{ $t('security.scanReport.incomplete.body', { failed: report.scanners_failed ?? 0, total: report.scanners_total ?? 0 }) }}</span>
         </div>
       </div>
 
@@ -173,12 +170,12 @@
         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
         </svg>
-        <span>No security issues detected. This server appears to be safe.</span>
+        <span>{{ $t('security.scanReport.clean') }}</span>
       </div>
 
       <!-- Findings grouped by threat type -->
       <div v-else class="space-y-4">
-        <h3 class="text-lg font-semibold">Findings</h3>
+        <h3 class="text-lg font-semibold">{{ $t('security.scanReport.findings') }}</h3>
 
         <!-- Spec 088 FR-011: rendered ONLY when a passed ?signal= actually
              matched a finding. With no match we say nothing at all — the link
@@ -194,11 +191,10 @@
           </svg>
           <span class="text-xs">
             <template v-if="highlightLocation">
-              The finding opened from the tool card is highlighted below.
+              {{ $t('security.scanReport.highlightedFromCard') }}
             </template>
             <template v-else>
-              {{ highlightedFindingCount }} finding(s) highlighted below match the signature(s)
-              from the held tool change.
+              {{ $t('security.scanReport.highlighted', { count: highlightedFindingCount }) }}
             </template>
           </span>
         </div>
@@ -242,22 +238,22 @@
                   <span
                     v-if="isFindingHighlighted(finding)"
                     class="badge badge-xs badge-primary shrink-0"
-                    :title="highlightLocation ? 'The finding opened from the tool card' : 'Matches a signature from the held tool change'"
+                    :title="highlightLocation ? $t('security.scanReport.finding.fromCardTitle') : $t('security.scanReport.finding.matchedTitle')"
                   >
-                    matched
+                    {{ $t('security.scanReport.finding.matched') }}
                   </span>
                   <span
                     v-if="findingHasConsensus(finding)"
                     class="badge badge-xs badge-primary badge-outline shrink-0"
-                    :title="`Flagged independently by ${findingSources(finding).length} scanners`"
+                    :title="$t('security.scanReport.finding.consensusTip', { count: findingSources(finding).length })"
                   >
-                    consensus &times;{{ findingSources(finding).length }}
+                    {{ $t('security.scanReport.finding.consensus', { count: findingSources(finding).length }) }}
                   </span>
                   <span v-if="finding.package_name" class="font-mono text-xs text-base-content/50">
                     {{ finding.package_name }}
                   </span>
                   <span v-if="finding.fixed_version" class="badge badge-xs badge-success badge-outline">
-                    fix: {{ finding.fixed_version }}
+                    {{ $t('security.scanReport.finding.fix', { version: finding.fixed_version }) }}
                   </span>
                 </div>
                 <div class="collapse-content px-4 pb-3">
@@ -265,30 +261,30 @@
                     <p class="text-base-content/80">{{ finding.description }}</p>
                     <!-- Evidence -->
                     <div v-if="finding.evidence" class="mt-2">
-                      <div class="text-xs text-base-content/50 mb-1">Triggering content:</div>
+                      <div class="text-xs text-base-content/50 mb-1">{{ $t('security.scanReport.finding.triggeringContent') }}</div>
                       <pre class="bg-base-300 text-xs p-3 rounded-lg max-h-32 overflow-auto whitespace-pre-wrap break-words border border-base-content/10">{{ finding.evidence }}</pre>
                     </div>
                     <div class="grid grid-cols-2 gap-2 text-xs">
                       <div v-if="finding.rule_id">
-                        <span class="text-base-content/50">Rule:</span>
+                        <span class="text-base-content/50">{{ $t('security.scanReport.finding.rule') }}</span>
                         <code class="ml-1 bg-base-300 px-1 rounded">{{ finding.rule_id }}</code>
                       </div>
                       <div v-if="finding.severity">
-                        <span class="text-base-content/50">CVSS Severity:</span>
+                        <span class="text-base-content/50">{{ $t('security.scanReport.finding.cvssSeverity') }}</span>
                         <span class="ml-1 font-medium">{{ finding.severity }}</span>
                         <span v-if="finding.cvss_score" class="ml-1">({{ finding.cvss_score }})</span>
                       </div>
                       <div v-if="finding.package_name">
-                        <span class="text-base-content/50">Package:</span>
+                        <span class="text-base-content/50">{{ $t('security.scanReport.finding.package') }}</span>
                         <span class="ml-1 font-mono">{{ finding.package_name }}</span>
-                        <span v-if="finding.installed_version" class="ml-1 text-base-content/50">v{{ finding.installed_version }}</span>
+                        <span v-if="finding.installed_version" class="ml-1 text-base-content/50">{{ $t('security.scanReport.finding.version', { version: finding.installed_version }) }}</span>
                       </div>
                       <div v-if="finding.fixed_version">
-                        <span class="text-base-content/50">Fixed in:</span>
+                        <span class="text-base-content/50">{{ $t('security.scanReport.finding.fixedIn') }}</span>
                         <span class="ml-1 font-mono text-success">{{ finding.fixed_version }}</span>
                       </div>
                       <div v-if="finding.location">
-                        <span class="text-base-content/50">Location:</span>
+                        <span class="text-base-content/50">{{ $t('security.scanReport.finding.location') }}</span>
                         <!-- A `server:tool` location links into the server's Tools
                              tab, focused on that tool's card, where the flagged
                              words are marked in the description. Non-tool
@@ -299,7 +295,7 @@
                           :to="toolLocationLink(finding.location)!"
                           class="ml-1 link link-primary font-mono"
                           data-test="finding-location-link"
-                          title="Show these words in the tool description"
+                          :title="$t('security.scanReport.finding.locationTitle')"
                         >{{ finding.location }}</router-link>
                         <code v-else class="ml-1 bg-base-300 px-1 rounded">{{ finding.location }}</code>
                       </div>
@@ -311,12 +307,12 @@
                         class="col-span-2"
                         data-test="finding-field"
                       >
-                        <span class="text-base-content/50">Field:</span>
+                        <span class="text-base-content/50">{{ $t('security.scanReport.finding.fieldLabel') }}</span>
                         <code class="ml-1 bg-base-300 px-1 rounded break-all">{{ displayFieldPath(field.path) }}</code>
                         <span v-if="field.checks.length" class="ml-1 text-base-content/50">({{ displayFieldPath(field.checks.join(', ')) }})</span>
                       </div>
                       <div v-if="findingSources(finding).length">
-                        <span class="text-base-content/50">{{ findingSources(finding).length > 1 ? 'Sources:' : 'Source:' }}</span>
+                        <span class="text-base-content/50">{{ findingSources(finding).length > 1 ? $t('security.scanReport.finding.sources') : $t('security.scanReport.finding.source') }}</span>
                         <span class="ml-1">{{ findingSourcesLabel(finding) }}</span>
                       </div>
                     </div>
@@ -327,7 +323,7 @@
                       rel="noopener noreferrer"
                       class="link link-primary text-xs inline-flex items-center gap-1"
                     >
-                      View Advisory Details &rarr;
+                      {{ $t('security.scanReport.finding.viewAdvisory') }}
                     </a>
                   </div>
                 </div>
@@ -342,8 +338,8 @@
       <div v-if="report.pass2_running" class="alert alert-info">
         <span class="loading loading-spinner loading-sm"></span>
         <div>
-          <h3 class="font-bold">Supply Chain Audit</h3>
-          <p class="text-sm">Deep dependency analysis running in background. Additional CVEs will appear here when complete.</p>
+          <h3 class="font-bold">{{ $t('security.scanReport.supply.inProgressTitle') }}</h3>
+          <p class="text-sm">{{ $t('security.scanReport.supply.inProgressBody') }}</p>
         </div>
       </div>
       <!-- CVE/package findings from any pass (flagged by backend) -->
@@ -351,7 +347,7 @@
         <div class="collapse collapse-arrow bg-base-100 shadow-md">
           <input type="checkbox" />
           <div class="collapse-title font-medium flex items-center gap-2">
-            <span>Supply Chain Audit (CVEs)</span>
+            <span>{{ $t('security.scanReport.supply.cvesTitle') }}</span>
             <span class="badge badge-sm" :class="supplyChainHasDangerous ? 'badge-error' : supplyChainHasWarnings ? 'badge-warning' : 'badge-info'">{{ supplyChainFindings.length }}</span>
           </div>
           <div class="collapse-content">
@@ -380,45 +376,45 @@
                   <span
                     v-if="findingHasConsensus(finding)"
                     class="badge badge-xs badge-primary badge-outline shrink-0"
-                    :title="`Flagged independently by ${findingSources(finding).length} scanners`"
+                    :title="$t('security.scanReport.finding.consensusTip', { count: findingSources(finding).length })"
                   >
-                    consensus &times;{{ findingSources(finding).length }}
+                    {{ $t('security.scanReport.finding.consensus', { count: findingSources(finding).length }) }}
                   </span>
                   <span v-if="finding.package_name" class="font-mono text-xs text-base-content/50">
                     {{ finding.package_name }}
                   </span>
                   <span v-if="finding.fixed_version" class="badge badge-xs badge-success badge-outline">
-                    fix: {{ finding.fixed_version }}
+                    {{ $t('security.scanReport.finding.fix', { version: finding.fixed_version }) }}
                   </span>
                 </div>
                 <div class="collapse-content px-4 pb-3">
                   <div class="space-y-2 text-sm">
                     <p class="text-base-content/80">{{ finding.description }}</p>
                     <div v-if="finding.evidence" class="mt-2">
-                      <div class="text-xs text-base-content/50 mb-1">Triggering content:</div>
+                      <div class="text-xs text-base-content/50 mb-1">{{ $t('security.scanReport.finding.triggeringContent') }}</div>
                       <pre class="bg-base-300 text-xs p-3 rounded-lg max-h-32 overflow-auto whitespace-pre-wrap break-words border border-base-content/10">{{ finding.evidence }}</pre>
                     </div>
                     <div class="grid grid-cols-2 gap-2 text-xs">
                       <div v-if="finding.rule_id">
-                        <span class="text-base-content/50">Rule:</span>
+                        <span class="text-base-content/50">{{ $t('security.scanReport.finding.rule') }}</span>
                         <code class="ml-1 bg-base-300 px-1 rounded">{{ finding.rule_id }}</code>
                       </div>
                       <div v-if="finding.severity">
-                        <span class="text-base-content/50">CVSS Severity:</span>
+                        <span class="text-base-content/50">{{ $t('security.scanReport.finding.cvssSeverity') }}</span>
                         <span class="ml-1 font-medium">{{ finding.severity }}</span>
                         <span v-if="finding.cvss_score" class="ml-1">({{ finding.cvss_score }})</span>
                       </div>
                       <div v-if="finding.package_name">
-                        <span class="text-base-content/50">Package:</span>
+                        <span class="text-base-content/50">{{ $t('security.scanReport.finding.package') }}</span>
                         <span class="ml-1 font-mono">{{ finding.package_name }}</span>
-                        <span v-if="finding.installed_version" class="ml-1 text-base-content/50">v{{ finding.installed_version }}</span>
+                        <span v-if="finding.installed_version" class="ml-1 text-base-content/50">{{ $t('security.scanReport.finding.version', { version: finding.installed_version }) }}</span>
                       </div>
                       <div v-if="finding.fixed_version">
-                        <span class="text-base-content/50">Fixed in:</span>
+                        <span class="text-base-content/50">{{ $t('security.scanReport.finding.fixedIn') }}</span>
                         <span class="ml-1 font-mono text-success">{{ finding.fixed_version }}</span>
                       </div>
                       <div v-if="finding.location">
-                        <span class="text-base-content/50">Location:</span>
+                        <span class="text-base-content/50">{{ $t('security.scanReport.finding.location') }}</span>
                         <!-- A `server:tool` location links into the server's Tools
                              tab, focused on that tool's card, where the flagged
                              words are marked in the description. Non-tool
@@ -429,7 +425,7 @@
                           :to="toolLocationLink(finding.location)!"
                           class="ml-1 link link-primary font-mono"
                           data-test="finding-location-link"
-                          title="Show these words in the tool description"
+                          :title="$t('security.scanReport.finding.locationTitle')"
                         >{{ finding.location }}</router-link>
                         <code v-else class="ml-1 bg-base-300 px-1 rounded">{{ finding.location }}</code>
                       </div>
@@ -441,12 +437,12 @@
                         class="col-span-2"
                         data-test="finding-field"
                       >
-                        <span class="text-base-content/50">Field:</span>
+                        <span class="text-base-content/50">{{ $t('security.scanReport.finding.fieldLabel') }}</span>
                         <code class="ml-1 bg-base-300 px-1 rounded break-all">{{ displayFieldPath(field.path) }}</code>
                         <span v-if="field.checks.length" class="ml-1 text-base-content/50">({{ displayFieldPath(field.checks.join(', ')) }})</span>
                       </div>
                       <div v-if="findingSources(finding).length">
-                        <span class="text-base-content/50">{{ findingSources(finding).length > 1 ? 'Sources:' : 'Source:' }}</span>
+                        <span class="text-base-content/50">{{ findingSources(finding).length > 1 ? $t('security.scanReport.finding.sources') : $t('security.scanReport.finding.source') }}</span>
                         <span class="ml-1">{{ findingSourcesLabel(finding) }}</span>
                       </div>
                     </div>
@@ -457,7 +453,7 @@
                       rel="noopener noreferrer"
                       class="link link-primary text-xs inline-flex items-center gap-1"
                     >
-                      View Advisory Details &rarr;
+                      {{ $t('security.scanReport.finding.viewAdvisory') }}
                     </a>
                   </div>
                 </div>
@@ -470,7 +466,7 @@
         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
         </svg>
-        <span>Supply chain audit complete. No CVEs found in dependencies.</span>
+        <span>{{ $t('security.scanReport.supply.complete') }}</span>
       </div>
 
       <!-- Scanned Files: lazy-loaded list of every file the scanners actually
@@ -487,20 +483,20 @@
       <div class="collapse collapse-arrow bg-base-100 shadow-md">
         <input type="checkbox" :checked="filesExpanded" @change="onScannedFilesToggle" />
         <div class="collapse-title font-medium flex items-center gap-2 flex-wrap">
-          <span>Scanned Files</span>
-          <span v-if="scanFilesMeta.total > 0" class="badge badge-sm badge-ghost">{{ scanFilesMeta.total }} {{ scanFilesMeta.total === 1 ? 'file' : 'files' }}</span>
+          <span>{{ $t('security.scanReport.files.title') }}</span>
+          <span v-if="scanFilesMeta.total > 0" class="badge badge-sm badge-ghost">{{ $t('security.scanReport.files.fileCount', { count: scanFilesMeta.total }) }}</span>
           <span v-if="scanFilesMeta.suspicious_count > 0" class="badge badge-sm badge-error">
-            {{ scanFilesMeta.suspicious_count }} suspicious
+            {{ $t('security.scanReport.files.suspicious', { count: scanFilesMeta.suspicious_count }) }}
           </span>
           <span v-if="scanContext?.source_method" class="badge badge-sm badge-outline">{{ scanContext.source_method }}</span>
         </div>
         <div class="collapse-content">
           <div v-if="!filesLoaded && !scanFilesLoading" class="text-sm text-base-content/50 py-2">
-            Click to load the file list.
+            {{ $t('security.scanReport.files.clickToLoad') }}
           </div>
           <div v-else-if="scanFilesLoading && scanFiles.length === 0" class="text-center py-6">
             <span class="loading loading-spinner loading-md"></span>
-            <p class="mt-2 text-sm text-base-content/60">Loading file list…</p>
+            <p class="mt-2 text-sm text-base-content/60">{{ $t('security.scanReport.files.loading') }}</p>
           </div>
           <div v-else>
             <!-- Controls: pass selector + suspicious-only filter -->
@@ -510,16 +506,16 @@
                   class="btn btn-xs join-item"
                   :class="scanFilesPass === 1 ? 'btn-active' : 'btn-ghost'"
                   @click="switchFilesPass(1)"
-                >Pass 1 — Security</button>
+                >{{ $t('security.scanReport.files.pass1') }}</button>
                 <button
                   class="btn btn-xs join-item"
                   :class="scanFilesPass === 2 ? 'btn-active' : 'btn-ghost'"
                   @click="switchFilesPass(2)"
-                >Pass 2 — Supply Chain</button>
+                >{{ $t('security.scanReport.files.pass2') }}</button>
               </div>
               <label class="label cursor-pointer gap-2 py-0">
                 <input type="checkbox" v-model="suspiciousOnly" @change="onSuspiciousFilterChange" class="checkbox checkbox-xs" />
-                <span class="label-text text-xs">Suspicious only</span>
+                <span class="label-text text-xs">{{ $t('security.scanReport.files.suspiciousOnly') }}</span>
               </label>
               <span v-if="scanContext?.source_path" class="text-xs text-base-content/50 ml-auto font-mono break-all">
                 {{ scanContext.source_path }}
@@ -533,18 +529,18 @@
                  definitions only. -->
             <div v-if="scanFiles.length === 0" class="text-sm text-base-content/50 py-4 italic">
               <template v-if="suspiciousOnly">
-                No suspicious files in this pass. Untoggle "Suspicious only" to see all scanned files.
+                {{ $t('security.scanReport.files.noSuspicious') }}
               </template>
               <template v-else-if="scanContext?.source_method === 'tool_definitions_only'">
-                No source files were extracted for this server — the AI scanner ran on
-                the exported tool definitions only. Findings located at <code class="bg-base-200 px-1 rounded">tools.json</code>
-                refer to that synthetic file, not real source code.
+                {{ $t('security.scanReport.files.noSourceFilesA') }}
+                <code class="bg-base-200 px-1 rounded">tools.json</code>
+                {{ $t('security.scanReport.files.noSourceFilesB') }}
               </template>
               <template v-else-if="scanContext?.source_method === 'url'">
-                URL-based scan — no local files. Scanners connected to the server endpoint directly.
+                {{ $t('security.scanReport.files.urlBased') }}
               </template>
               <template v-else>
-                No files in Pass {{ scanFilesPass }}.
+                {{ $t('security.scanReport.files.noFilesPass', { pass: scanFilesPass }) }}
               </template>
             </div>
 
@@ -561,7 +557,7 @@
                 :class="file.suspicious ? 'bg-error/5 -mx-2 px-2 rounded' : ''"
               >
                 <span class="text-base-content/30 select-none w-4 text-right shrink-0">{{ idx === scanFiles.length - 1 ? '└' : '├' }}</span>
-                <span v-if="file.suspicious" class="text-error shrink-0" title="File has at least one finding">●</span>
+                <span v-if="file.suspicious" class="text-error shrink-0" :title="$t('security.scanReport.files.fileHasFinding')">●</span>
                 <span v-else class="text-base-content/20 shrink-0">○</span>
                 <code
                   class="break-all"
@@ -585,7 +581,7 @@
                  footer with totals. -->
             <div v-if="scanFiles.length > 0" class="flex items-center justify-between mt-3 pt-2 border-t border-base-200 text-xs text-base-content/60">
               <span>
-                Showing {{ scanFiles.length }} of {{ scanFilesMeta.total }}
+                {{ $t('security.scanReport.files.showing', { shown: scanFiles.length, total: scanFilesMeta.total }) }}
                 <span v-if="scanContext && (scanContext.total_size_bytes ?? 0) > 0">
                   · {{ formatFileSize(scanContext.total_size_bytes) }}
                 </span>
@@ -597,7 +593,7 @@
                 @click="loadMoreFiles"
               >
                 <span v-if="scanFilesLoading" class="loading loading-spinner loading-xs"></span>
-                Load more
+                {{ $t('security.scanReport.files.loadMore') }}
               </button>
             </div>
           </div>
@@ -608,8 +604,8 @@
       <div v-if="report.scanner_statuses && report.scanner_statuses.length > 0" class="collapse collapse-arrow bg-base-100 shadow-md">
         <input type="checkbox" />
         <div class="collapse-title font-medium">
-          Scanner Execution Logs
-          <span class="badge badge-sm badge-ghost ml-2">{{ report.scanner_statuses.length }} scanners</span>
+          {{ $t('security.scanReport.logs.title') }}
+          <span class="badge badge-sm badge-ghost ml-2">{{ $t('security.scanReport.logs.scanners', { count: report.scanner_statuses.length }) }}</span>
         </div>
         <div class="collapse-content">
           <div class="space-y-4">
@@ -622,21 +618,21 @@
                     'badge-error': ss.status === 'failed',
                     'badge-info': ss.status === 'running',
                     'badge-ghost': !ss.status,
-                  }">{{ ss.status || 'unknown' }}</span>
-                  <span v-if="ss.findings_count" class="text-xs text-base-content/60">{{ ss.findings_count }} findings</span>
-                  <span v-if="ss.exit_code !== undefined && ss.exit_code !== 0" class="text-xs text-error">exit {{ ss.exit_code }}</span>
+                  }">{{ ss.status || $t('security.scanReport.logs.unknown') }}</span>
+                  <span v-if="ss.findings_count" class="text-xs text-base-content/60">{{ $t('security.scanReport.logs.findings', { count: ss.findings_count }) }}</span>
+                  <span v-if="ss.exit_code !== undefined && ss.exit_code !== 0" class="text-xs text-error">{{ $t('security.scanReport.logs.exit', { code: ss.exit_code }) }}</span>
                 </div>
               </div>
               <div v-if="ss.error" class="text-sm text-error mb-2">{{ ss.error }}</div>
               <div v-if="ss.stdout" class="mb-2">
-                <div class="text-xs text-base-content/50 mb-1">stdout</div>
+                <div class="text-xs text-base-content/50 mb-1" data-i18n-ignore>stdout</div>
                 <pre class="bg-base-200 text-xs p-3 rounded-lg max-h-48 overflow-auto whitespace-pre-wrap break-words">{{ ss.stdout }}</pre>
               </div>
               <div v-if="ss.stderr">
-                <div class="text-xs text-base-content/50 mb-1">stderr</div>
+                <div class="text-xs text-base-content/50 mb-1" data-i18n-ignore>stderr</div>
                 <pre class="bg-base-200 text-xs p-3 rounded-lg max-h-48 overflow-auto whitespace-pre-wrap break-words text-warning">{{ ss.stderr }}</pre>
               </div>
-              <div v-if="!ss.stdout && !ss.stderr && !ss.error" class="text-xs text-base-content/40 italic">No output captured</div>
+              <div v-if="!ss.stdout && !ss.stderr && !ss.error" class="text-xs text-base-content/40 italic">{{ $t('security.scanReport.logs.noOutput') }}</div>
             </div>
           </div>
         </div>
@@ -647,7 +643,7 @@
         <div class="card-body py-4">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-3">
-              <span class="text-sm text-base-content/60">Server Status:</span>
+              <span class="text-sm text-base-content/60">{{ $t('security.scanReport.serverStatus.label') }}</span>
               <span v-if="serverStatus === 'loading'" class="loading loading-spinner loading-xs"></span>
               <span v-else class="badge" :class="{
                 'badge-success': serverAdminState === 'enabled',
@@ -663,17 +659,17 @@
                 class="btn btn-error btn-sm"
               >
                 <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
-                Quarantine Server
+                {{ $t('security.scanReport.serverStatus.quarantine') }}
               </button>
               <button
                 v-if="serverAdminState === 'quarantined'"
                 @click="approveServer"
                 :disabled="actionLoading || hasUnresolvedCritical"
                 class="btn btn-success btn-sm"
-                :title="hasUnresolvedCritical ? 'Unresolved dangerous findings — use Force Approve' : 'Approve and unquarantine this server'"
+                :title="hasUnresolvedCritical ? $t('security.scanReport.serverStatus.approveBlockedTip') : $t('security.scanReport.serverStatus.approveTip')"
               >
                 <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
-                Review Server
+                {{ $t('security.scanReport.serverStatus.review') }}
               </button>
               <button
                 v-if="serverAdminState === 'quarantined' && hasUnresolvedCritical"
@@ -681,20 +677,20 @@
                 :disabled="actionLoading"
                 data-test="scan-report-force-approve"
                 class="btn btn-error btn-sm"
-                title="Unquarantine this server despite its dangerous findings"
+                :title="$t('security.scanReport.serverStatus.forceTip')"
               >
                 <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
-                Review dangerous findings
+                {{ $t('security.scanReport.serverStatus.reviewDangerous') }}
               </button>
               <button
                 v-if="serverAdminState === 'quarantined'"
                 @click="rejectServer"
                 :disabled="actionLoading"
                 class="btn btn-outline btn-warning btn-sm"
-                title="Reject the scan and keep the server quarantined"
+                :title="$t('security.scanReport.serverStatus.rejectTip')"
               >
                 <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
-                Reject
+                {{ $t('security.scanReport.serverStatus.reject') }}
               </button>
             </div>
           </div>
@@ -707,6 +703,7 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import { formatDateTime } from '@/utils/datetime'
 import { useServersStore } from '@/stores/servers'
@@ -717,6 +714,7 @@ import type { SecurityScanFinding, ThreatType } from '@/types/api'
 
 const serversStore = useServersStore()
 const systemStore = useSystemStore()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
@@ -897,12 +895,12 @@ async function scrollToFirstHighlight() {
 // be missing from this section.
 type DisplayThreatType = Exclude<ThreatType, 'supply_chain'>
 const threatTypeLabels: Record<DisplayThreatType, string> = {
-  tool_poisoning: 'Tool Poisoning',
-  prompt_injection: 'Prompt Injection',
-  exfiltration: 'Data Exfiltration',
-  rug_pull: 'Rug Pull Detection',
-  malicious_code: 'Malicious Code',
-  uncategorized: 'Other Findings',
+  tool_poisoning: 'security.scanReport.threatTypes.toolPoisoning',
+  prompt_injection: 'security.scanReport.threatTypes.promptInjection',
+  exfiltration: 'security.scanReport.threatTypes.exfiltration',
+  rug_pull: 'security.scanReport.threatTypes.rugPull',
+  malicious_code: 'security.scanReport.threatTypes.maliciousCode',
+  uncategorized: 'security.scanReport.threatTypes.uncategorized',
 }
 // Render order — the keys of threatTypeLabels.
 const typeOrder = Object.keys(threatTypeLabels) as DisplayThreatType[]
@@ -947,7 +945,7 @@ const groupedFindings = computed<FindingGroup[]>(() => {
     const hasDangerous = findings.some(f => f.threat_level === 'dangerous')
     result.push({
       type,
-      label: threatTypeLabels[type],
+      label: t(threatTypeLabels[type]),
       findings,
       // A highlighted finding must not be hidden inside a collapsed group —
       // scrolling to something invisible helps nobody (spec 088 FR-011).
@@ -983,7 +981,7 @@ async function loadReport() {
     if (res.success && res.data) {
       report.value = res.data
     } else {
-      error.value = res.error || 'Failed to load scan report'
+      error.value = res.error || t('security.scanReport.errors.loadFailed')
     }
   } catch (e: any) {
     error.value = e.message
@@ -1014,7 +1012,7 @@ async function loadServerStatus() {
 
 async function quarantineServer() {
   if (!report.value?.server_name) return
-  if (!confirm(`Quarantine ${report.value.server_name}? This will disconnect the server.`)) return
+  if (!confirm(t('security.scanReport.confirms.quarantine', { name: report.value.server_name }))) return
   actionLoading.value = true
   try {
     await api.quarantineServer(report.value.server_name)
@@ -1058,22 +1056,22 @@ async function forceApproveServer() {
 
 async function rejectServer() {
   if (!report.value?.server_name) return
-  if (!confirm(`Reject the scan for ${report.value.server_name}? The server will remain quarantined.`)) return
+  if (!confirm(t('security.scanReport.confirms.reject', { name: report.value.server_name }))) return
   actionLoading.value = true
   try {
     const res = await api.securityReject(report.value.server_name)
-    if (!res.success) throw new Error(res.error || 'Failed to reject scan')
+    if (!res.success) throw new Error(res.error || t('security.scanReport.errors.rejectFailed'))
     systemStore.addToast({
       type: 'success',
-      title: 'Scan Rejected',
-      message: `${report.value.server_name} remains quarantined`,
+      title: t('security.scanReport.toasts.rejectedTitle'),
+      message: t('security.scanReport.toasts.rejectedMessage', { name: report.value.server_name }),
     })
     await loadServerStatus()
   } catch (err) {
     systemStore.addToast({
       type: 'error',
-      title: 'Reject Failed',
-      message: err instanceof Error ? err.message : 'Unknown error',
+      title: t('security.scanReport.toasts.rejectFailedTitle'),
+      message: err instanceof Error ? err.message : t('security.scanReport.errors.unknown'),
     })
   } finally {
     actionLoading.value = false

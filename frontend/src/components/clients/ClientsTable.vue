@@ -3,7 +3,7 @@
     <table class="table w-full max-sm:block">
       <thead class="max-sm:sr-only">
         <tr>
-          <th scope="col">Client</th><th scope="col">State</th><th scope="col">Reach</th><th scope="col">Last seen</th><th scope="col"><span class="sr-only">Actions</span></th>
+          <th scope="col">{{ t('clients.table.client') }}</th><th scope="col">{{ t('clients.table.state') }}</th><th scope="col">{{ t('clients.table.reach') }}</th><th scope="col">{{ t('clients.table.lastSeen') }}</th><th scope="col"><span class="sr-only">{{ t('clients.table.actions') }}</span></th>
         </tr>
       </thead>
       <tbody class="max-sm:block">
@@ -18,11 +18,11 @@
             <td class="font-medium max-sm:p-0 max-sm:border-0! max-sm:col-start-1 max-sm:row-start-1 break-words" :data-test="`client-name-${client.id}`">{{ client.display_name }}</td>
             <td class="whitespace-nowrap max-sm:p-0 max-sm:border-0! max-sm:col-start-1 max-sm:row-start-2" :data-test="`client-state-${client.id}`">
               <StateTag :tone="stateTone(client)">{{ clientStateLabel(client.state) }}</StateTag>
-              <span v-if="client.connection_unverified" class="ml-2 text-sm text-base-content/70" :data-test="`client-unverified-${client.id}`">unverified</span>
+              <span v-if="client.connection_unverified" class="ml-2 text-sm text-base-content/70" :data-test="`client-unverified-${client.id}`">{{ t('clients.common.unverified') }}</span>
             </td>
             <td class="max-sm:p-0 max-sm:border-0! max-sm:col-start-1 max-sm:row-start-3 text-sm" :data-test="`client-reach-${client.id}`">
               <template v-if="reachOf(client).kind === 'unknown'">
-                <span aria-hidden="true">—</span><span class="sr-only">Reach unknown: no client credential</span>
+                <span aria-hidden="true">—</span><span class="sr-only">{{ t('clients.table.reachUnknown') }}</span>
               </template>
               <template v-else>
                 <span :class="reachOf(client).kind === 'missing' && 'text-error font-medium'">{{ reachOf(client).text }}</span>
@@ -30,17 +30,17 @@
               </template>
             </td>
             <td class="whitespace-nowrap text-sm max-sm:p-0 max-sm:border-0! max-sm:col-start-1 max-sm:row-start-4" :data-test="`client-last-seen-${client.id}`">
-              <span class="sm:hidden text-base-content/70">Last seen </span>{{ relative(client.last_seen) }}
+              <span class="sm:hidden text-base-content/70">{{ t('clients.table.lastSeen') }}</span> {{ relative(client.last_seen) }}
             </td>
             <td class="text-right max-sm:p-0 max-sm:border-0! max-sm:col-start-2 max-sm:row-start-1 max-sm:row-span-4 max-sm:self-center">
               <button
                 type="button"
                 class="btn btn-sm btn-outline max-sm:min-h-11"
                 :data-test="`client-manage-${client.id}`"
-                :aria-label="`Manage ${client.display_name}`"
+                :aria-label="t('clients.table.manageAria', { name: client.display_name })"
                 aria-haspopup="dialog"
                 @click="emit('manage', client.id)"
-              >Manage</button>
+              >{{ t('clients.table.manage') }}</button>
             </td>
           </tr>
           <tr v-if="errorFor(client.id)" :data-test="`client-row-error-${client.id}`">
@@ -56,6 +56,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import StateTag from '@/components/StateTag.vue'
 import GuardRefusal from '@/components/GuardRefusal.vue'
 import { useProfilesStore } from '@/stores/profiles'
@@ -77,6 +78,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ (e: 'manage', id: string): void; (e: 'clear-error', id: string): void }>()
 const profiles = useProfilesStore()
+const { t } = useI18n()
 
 // The row opens the panel too, as the old row toggled its details; buttons and links keep their own action.
 function onRowClick(event: MouseEvent, id: string) {
@@ -86,7 +88,7 @@ function onRowClick(event: MouseEvent, id: string) {
 function reachOf(client: ClientPresence) { return clientReach(client, name => profiles.byName.get(name) as never) }
 function errorFor(id: string): unknown { return id === props.hideErrorFor ? undefined : props.errors?.[id] }
 // The house stamp (2026-11-29 15:50:04), as everywhere else in the Web UI.
-function relative(value?: string | null) { return formatDateTime(value, 'Never') }
+function relative(value?: string | null) { return formatDateTime(value, t('clients.common.never')) }
 function stateTone(client: ClientPresence): StatusTone {
   switch (client.state) {
     case 'connected_seen': return 'ok'

@@ -77,6 +77,10 @@ describe('Security page info alert no longer instructs a raw config edit (FR-018
   })
 
   it('points users at the Settings → Access and keys toggle instead', () => {
-    expect(source).toMatch(/Settings\s*→\s*Access and keys/)
+    // The copy moved into the security catalog (i18n); the source must still
+    // render it, and the English value must keep naming the exact location.
+    const catalog = JSON.parse(readFileSync(resolve(__dirname, '../../src/locales/en/security.json'), 'utf-8'))
+    expect(source).toContain("$t('security.view.settingsAccessKeys')")
+    expect(catalog.view.settingsAccessKeys).toMatch(/Settings\s*→\s*Access and keys/)
   })
 })

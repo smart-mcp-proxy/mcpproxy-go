@@ -13,7 +13,7 @@ export interface ChartColors { brand: string; ok: string; error: string; muted: 
 export const FALLBACK_CHART_COLORS: ChartColors = {
   brand: 'oklch(42% 0.158 241.966)',
   ok: 'oklch(39% 0.194 149.214)',
-  error: 'oklch(46% 0.191 22.216)',
+  error: 'oklch(46% 0.191 22.216)', // i18n-ignore
   muted: 'oklch(46% 0.031 278.072)',
   grid: 'oklch(86% 0 0)',
 }
@@ -21,7 +21,7 @@ export const FALLBACK_CHART_COLORS: ChartColors = {
 const SOURCES: Record<keyof ChartColors, string> = {
   brand: '--brand-text',
   ok: '--status-ok',
-  error: '--status-error',
+  error: '--status-error', // i18n-ignore
   muted: '--tone-muted',
   grid: '--ds-border',
 }

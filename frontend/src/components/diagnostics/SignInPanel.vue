@@ -22,8 +22,8 @@
       <!-- A server's own sign-in page: the user sees where Log in goes (host
            first, then the full URL) before agreeing to open it. -->
       <p v-if="signInUrl" class="text-sm mt-2" data-test="oauth-signin-url">
-        <template v-if="signInHost">Log in opens a page on <strong data-test="oauth-signin-host">{{ signInHost }}</strong>:</template>
-        <template v-else>Log in opens this page:</template>
+        <template v-if="signInHost">{{ t('diagnostics.signInPanel.opensPageOn') }} <strong data-test="oauth-signin-host">{{ signInHost }}</strong>:</template>
+        <template v-else>{{ t('diagnostics.signInPanel.opensThisPage') }}</template>
         <span class="block break-all font-mono text-xs mt-1" data-test="oauth-signin-full-url">{{ signInUrl }}</span>
       </p>
 
@@ -34,8 +34,7 @@
         class="text-xs opacity-80 mt-2"
         data-test="oauth-signin-quarantine-note"
       >
-        This server is also quarantined. You can sign in now, but its tools stay
-        blocked until you Approve the server.
+        {{ t('diagnostics.signInPanel.quarantinedNote') }}
       </p>
 
       <div class="mt-3 flex items-center gap-3 flex-wrap">
@@ -59,7 +58,7 @@
           class="link link-hover text-xs"
           data-test="oauth-signin-docs-link"
         >
-          Learn about OAuth sign-in →
+          {{ t('diagnostics.signInPanel.learnOAuth') }}
         </a>
       </div>
     </div>
@@ -69,6 +68,7 @@
 <script setup lang="ts">
 import UiIcon from '@/components/UiIcon.vue'
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { OAuthSignInState } from '@/utils/health'
 
 interface Props {
@@ -85,6 +85,8 @@ interface Props {
 
 const props = defineProps<Props>()
 
+const { t } = useI18n()
+
 // login carries the sign-in URL this panel shows, if any: the only URL a
 // Log in may confirm (the user saw it here).
 defineEmits<{
@@ -97,15 +99,15 @@ const isReauth = computed(() => props.state === 'reauth')
 
 const title = computed(() =>
   isReauth.value
-    ? `Session expired — sign in to ${props.serverName}`
-    : `Sign in to ${props.serverName}`,
+    ? t('diagnostics.signInPanel.sessionExpired', { server: props.serverName })
+    : t('diagnostics.signInPanel.signIn', { server: props.serverName }),
 )
 
 const body = computed(() =>
   props.detail ||
   (isReauth.value
-    ? `Your session for ${props.serverName} expired or was revoked. Sign in again to reconnect.`
-    : `${props.serverName} needs you to sign in before mcpproxy can connect and discover its tools.`),
+    ? t('diagnostics.signInPanel.sessionExpiredBody', { server: props.serverName })
+    : t('diagnostics.signInPanel.signInBody', { server: props.serverName })),
 )
 
 const signInHost = computed(() => {
@@ -117,7 +119,7 @@ const signInHost = computed(() => {
   }
 })
 
-const buttonLabel = computed(() => (isReauth.value ? 'Re-login' : 'Log in'))
+const buttonLabel = computed(() => (isReauth.value ? t('diagnostics.signInPanel.relogin') : t('diagnostics.signInPanel.login')))
 
 const resolvedDocsUrl = computed(() => props.docsUrl || DEFAULT_DOCS_URL)
 </script>

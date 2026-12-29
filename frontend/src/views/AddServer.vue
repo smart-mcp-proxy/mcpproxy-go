@@ -1,11 +1,11 @@
 <template>
   <div class="p-6 max-w-4xl mx-auto" data-test="add-server-page">
-    <h1 class="text-2xl font-bold mb-1">Add Server</h1>
+    <h1 class="text-2xl font-bold mb-1">{{ $t('servers.addServer.title') }}</h1>
     <p class="text-sm text-base-content/70 mb-6">
-      Browse the catalog, paste a URL or command, import a config, or fill in the fields yourself.
+      {{ $t('servers.addServer.description') }}
     </p>
 
-    <div class="tabs tabs-box mb-6" role="tablist" aria-label="Add server method" data-test="add-server-tabs" @keydown="onTabKeydown">
+    <div class="tabs tabs-box mb-6" role="tablist" :aria-label="$t('servers.addServer.methodAria')" data-test="add-server-tabs" @keydown="onTabKeydown">
       <button
         v-for="t in tabs"
         :id="`add-tab-${t.id}`"
@@ -20,7 +20,7 @@
         :data-test="`add-server-tab-${t.id}`"
         @click="activeTab = t.id"
       >
-        {{ t.label }}
+        {{ $t(t.labelKey) }}
       </button>
     </div>
 
@@ -35,6 +35,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import CatalogSearch from '@/components/CatalogSearch.vue'
 import PasteServer from '@/components/PasteServer.vue'
@@ -47,17 +48,18 @@ import { serverDetailPath } from '@/utils/serverRoute'
 // ?tab=, written back with router.replace so the URL stays deep-linkable and
 // other query params (notably ?source=, the catalog-source filter) survive.
 type TabId = 'catalog' | 'paste' | 'import' | 'manual'
-const tabs: { id: TabId; label: string }[] = [
-  { id: 'catalog', label: 'Catalog' },
-  { id: 'paste', label: 'Paste' },
-  { id: 'import', label: 'Import' },
-  { id: 'manual', label: 'Manual' },
+const tabs: { id: TabId; labelKey: string }[] = [
+  { id: 'catalog', labelKey: 'servers.addServer.tabs.catalog' },
+  { id: 'paste', labelKey: 'servers.addServer.tabs.paste' },
+  { id: 'import', labelKey: 'servers.addServer.tabs.import' },
+  { id: 'manual', labelKey: 'servers.addServer.tabs.manual' },
 ]
 const validTabs = new Set(tabs.map((t) => t.id))
 
 const route = useRoute()
 const router = useRouter()
 const systemStore = useSystemStore()
+const { t } = useI18n()
 
 function tabFromRoute(): TabId {
   const q = route.query.tab
@@ -97,12 +99,12 @@ function onTabKeydown(event: KeyboardEvent) {
 }
 
 function handleAdded(name: string) {
-  systemStore.addToast({ type: 'success', title: 'Server Added', message: `${name} has been added successfully` })
+  systemStore.addToast({ type: 'success', title: t('servers.addServer.addedTitle'), message: t('servers.addServer.addedMessage', { name }) })
   void router.push(serverDetailPath(name))
 }
 
 function handleImported(count: number) {
-  systemStore.addToast({ type: 'success', title: 'Servers Imported', message: `${count} server(s) imported` })
+  systemStore.addToast({ type: 'success', title: t('servers.addServer.importedTitle'), message: t('servers.addServer.importedMessage', { count }) })
   void router.push('/servers')
 }
 </script>

@@ -1,4 +1,5 @@
 // Auth API client for server edition
+import { i18n } from '@/i18n'
 const API_BASE = '/api/v1'
 
 export interface UserProfile {
@@ -66,7 +67,7 @@ export const authApi = {
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const body: unknown = await response.json()
     if (!body || typeof body !== 'object' || typeof (body as SessionStatus).authenticated !== 'boolean') {
-      throw new Error('Invalid session status response')
+      throw new Error(i18n.global.t('errors.authApi.invalidSession'))
     }
     return { authenticated: (body as SessionStatus).authenticated }
   },

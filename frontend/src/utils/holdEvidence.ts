@@ -28,6 +28,7 @@
 // HELD column, cmd/mcpproxy/tools_cmd.go formatToolHold).
 
 import type { ToolApproval } from '@/types'
+import { i18n } from '@/i18n'
 import { gateSignalLabel } from './reviewPresentation'
 
 /** Backend hold-reason constants (internal/storage/models.go). */
@@ -211,39 +212,37 @@ export function reasonPresentation(
   evidence: HoldEvidence | null | undefined,
 ): ReasonPresentation | null {
   if (!evidence) return null
+  const t = i18n.global.t
 
   if (evidence.isThreat) {
     return {
-      label: 'Scan found threats',
+      label: t('misc.holdEvidence.threatLabel'),
       tone: 'threat',
-      description:
-        'The offline security scan returned a non-clean verdict for this tool definition. Review the matched signatures before approving.',
+      description: t('misc.holdEvidence.threatDescription'),
     }
   }
 
   if (evidence.isPrecaution) {
     return {
-      label: 'Scan could not complete',
+      label: t('misc.holdEvidence.precautionLabel'),
       tone: 'precaution',
-      description:
-        'The security scan could not be completed, so this change was held as a precaution. This is not a threat verdict — retry the scan or review the change manually.',
+      description: t('misc.holdEvidence.precautionDescription'),
     }
   }
 
   if (evidence.isAwaitingReview) {
     return {
-      label: 'Scan clean, awaiting your review',
+      label: t('misc.holdEvidence.awaitingLabel'),
       tone: 'neutral',
-      description:
-        'The offline security scan found nothing in this tool definition. It is still held for your review: a clean scan never approves a changed or new tool.',
+      description: t('misc.holdEvidence.awaitingDescription'),
     }
   }
 
   // Unknown reason from a newer backend: name it, claim nothing.
   return {
-    label: `Held for review (${evidence.reason})`,
+    label: t('misc.holdEvidence.heldForReview', { reason: evidence.reason }),
     tone: 'neutral',
-    description: 'This tool change is held for review by the approval gate.',
+    description: t('misc.holdEvidence.heldForReviewDescription'),
   }
 }
 

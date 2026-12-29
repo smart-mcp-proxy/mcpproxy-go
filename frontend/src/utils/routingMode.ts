@@ -21,6 +21,8 @@
  *    pick how each entry on a surface is SERIALIZED. Both hot-reload.
  */
 
+import { i18n } from '@/i18n'
+
 /** Published docs, not repo paths — these are rendered as links. */
 export const ROUTING_MODES_DOC = 'https://docs.mcpproxy.app/features/routing-modes'
 /** The retrieve axis (Spec 085) — a different page from the direct one. */
@@ -50,30 +52,27 @@ export interface RoutingModeMeta {
 
 const RETRIEVE: RoutingModeMeta = {
   mode: 'retrieve_tools',
-  label: 'Retrieve',
-  summary: 'Search first — a few meta-tools.',
-  detail:
-    'Agents search with retrieve_tools, then call what they found, so only matching tools enter the context. An agent sees a handful of meta-tools instead of your whole catalog, but has to search before it can call anything.',
+  get label() { return i18n.global.t('misc.routingMode.retrieveLabel') },
+  get summary() { return i18n.global.t('misc.routingMode.retrieveSummary') },
+  get detail() { return i18n.global.t('misc.routingMode.retrieveDetail') },
   endpoint: '/mcp/call',
 }
 
 const DIRECT: RoutingModeMeta = {
   mode: 'direct',
-  label: 'Direct',
-  summary: 'All tools up front — ~190 tokens each.',
-  detail:
-    'Every tool visible to the session is listed to the agent on connect — quarantined, disabled and out-of-profile servers are still filtered out. No search step, but the whole catalog sits in the prompt from the first message, roughly 190 tokens per tool with full schemas.',
+  get label() { return i18n.global.t('misc.routingMode.directLabel') },
+  get summary() { return i18n.global.t('misc.routingMode.directSummary') },
+  get detail() { return i18n.global.t('misc.routingMode.directDetail') },
   endpoint: '/mcp/all',
 }
 
 const CODE_EXECUTION: RoutingModeMeta = {
   mode: 'code_execution',
-  label: 'Code Exec',
-  summary: 'Search first, then chain tools in JS.',
-  detail:
-    'Agents discover tools with retrieve_tools and orchestrate several of them from one sandboxed JavaScript call — the fewest round trips for multi-step work. Requires code execution to be enabled in Settings; without it this surface can find tools but call none of them.',
+  get label() { return i18n.global.t('misc.routingMode.codeExecLabel') },
+  get summary() { return i18n.global.t('misc.routingMode.codeExecSummary') },
+  get detail() { return i18n.global.t('misc.routingMode.codeExecDetail') },
   endpoint: '/mcp/code',
-  prerequisiteNote: 'Enable code execution in Settings first.',
+  get prerequisiteNote() { return i18n.global.t('misc.routingMode.codeExecPrerequisite') },
 }
 
 const ROUTING_MODES: Record<string, RoutingModeMeta> = {
@@ -92,7 +91,7 @@ export function routingModeMeta(mode: string | undefined | null): RoutingModeMet
 }
 
 /** One line under the surface list. The reason lives in the hover hint. */
-export const ROUTING_RESTART_NOTE = 'Changing /mcp needs a restart — its endpoint never does.'
+export const ROUTING_RESTART_NOTE = () => i18n.global.t('misc.routingMode.restartNote')
 
 /**
  * Why. /mcp is bound to ONE mcp-go server instance at startup
@@ -100,8 +99,7 @@ export const ROUTING_RESTART_NOTE = 'Changing /mcp needs a restart — its endpo
  * cannot re-register a pattern; the dedicated routes are each permanently bound
  * to their own mode by design (Spec 031) and are unaffected.
  */
-export const ROUTING_RESTART_HINT =
-  '/mcp binds its mode when mcpproxy starts, so switching it takes effect on the next start. Nothing to restart if your client can point at a dedicated endpoint instead: each one always serves its own mode.'
+export const ROUTING_RESTART_HINT = () => i18n.global.t('misc.routingMode.restartHint')
 
 export interface SerializationModeMeta {
   /** Config value. */
@@ -121,17 +119,15 @@ export interface SerializationModeMeta {
 export const TOOL_RESPONSE_MODES: SerializationModeMeta[] = [
   {
     value: 'full',
-    label: 'Full schemas',
-    summary: 'Complete input schema per result.',
-    detail:
-      'Every search result carries its complete input schema — nothing extra for the agent to fetch.',
+    get label() { return i18n.global.t('misc.routingMode.fullSchemas') },
+    get summary() { return i18n.global.t('misc.routingMode.fullSummary') },
+    get detail() { return i18n.global.t('misc.routingMode.fullDetail') },
   },
   {
     value: 'compact',
-    label: 'Signatures',
-    summary: 'Signature now, schema on demand.',
-    detail:
-      'A one-line signature plus a first-sentence description; the agent pulls a full schema with describe_tool when it needs one. Saves tokens, and never changes which tools are found.',
+    get label() { return i18n.global.t('misc.routingMode.signatures') },
+    get summary() { return i18n.global.t('misc.routingMode.signaturesSummary') },
+    get detail() { return i18n.global.t('misc.routingMode.signaturesDetail') },
   },
 ]
 
@@ -145,17 +141,15 @@ export const TOOL_RESPONSE_MODES: SerializationModeMeta[] = [
 export const DIRECT_TOOL_RESPONSE_MODES: SerializationModeMeta[] = [
   {
     value: 'full',
-    label: 'Full schemas',
-    summary: 'Complete input schema per tool.',
-    detail:
-      'Every tool is listed with its complete input schema. Keep this for clients that build forms from the advertised schema.',
+    get label() { return i18n.global.t('misc.routingMode.fullSchemas') },
+    get summary() { return i18n.global.t('misc.routingMode.directFullSummary') },
+    get detail() { return i18n.global.t('misc.routingMode.directFullDetail') },
   },
   {
     value: 'deferred',
-    label: 'Signatures',
-    summary: '~30% smaller listing, schema on demand.',
-    detail:
-      'Same tools and names without the schemas: measured 29.7% smaller on a 45-tool listing and 34.8% on 527 tools. Tools marked ~ cost one describe_tool call; a wrong guess is rejected before it reaches the server, with the schema attached.',
+    get label() { return i18n.global.t('misc.routingMode.signatures') },
+    get summary() { return i18n.global.t('misc.routingMode.directSignaturesSummary') },
+    get detail() { return i18n.global.t('misc.routingMode.directSignaturesDetail') },
   },
 ]
 
@@ -186,7 +180,6 @@ export function directToolResponseSurface(routingMode: string | undefined | null
 }
 
 /** Why the retrieve axis does not reach /mcp under code execution. */
-export const TOOL_RESPONSE_CODE_EXEC_NOTE = 'Code Exec always sends full schemas on /mcp.'
+export const TOOL_RESPONSE_CODE_EXEC_NOTE = () => i18n.global.t('misc.routingMode.codeExecNote')
 
-export const TOOL_RESPONSE_CODE_EXEC_HINT =
-  'describe_tool is not exposed on the code-execution surface, so there would be nothing to fetch a deferred schema with. This setting still governs /mcp/call.'
+export const TOOL_RESPONSE_CODE_EXEC_HINT = () => i18n.global.t('misc.routingMode.codeExecHint')

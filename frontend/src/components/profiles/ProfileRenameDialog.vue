@@ -1,10 +1,10 @@
 <template>
-  <BaseDialog :open="open" :title="`Rename ${profile.title || profile.name}`" test-id="profile-rename-dialog" @close="emit('close')">
+  <BaseDialog :open="open" :title="t('profiles.renameDialog.title', { profile: profile.title || profile.name })" test-id="profile-rename-dialog" @close="emit('close')">
     <form class="space-y-3" @submit.prevent="submit">
-      <ProfileImpact v-if="hasImpact" :profile-name="profile.name" :used-by="usedBy" heading="This moves:" />
-      <p v-else class="text-sm opacity-70">Nothing points at this profile yet.</p>
+      <ProfileImpact v-if="hasImpact" :profile-name="profile.name" :used-by="usedBy" :heading="t('profiles.renameDialog.movesHeading')" />
+      <p v-else class="text-sm opacity-70">{{ t('profiles.renameDialog.nothingPoints') }}</p>
       <div class="form-control">
-        <label class="label" for="profile-new-name"><span class="label-text font-medium">New name</span></label>
+        <label class="label" for="profile-new-name"><span class="label-text font-medium">{{ t('profiles.renameDialog.newName') }}</span></label>
         <input
           id="profile-new-name"
           v-model.trim="newName"
@@ -18,10 +18,10 @@
       <GuardRefusal v-if="guard" :refusal="guard" @navigate="emit('close')" />
       <div v-else-if="otherError" role="alert" class="alert alert-error text-sm">{{ otherError }}</div>
       <div class="modal-action">
-        <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">Cancel</button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">{{ t('profiles.renameDialog.cancel') }}</button>
         <button type="submit" class="btn btn-primary btn-sm" :disabled="busy || !newName || newName === profile.name" data-test="profile-rename-submit">
           <span v-if="busy" class="loading loading-spinner loading-xs" />
-          Rename
+          {{ t('profiles.renameDialog.submit') }}
         </button>
       </div>
     </form>
@@ -30,6 +30,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/BaseDialog.vue'
 import GuardRefusal from '@/components/GuardRefusal.vue'
 import ProfileImpact from '@/components/profiles/ProfileImpact.vue'
@@ -43,6 +44,7 @@ import type { ApiError } from '@/services/api'
 // every pin, binding, switchable_to entry and the anonymous_profile.
 const props = defineProps<{ open: boolean; profile: ProfileView }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'renamed', newName: string): void; (e: 'renaming'): void; (e: 'rename-failed'): void }>()
+const { t } = useI18n()
 const profiles = useProfilesStore()
 const newName = ref('')
 const busy = ref(false)

@@ -1,4 +1,9 @@
 <template>
+  <h3
+    v-if="field.heading"
+    class="text-sm font-semibold text-base-content/80 pt-4 pb-1"
+    :data-test="headingTestId"
+  >{{ field.heading }}</h3>
   <div
     class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 py-3 px-2 -mx-2 border-b border-base-200 last:border-0 rounded transition-colors"
     :class="dirty ? 'bg-warning/5 border-l-2 border-l-warning' : 'border-l-2 border-l-transparent'"
@@ -8,13 +13,13 @@
     <div class="sm:max-w-md">
       <div class="flex items-center gap-2 flex-wrap">
         <span class="font-medium">{{ field.label }}</span>
-        <span v-if="dirty" class="badge badge-warning badge-soft badge-xs" title="Unsaved change">●</span>
+        <span v-if="dirty" class="badge badge-warning badge-soft badge-xs" :title="$t('settings.settingField.unsavedChange')">●</span>
         <span
           v-if="modified"
           class="badge badge-info badge-soft badge-xs"
-          title="Set in the configuration file. Settings the file leaves out use their default."
+          :title="$t('settings.settingField.modifiedTitle')"
           :data-test="`setting-modified-${field.key}`"
-        >modified</span>
+        >{{ $t('settings.settingField.modifiedBadge') }}</span>
         <a
           v-if="docsHref"
           :href="docsHref"
@@ -22,15 +27,15 @@
           rel="noopener noreferrer"
           class="link link-primary text-xs font-normal"
           :data-test="`setting-docs-${field.key}`"
-          title="Open documentation"
+          :title="$t('settings.settingField.openDocumentation')"
           @click.stop
-        >docs ↗</a>
+        >{{ $t('settings.settingField.docsLink') }}</a>
         <span v-if="field.badge" class="badge badge-outline badge-xs" :data-test="`setting-badge-${field.key}`">{{ field.badge }}</span>
-        <span v-if="field.restart" class="badge badge-warning badge-soft badge-xs gap-1" title="Requires restart">
-          restart
+        <span v-if="field.restart" class="badge badge-warning badge-soft badge-xs gap-1" :title="$t('settings.settingField.requiresRestart')">
+          {{ $t('settings.settingField.restartBadge') }}
         </span>
-        <span v-if="field.danger && field.danger.tone !== 'info'" class="badge badge-error badge-soft badge-xs" title="Sensitive change">
-          sensitive
+        <span v-if="field.danger && field.danger.tone !== 'info'" class="badge badge-error badge-soft badge-xs" :title="$t('settings.settingField.sensitiveChange')">
+          {{ $t('settings.settingField.sensitiveBadge') }}
         </span>
       </div>
       <!-- Spec 134 FR-051: a short summary that may wrap; the full help is one
@@ -47,7 +52,7 @@
             :aria-controls="helpOpen ? helpId : undefined"
             :data-test="`setting-help-toggle-${field.key}`"
             @click="helpOpen = !helpOpen"
-          >{{ helpOpen ? 'Show less' : 'Show full help' }}</button>
+          >{{ helpOpen ? $t('settings.settingField.showLess') : $t('settings.settingField.showFullHelp') }}</button>
         </template>
       </p>
       <!-- Spec 109 FR-044a: the effective value is forced from outside the
@@ -112,7 +117,7 @@
             :data-test="`setting-secret-${field.key}`"
             @input="emitVal(($event.target as HTMLInputElement).value)"
           />
-          <button type="button" class="btn btn-sm join-item" :title="showSecret ? 'Hide' : 'Show'" @click="showSecret = !showSecret">
+          <button type="button" class="btn btn-sm join-item" :title="showSecret ? $t('settings.settingField.hide') : $t('settings.settingField.show')" @click="showSecret = !showSecret">
             <UiIcon :name="showSecret ? 'eyeOff' : 'eye'" class="w-4 h-4" />
           </button>
           <button
@@ -120,7 +125,7 @@
             class="btn btn-sm join-item"
             :class="{ 'btn-success': copied }"
             :data-test="`setting-copy-${field.key}`"
-            :title="copied ? 'Copied!' : 'Copy to clipboard'"
+            :title="copied ? $t('settings.settingField.copied') : $t('settings.settingField.copyToClipboard')"
             :disabled="!modelValue"
             @click="copy"
           >
@@ -130,7 +135,7 @@
             type="button"
             class="btn btn-sm join-item"
             :data-test="`setting-regenerate-${field.key}`"
-            title="Generate a new random key"
+            :title="$t('settings.settingField.generateNewKey')"
             @click="regenEl?.showModal()"
           >
             ↻
@@ -138,24 +143,31 @@
         </div>
         <dialog ref="regenEl" class="modal" :data-test="`setting-regenerate-confirm-${field.key}`">
           <div class="modal-box">
-            <h3 class="font-bold text-lg">Generate a new {{ field.label }}?</h3>
-            <p class="text-sm mt-2">
-              A new random value will replace the current one in the field. Nothing changes until you click
-              <b>Save changes</b> — after saving you'll need to update connected clients and restart.
-            </p>
+            <h3 class="font-bold text-lg">{{ $t('settings.settingField.regenerateTitle', { label: field.label }) }}</h3>
+            <i18n-t keypath="settings.settingField.regenerateBody" tag="p" class="text-sm mt-2">
+              <template #save><b>{{ saveChangesLabel() }}</b></template>
+            </i18n-t>
             <div class="modal-action">
-              <button class="btn btn-sm" @click="regenEl?.close()" :data-test="`setting-regenerate-cancel-${field.key}`">Cancel</button>
+              <button class="btn btn-sm" @click="regenEl?.close()" :data-test="`setting-regenerate-cancel-${field.key}`">{{ $t('common.actions.cancel') }}</button>
               <button class="btn btn-sm btn-primary" @click="confirmRegenerate" :data-test="`setting-regenerate-proceed-${field.key}`">
-                Generate
+                {{ $t('settings.settingField.generate') }}
               </button>
             </div>
           </div>
-          <form method="dialog" class="modal-backdrop"><button>close</button></form>
+          <form method="dialog" class="modal-backdrop"><button>{{ $t('common.actions.close') }}</button></form>
         </dialog>
       </template>
 
       <!-- text / duration -->
       <div v-else-if="field.control === 'text' || field.control === 'duration'" class="flex flex-col items-end">
+        <div v-if="field.resetDefault != null" class="flex justify-end mb-1">
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs text-base-content/50 hover:text-base-content"
+            :data-test="`setting-reset-${field.key}`"
+            @click="emitText(field.resetDefault ?? '')"
+          >↩ {{ $t('settings.settingField.useDefault') }}</button>
+        </div>
         <input
           type="text"
           class="input input-bordered input-sm w-56 font-mono"
@@ -167,6 +179,14 @@
           :data-test="`setting-text-${field.key}`"
           @input="emitText(($event.target as HTMLInputElement).value)"
         />
+        <!-- FR-036: the value in the box is the raw config value; say which
+             source it is. A cleared box is the built-in default (source
+             `default`), anything else is the global setting (source `global`). -->
+        <span
+          v-if="field.effectiveLabel || field.clearWhenBlank"
+          class="text-xs text-base-content/50 mt-1"
+          :data-test="`setting-source-${field.key}`"
+        >{{ !dirty && field.effectiveLabel ? field.effectiveLabel : (modelValue == null || modelValue === '' ? $t('settings.settingField.usingBuiltInDefault') : $t('settings.settingField.setInGlobalConfiguration')) }}</span>
         <span v-if="validationError" class="text-error text-xs mt-1" :data-test="`setting-error-${field.key}`">{{ validationError }}</span>
       </div>
 
@@ -178,7 +198,7 @@
             class="btn btn-ghost btn-xs text-base-content/50 hover:text-base-content"
             :data-test="`setting-reset-${field.key}`"
             @click="emitText(field.resetDefault ?? '')"
-          >↩ Reset to default</button>
+          >↩ {{ $t('settings.settingField.resetToDefault') }}</button>
         </div>
         <textarea
           class="textarea textarea-bordered textarea-sm w-full font-mono leading-snug"
@@ -213,7 +233,7 @@
 <script setup lang="ts">
 import UiIcon from '@/components/UiIcon.vue'
 import { ref, computed, inject } from 'vue'
-import { docsUrl, validateField, CONFIG_FILE_KEYS, type SettingField } from '@/views/settings/fields'
+import { docsUrl, validateField, saveChangesLabel, CONFIG_FILE_KEYS, type SettingField } from '@/views/settings/fields'
 
 const props = defineProps<{
   field: SettingField
@@ -246,6 +266,9 @@ const helpSummary = computed(() => {
 const copied = ref(false)
 const regenEl = ref<HTMLDialogElement | null>(null)
 const docsHref = computed(() => docsUrl(props.field.docs))
+const headingTestId = computed(() =>
+  'setting-heading-' + String(props.field.heading ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-')
+)
 
 async function copy() {
   const val = props.modelValue

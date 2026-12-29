@@ -1,26 +1,26 @@
 <template>
-  <BaseDialog :open="open" title="Create profile" test-id="profile-create-dialog" @close="emit('close')">
+  <BaseDialog :open="open" :title="t('profiles.createDialog.title')" test-id="profile-create-dialog" @close="emit('close')">
     <form class="space-y-3" @submit.prevent="submit">
       <div class="form-control">
-        <label class="label" for="profile-name"><span class="label-text font-medium">Name</span></label>
-        <input id="profile-name" v-model.trim="form.name" class="input input-bordered input-sm w-full font-mono" :class="fieldError('name') && 'input-error'" placeholder="work-readonly" autocomplete="off" data-test="profile-create-name" />
+        <label class="label" for="profile-name"><span class="label-text font-medium">{{ t('profiles.createDialog.name') }}</span></label>
+        <input id="profile-name" v-model.trim="form.name" class="input input-bordered input-sm w-full font-mono" :class="fieldError('name') && 'input-error'" placeholder="work-readonly" autocomplete="off" data-test="profile-create-name" data-i18n-ignore />
         <span v-if="fieldError('name')" class="text-error text-xs mt-1" data-test="profile-create-name-error">{{ fieldError('name') }}</span>
-        <span v-else class="text-xs opacity-70 mt-1">A short slug: lower-case letters, digits, '-' and '_'.</span>
+        <span v-else class="text-xs opacity-70 mt-1">{{ t('profiles.createDialog.nameHint') }}</span>
       </div>
       <div class="form-control">
-        <label class="label" for="profile-title"><span class="label-text font-medium">Title (optional)</span></label>
-        <input id="profile-title" v-model="form.title" maxlength="80" class="input input-bordered input-sm w-full" :class="fieldError('title') && 'input-error'" placeholder="Work Read-only" data-test="profile-create-title" />
+        <label class="label" for="profile-title"><span class="label-text font-medium">{{ t('profiles.createDialog.titleLabel') }}</span></label>
+        <input id="profile-title" v-model="form.title" maxlength="80" class="input input-bordered input-sm w-full" :class="fieldError('title') && 'input-error'" :placeholder="t('profiles.createDialog.titlePlaceholder')" data-test="profile-create-title" />
         <span v-if="fieldError('title')" class="text-error text-xs mt-1">{{ fieldError('title') }}</span>
       </div>
       <fieldset class="form-control" :class="fieldError('servers') && 'border border-error rounded p-2'">
-        <legend class="label-text font-medium mb-1">Servers</legend>
+        <legend class="label-text font-medium mb-1">{{ $t('profiles.createDialog.servers') }}</legend>
         <label class="flex items-center gap-2 cursor-pointer px-1 mb-1">
           <input v-model="form.allServers" type="checkbox" class="checkbox checkbox-sm checkbox-primary" data-test="profile-create-servers-all" />
-          <span class="text-sm font-medium">All servers</span>
-          <span class="text-xs opacity-70">including servers added later</span>
+          <span class="text-sm font-medium">{{ $t('profiles.card.allServers') }}</span>
+          <span class="text-xs opacity-70">{{ $t('profiles.card.allServersHint') }}</span>
         </label>
         <div v-if="!form.allServers" class="max-h-40 overflow-y-auto space-y-1 border border-base-300 rounded-lg p-2" data-test="profile-create-servers">
-          <p v-if="!serverNames.length" class="text-sm opacity-70 text-center py-1">No servers configured</p>
+          <p v-if="!serverNames.length" class="text-sm opacity-70 text-center py-1">{{ $t('profiles.createDialog.noServers') }}</p>
           <label v-for="name in serverNames" :key="name" class="flex items-center gap-2 cursor-pointer px-1">
             <input v-model="form.servers" type="checkbox" class="checkbox checkbox-sm" :value="name" :data-test="`profile-create-server-${name}`" />
             <span class="text-sm">{{ name }}</span>
@@ -29,19 +29,19 @@
         <span v-if="fieldError('servers')" class="text-error text-xs mt-1">{{ fieldError('servers') }}</span>
       </fieldset>
       <fieldset class="form-control">
-        <legend class="label-text font-medium mb-1">Starting point</legend>
+        <legend class="label-text font-medium mb-1">{{ t('profiles.createDialog.startingPoint') }}</legend>
         <label v-for="option in STARTING_POINTS" :key="option.id" class="label cursor-pointer justify-start gap-2 py-1">
           <input v-model="form.start" type="radio" class="radio radio-sm" :value="option.id" :data-test="`profile-create-start-${option.id}`" />
-          <span class="label-text">{{ option.label }}</span>
+          <span class="label-text">{{ t(`profiles.createDialog.startingPoints.${option.id}`) }}</span>
         </label>
       </fieldset>
       <GuardRefusal v-if="guard" :refusal="guard" @navigate="emit('close')" />
       <div v-else-if="otherError" role="alert" class="alert alert-error text-sm" data-test="profile-create-error">{{ otherError }}</div>
       <div class="modal-action">
-        <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">Cancel</button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">{{ t('profiles.createDialog.cancel') }}</button>
         <button type="submit" class="btn btn-primary btn-sm" :disabled="busy || !form.name" data-test="profile-create-submit">
           <span v-if="busy" class="loading loading-spinner loading-xs" />
-          Create profile
+          {{ t('profiles.createDialog.submit') }}
         </button>
       </div>
     </form>
@@ -50,6 +50,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/BaseDialog.vue'
 import GuardRefusal from '@/components/GuardRefusal.vue'
 import api from '@/services/api'
@@ -63,14 +64,15 @@ import type { ApiError } from '@/services/api'
 // servers, read tools only" in one dialog. The starting point sets max_tier;
 // Custom sets none and the editor takes over.
 const STARTING_POINTS = [
-  { id: 'read', label: 'Read-only', tier: 'read' },
-  { id: 'write', label: 'Read + write', tier: 'write' },
-  { id: 'destructive', label: 'Everything', tier: 'destructive' },
-  { id: 'custom', label: 'Custom', tier: '' },
+  { id: 'read', tier: 'read' },
+  { id: 'write', tier: 'write' },
+  { id: 'destructive', tier: 'destructive' },
+  { id: 'custom', tier: '' },
 ] as const
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'created', name: string): void }>()
+const { t } = useI18n()
 const serversStore = useServersStore()
 const busy = ref(false)
 const error = ref<ApiError | null>(null)

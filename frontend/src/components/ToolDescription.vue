@@ -19,10 +19,10 @@
       class="text-sm text-base-content/70 mt-2 whitespace-pre-wrap break-words"
       data-test="tool-description-text"
     >
-      <template v-if="!text">{{ emptyText }}</template>
+      <template v-if="!text">{{ emptyText || t('tools.description.noDescription') }}</template>
       <template v-else>
         <template v-for="(part, i) in renderedParts" :key="i">
-          <span v-if="part.kind === 'gap'" class="text-base-content/40" aria-label="text omitted">&nbsp;[…]&nbsp;</span>
+          <span v-if="part.kind === 'gap'" class="text-base-content/40" :aria-label="t('tools.description.textOmitted')">&nbsp;[…]&nbsp;</span>
           <span v-else-if="!part.segment.level">{{ part.segment.text }}</span>
           <!--
             Deliberately NOT interactive: no role, no tabindex, no key handlers.
@@ -70,10 +70,9 @@
       data-test="tool-description-stale-note"
     >
       <span aria-hidden="true">⟳</span>
-      <span v-if="allHighlightsStale">{{ changedLabel }} changed since the last scan — highlights hidden.</span>
+      <span v-if="allHighlightsStale">{{ t('tools.description.staleAll', { label: changedLabel }) }}</span>
       <span v-else>
-        {{ changedLabel }} changed since the last scan — {{ staleSpanCount }}
-        {{ staleSpanCount === 1 ? 'flagged passage' : 'flagged passages' }} could not be located.
+        {{ t('tools.description.stalePartial', { label: changedLabel, count: staleSpanCount }, staleSpanCount) }}
       </span>
     </p>
 
@@ -85,10 +84,10 @@
         data-test="tool-description-expand"
         @click="expanded = !expanded"
       >
-        {{ expanded ? 'Show excerpt around findings' : 'Show full description' }}
+        {{ expanded ? t('tools.description.showExcerpt') : t('tools.description.showFull') }}
       </button>
       <span v-if="hiddenMarkCount > 0" class="text-base-content/50" data-test="tool-description-mark-overflow">
-        +{{ hiddenMarkCount }} more {{ hiddenMarkCount === 1 ? 'match' : 'matches' }} not marked
+        {{ t('tools.description.hiddenMarks', { count: hiddenMarkCount }, hiddenMarkCount) }}
       </span>
     </div>
   </div>
@@ -96,6 +95,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { SecurityScanFinding } from '@/types/api'
 import {
   segmentByFindings,
@@ -135,15 +135,16 @@ const props = withDefaults(
   {
     description: '',
     findings: () => [],
-    emptyText: 'No description available',
+    emptyText: '',
     path: DESCRIPTION_PATH,
   },
 )
 
+const { t } = useI18n()
 const expanded = ref(false)
 
 /** Subject of the stale note: the description, or the schema field shown. */
-const changedLabel = computed(() => (props.path === DESCRIPTION_PATH ? 'Description' : 'This field'))
+const changedLabel = computed(() => (props.path === DESCRIPTION_PATH ? t('tools.description.labelDescription') : t('tools.description.labelField')))
 
 const text = computed(() => props.description ?? '')
 
@@ -219,8 +220,9 @@ function markClass(segment: Segment): string {
  */
 function markLabel(segment: Segment): string {
   const rules = [...new Set(segment.sources.map((s) => s.span.check_id))].join(', ')
-  const severity = segment.level === 'dangerous' ? 'Dangerous' : 'Warning'
-  return `${severity} finding ${rules}:`
+  return segment.level === 'dangerous'
+    ? t('tools.description.dangerousFinding', { rules })
+    : t('tools.description.warningFinding', { rules })
 }
 
 function reveal(value: string) {

@@ -7,7 +7,7 @@
       class="hidden md:flex flex-wrap items-center justify-center gap-x-2 gap-y-1"
       data-test="footer-links-wide"
     >
-      <span class="font-medium text-base-content/70">
+      <span class="font-medium text-base-content/70" data-i18n-ignore>
         MCPProxy<span v-if="displayVersion">&nbsp;{{ displayVersion }}</span>
       </span>
       <template v-for="link in linkList" :key="link.label">
@@ -20,10 +20,10 @@
          reachable in a compact, keyboard-operable disclosure. -->
     <details class="md:hidden" data-test="footer-links-compact">
       <summary class="cursor-pointer min-h-11 flex items-center justify-center gap-2 font-medium text-base-content/70">
-        <span class="whitespace-nowrap">MCPProxy<span v-if="shortVersion">&nbsp;{{ shortVersion }}</span></span>
-        <span class="font-normal whitespace-nowrap">· Project links</span>
+        <span class="whitespace-nowrap" data-i18n-ignore>MCPProxy<span v-if="shortVersion">&nbsp;{{ shortVersion }}</span></span>
+        <span class="font-normal whitespace-nowrap">· {{ t('nav.footer.projectLinks') }}</span>
       </summary>
-      <p v-if="displayVersion" class="text-center break-all" data-test="footer-full-version">MCPProxy {{ displayVersion }}</p>
+      <p v-if="displayVersion" class="text-center break-all" data-test="footer-full-version" data-i18n-ignore>MCPProxy {{ displayVersion }}</p>
       <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pb-2">
         <a
           v-for="link in linkList"
@@ -40,16 +40,18 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useSystemStore } from '@/stores/system'
 import { PROJECT_LINKS as links } from '@/config/links'
 
+const { t } = useI18n()
 const systemStore = useSystemStore()
-const linkList = [
-  { label: 'Homepage', href: links.homepage },
-  { label: 'GitHub', href: links.github },
-  { label: 'Docs', href: links.docs },
-  { label: 'Discussions', href: links.discussions },
-]
+const linkList = computed(() => [
+  { label: t('nav.footer.homepage'), href: links.homepage },
+  { label: t('nav.footer.github'), href: links.github },
+  { label: t('nav.footer.docs'), href: links.docs },
+  { label: t('nav.footer.discussions'), href: links.discussions },
+])
 // The store version already carries a leading "v" (e.g. "v0.58.1"); normalise to
 // a single "v" so the footer never shows "vv0.58.1".
 const displayVersion = computed(() => {

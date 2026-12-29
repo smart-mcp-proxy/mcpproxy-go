@@ -29,9 +29,9 @@
               data-test="trust-mode-default-note"
               class="badge badge-ghost badge-xs"
             >
-              current default
+              {{ t('misc.trustModeSelector.currentDefault') }}
             </span>
-            <span v-if="m.warnsOnSelect" class="badge badge-warning badge-xs">least safe</span>
+            <span v-if="m.warnsOnSelect" class="badge badge-warning badge-xs">{{ t('misc.trustModeSelector.leastSafe') }}</span>
           </span>
           <!-- FR-002: both behaviors each mode governs — tool changes… -->
           <span class="block mt-1 text-sm opacity-80 leading-relaxed">{{ m.description }}</span>
@@ -47,7 +47,7 @@
         data-test="trust-mode-auto-confirm"
         class="border-t border-warning/40 bg-warning/10 px-3 py-3 space-y-2 rounded-b-lg"
       >
-        <p class="text-sm font-semibold text-warning">Apply “{{ m.label }}” trust mode?</p>
+        <p class="text-sm font-semibold text-warning">{{ t('misc.trustModeSelector.applyTitle', { label: m.label }) }}</p>
         <p class="text-xs leading-relaxed">{{ m.description }}</p>
         <p class="text-xs leading-relaxed">{{ m.admissionNote }}</p>
         <div class="flex items-center gap-2 pt-1">
@@ -57,7 +57,7 @@
             class="btn btn-warning btn-xs"
             @click="confirmPending"
           >
-            I understand — use {{ m.label }}
+            {{ t('misc.trustModeSelector.confirm', { label: m.label }) }}
           </button>
           <button
             type="button"
@@ -65,7 +65,7 @@
             class="btn btn-ghost btn-xs"
             @click="cancelPending"
           >
-            Cancel
+            {{ t('common.actions.cancel') }}
           </button>
         </div>
       </div>
@@ -79,15 +79,17 @@
       data-test="trust-mode-invalid-note"
       class="text-xs text-warning leading-relaxed"
     >
-      Configured value <code class="font-mono">{{ state.raw }}</code> is not a recognized trust
-      mode, so this server behaves as <strong>manual</strong> (fail closed). Choosing a mode above
-      replaces the unrecognized value.
+      <i18n-t keypath="misc.trustModeSelector.invalidNote" tag="span">
+        <template #value><code class="font-mono">{{ state.raw }}</code></template>
+        <template #manual><strong>{{ t('misc.trustModeSelector.manual') }}</strong></template>
+      </i18n-t>
     </p>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, getCurrentInstance, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { TRUST_MODES, deriveTrustModeState, type TrustMode } from '@/utils/trustMode'
 
 // Spec 088 US1 (FR-001/FR-002/FR-003/FR-005): tri-mode trust selector replacing
@@ -105,6 +107,8 @@ const emit = defineEmits<{
   (e: 'update:modelValue', mode: TrustMode): void
   (e: 'confirmation-pending', pending: boolean): void
 }>()
+
+const { t } = useI18n()
 
 const uid = getCurrentInstance()?.uid ?? 0
 const groupName = computed(() => props.name || `trust-mode-${uid}`)

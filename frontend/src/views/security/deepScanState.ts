@@ -5,6 +5,11 @@
 // that would run it is off — that mismatch is exactly what confused operators
 // (owner report, 2026-08-04: five enabled scanners, every report tpa-only).
 
+import { i18n } from '@/i18n'
+
+const t = (key: string, params?: Record<string, unknown>): string =>
+  params ? i18n.global.t(key, params) : i18n.global.t(key)
+
 /** The shape these helpers need from a scanner-list entry. */
 export interface ScannerLike {
   status?: string
@@ -59,9 +64,9 @@ export function enabledDockerScanners(scanners: ScannerLike[]): number {
  */
 export function scanAllTooltip(dockerAvailable: boolean | null | undefined): string {
   if (dockerAvailable === false) {
-    return 'Optional deep scanners need Docker; the offline baseline scan is built in'
+    return t('security.deepScan.tooltip.dockerUnavailable')
   }
-  return 'Runs the built-in offline baseline scan on every server'
+  return t('security.deepScan.tooltip.baselineOnly')
 }
 
 /**
@@ -70,14 +75,13 @@ export function scanAllTooltip(dockerAvailable: boolean | null | undefined): str
  */
 export function deepScanSummary(enabled: boolean | null, enabledScanners: number): string {
   if (enabled === null) {
-    return 'Checking configuration…'
+    return t('security.deepScan.summary.checking')
   }
   if (enabled) {
-    return 'Enabled scanners below run in Docker with every scan, alongside the built-in offline baseline.'
+    return t('security.deepScan.summary.enabled')
   }
   if (enabledScanners > 0) {
-    const n = enabledScanners
-    return `Off — scans run only the built-in offline baseline. The ${n === 1 ? '1 scanner' : `${n} scanners`} enabled below will not run until deep scan is on.`
+    return t('security.deepScan.summary.offWithScanners', { count: enabledScanners })
   }
-  return 'Off — scans run only the built-in offline baseline. Enable scanners below and turn deep scan on to add them.'
+  return t('security.deepScan.summary.offNoScanners')
 }

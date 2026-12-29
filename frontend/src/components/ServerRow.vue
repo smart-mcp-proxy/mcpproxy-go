@@ -20,7 +20,7 @@
 
     <div class="server-row__reason text-sm text-base-content/70" role="cell" :title="reasonTitle" data-test="server-row-reason">{{ reason }}</div>
 
-    <div class="server-row__tools text-sm" role="cell" data-test="server-card-tool-count">{{ server.tool_count }}<span class="server-row__label"> tools</span></div>
+    <div class="server-row__tools text-sm" role="cell" data-test="server-card-tool-count"><span class="server-row__count">{{ server.tool_count }}</span><span class="server-row__label"> {{ $t('servers.row.tools', { count: server.tool_count }) }}</span></div>
 
     <div class="server-row__last text-sm" role="cell">
       <router-link
@@ -31,9 +31,9 @@
         <!-- The column header says "Last call"; the words stay for screen readers,
              and the error count shows only when there is one. The link always goes
              to this server's Activity (errors only when there are some). -->
-        <span class="sr-only">last call </span><span>{{ lastCall }}</span>
-        <span v-if="errors24h > 0" class="text-error"> · {{ errors24h }} error{{ errors24h === 1 ? '' : 's' }} (24h)</span>
-        <span v-else class="sr-only"> · 0 errors (24h)</span>
+        <span class="sr-only">{{ $t('servers.row.lastCallSr') + ' ' }}</span><span>{{ lastCall }}</span>
+        <span v-if="errors24h > 0" class="text-error"> · {{ $t('servers.row.errors24h', { count: errors24h }) }}</span>
+        <span v-else class="sr-only"> · {{ $t('servers.row.errors24h', { count: 0 }) }}</span>
       </router-link>
     </div>
 
@@ -64,7 +64,7 @@
         tabindex="0"
         type="button"
         class="btn btn-ghost btn-sm server-row__btn server-row__btn--icon"
-        aria-label="More actions"
+        :aria-label="$t('servers.row.moreActions')"
         aria-haspopup="true"
         data-test="server-card-menu-trigger"
       >
@@ -88,11 +88,11 @@
               <router-link
                 :to="reviewPath(server.name)"
                 data-test="server-card-menu-review"
-              >Review</router-link>
+              >{{ $t('servers.row.menu.review') }}</router-link>
             </li>
             <li>
               <button type="button" @click="toggleEnabled" :disabled="loading" data-test="server-card-menu-toggle">
-                {{ server.enabled ? 'Disable' : 'Enable' }}
+                {{ server.enabled ? $t('servers.row.menu.disable') : $t('servers.row.menu.enable') }}
               </button>
             </li>
             <li v-if="hasEnabledScanners()">
@@ -100,7 +100,7 @@
                 v-if="server.enabled"
                 :to="serverDetailPath(server.name, 'security')"
                 data-test="server-card-menu-scan"
-              >Scan</router-link>
+              >{{ $t('servers.row.menu.scan') }}</router-link>
               <span
                 v-else
                 class="disabled opacity-50 tooltip tooltip-right"
@@ -108,28 +108,28 @@
                 :title="scanDisabledReason"
                 aria-disabled="true"
                 data-test="server-card-scan-disabled"
-              >Scan<span class="block text-xs font-normal whitespace-normal" data-test="server-card-scan-disabled-reason">{{ scanDisabledReason }}</span></span>
+              >{{ $t('servers.row.menu.scan') }}<span class="block text-xs font-normal whitespace-normal" data-test="server-card-scan-disabled-reason">{{ scanDisabledReason }}</span></span>
             </li>
             <li>
-              <button type="button" @click="restart" :disabled="loading" data-test="server-card-menu-restart">Restart</button>
+              <button type="button" @click="restart" :disabled="loading" data-test="server-card-menu-restart">{{ $t('servers.row.menu.restart') }}</button>
             </li>
             <li>
-              <router-link :to="serverDetailPath(server.name, 'logs')" data-test="server-card-menu-logs">Logs</router-link>
+              <router-link :to="serverDetailPath(server.name, 'logs')" data-test="server-card-menu-logs">{{ $t('servers.row.menu.logs') }}</router-link>
             </li>
             <li>
-              <router-link :to="serverDetailPath(server.name, 'config')" data-test="server-card-menu-edit">Edit</router-link>
+              <router-link :to="serverDetailPath(server.name, 'config')" data-test="server-card-menu-edit">{{ $t('servers.row.menu.edit') }}</router-link>
             </li>
             <li>
               <router-link
                 :to="serverDetailPath(server.name, 'config')"
                 data-test="server-card-menu-trust"
-              >Trust mode: {{ trustBadgeLabel }}</router-link>
+              >{{ $t('servers.row.trustMode', { label: trustBadgeLabel }) }}</router-link>
             </li>
             <li v-if="canLogout">
-              <button type="button" @click="triggerLogout" :disabled="loading" data-test="server-card-menu-logout">Logout</button>
+              <button type="button" @click="triggerLogout" :disabled="loading" data-test="server-card-menu-logout">{{ $t('servers.row.menu.logout') }}</button>
             </li>
             <li v-if="canSignIn">
-              <button type="button" @click="triggerOAuth" :disabled="loading" data-test="server-card-menu-login">{{ server.authenticated || server.connected ? 'Sign in again' : 'Sign in' }}</button>
+              <button type="button" @click="triggerOAuth" :disabled="loading" data-test="server-card-menu-login">{{ server.authenticated || server.connected ? $t('servers.row.menu.signInAgain') : $t('servers.row.menu.signIn') }}</button>
             </li>
             <li>
               <button
@@ -138,7 +138,7 @@
                 @click="openDelete($event)"
                 :disabled="loading"
                 data-test="server-card-menu-delete"
-              >Delete</button>
+              >{{ $t('servers.row.menu.delete') }}</button>
             </li>
           </ul>
     </div>
@@ -146,14 +146,16 @@
     <!-- Delete Confirmation Modal — the only place Delete is reachable from
          (Spec 109 FR-013: "Delete only in ⋯ with a confirmation naming the
          server"). -->
-    <div v-if="showDeleteConfirmation" class="modal modal-open" role="dialog" aria-modal="true" aria-label="Delete server" @keydown.esc="closeDelete" @keydown.tab="trapDeleteTab">
+    <div v-if="showDeleteConfirmation" class="modal modal-open" role="dialog" aria-modal="true" :aria-label="$t('servers.row.delete.ariaLabel')" @keydown.esc="closeDelete" @keydown.tab="trapDeleteTab">
       <div class="modal-box">
-        <h3 class="font-bold text-lg mb-4">Delete Server</h3>
+        <h3 class="font-bold text-lg mb-4">{{ $t('servers.row.delete.title') }}</h3>
         <p class="mb-4">
-          Are you sure you want to delete the server <strong>{{ server.name }}</strong>?
+          <i18n-t keypath="servers.row.delete.confirm">
+            <template #name><strong>{{ server.name }}</strong></template>
+          </i18n-t>
         </p>
         <p class="text-sm text-base-content/70 mb-6">
-          This action cannot be undone. The server will be removed from your configuration.
+          {{ $t('servers.row.delete.cannotUndo') }}
         </p>
         <div class="modal-action">
           <button
@@ -163,7 +165,7 @@
             ref="deleteCancel"
             data-test="server-card-delete-cancel"
           >
-            Cancel
+            {{ $t('common.actions.cancel') }}
           </button>
           <button
             @click="confirmDelete"
@@ -172,7 +174,7 @@
             data-test="server-card-delete-confirm"
           >
             <span v-if="loading" class="loading loading-spinner loading-xs"></span>
-            Delete Server
+            {{ $t('servers.row.delete.confirmButton') }}
           </button>
         </div>
       </div>
@@ -182,6 +184,7 @@
 
 <script setup lang="ts">
 import { ref, computed, nextTick, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import type { Server, ActivityPerServer } from '@/types'
 import { useServersStore } from '@/stores/servers'
@@ -205,6 +208,8 @@ interface Props {
 }
 
 const props = defineProps<Props>()
+
+const { t } = useI18n()
 
 // MCP-1112: title-preferring display label. The '/'-safe detail links call
 // serverDetailPath() directly in the template.
@@ -259,6 +264,7 @@ const trustBadgeLabel = computed(() => trustBadge(props.server).label)
 // one StatusPill. Without it (old core, or a payload with only a summary) the
 // present legacy chip and words stay.
 const hasStatus = computed(() => !!props.server.health?.status)
+
 const legacyChipClass = computed(() => {
   const health = props.server.health
   if (health?.admin_state === 'disabled') return 'badge-neutral'
@@ -278,11 +284,11 @@ const legacyChipClass = computed(() => {
 })
 const legacyChipText = computed(() => {
   const health = props.server.health
-  if (signInState.value && health?.admin_state !== 'disabled') return 'Sign-in required'
+  if (signInState.value && health?.admin_state !== 'disabled') return t('servers.row.status.signInRequired')
   if (health) return healthStatusText(health, props.server.connected)
-  if (props.server.connected) return 'Connected'
-  if (props.server.connecting) return 'Connecting'
-  return 'Disconnected'
+  if (props.server.connected) return t('servers.row.status.connected')
+  if (props.server.connecting) return t('servers.row.status.connecting')
+  return t('servers.row.status.disconnected')
 })
 
 // FR-022: the one-line reason; the whole diagnostic is on server detail.
@@ -377,8 +383,8 @@ async function runPrimaryAction() {
 // Audit F7: a disabled control must say why it is disabled.
 const scanDisabledReason = computed(() =>
   props.server.quarantined && !props.server.enabled
-    ? 'Enable the server to scan it — approving it from Review enables it too'
-    : 'Enable the server first — a scan inspects a running server'
+    ? t('servers.row.scanDisabled.quarantined')
+    : t('servers.row.scanDisabled.notRunning')
 )
 
 // Activity stats line (Spec 109 FR-013): last call time + 24h errors, both
@@ -421,22 +427,22 @@ async function toggleEnabled() {
       await serversStore.disableServer(props.server.name)
       systemStore.addToast({
         type: 'success',
-        title: 'Server Disabled',
-        message: `${props.server.name} has been disabled`,
+        title: t('servers.row.toast.disabledTitle'),
+        message: t('servers.row.toast.disabledMessage', { name: props.server.name }),
       })
     } else {
       await serversStore.enableServer(props.server.name)
       systemStore.addToast({
         type: 'success',
-        title: 'Server Enabled',
-        message: `${props.server.name} has been enabled`,
+        title: t('servers.row.toast.enabledTitle'),
+        message: t('servers.row.toast.enabledMessage', { name: props.server.name }),
       })
     }
   } catch (error) {
     systemStore.addToast({
       type: 'error',
-      title: 'Operation Failed',
-      message: error instanceof Error ? error.message : 'Unknown error',
+      title: t('servers.row.toast.operationFailed'),
+      message: error instanceof Error ? error.message : t('servers.row.toast.unknownError'),
     })
   } finally {
     loading.value = false
@@ -449,14 +455,14 @@ async function enableServer() {
     await serversStore.enableServer(props.server.name)
     systemStore.addToast({
       type: 'success',
-      title: 'Server Enabled',
-      message: `${props.server.name} has been enabled`,
+      title: t('servers.row.toast.enabledTitle'),
+      message: t('servers.row.toast.enabledMessage', { name: props.server.name }),
     })
   } catch (error) {
     systemStore.addToast({
       type: 'error',
-      title: 'Enable Failed',
-      message: error instanceof Error ? error.message : 'Unknown error',
+      title: t('servers.row.toast.enableFailed'),
+      message: error instanceof Error ? error.message : t('servers.row.toast.unknownError'),
     })
   } finally {
     loading.value = false
@@ -469,14 +475,14 @@ async function restart() {
     await serversStore.restartServer(props.server.name)
     systemStore.addToast({
       type: 'success',
-      title: 'Server Restarted',
-      message: `${props.server.name} is restarting`,
+      title: t('servers.row.toast.restartedTitle'),
+      message: t('servers.row.toast.restartingMessage', { name: props.server.name }),
     })
   } catch (error) {
     systemStore.addToast({
       type: 'error',
-      title: 'Restart Failed',
-      message: error instanceof Error ? error.message : 'Unknown error',
+      title: t('servers.row.toast.restartFailed'),
+      message: error instanceof Error ? error.message : t('servers.row.toast.unknownError'),
     })
   } finally {
     loading.value = false
@@ -493,16 +499,16 @@ async function triggerOAuth() {
     const result = await serversStore.triggerOAuthLogin(props.server.name)
     systemStore.addToast({
       type: result.browser_opened ? 'info' : 'warning',
-      title: result.browser_opened ? 'Sign-in opened' : 'Open the sign-in page',
-      message: result.browser_opened ? `Finish signing in to ${props.server.name} in your browser.` : 'Your browser blocked the new tab. Use the link below to continue.',
-      link: result.auth_url ? { url: result.auth_url, label: `Sign in to ${props.server.name}` } : undefined,
+      title: result.browser_opened ? t('servers.row.toast.signInOpened') : t('servers.row.toast.openSignInPage'),
+      message: result.browser_opened ? t('servers.row.toast.finishSignIn', { name: props.server.name }) : t('servers.row.toast.browserBlocked'),
+      link: result.auth_url ? { url: result.auth_url, label: t('servers.row.toast.signInTo', { name: props.server.name }) } : undefined,
       duration: result.browser_opened ? 10000 : 0,
     })
   } catch (error) {
     systemStore.addToast({
       type: 'error',
-      title: 'OAuth Failed',
-      message: error instanceof Error ? error.message : 'Unknown error',
+      title: t('servers.row.toast.oauthFailed'),
+      message: error instanceof Error ? error.message : t('servers.row.toast.unknownError'),
     })
   } finally {
     loading.value = false
@@ -515,14 +521,14 @@ async function triggerLogout() {
     await serversStore.triggerOAuthLogout(props.server.name)
     systemStore.addToast({
       type: 'success',
-      title: 'OAuth Logout Successful',
-      message: `${props.server.name} has been logged out`,
+      title: t('servers.row.toast.logoutSuccessTitle'),
+      message: t('servers.row.toast.loggedOutMessage', { name: props.server.name }),
     })
   } catch (error) {
     systemStore.addToast({
       type: 'error',
-      title: 'Logout Failed',
-      message: error instanceof Error ? error.message : 'Unknown error',
+      title: t('servers.row.toast.logoutFailed'),
+      message: error instanceof Error ? error.message : t('servers.row.toast.unknownError'),
     })
   } finally {
     loading.value = false
@@ -535,8 +541,8 @@ async function confirmDelete() {
     await serversStore.deleteServer(props.server.name)
     systemStore.addToast({
       type: 'success',
-      title: 'Server Deleted',
-      message: `${props.server.name} has been deleted successfully`,
+      title: t('servers.row.toast.deletedTitle'),
+      message: t('servers.row.toast.deletedMessage', { name: props.server.name }),
     })
     showDeleteConfirmation.value = false
   } catch (error) {
@@ -544,8 +550,8 @@ async function confirmDelete() {
     void nextTick(() => deleteCancel.value?.focus())
     systemStore.addToast({
       type: 'error',
-      title: 'Delete Failed',
-      message: error instanceof Error ? error.message : 'Unknown error',
+      title: t('servers.row.toast.deleteFailed'),
+      message: error instanceof Error ? error.message : t('servers.row.toast.unknownError'),
     })
   } finally {
     loading.value = false
@@ -573,6 +579,7 @@ async function confirmDelete() {
 .server-row__last,
 .server-row__tools { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .server-row__label { display: none; }
+.server-row__count { display: inline; }
 /* A long forward-compatible status word is clipped inside its own cell. */
 .server-row__status { overflow: hidden; }
 .server-row__status :deep(.status-pill) { max-width: 100%; overflow: hidden; }
@@ -594,6 +601,7 @@ async function confirmDelete() {
   .server-row__action { grid-area: action; justify-content: flex-start; min-height: 44px; }
   .server-row__more { grid-area: more; }
   .server-row__label { display: inline; }
+  .server-row__count { display: none; }
   .server-row__btn { min-height: 44px; }
   .server-row__btn--icon { min-width: 44px; }
   .server-row__menu :where(li > *) { min-height: 44px; display: flex; align-items: center; }

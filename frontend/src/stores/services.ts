@@ -2,15 +2,17 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type { ServiceView } from '@/types/api'
 import api from '@/services/api'
+import { i18n } from '@/i18n'
 
 // Services (config "services"): helper processes mcpproxy keeps running for
 // the servers that need them. `services.changed` is an invalidation: the store
 // refetches. Administrator-only: a scoped caller gets 403 and an empty list.
 export const SERVICES_CHANGED_EVENT = 'mcpproxy:services.changed'
 
-const STATE_LABELS: Record<string, string> = { running: 'Running', starting: 'Starting', restarting: 'Restarting', idle: 'Not needed', disabled: 'Disabled' }
+const STATE_KEYS: Record<string, string> = { running: 'services.state.running', starting: 'services.state.starting', restarting: 'services.state.restarting', idle: 'services.state.idle', disabled: 'services.state.disabled' }
 export function serviceStateLabel(state: string): string {
-  return STATE_LABELS[state] ?? state
+  const key = STATE_KEYS[state]
+  return key ? i18n.global.t(key) : state
 }
 const REFETCH_DEBOUNCE_MS = 250
 
@@ -32,7 +34,7 @@ export const useServicesStore = defineStore('services', () => {
       loaded.value = true
     } catch (err) {
       if (mine !== ticket) return
-      error.value = err instanceof Error ? err.message : 'Failed to load services'
+      error.value = err instanceof Error ? err.message : i18n.global.t('services.loadFailed')
     } finally {
       if (mine === ticket) loading.value = false
     }

@@ -11,9 +11,9 @@
       :title="state.detail"
       :data-test="`credential-state-${id}`"
     >{{ state.label === 'Revoked' ? state.detail : state.label }}</span>
-    <span v-if="dangling" class="text-error whitespace-nowrap" :data-test="`credential-dangling-${id}`">Profile missing — deny-all</span>
+    <span v-if="dangling" class="text-error whitespace-nowrap" :data-test="`credential-dangling-${id}`">{{ t('clients.lifecycle.profileMissing') }}</span>
     <details v-if="purpose" class="w-full" :data-test="`credential-purpose-${id}`" @click.stop>
-      <summary class="cursor-pointer opacity-70">{{ PURPOSE_LABEL }}</summary>
+      <summary class="cursor-pointer opacity-70">{{ PURPOSE_LABEL() }}</summary>
       <!-- Text interpolation only: the purpose is caller prose, never markup. -->
       <p class="whitespace-pre-wrap break-words mt-1 opacity-80" data-test="credential-purpose-text">{{ purpose }}</p>
     </details>
@@ -22,6 +22,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { PURPOSE_LABEL, bindingText, isLease, isNeverExpires, issuerText, leaseText, stateBadge } from '@/utils/credentials'
 import { formatDateTimeShort } from '@/utils/datetime'
 import { useNow } from '@/composables/useNow'
@@ -53,6 +54,7 @@ const props = defineProps<{
   now?: number
 }>()
 
+const { t } = useI18n()
 const clock = useNow()
 const nowMs = computed(() => props.now ?? clock.value)
 const fields = computed(() => ({
@@ -69,10 +71,13 @@ const dangling = computed(() => props.profileState === 'dangling')
 // A revoked lease keeps its planned end too (no countdown, no reconnect).
 const expiryText = computed(() => {
   if (lease.value || !props.expiresAt) return ''
-  if (isNeverExpires(props.expiresAt, props.kind)) return 'Never expires'
+  if (isNeverExpires(props.expiresAt, props.kind)) return t('clients.lifecycle.neverExpires')
   if (isLease(fields.value) && state.value.label !== 'Revoked') return ''
   const past = new Date(props.expiresAt).getTime() <= nowMs.value
-  if (isLease(fields.value)) return `Lease ${past ? 'ended' : 'was to end'} ${formatDateTimeShort(props.expiresAt)}`
-  return `${past ? 'Expired' : 'Expires'} ${formatDateTimeShort(props.expiresAt)}`
+  const date = formatDateTimeShort(props.expiresAt)
+  if (isLease(fields.value)) {
+    return past ? t('clients.lifecycle.leaseEnded', { date }) : t('clients.lifecycle.leaseWasToEnd', { date })
+  }
+  return past ? t('clients.lifecycle.expiredAt', { date }) : t('clients.lifecycle.expiresAt', { date })
 })
 </script>

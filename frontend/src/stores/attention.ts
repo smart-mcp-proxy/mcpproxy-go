@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { AttentionItem, LoadingState } from '@/types'
 import api from '@/services/api'
+import { i18n } from '@/i18n'
 
 // Spec 109 FR-001/FR-003: the one needs-attention list, read verbatim from
 // GET /api/v1/attention and kept live over SSE attention.changed. Every
@@ -51,13 +52,13 @@ export const useAttentionStore = defineStore('attention', () => {
         loaded.value = true
         loading.value = { loading: false, error: null }
       } else {
-        throw new Error(response.error || 'Failed to load attention list')
+        throw new Error(response.error || i18n.global.t('errors.attention.loadFailed'))
       }
     } catch (error) {
       console.error('Failed to fetch attention list:', error)
       if (!claimTicket(ticket)) return
       if (!silent) {
-        loading.value = { loading: false, error: error instanceof Error ? error.message : 'Unknown error' }
+        loading.value = { loading: false, error: error instanceof Error ? error.message : i18n.global.t('errors.attention.unknownError') }
       }
     }
   }

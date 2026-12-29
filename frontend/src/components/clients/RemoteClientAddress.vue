@@ -9,20 +9,23 @@
       <button
         type="button"
         class="btn btn-ghost btn-xs shrink-0"
-        :aria-label="`Copy MCP address of ${clientId}`"
+        :aria-label="t('clients.address.copyAria', { clientId })"
         :data-test="`remote-url-copy-${key}`"
         @click="copy"
-      >{{ copied ? 'Copied' : 'Copy' }}</button>
-      <span class="sr-only" aria-live="polite" :data-test="`remote-url-status-${key}`">{{ copied ? `Address of ${clientId} copied` : '' }}</span>
+      >{{ copied ? t('clients.common.copied') : t('common.actions.copy') }}</button>
+      <span class="sr-only" aria-live="polite" :data-test="`remote-url-status-${key}`">{{ copied ? t('clients.address.copiedStatus', { clientId }) : '' }}</span>
     </template>
     <span v-else class="text-xs opacity-70" :data-test="`remote-url-hint-${key}`">
-      Turn on remote mode with a public address to get the URL (path <code class="font-mono">{{ path }}</code>).
+      <i18n-t keypath="clients.address.hint" scope="global">
+        <template #path><code class="font-mono">{{ path }}</code></template>
+      </i18n-t>
     </span>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 // Spec 145: the address to paste into a remote client (ChatGPT, Codex,
 // claude.ai). `url` is the core's mcp_url (public origin + path), empty while
@@ -31,6 +34,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 // is shown twice on the page.
 const props = defineProps<{ clientId: string; url?: string; path: string; testKey?: string }>()
 const key = computed(() => props.testKey || props.clientId)
+const { t } = useI18n()
 
 const copied = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined

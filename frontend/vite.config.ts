@@ -1,10 +1,19 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import VueI18nPlugin from '@intlify/unplugin-vue-i18n'
 import { resolve } from 'path'
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    // Precompile catalog messages at build time; runtimeOnly drops the
+    // message compiler from the bundle.
+    VueI18nPlugin.vite({
+      include: resolve(__dirname, 'src/locales/**/*.json'),
+      runtimeOnly: true,
+    }),
+  ],
   base: '/ui/',
   resolve: {
     alias: {

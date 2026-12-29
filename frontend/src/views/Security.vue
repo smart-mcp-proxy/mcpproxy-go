@@ -3,8 +3,8 @@
     <!-- Page Header -->
     <div class="flex justify-between items-center">
       <div>
-        <h1 class="text-3xl font-bold">Security</h1>
-        <p class="text-base-content/70 mt-1">Configure security scanner plugins and review scan results</p>
+        <h1 class="text-3xl font-bold">{{ $t('security.view.title') }}</h1>
+        <p class="text-base-content/70 mt-1">{{ $t('security.view.subtitle') }}</p>
       </div>
       <div class="flex gap-2">
         <!-- The offline baseline scanner is built in and always runs, so this
@@ -18,12 +18,12 @@
             data-test="scan-all-button"
           >
             <span v-if="scanAllRunning" class="loading loading-spinner loading-sm"></span>
-            {{ scanAllRunning ? 'Scanning...' : 'Scan All Servers' }}
+            {{ scanAllRunning ? $t('security.view.scanning') : $t('security.view.scanAll') }}
           </button>
         </div>
         <button @click="refresh" :disabled="loading" class="btn btn-outline">
           <span v-if="loading" class="loading loading-spinner loading-sm"></span>
-          {{ loading ? 'Refreshing...' : 'Refresh' }}
+          {{ loading ? $t('security.view.refreshing') : $t('common.actions.refresh') }}
         </button>
       </div>
     </div>
@@ -39,21 +39,20 @@
         <div class="flex items-start justify-between gap-4 flex-wrap">
           <div class="min-w-0">
             <h3 class="font-semibold flex items-center gap-2">
-              Deep scan
+              {{ $t('security.view.deepScan') }}
               <span class="badge badge-sm" :class="deepScanEnabled ? 'badge-success' : 'badge-ghost'" data-test="deep-scan-state">
-                {{ deepScanEnabled === null ? '…' : deepScanEnabled ? 'on' : 'off' }}
+                {{ deepScanEnabled === null ? '…' : deepScanEnabled ? $t('security.view.on') : $t('security.view.off') }}
               </span>
             </h3>
             <p class="text-sm text-base-content/70 mt-1" data-test="deep-scan-summary">
               {{ deepScanSummary(deepScanEnabled, enabledScannerCount) }}
             </p>
             <p class="text-xs text-base-content/50 mt-1">
-              The offline baseline scan is always on and needs no setup. Deep-scan failures are
-              informational and never change the baseline verdict.
-              Also in <router-link to="/settings?tab=security" class="link" data-test="deep-scan-settings-link">Settings → Access and keys</router-link>.
+              {{ $t('security.view.baselineNote') }}
+              {{ $t('security.view.alsoIn') }} <router-link to="/settings?tab=security" class="link" data-test="deep-scan-settings-link">{{ $t('security.view.settingsAccessKeys') }}</router-link>.
             </p>
             <div v-if="deepScanEnabled && overview && overview.docker_available === false" class="alert alert-warning mt-2 py-2 text-sm" data-test="deep-scan-docker-warning">
-              Docker is not running — deep scanners cannot start until it is.
+              {{ $t('security.view.dockerDeepScanWarning') }}
             </div>
           </div>
           <label class="flex items-center gap-2 shrink-0 cursor-pointer">
@@ -74,10 +73,10 @@
     <!-- Scan All Progress Card -->
     <div v-if="queueProgress && queueProgress.status !== 'idle'" class="card bg-base-100 shadow-xl">
       <div class="card-body">
-        <h2 class="card-title text-lg">Scanning All Servers</h2>
+        <h2 class="card-title text-lg">{{ $t('security.view.progress.title') }}</h2>
         <p class="text-sm text-base-content/70">
-          Progress: {{ queueProgress.completed || 0 }}/{{ queueProgress.total || 0 }} completed,
-          {{ queueProgress.running || 0 }} running<span v-if="queueProgress.skipped">, {{ queueProgress.skipped }} skipped</span>
+          <template v-if="queueProgress.skipped">{{ $t('security.view.progress.lineSkipped', { completed: queueProgress.completed || 0, total: queueProgress.total || 0, running: queueProgress.running || 0, skipped: queueProgress.skipped }) }}</template>
+          <template v-else>{{ $t('security.view.progress.line', { completed: queueProgress.completed || 0, total: queueProgress.total || 0, running: queueProgress.running || 0 }) }}</template>
           <span class="ml-2 font-mono text-base-content/50">{{ scanAllElapsedStr }}</span>
         </p>
 
@@ -96,9 +95,9 @@
           <table class="table table-sm">
             <thead>
               <tr>
-                <th>Server</th>
-                <th>Status</th>
-                <th>Error</th>
+                <th>{{ $t('security.view.progress.server') }}</th>
+                <th>{{ $t('security.view.progress.status') }}</th>
+                <th>{{ $t('security.view.progress.error') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -115,10 +114,10 @@
 
         <!-- Cancel button -->
         <div class="card-actions justify-end mt-2" v-if="queueProgress.status === 'running'">
-          <button @click="cancelAllScans" class="btn btn-sm btn-warning btn-outline">Cancel All</button>
+          <button @click="cancelAllScans" class="btn btn-sm btn-warning btn-outline">{{ $t('security.view.progress.cancelAll') }}</button>
         </div>
         <div v-else class="text-sm text-base-content/50 mt-2">
-          Batch scan {{ queueProgress.status }}.
+          {{ $t('security.view.progress.batchStatus', { status: queueProgress.status }) }}
         </div>
       </div>
     </div>
@@ -131,31 +130,31 @@
     <div class="stats shadow bg-base-100 w-full" data-test="security-overview-stats">
       <template v-if="!overviewLoaded">
         <div v-for="tile in PENDING_STAT_TILES" :key="tile" class="stat" data-test="overview-stat-skeleton">
-          <div class="stat-title">{{ tile }}</div>
+          <div class="stat-title">{{ $t(tile) }}</div>
           <div class="stat-value">
             <span class="skeleton inline-block h-8 w-12 align-middle" aria-hidden="true"></span>
-            <span class="sr-only">Loading</span>
+            <span class="sr-only">{{ $t('security.view.stats.loading') }}</span>
           </div>
         </div>
       </template>
       <template v-else>
         <div class="stat">
-          <div class="stat-title">Scanners Installed</div>
+          <div class="stat-title">{{ $t('security.view.stats.scannersInstalled') }}</div>
           <div class="stat-value">{{ overview.scanners_installed || 0 }}</div>
         </div>
         <div class="stat">
-          <div class="stat-title">Total Scans</div>
+          <div class="stat-title">{{ $t('security.view.stats.totalScans') }}</div>
           <div class="stat-value">{{ overview.total_scans || 0 }}</div>
         </div>
         <div class="stat">
-          <div class="stat-title">Active Scans</div>
+          <div class="stat-title">{{ $t('security.view.stats.activeScans') }}</div>
           <div class="stat-value" :class="overview.active_scans > 0 ? 'text-warning' : ''">{{ overview.active_scans || 0 }}</div>
         </div>
         <div class="stat">
-          <div class="stat-title">Findings</div>
+          <div class="stat-title">{{ $t('security.view.stats.findings') }}</div>
           <div class="stat-value" :class="totalFindings > 0 ? 'text-error' : 'text-success'">{{ totalFindings }}</div>
           <div class="stat-desc" v-if="overview.findings_by_severity">
-            {{ overview.findings_by_severity.critical || 0 }} critical, {{ overview.findings_by_severity.high || 0 }} high
+            {{ $t('security.view.stats.severity', { critical: overview.findings_by_severity.critical || 0, high: overview.findings_by_severity.high || 0 }) }}
           </div>
         </div>
       </template>
@@ -179,7 +178,7 @@
       <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
       </svg>
-      <span>Docker is not running, so the optional deep scanners are skipped. The built-in offline baseline scan still runs.</span>
+      <span>{{ $t('security.view.docker.unavailable') }}</span>
     </div>
 
     <!-- Docker isolation nudge: show only when Docker is available, global
@@ -190,18 +189,18 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
       </svg>
       <div class="flex-1">
-        <div class="font-bold">Docker isolation is off.</div>
+        <div class="font-bold">{{ $t('security.view.docker.isolationOff') }}</div>
         <div class="text-sm">
-          You have {{ stdioServerCount }} stdio server{{ stdioServerCount === 1 ? '' : 's' }} running directly on your host. Enable Docker isolation to sandbox them.
+          {{ $t('security.view.docker.nudge', { count: stdioServerCount }) }}
         </div>
       </div>
       <div class="flex gap-2">
         <button @click="enableIsolationFromNudge" :disabled="togglingIsolation" class="btn btn-sm btn-primary">
           <span v-if="togglingIsolation" class="loading loading-spinner loading-xs"></span>
-          Enable
+          {{ $t('security.view.docker.enable') }}
         </button>
-        <a :href="DOCKER_ISOLATION_DOCS_URL" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-ghost">Learn more</a>
-        <button @click="dismissIsolationNudge" class="btn btn-sm btn-ghost">Dismiss</button>
+        <a :href="DOCKER_ISOLATION_DOCS_URL" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-ghost">{{ $t('security.view.docker.learnMore') }}</a>
+        <button @click="dismissIsolationNudge" class="btn btn-sm btn-ghost">{{ $t('security.view.docker.dismiss') }}</button>
       </div>
     </div>
 
@@ -211,20 +210,20 @@
     <div v-if="overviewLoaded && overview.docker_available === true" class="card bg-base-100 shadow-xl">
       <div class="card-body flex-row justify-between items-center gap-4 flex-wrap">
         <div class="flex-1 min-w-64">
-          <h2 class="card-title text-lg">Docker Isolation</h2>
+          <h2 class="card-title text-lg">{{ $t('security.view.docker.isolationTitle') }}</h2>
           <p class="text-sm text-base-content/70">
-            Wrap each stdio MCP server in its own Docker container so it can't touch the host filesystem.
+            {{ $t('security.view.docker.isolationDescription') }}
           </p>
           <p class="text-xs text-base-content/50 mt-1">
-            Currently isolated: {{ isolatedServerCount }} of {{ stdioServerCount }} stdio server{{ stdioServerCount === 1 ? '' : 's' }}.
+            {{ $t('security.view.docker.isolated', { isolated: isolatedServerCount, count: stdioServerCount }) }}
             <a :href="DOCKER_ISOLATION_DOCS_URL" target="_blank" rel="noopener noreferrer" class="link link-hover">
-              Learn more
+              {{ $t('security.view.docker.learnMore') }}
             </a>
           </p>
         </div>
         <div class="flex items-center gap-3">
           <span v-if="togglingIsolation" class="loading loading-spinner loading-sm"></span>
-          <span class="text-sm text-base-content/60">{{ isolationEnabled ? 'On' : 'Off' }}</span>
+          <span class="text-sm text-base-content/60">{{ isolationEnabled ? $t('security.view.docker.on') : $t('security.view.docker.off') }}</span>
           <input
             type="checkbox"
             class="toggle toggle-primary"
@@ -239,38 +238,38 @@
     <!-- Loading (first load only, avoid collapsing page on refresh actions) -->
     <div v-if="loading && !initialized" class="text-center py-12">
       <span class="loading loading-spinner loading-lg"></span>
-      <p class="mt-4">Loading security data...</p>
+      <p class="mt-4">{{ $t('security.view.loadingData') }}</p>
     </div>
 
     <!-- Error -->
     <div v-else-if="error" class="alert alert-error">
       <div>
-        <h3 class="font-bold">Error</h3>
+        <h3 class="font-bold">{{ $t('common.states.error') }}</h3>
         <div class="text-sm">{{ error }}</div>
       </div>
-      <button @click="refresh" class="btn btn-sm">Retry</button>
+      <button @click="refresh" class="btn btn-sm">{{ $t('common.actions.retry') }}</button>
     </div>
 
     <template v-else>
       <!-- Available Scanners -->
       <div class="card bg-base-100 shadow-xl">
         <div class="card-body">
-          <h2 class="card-title">Security Scanners</h2>
-          <p class="text-sm text-base-content/70 mb-4">Each scanner is a third-party security tool that runs inside an isolated Docker container — sandboxed from your host, with no access to your filesystem or network beyond what the scan requires. Enable or disable individual scanners and configure their API keys below.</p>
+          <h2 class="card-title">{{ $t('security.view.scanners.title') }}</h2>
+          <p class="text-sm text-base-content/70 mb-4">{{ $t('security.view.scanners.description') }}</p>
 
           <div v-if="scanners.length === 0" class="text-center py-8 text-base-content/50">
-            No scanners available. Check Docker connectivity.
+            {{ $t('security.view.scanners.none') }}
           </div>
 
           <div v-else class="overflow-x-auto">
             <table class="table table-zebra">
               <thead>
                 <tr>
-                  <th>Scanner</th>
-                  <th>Vendor</th>
-                  <th>Inputs</th>
-                  <th>Status</th>
-                  <th>Actions</th>
+                  <th>{{ $t('security.view.scanners.scanner') }}</th>
+                  <th>{{ $t('security.view.scanners.vendor') }}</th>
+                  <th>{{ $t('security.view.scanners.inputs') }}</th>
+                  <th>{{ $t('security.view.scanners.status') }}</th>
+                  <th>{{ $t('security.view.scanners.actions') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -298,10 +297,10 @@
                       <span
                         v-if="scannerWontRun(scanner, deepScanEnabled)"
                         class="badge badge-sm badge-warning badge-outline whitespace-nowrap tooltip tooltip-right"
-                        data-tip="Selected, but deep scan is off — this scanner will not run. Turn deep scan on above."
+                        :data-tip="$t('security.view.scanners.wontRunTip')"
                         data-test="wont-run-badge"
                       >
-                        won’t run
+                        {{ $t('security.view.scanners.wontRun') }}
                       </span>
                       <span v-else class="badge badge-sm gap-1" :class="statusBadgeClass(scanner.status)">
                         <span v-if="scanner.status === 'pulling'" class="loading loading-spinner loading-xs"></span>
@@ -313,11 +312,11 @@
                       </span>
                       <!-- Pulling hint with image name -->
                       <span v-else-if="scanner.status === 'pulling'" class="text-xs text-info max-w-xs truncate font-mono" :title="scanner.image_override || scanner.docker_image">
-                        pulling {{ scanner.image_override || scanner.docker_image }}
+                        {{ $t('security.view.scanners.pulling', { image: scanner.image_override || scanner.docker_image }) }}
                       </span>
                       <!-- Missing required API key hint -->
                       <span v-else-if="scannerNeedsApiKey(scanner)" class="text-xs text-warning">
-                        API key required
+                        {{ $t('security.view.scanners.apiKeyRequired') }}
                       </span>
                     </div>
                   </td>
@@ -337,7 +336,7 @@
                         :disabled="installing === scanner.id"
                         class="btn btn-sm btn-error btn-outline"
                       >
-                        Retry
+                        {{ $t('common.actions.retry') }}
                       </button>
                       <button
                         v-else-if="scannerNeedsApiKey(scanner)"
@@ -345,7 +344,7 @@
                         :disabled="scanner.status === 'pulling'"
                         class="btn btn-sm btn-warning btn-outline"
                       >
-                        Set API Key
+                        {{ $t('security.view.scanners.setApiKey') }}
                       </button>
                       <button
                         v-else
@@ -353,7 +352,7 @@
                         :disabled="scanner.status === 'pulling'"
                         class="btn btn-sm btn-outline"
                       >
-                        Configure
+                        {{ $t('security.view.scanners.configure') }}
                       </button>
                     </div>
                   </td>
@@ -368,17 +367,17 @@
       <div class="card bg-base-100 shadow-xl">
         <div class="card-body">
           <div>
-            <h2 class="card-title">Scan History</h2>
-            <p class="text-sm text-base-content/70 mb-4">All security scan results across servers</p>
+            <h2 class="card-title">{{ $t('security.view.history.title') }}</h2>
+            <p class="text-sm text-base-content/70 mb-4">{{ $t('security.view.history.subtitle') }}</p>
           </div>
 
           <div v-if="historyLoading && scanHistory.length === 0" class="text-center py-8">
             <span class="loading loading-spinner loading-md"></span>
-            <p class="mt-2 text-sm text-base-content/50">Loading scan history...</p>
+            <p class="mt-2 text-sm text-base-content/50">{{ $t('security.view.history.loading') }}</p>
           </div>
 
           <div v-else-if="scanHistory.length === 0" class="text-center py-8 text-base-content/50">
-            No scan history yet. Use "Scan All Servers" to start scanning.
+            {{ $t('security.view.history.empty') }}
           </div>
 
           <div v-else class="overflow-x-auto">
@@ -386,16 +385,16 @@
               <thead>
                 <tr>
                   <th class="cursor-pointer select-none" @click="toggleSort('server_name')">
-                    Server {{ sortIndicator('server_name') }}
+                    {{ $t('security.view.history.server') }} {{ sortIndicator('server_name') }}
                   </th>
                   <th class="cursor-pointer select-none" @click="toggleSort('started_at')">
-                    Date {{ sortIndicator('started_at') }}
+                    {{ $t('security.view.history.date') }} {{ sortIndicator('started_at') }}
                   </th>
                   <th class="cursor-pointer select-none" @click="toggleSort('status')">
-                    Status {{ sortIndicator('status') }}
+                    {{ $t('security.view.history.status') }} {{ sortIndicator('status') }}
                   </th>
                   <th class="cursor-pointer select-none" @click="toggleSort('findings_count')">
-                    Findings {{ sortIndicator('findings_count') }}
+                    {{ $t('security.view.history.findings') }} {{ sortIndicator('findings_count') }}
                   </th>
                   <th></th>
                 </tr>
@@ -406,7 +405,7 @@
                     <router-link :to="`/servers/${encodeURIComponent(scan.server_name)}`" class="link link-primary font-medium">
                       {{ scan.server_name }}
                     </router-link>
-                    <div v-if="scan.pass === 2" class="text-xs text-base-content/50">(Pass 2)</div>
+                    <div v-if="scan.pass === 2" class="text-xs text-base-content/50">{{ $t('security.view.history.pass2') }}</div>
                   </td>
                   <td>
                     <span class="tooltip" :data-tip="scan.started_at">
@@ -428,7 +427,7 @@
                       :to="scanReportPath(scan.id)"
                       class="link link-primary text-sm whitespace-nowrap"
                     >
-                      Details →
+                      {{ $t('security.view.history.details') }}
                     </router-link>
                   </td>
                 </tr>
@@ -439,7 +438,7 @@
           <!-- Pagination -->
           <div v-if="historyTotalPages > 1" class="flex justify-between items-center mt-4 pt-4 border-t border-base-300">
             <div class="text-sm text-base-content/60">
-              Showing {{ (historyPage - 1) * HISTORY_PAGE_SIZE + 1 }}-{{ Math.min(historyPage * HISTORY_PAGE_SIZE, historyTotal) }} of {{ historyTotal }}
+              {{ $t('security.view.history.showing', { from: (historyPage - 1) * HISTORY_PAGE_SIZE + 1, to: Math.min(historyPage * HISTORY_PAGE_SIZE, historyTotal), total: historyTotal }) }}
             </div>
             <div class="join">
               <button @click="historyPage = 1" :disabled="historyPage === 1" class="join-item btn btn-sm">&#xAB;</button>
@@ -456,14 +455,14 @@
     <!-- Configure Scanner Dialog -->
     <dialog ref="configDialog" class="modal">
       <div class="modal-box max-w-lg">
-        <h3 class="font-bold text-lg">Configure {{ configScanner?.name }}</h3>
-        <p class="text-sm text-base-content/60 mt-1">Set API keys and environment variables. Secrets are stored in your OS keychain.</p>
+        <h3 class="font-bold text-lg">{{ $t('security.view.configDialog.title', { name: configScanner?.name }) }}</h3>
+        <p class="text-sm text-base-content/60 mt-1">{{ $t('security.view.configDialog.description') }}</p>
         <div class="py-4 space-y-4" v-if="configScanner">
           <!-- Required env vars -->
           <div v-for="env in (configScanner.required_env || [])" :key="env.key" class="form-control">
             <label class="label">
               <span class="label-text font-medium">{{ env.label }}</span>
-              <span class="badge badge-sm badge-error">Required</span>
+              <span class="badge badge-sm badge-error">{{ $t('security.view.configDialog.required') }}</span>
             </label>
             <input
               v-model="configValues[env.key]"
@@ -476,7 +475,7 @@
           <div v-for="env in (configScanner.optional_env || [])" :key="env.key" class="form-control">
             <label class="label">
               <span class="label-text">{{ env.label }}</span>
-              <span class="badge badge-sm badge-ghost">Optional</span>
+              <span class="badge badge-sm badge-ghost">{{ $t('security.view.configDialog.optional') }}</span>
             </label>
             <input
               v-model="configValues[env.key]"
@@ -486,51 +485,52 @@
             />
           </div>
           <!-- Docker image override -->
-          <div class="divider text-xs">Docker Image</div>
+          <div class="divider text-xs">{{ $t('security.view.configDialog.dockerImage') }}</div>
           <div class="form-control">
             <label class="label">
-              <span class="label-text">Docker Image</span>
-              <span class="badge badge-sm badge-ghost">Optional</span>
+              <span class="label-text">{{ $t('security.view.configDialog.dockerImage') }}</span>
+              <span class="badge badge-sm badge-ghost">{{ $t('security.view.configDialog.optional') }}</span>
             </label>
             <input
               v-model="configDockerImage"
               type="text"
-              :placeholder="configScanner?.image_override || configScanner?.docker_image || 'default image'"
+              :placeholder="configScanner?.image_override || configScanner?.docker_image || $t('security.view.configDialog.defaultImagePlaceholder')"
               class="input input-bordered input-sm font-mono"
             />
             <label class="label" v-if="configScanner?.docker_image">
-              <span class="label-text-alt text-base-content/40">Default: {{ configScanner.docker_image }}</span>
+              <span class="label-text-alt text-base-content/40">{{ $t('security.view.configDialog.defaultImage', { image: configScanner.docker_image }) }}</span>
             </label>
           </div>
           <!-- Custom env var -->
-          <div class="divider text-xs">Add Custom Variable</div>
+          <div class="divider text-xs">{{ $t('security.view.configDialog.addCustomVariable') }}</div>
           <div class="flex gap-2">
-            <input v-model="customEnvKey" type="text" placeholder="OPENAI_API_KEY" class="input input-bordered input-sm flex-1" />
-            <input v-model="customEnvValue" type="password" placeholder="Value" class="input input-bordered input-sm flex-1" />
-            <button @click="addCustomEnv" :disabled="!customEnvKey || !customEnvValue" class="btn btn-sm btn-outline">Add</button>
+            <input v-model="customEnvKey" type="text" placeholder="OPENAI_API_KEY" data-i18n-ignore class="input input-bordered input-sm flex-1" />
+            <input v-model="customEnvValue" type="password" :placeholder="$t('security.view.configDialog.value')" class="input input-bordered input-sm flex-1" />
+            <button @click="addCustomEnv" :disabled="!customEnvKey || !customEnvValue" class="btn btn-sm btn-outline">{{ $t('security.view.configDialog.add') }}</button>
           </div>
           <!-- Show existing configured vars -->
           <div v-if="Object.keys(configValues).length > 0" class="mt-2">
-            <div class="text-xs text-base-content/50 mb-1">Configured variables:</div>
+            <div class="text-xs text-base-content/50 mb-1">{{ $t('security.view.configDialog.configuredVariables') }}</div>
             <div v-for="(val, key) in configValues" :key="key" class="flex items-center gap-2 text-sm py-1">
               <code class="font-mono text-xs bg-base-200 px-2 py-0.5 rounded">{{ key }}</code>
-              <span class="text-base-content/50">{{ val.startsWith('${keyring:') ? 'stored in keyring' : 'set' }}</span>
-              <button @click="delete configValues[key]" class="btn btn-ghost btn-xs text-error">x</button>
+              <span class="text-base-content/50">{{ val.startsWith('${keyring:') ? $t('security.view.configDialog.storedInKeyring') : $t('security.view.configDialog.set') }}</span>
+              <button @click="delete configValues[key]" class="btn btn-ghost btn-xs text-error" data-i18n-ignore>x</button>
             </div>
           </div>
         </div>
         <div class="modal-action">
-          <button @click="closeConfigDialog" class="btn">Cancel</button>
-          <button @click="saveConfig" class="btn btn-primary">Save</button>
+          <button @click="closeConfigDialog" class="btn">{{ $t('common.actions.cancel') }}</button>
+          <button @click="saveConfig" class="btn btn-primary">{{ $t('common.actions.save') }}</button>
         </div>
       </div>
-      <form method="dialog" class="modal-backdrop"><button>close</button></form>
+      <form method="dialog" class="modal-backdrop"><button>{{ $t('common.actions.close') }}</button></form>
     </dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import { refreshSecurityScannerStatus } from '@/composables/useSecurityScannerStatus'
 import { useSystemStore } from '@/stores/system'
@@ -540,6 +540,7 @@ import SignatureBundleStatus from '@/components/security/SignatureBundleStatus.v
 import { deepScanSummary, enabledDockerScanners, scanAllTooltip, scannerWontRun } from './security/deepScanState'
 
 const systemStore = useSystemStore()
+const { t } = useI18n()
 
 // Link to the canonical docs. Using the main-branch blob URL keeps this
 // working for anyone reading the shipped UI — the in-app router has no
@@ -565,7 +566,12 @@ const overview = ref<any>({})
 const overviewLoaded = ref(false)
 // Titles rendered above the loading skeletons, so the tiles keep their labels
 // (and their width) while the numbers are still unknown.
-const PENDING_STAT_TILES = ['Scanners Installed', 'Total Scans', 'Active Scans', 'Findings'] as const
+const PENDING_STAT_TILES = [
+  'security.view.stats.scannersInstalled',
+  'security.view.stats.totalScans',
+  'security.view.stats.activeScans',
+  'security.view.stats.findings',
+] as const
 const installing = ref<string | null>(null)
 
 // Deep-scan master state. `null` until the config loads, so the truth badges
@@ -678,8 +684,8 @@ async function setDockerIsolation(enabled: boolean) {
     if (!res.success) {
       systemStore.addToast({
         type: 'error',
-        title: 'Failed to update Docker isolation',
-        message: res.error || 'Unknown error',
+        title: t('security.view.toast.dockerFailedTitle'),
+        message: res.error || t('security.view.toast.unknownError'),
       })
       return false
     }
@@ -689,16 +695,16 @@ async function setDockerIsolation(enabled: boolean) {
     isolatedServerCount.value = enabled ? stdioServerCount.value : 0
     systemStore.addToast({
       type: 'success',
-      title: enabled ? 'Docker isolation enabled' : 'Docker isolation disabled',
+      title: enabled ? t('security.view.toast.dockerEnabledTitle') : t('security.view.toast.dockerDisabledTitle'),
       message: enabled
-        ? 'New connections will isolate immediately. Existing connections will isolate after restart.'
-        : 'Servers will run directly on the host.',
+        ? t('security.view.toast.dockerEnabledMessage')
+        : t('security.view.toast.dockerDisabledMessage'),
     })
     return true
   } catch (e: any) {
     systemStore.addToast({
       type: 'error',
-      title: 'Failed to update Docker isolation',
+      title: t('security.view.toast.dockerFailedTitle'),
       message: e?.message || String(e),
     })
     return false
@@ -764,13 +770,13 @@ function scannerDisplayStatus(status: string): string {
   switch (status) {
     case 'installed':
     case 'configured':
-      return 'enabled'
+      return t('security.view.scanners.enabled')
     case 'pulling':
-      return 'pulling image…'
+      return t('security.view.scanners.pullingImage')
     case 'available':
-      return 'disabled'
+      return t('security.view.scanners.disabled')
     case 'error':
-      return 'failed'
+      return t('security.view.scanners.failed')
     default:
       return status
   }
@@ -825,22 +831,22 @@ async function setDeepScan(event: Event) {
   try {
     const res = await api.patchConfig({ security: { deep_scan: { enabled: on } } })
     if (!res.success) {
-      throw new Error(res.error || 'config update rejected')
+      throw new Error(res.error || t('security.view.toast.configRejected'))
     }
     deepScanEnabled.value = on
     systemStore.addToast({
       type: 'success',
-      title: on ? 'Deep scan on' : 'Deep scan off',
+      title: on ? t('security.view.toast.deepScanOnTitle') : t('security.view.toast.deepScanOffTitle'),
       message: on
-        ? 'Enabled scanners run with every scan.'
-        : 'Scans run only the offline baseline.',
+        ? t('security.view.toast.deepScanOnMessage')
+        : t('security.view.toast.deepScanOffMessage'),
     })
   } catch (e: any) {
     // The browser flipped the checkbox before the PATCH failed, and Vue sees
     // an unchanged :checked prop — snap the DOM back explicitly so the
     // toggle, badge and summary cannot disagree.
     input.checked = deepScanEnabled.value === true
-    systemStore.addToast({ type: 'error', title: 'Could not change deep scan', message: e.message })
+    systemStore.addToast({ type: 'error', title: t('security.view.toast.deepScanChangeFailedTitle'), message: e.message })
   } finally {
     deepScanBusy.value = false
   }
@@ -868,7 +874,7 @@ async function toggleScanner(scanner: any) {
     if (scanner.status === 'available') {
       const res = await api.installScanner(scanner.id)
       if (!res.success) {
-        error.value = `Failed to enable: ${res.error}`
+        error.value = t('security.view.errors.enableFailed', { error: res.error })
       }
     } else if (scanner.status !== 'error') {
       await api.removeScanner(scanner.id)
@@ -890,7 +896,7 @@ async function retryScanner(scanner: any) {
   try {
     const res = await api.installScanner(scanner.id)
     if (!res.success) {
-      error.value = `Retry failed: ${res.error}`
+      error.value = t('security.view.errors.retryFailed', { error: res.error })
     }
     await refresh()
     await refreshSecurityScannerStatus()
@@ -917,8 +923,8 @@ function closeConfigDialog() {
 function configuredPlaceholder(key: string): string {
   const existing = configScanner.value?.configured_env?.[key]
   if (existing) {
-    if (existing.startsWith('${keyring:')) return '(stored in keyring)'
-    return '(configured)'
+    if (existing.startsWith('${keyring:')) return t('security.view.configDialog.storedInKeyringPlaceholder')
+    return t('security.view.configDialog.configuredPlaceholder')
   }
   return key
 }
@@ -981,12 +987,12 @@ function timeAgo(dateStr: string): string {
   if (!dateStr) return '-'
   const diff = Date.now() - new Date(dateStr).getTime()
   const mins = Math.floor(diff / 60000)
-  if (mins < 1) return 'just now'
-  if (mins < 60) return `${mins}m ago`
+  if (mins < 1) return t('security.scanHistory.relative.justNow')
+  if (mins < 60) return t('security.scanHistory.relative.minutesAgo', { minutes: mins })
   const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h ago`
+  if (hours < 24) return t('security.scanHistory.relative.hoursAgo', { hours })
   const days = Math.floor(hours / 24)
-  return `${days}d ago`
+  return t('security.scanHistory.relative.daysAgo', { days })
 }
 
 async function loadHistory() {
@@ -1022,7 +1028,7 @@ async function startScanAll() {
   try {
     const res = await api.scanAll()
     if (!res.success) {
-      error.value = `Failed to start batch scan: ${res.error}`
+      error.value = t('security.view.errors.batchStartFailed', { error: res.error })
       scanAllRunning.value = false
       if (scanAllElapsedTimer) { clearInterval(scanAllElapsedTimer); scanAllElapsedTimer = null }
       return

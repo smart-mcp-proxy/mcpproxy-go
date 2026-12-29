@@ -9,7 +9,7 @@
       <button
         type="button"
         class="btn btn-ghost btn-square lg:hidden shrink-0 max-sm:h-11 max-sm:w-11 max-sm:min-h-11"
-        aria-label="Open navigation menu"
+        :aria-label="t('nav.header.openMenu')"
         aria-controls="sidebar-panel"
         :aria-expanded="drawerOpen ? 'true' : 'false'"
         data-test="header-drawer-toggle"
@@ -21,7 +21,7 @@
       <router-link
         to="/"
         class="lg:hidden shrink-0 inline-flex items-center justify-center w-11 h-11"
-        aria-label="MCPProxy home"
+        :aria-label="t('nav.header.home')"
         data-test="header-logo"
       >
         <img src="/src/assets/logo.svg" alt="" class="w-8 h-8" />
@@ -33,19 +33,19 @@
         <button
           type="button"
           class="hidden min-[1100px]:flex w-full items-center gap-2 input input-bordered text-left text-base-content/60 cursor-pointer"
-          aria-label="Search servers, tools, settings"
+          :aria-label="t('nav.header.searchAria')"
           aria-keyshortcuts="Meta+K Control+K"
           data-test="header-search-input"
           @click="openPalette"
         >
           <UiIcon name="search" class="w-4 h-4 shrink-0" />
-          <span class="grow truncate">Search servers, tools, settings…</span>
+          <span class="grow truncate">{{ t('nav.header.searchPlaceholder') }}</span>
           <kbd class="kbd kbd-sm" data-test="header-search-hint">{{ shortcutHint }}</kbd>
         </button>
         <button
           type="button"
           class="btn btn-ghost btn-square min-[1100px]:hidden max-sm:h-11 max-sm:w-11 max-sm:min-h-11"
-          aria-label="Search"
+          :aria-label="t('common.actions.search')"
           aria-keyshortcuts="Meta+K Control+K"
           data-test="header-search-icon"
           @click="openPalette"
@@ -70,11 +70,11 @@
             data-test="header-attention-pill-button"
             aria-controls="header-attention-popover"
             :aria-expanded="showAttentionPopover ? 'true' : 'false'"
-            :aria-label="`${attentionStore.count} need attention`"
+            :aria-label="t('nav.header.attentionAria', { count: attentionStore.count }, attentionStore.count)"
           >
             <UiIcon name="alert" class="w-4 h-4 shrink-0" />
             <span class="font-bold">{{ attentionStore.count }}</span>
-            <span class="text-xs hidden min-[1280px]:inline whitespace-nowrap">need attention</span>
+            <span class="text-xs hidden min-[1280px]:inline whitespace-nowrap">{{ attentionSuffix }}</span>
           </button>
           <div
             v-if="showAttentionPopover"
@@ -101,7 +101,7 @@
               data-test="header-attention-see-all"
               @click="closeAttention()"
             >
-              See all
+              {{ t('nav.header.seeAll') }}
             </router-link>
           </div>
           <!-- Click-outside overlay -->
@@ -113,13 +113,14 @@
           v-if="!isTenant"
           to="/add-server"
           class="btn btn-primary shrink-0 max-sm:h-11 max-sm:w-11 max-sm:min-h-11 max-sm:px-0"
-          aria-label="Add server"
+          :aria-label="t('nav.header.addServer')"
           data-test="header-add-server"
         >
           <UiIcon name="plus" class="w-4 h-4 min-[1280px]:hidden" />
-          <span class="hidden min-[1280px]:inline">Add server</span>
+          <span class="hidden min-[1280px]:inline">{{ t('nav.header.addServer') }}</span>
         </router-link>
         <AddMenu v-if="!isTenant" />
+        <LanguageSwitcher v-if="!isTenant" />
       </div>
     </div>
 
@@ -129,6 +130,7 @@
 
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useSystemStore } from '@/stores/system'
 import { useAuthStore } from '@/stores/auth'
 import { useAttentionStore } from '@/stores/attention'
@@ -136,8 +138,10 @@ import HeaderStatus from './HeaderStatus.vue'
 import UiIcon from './UiIcon.vue'
 import { useSidebarDrawer } from '@/composables/useSidebarDrawer'
 import AddMenu from './AddMenu.vue'
+import LanguageSwitcher from './LanguageSwitcher.vue'
 import CommandPalette from './CommandPalette.vue'
 
+const { t } = useI18n()
 const systemStore = useSystemStore()
 const authStore = useAuthStore()
 const attentionStore = useAttentionStore()
@@ -162,6 +166,11 @@ const paletteOpen = ref(false)
 const palette = ref<InstanceType<typeof CommandPalette> | null>(null)
 
 const isTenant = computed(() => authStore.principalKind === 'tenant')
+// The bold count is rendered on its own, so the suffix message gets a blank
+// count only to select the Russian plural form; the number is never shown twice.
+const attentionSuffix = computed(() =>
+  t('nav.header.needAttention', { count: ' ' }, attentionStore.count).trimStart(),
+)
 const shortcutHint = computed(() =>
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K',
 )

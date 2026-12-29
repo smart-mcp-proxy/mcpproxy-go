@@ -1,7 +1,10 @@
+import { i18n } from '@/i18n'
 import type { ReviewScan, ReviewTool, ServerReviewResponse } from '@/types'
 
 // Pure presentation rules for the web review screen. The native app maintains
 // its own presentation and should be updated separately for wording parity.
+
+const t = (key: string, params?: Record<string, unknown>): string => i18n.global.t(key, params ?? {})
 
 export type ScanBannerSeverity = 'error' | 'warning' | 'success' | 'info'
 export type ScanBannerAction = 'rescan' | 'scan-now' | 'none'
@@ -10,10 +13,6 @@ export interface ScanBanner {
   severity: ScanBannerSeverity
   text: string
   action: ScanBannerAction
-}
-
-function plural(count: number, one: string, many: string): string {
-  return count === 1 ? one : many
 }
 
 /**
@@ -31,25 +30,24 @@ export function scanBanner(scan: ReviewScan | undefined | null, definitionsCaptu
       const tools = scan.tools_scanned ?? 0
       return {
         severity,
-        text: `Baseline scan: ${scan.verdict} · risk ${scan.risk_score ?? 0}/100 · covers all ${tools} ${plural(tools, 'tool', 'tools')}`,
+        text: t('review.presentation.scanBaseline', { verdict: scan.verdict, risk: scan.risk_score ?? 0, count: tools }),
         action: 'none',
       }
     }
     case 'stale': {
       const names = scan.unscanned_tools ?? []
       const count = names.length
-      const what = count === 1 ? '1 tool definition changed or was added' : `${count} tool definitions changed or were added`
       const list = count > 0 ? ` (${names.join(', ')})` : ''
-      return { severity: 'warning', text: `Scan out of date: ${what} after the last scan${list}. Last result: ${scan.verdict}.`, action: 'rescan' }
+      return { severity: 'warning', text: t('review.presentation.scanStale', { count, list, verdict: scan.verdict }), action: 'rescan' }
     }
     case 'not_captured':
-      return { severity: 'warning', text: 'Scan not checked against tool definitions: they have not been captured yet.', action: 'none' }
+      return { severity: 'warning', text: t('review.presentation.scanNotChecked'), action: 'none' }
     case 'tools_not_scanned':
-      return { severity: 'warning', text: 'The last scan did not analyse tool definitions (0 exported).', action: 'rescan' }
+      return { severity: 'warning', text: t('review.presentation.scanNoDefinitions'), action: 'rescan' }
     case 'scanning':
-      return { severity: 'info', text: 'Scan in progress…', action: 'none' }
+      return { severity: 'info', text: t('review.presentation.scanInProgress'), action: 'none' }
     default:
-      return { severity: 'warning', text: 'Not scanned yet.', action: 'scan-now' }
+      return { severity: 'warning', text: t('review.presentation.scanNotScanned'), action: 'scan-now' }
   }
 }
 
@@ -65,31 +63,37 @@ const needsReview = (tool: ReviewTool) => tool.approval_status === 'pending' || 
 export function reviewHeadline(review: ServerReviewResponse): ReviewHeadline {
   const name = review.server.name
   if (review.server.quarantined) {
-    return { state: 'review', title: `Review ${name}`, subtitle: 'Review tool definitions before changing what agents can call.' }
+    return { state: 'review', title: t('review.presentation.reviewTitle', { name }), subtitle: t('review.presentation.reviewSubtitle') }
   }
   const tools = review.tools
   const pending = tools.filter(needsReview).length
-  const approvedUnblocked = tools.filter(t => t.approval_status === 'approved' && !t.disabled).length
-  const blocked = tools.filter(t => t.disabled).length
-  const readiness = review.server.readiness === 'disabled' ? 'Server disabled.'
-    : review.server.readiness === 'connecting' ? 'Upstream connecting; retry after discovery.'
-      : review.server.readiness === 'connected' ? 'Upstream connected; tool discovery may still be in progress.'
-        : review.server.readiness === 'auth_required' ? 'Upstream authentication required.'
-          : review.server.readiness === 'error' ? 'Upstream connection error; check the server status.'
-            : review.server.readiness === 'disconnected' ? 'Upstream disconnected; check the server status.'
-              : 'Approval does not confirm upstream readiness.'
+  const approvedUnblocked = tools.filter(tool => tool.approval_status === 'approved' && !tool.disabled).length
+  const blocked = tools.filter(tool => tool.disabled).length
+  const readiness = t(`review.presentation.readiness.${readinessKey(review.server.readiness)}`)
   if (pending > 0) {
     return {
       state: 'review',
-      title: `Review ${name}`,
-      subtitle: `${pending} ${plural(pending, 'tool needs', 'tools need')} review · ${approvedUnblocked} approved and unblocked · ${blocked} blocked. ${readiness}`,
+      title: t('review.presentation.reviewTitle', { name }),
+      subtitle: t('review.presentation.pendingSubtitle', { count: pending, approved: approvedUnblocked, blocked, readiness }),
     }
   }
   if (tools.length === 0) {
     // Approved without seeing tools: still an approved server, just with nothing captured yet.
-    return { state: 'approved', title: `${name} is approved`, subtitle: `No tool definitions have been captured yet. ${readiness}` }
+    return { state: 'approved', title: t('review.presentation.approvedTitle', { name }), subtitle: t('review.presentation.noToolsSubtitle', { readiness }) }
   }
-  return { state: 'approved', title: `${name} is approved`, subtitle: `${approvedUnblocked} approved and unblocked · ${blocked} blocked of ${tools.length}. ${readiness}` }
+  return { state: 'approved', title: t('review.presentation.approvedTitle', { name }), subtitle: t('review.presentation.approvedSubtitle', { approved: approvedUnblocked, blocked, total: tools.length, readiness }) }
+}
+
+function readinessKey(readiness: string | undefined): string {
+  switch (readiness) {
+    case 'disabled': return 'disabled'
+    case 'connecting': return 'connecting'
+    case 'connected': return 'connected'
+    case 'auth_required': return 'authRequired'
+    case 'error': return 'error'
+    case 'disconnected': return 'disconnected'
+    default: return 'unknown'
+  }
 }
 
 export type ToolControl = 'allow-toggle' | 'approve-reject' | 'approved' | 'blocked'
@@ -109,14 +113,14 @@ export function toolState(tool: ReviewTool, quarantined: boolean): ToolControl {
 // (ReviewPresentation in ReviewQueueView.swift) uses the same sentences.
 // ---------------------------------------------------------------------------
 
-export const REVIEW_SELECTION_HINT = 'Only read-only tools with a clean scan start checked. Unchecked tools stay blocked after approval until you enable them on the Tools tab.'
+export const REVIEW_SELECTION_HINT = t('review.presentation.selectionHint')
 
 /** How the review tool list is ordered. */
 export type ReviewSortOrder = 'review' | 'name' | 'server'
 export const REVIEW_SORT_OPTIONS: { value: ReviewSortOrder; label: string }[] = [
-  { value: 'review', label: 'Needs review first' },
-  { value: 'name', label: 'Name, A to Z' },
-  { value: 'server', label: 'Server order' },
+  { value: 'review', label: t('review.presentation.sortOptions.review') },
+  { value: 'name', label: t('review.presentation.sortOptions.name') },
+  { value: 'server', label: t('review.presentation.sortOptions.server') },
 ]
 const reviewRank = (t: ReviewTool) => (t.approval_status === 'changed' ? 0 : t.approval_status === 'pending' ? 1 : 2)
 
@@ -139,10 +143,10 @@ const isCleanRead = (t: ReviewTool) => t.tier === 'read' && t.scan_verdict === '
  * example), whatever its tier or scan state; when such a tool is on screen the
  * hint says so, or "only read-only tools with a clean scan" would be untrue.
  */
-export const REVIEW_SELECTION_HINT_WITH_APPROVED = 'Tools that are already approved start checked, and so do read-only tools with a clean scan, unless they are blocked or held. Unchecked tools stay blocked after approval until you enable them on the Tools tab.'
+export const REVIEW_SELECTION_HINT_WITH_APPROVED = t('review.presentation.selectionHintWithApproved')
 export function selectionHint(tools: ReviewTool[]): string {
-  const approvedExtra = tools.some(t => t.default_allowed === true && t.approval_status === 'approved' && !isCleanRead(t))
-  return approvedExtra ? REVIEW_SELECTION_HINT_WITH_APPROVED : REVIEW_SELECTION_HINT
+  const approvedExtra = tools.some(tool => tool.default_allowed === true && tool.approval_status === 'approved' && !isCleanRead(tool))
+  return approvedExtra ? t('review.presentation.selectionHintWithApproved') : t('review.presentation.selectionHint')
 }
 
 /** What the user explicitly chose for one tool, with the payload they saw. */
@@ -185,16 +189,16 @@ export function mergeSelection(tools: ReviewTool[], choices: Map<string, Selecti
 
 /** Primary approve button: the exact count, or the blind-approval wording when nothing is captured. */
 export function approveLabel(selected: number, total: number, definitionsCaptured: boolean): string {
-  if (!definitionsCaptured || total === 0) return 'Approve without seeing tools'
-  return `Approve server (${selected} of ${total} ${plural(total, 'tool', 'tools')})`
+  if (!definitionsCaptured || total === 0) return t('review.presentation.approveWithoutTools')
+  return t('review.presentation.approveServer', { selected, count: total })
 }
 
 /** Tooltip of the approve-everything action: it does not re-enable tools blocked earlier. */
-export const APPROVE_ALL_HINT = 'Allows every pending or changed tool. Tools you blocked earlier on a re-quarantined server stay blocked.'
+export const APPROVE_ALL_HINT = t('review.presentation.approveAllHint')
 
 /** The explicit approve-everything action. */
 export function approveAllLabel(total: number): string {
-  return `Approve all (${total} ${plural(total, 'tool', 'tools')})`
+  return t('review.presentation.approveAll', { count: total })
 }
 
 // ---------------------------------------------------------------------------
@@ -304,9 +308,10 @@ export function gateSignalLabel(signal: string): string | null {
   const [id, ...rest] = signal.split(':')
   const label = HOLD_SIGNAL_LABELS[id]
   if (!label) return null
-  return rest.length ? `${label}: ${rest.join(' ')}` : label
+  const translated = t(`review.presentation.gateSignals.${id}`)
+  return rest.length ? `${translated}: ${rest.join(' ')}` : translated
 }
-export const HELD_CHANGE_HINT = 'Changed tools stay blocked until you approve the update. To let a server you trust update its tools without review, set auto_approve_tool_changes: true on it.'
+export const HELD_CHANGE_HINT = t('review.presentation.heldChangeHint')
 
 export type ChangeKind = 'added' | 'removed' | 'changed'
 export interface ChangeLine { kind: ChangeKind; text: string; before?: string; after?: string }
@@ -323,16 +328,16 @@ function schemaLines(before: unknown, after: unknown): ChangeLine[] {
   const bp = isObj(before) && isObj(before.properties) ? before.properties : {}
   const ap = isObj(after) && isObj(after.properties) ? after.properties : {}
   const has = (o: Record<string, unknown>, k: string) => Object.prototype.hasOwnProperty.call(o, k)
-  for (const key of Object.keys(ap)) if (!has(bp, key)) lines.push({ kind: 'added', text: `Parameter ${key} (${typeOf(ap[key])})` })
-  for (const key of Object.keys(bp)) if (!has(ap, key)) lines.push({ kind: 'removed', text: `Parameter ${key} (${typeOf(bp[key])})` })
+  for (const key of Object.keys(ap)) if (!has(bp, key)) lines.push({ kind: 'added', text: t('review.presentation.parameter', { key, type: typeOf(ap[key]) }) })
+  for (const key of Object.keys(bp)) if (!has(ap, key)) lines.push({ kind: 'removed', text: t('review.presentation.parameter', { key, type: typeOf(bp[key]) }) })
   for (const key of Object.keys(ap)) {
     if (!has(bp, key) || same(bp[key], ap[key])) continue
-    lines.push({ kind: 'changed', text: typeOf(bp[key]) !== typeOf(ap[key]) ? `Parameter ${key} type ${typeOf(bp[key])} → ${typeOf(ap[key])}` : `Parameter ${key} changed` })
+    lines.push({ kind: 'changed', text: typeOf(bp[key]) !== typeOf(ap[key]) ? t('review.presentation.parameterType', { key, from: typeOf(bp[key]), to: typeOf(ap[key]) }) : t('review.presentation.parameterChanged', { key }) })
   }
   const breq = new Set<string>(isObj(before) && Array.isArray(before.required) ? before.required.map(String) : [])
   const areq = new Set<string>(isObj(after) && Array.isArray(after.required) ? after.required.map(String) : [])
-  for (const key of areq) if (!breq.has(key)) lines.push({ kind: 'changed', text: `Parameter ${key} is now required` })
-  for (const key of breq) if (!areq.has(key)) lines.push({ kind: 'changed', text: `Parameter ${key} is no longer required` })
+  for (const key of areq) if (!breq.has(key)) lines.push({ kind: 'changed', text: t('review.presentation.parameterRequired', { key }) })
+  for (const key of breq) if (!areq.has(key)) lines.push({ kind: 'changed', text: t('review.presentation.parameterNotRequired', { key }) })
   // Differences outside properties/required (additionalProperties, enum, ...) are reported independently,
   // so a widened contract is never hidden behind a property line.
   const rb = isObj(before) ? before : {}; const ra = isObj(after) ? after : {}
@@ -340,10 +345,10 @@ function schemaLines(before: unknown, after: unknown): ChangeLine[] {
     if (key === 'properties' || key === 'required') continue
     // An absent key and an explicit null are different contracts (const: null, default: null).
     if (has(rb, key) === has(ra, key) && same(rb[key], ra[key])) continue
-    lines.push({ kind: 'changed', text: `Schema setting ${key} changed` })
+    lines.push({ kind: 'changed', text: t('review.presentation.schemaSettingChanged', { key }) })
   }
   // Nothing recognised at all (e.g. a non-object schema) must not vanish.
-  if (lines.length === 0) lines.push({ kind: 'changed', text: 'Schema changed' })
+  if (lines.length === 0) lines.push({ kind: 'changed', text: t('review.presentation.schemaChanged') })
   return lines
 }
 
@@ -352,16 +357,16 @@ export function summarizeToolChange(tool: ReviewTool): ChangeSection[] {
   const prev = tool.previous
   if (!prev) return []
   const out: ChangeSection[] = []
-  if (prev.description !== tool.description) out.push({ section: 'description', title: 'Description', lines: [{ kind: 'changed', text: 'Description changed', before: prev.description, after: tool.description }] })
+  if (prev.description !== tool.description) out.push({ section: 'description', title: t('review.presentation.sections.description'), lines: [{ kind: 'changed', text: t('review.presentation.descriptionChanged'), before: prev.description, after: tool.description }] })
   const input = schemaLines(prev.input_schema, tool.input_schema)
-  if (input.length) out.push({ section: 'input_schema', title: 'Input schema', lines: input })
+  if (input.length) out.push({ section: 'input_schema', title: t('review.presentation.sections.inputSchema'), lines: input })
   const output = schemaLines(prev.output_schema, tool.output_schema)
-  if (output.length) out.push({ section: 'output_schema', title: 'Output schema', lines: output })
+  if (output.length) out.push({ section: 'output_schema', title: t('review.presentation.sections.outputSchema'), lines: output })
   const pa = prev.annotations ?? {}; const ca = tool.annotations ?? {}
-  const show = (v: unknown) => v === undefined || v === null ? 'not set' : String(v)
+  const show = (v: unknown) => v === undefined || v === null ? t('review.presentation.notSet') : String(v)
   const hints: ChangeLine[] = []
   for (const hint of HINTS) if (!same(pa[hint], ca[hint])) hints.push({ kind: 'changed', text: `${hint}: ${show(pa[hint])} → ${show(ca[hint])}` })
-  if (hints.length) out.push({ section: 'annotations', title: 'Safety hints', lines: hints })
+  if (hints.length) out.push({ section: 'annotations', title: t('review.presentation.sections.safetyHints'), lines: hints })
   return out
 }
 
@@ -371,5 +376,5 @@ export function changedToolNames(tools: ReviewTool[]): string[] {
 }
 
 export function approveUpdateLabel(count: number): string {
-  return `Approve update (${count} changed ${count === 1 ? 'tool' : 'tools'})`
+  return t('review.presentation.approveUpdate', { count })
 }

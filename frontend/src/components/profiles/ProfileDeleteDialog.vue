@@ -1,29 +1,29 @@
 <template>
-  <BaseDialog :open="open" :title="`Delete ${profile.title || profile.name}?`" test-id="profile-delete-dialog" @close="emit('close')">
-    <ProfileImpact v-if="inUse" :profile-name="profile.name" :used-by="usedBy" heading="This profile is used by:" />
-    <p v-else class="text-sm">Nothing points at this profile. Deleting it cannot be undone.</p>
+  <BaseDialog :open="open" :title="t('profiles.deleteDialog.title', { profile: profile.title || profile.name })" test-id="profile-delete-dialog" @close="emit('close')">
+    <ProfileImpact v-if="inUse" :profile-name="profile.name" :used-by="usedBy" :heading="t('profiles.deleteDialog.usedByHeading')" />
+    <p v-else class="text-sm">{{ t('profiles.deleteDialog.nothingPoints') }}</p>
 
     <div v-if="needsTarget" class="form-control">
-      <label class="label" for="profile-delete-target"><span class="label-text font-medium">Move them to</span></label>
+      <label class="label" for="profile-delete-target"><span class="label-text font-medium">{{ t('profiles.deleteDialog.moveTo') }}</span></label>
       <select id="profile-delete-target" v-model="target" class="select select-bordered select-sm w-full" :disabled="leave" data-test="profile-delete-target">
-        <option value="" disabled>Choose a profile&hellip;</option>
+        <option value="" disabled>{{ t('profiles.deleteDialog.chooseProfile') }}</option>
         <option v-for="other in targets" :key="other.name" :value="other.name">{{ other.title || other.name }}</option>
       </select>
-      <p v-if="!targets.length" class="text-xs text-warning mt-1">There is no other profile to move them to.</p>
+      <p v-if="!targets.length" class="text-xs text-warning mt-1">{{ t('profiles.deleteDialog.noOtherProfile') }}</p>
     </div>
     <label v-if="needsTarget && !isAnonymous" class="label cursor-pointer justify-start gap-2">
       <input v-model="leave" type="checkbox" class="checkbox checkbox-sm" data-test="profile-delete-force" />
-      <span class="label-text">Leave them without a profile (they will be denied all tools)</span>
+      <span class="label-text">{{ t('profiles.deleteDialog.leaveWithout') }}</span>
     </label>
-    <p v-if="isAnonymous" class="text-xs opacity-70">Anonymous callers move with the others; they cannot be left without a profile.</p>
+    <p v-if="isAnonymous" class="text-xs opacity-70">{{ t('profiles.deleteDialog.anonymousNote') }}</p>
 
     <GuardRefusal v-if="guard" :refusal="guard" @navigate="emit('close')" />
     <div v-else-if="error" role="alert" class="alert alert-error text-sm" data-test="profile-delete-error">{{ error }}</div>
     <template #actions>
-      <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">Cancel</button>
+      <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">{{ t('profiles.deleteDialog.cancel') }}</button>
       <button type="button" class="btn btn-error btn-sm" :disabled="busy || (needsTarget && !leave && !target)" data-test="profile-delete-confirm" @click="submit">
         <span v-if="busy" class="loading loading-spinner loading-xs" />
-        Delete profile
+        {{ t('profiles.deleteDialog.submit') }}
       </button>
     </template>
   </BaseDialog>
@@ -31,6 +31,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/BaseDialog.vue'
 import GuardRefusal from '@/components/GuardRefusal.vue'
 import ProfileImpact from '@/components/profiles/ProfileImpact.vue'
@@ -46,6 +47,7 @@ import type { ApiError } from '@/services/api'
 // anonymous_profile, which the server refuses to delete without a target.
 const props = defineProps<{ open: boolean; profile: ProfileView }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'deleted'): void }>()
+const { t } = useI18n()
 const profiles = useProfilesStore()
 const target = ref('')
 const leave = ref(false)

@@ -5,12 +5,12 @@
   <section class="card bg-base-100 border" style="border-color: var(--ds-border)" aria-labelledby="home-recent-activity-title" data-test="home-recent-activity">
     <div class="card-body p-4 gap-2">
       <div class="flex items-center justify-between gap-3">
-        <h2 id="home-recent-activity-title" class="font-bold">Recent activity</h2>
-        <router-link :to="{ path: '/activity', query: { view: 'all' } }" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="recent-activity-view-all">View all activity</router-link>
+        <h2 id="home-recent-activity-title" class="font-bold">{{ t('misc.recentActivity.title') }}</h2>
+        <router-link :to="{ path: '/activity', query: { view: 'all' } }" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="recent-activity-view-all">{{ t('misc.recentActivity.viewAll') }}</router-link>
       </div>
-      <p v-if="loading" class="text-sm text-base-content/70" role="status">Loading…</p>
+      <p v-if="loading" class="text-sm text-base-content/70" role="status">{{ t('common.states.loading') }}</p>
       <p v-else-if="error" class="text-sm" style="color: var(--status-error)" role="alert" data-test="recent-activity-error">{{ error }}</p>
-      <p v-else-if="rows.length === 0" class="text-sm text-base-content/70" data-test="recent-activity-empty">No activity yet.</p>
+      <p v-else-if="rows.length === 0" class="text-sm text-base-content/70" data-test="recent-activity-empty">{{ t('misc.recentActivity.noActivity') }}</p>
       <ul v-else>
         <li v-for="a in rows" :key="a.id" class="flex items-center justify-between gap-3 py-2 min-w-0 border-t first:border-t-0" style="border-color: var(--ds-border)" data-test="recent-activity-row">
           <div class="flex items-center gap-3 min-w-0">
@@ -18,7 +18,7 @@
             <div class="min-w-0">
               <div class="text-sm font-medium truncate">
                 <span v-if="a.server_name">{{ a.server_name }}</span><span v-if="a.tool_name" class="text-base-content/70">:{{ a.tool_name }}</span>
-                <span v-if="!a.server_name && !a.tool_name" class="text-base-content/70">{{ isPreflightActivity(a) ? (formatPreflightSummary(a.metadata) || 'Preflight') : formatType(a.type) }}</span>
+                <span v-if="!a.server_name && !a.tool_name" class="text-base-content/70">{{ isPreflightActivity(a) ? (formatPreflightSummary(a.metadata) || t('misc.recentActivity.preflight')) : formatType(a.type) }}</span>
               </div>
               <div class="text-xs text-base-content/70">{{ formatRelativeTime(a.timestamp) }}</div>
             </div>
@@ -33,6 +33,7 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import UiIcon from '@/components/UiIcon.vue'
 import StateTag from '@/components/StateTag.vue'
 import type { StatusTone } from '@/utils/healthTone'
@@ -42,6 +43,8 @@ import { formatPreflightSummary, formatRelativeTime, formatType, getTypeIcon, is
 
 // Soft tones: error -> error, blocked -> review, anything else neutral.
 const tagTone = (status: string): StatusTone => (status === 'error' ? 'error' : status === 'blocked' ? 'review' : 'neutral')
+
+const { t } = useI18n()
 
 const rows = ref<ActivityRecord[]>([])
 const loading = ref(true)
@@ -54,10 +57,10 @@ async function load() {
       rows.value = (r.data.activities || []).slice(0, 5)
       error.value = null
     } else {
-      error.value = r.error || 'Could not load recent activity'
+      error.value = r.error || t('misc.recentActivity.loadFailed')
     }
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Could not load recent activity'
+    error.value = e instanceof Error ? e.message : t('misc.recentActivity.loadFailed')
   } finally {
     loading.value = false
   }

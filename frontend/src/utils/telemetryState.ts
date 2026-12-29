@@ -1,10 +1,14 @@
+import { i18n } from '@/i18n'
 import type { TelemetryState } from '@/types'
 
 /**
- * Effective telemetry state helpers (Spec 109 FR-044a). The copy here is
- * mirrored verbatim by native/macos/.../State/TelemetryNotice.swift, and both
+ * Effective telemetry state helpers (Spec 109 FR-044a). The English copy is
+ * mirrored verbatim by native/macos/.../State/TelemetryNotice.swift and both
  * are asserted against internal/telemetry/testdata/effective_state_cases.json
- * so the surfaces cannot drift.
+ * so the surfaces cannot drift. The Web UI renders the same sentences from the
+ * catalog (misc.telemetryBanner.offEnv, settings.fields.telemetry.envLock — Spec 147:
+ * the EN values keep the fixture wording byte-identical), so the RU UI
+ * localizes them without the fixture ever changing.
  */
 
 /**
@@ -24,14 +28,14 @@ export function telemetryNoticeMode(s?: TelemetryState | null): TelemetryNoticeM
 }
 
 export function telemetryOffLine(s: TelemetryState): string {
-  return `Anonymous usage telemetry is off — disabled by ${s.disabled_by} in the environment. Nothing is sent.`
+  return i18n.global.t('misc.telemetryBanner.offEnv', { disabled_by: s.disabled_by })
 }
 
 /** Non-null only when an environment variable forces telemetry off. */
 export function telemetrySettingLock(s?: TelemetryState | null): { reason: string; value: false } | null {
   if (!s || s.enabled || s.source !== 'env') return null
   return {
-    reason: `Off — disabled by ${s.disabled_by} in the environment. Unset it and restart MCPProxy to change this setting.`,
+    reason: i18n.global.t('settings.fields.telemetry.envLock', { disabled_by: s.disabled_by }),
     value: false,
   }
 }

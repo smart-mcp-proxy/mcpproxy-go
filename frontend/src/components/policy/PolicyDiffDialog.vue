@@ -1,17 +1,17 @@
 <template>
-  <BaseDialog :open="open" :title="title" test-id="policy-diff-dialog" wide @close="emit('close')">
-    <p v-if="loading" class="flex items-center gap-2 text-sm" aria-busy="true" data-test="policy-diff-loading"><span class="loading loading-spinner loading-sm" /> Comparing with the policy in force&hellip;</p>
+  <BaseDialog :open="open" :title="dialogTitle" test-id="policy-diff-dialog" wide @close="emit('close')">
+    <p v-if="loading" class="flex items-center gap-2 text-sm" aria-busy="true" data-test="policy-diff-loading"><span class="loading loading-spinner loading-sm" /> {{ $t('policy.policyDiff.working') }}</p>
     <div v-else-if="loadError" role="alert" class="alert alert-error text-sm" data-test="policy-diff-error">{{ loadError }}</div>
     <template v-else-if="preview">
       <div v-if="preview.stale" role="alert" class="alert alert-warning text-sm flex flex-wrap items-center gap-2" data-test="policy-diff-stale">
-        <span>The policy changed after you opened it (you started from revision {{ base }}; it is now at revision {{ preview.view.base_revision }}). Saving now would be refused. Reload to start from the current policy.</span>
-        <button type="button" class="btn btn-sm" data-test="policy-diff-reload" @click="emit('reload')">Reload</button>
+        <span>{{ $t('policy.policyDiff.stale', { base, baseRevision: preview.view.base_revision }) }}</span>
+        <button type="button" class="btn btn-sm" data-test="policy-diff-reload" @click="emit('reload')">{{ $t('policy.policyDiff.reload') }}</button>
       </div>
 
       <div class="flex flex-wrap items-center gap-2 text-sm" data-test="policy-diff-label">
         <span v-if="preview.view.label" class="badge" :class="preview.view.label === 'widening' ? 'badge-warning' : 'badge-ghost'">{{ LABEL_TEXT[preview.view.label] ?? preview.view.label }}</span>
-        <span v-if="preview.view.guard_changed" class="badge badge-ghost">Changes which profile a client, token or anonymous caller gets</span>
-        <span v-if="!changes.length" data-test="policy-diff-nochange">No change to the policy.</span>
+        <span v-if="preview.view.guard_changed" class="badge badge-ghost">{{ $t('policy.policyDiff.guardChanged') }}</span>
+        <span v-if="!changes.length" data-test="policy-diff-nochange">{{ $t('policy.policyDiff.noChange') }}</span>
       </div>
 
       <ul v-if="changes.length" class="text-sm list-disc list-inside" data-test="policy-diff-changes">
@@ -19,7 +19,7 @@
       </ul>
 
       <div v-if="!preview.view.valid" role="alert" class="alert alert-error text-sm block" data-test="policy-diff-invalid">
-        <p class="font-medium">The policy would be invalid; nothing can be saved:</p>
+        <p class="font-medium">{{ $t('policy.policyDiff.invalid') }}</p>
         <ul class="list-disc list-inside">
           <li v-for="(issue, i) in preview.view.errors" :key="i"><code class="text-xs">{{ issue.path || '/' }}</code> {{ issue.message }}</li>
         </ul>
@@ -42,7 +42,7 @@
     </p>
 
     <template #actions>
-      <button type="button" class="btn btn-ghost btn-sm" data-test="policy-diff-cancel" @click="emit('close')">Cancel</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-test="policy-diff-cancel" @click="emit('close')">{{ $t('policy.policyDiff.cancel') }}</button>
       <button type="button" class="btn btn-primary btn-sm" :disabled="!canConfirm" data-test="policy-diff-confirm" @click="emit('confirm')">
         <span v-if="busy" class="loading loading-spinner loading-xs" />
         {{ confirmLabel }}
@@ -53,6 +53,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/BaseDialog.vue'
 import { describeError } from '@/utils/profiles'
 import { lineDiff, stableJSON, withContext } from '@/utils/lineDiff'
@@ -78,8 +79,11 @@ const props = withDefaults(defineProps<{
   confirmLabel?: string
   busy?: boolean
   diffHeading?: string
-}>(), { ops: null, title: 'Review the change', confirmLabel: 'Save', busy: false, diffHeading: 'What changes' })
+}>(), { ops: null, confirmLabel: 'Save', busy: false, diffHeading: 'What changes' })
 const emit = defineEmits<{ (e: 'close'): void; (e: 'confirm'): void; (e: 'reload'): void }>()
+
+const { t } = useI18n()
+const dialogTitle = computed(() => props.title ?? t('policy.policyDiff.reviewTitle'))
 
 const loading = ref(false)
 const loadError = ref('')

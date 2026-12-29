@@ -1,38 +1,38 @@
 <template>
   <section class="space-y-2" aria-labelledby="policy-history-heading" data-test="policy-history">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 id="policy-history-heading" class="text-xl font-semibold">Policy history</h2>
-      <button type="button" class="btn btn-ghost btn-xs" data-test="policy-history-refresh" @click="refresh">Refresh</button>
+      <h2 id="policy-history-heading" class="text-xl font-semibold">{{ $t('policy.revisionHistory.heading') }}</h2>
+      <button type="button" class="btn btn-ghost btn-xs" data-test="policy-history-refresh" @click="refresh">{{ $t('policy.revisionHistory.refresh') }}</button>
     </div>
-    <p class="text-sm opacity-70">Every change to the policy is a revision; the last 50 are kept. Roll back to make an earlier one current again (that is a new revision too).</p>
-    <p v-if="loading && !revisions.length" class="text-sm" aria-busy="true" data-test="policy-history-loading"><span class="loading loading-spinner loading-xs" /> Loading&hellip;</p>
+    <p class="text-sm opacity-70">{{ $t('policy.revisionHistory.intro') }}</p>
+    <p v-if="loading && !revisions.length" class="text-sm" aria-busy="true" data-test="policy-history-loading"><span class="loading loading-spinner loading-xs" /> {{ $t('policy.revisionHistory.loading') }}</p>
     <p v-else-if="error" role="alert" class="text-sm text-error" data-test="policy-history-error">{{ error }}</p>
     <p v-if="result" :role="resultKind === 'error' ? 'alert' : 'status'" class="text-sm" :class="resultKind === 'error' ? 'text-error' : resultKind === 'warning' ? 'text-warning' : 'text-success'" data-test="policy-history-result">{{ result }}</p>
-    <p v-if="linkMissing" role="status" class="text-sm text-warning" data-test="policy-revision-link-missing">Revision {{ linkMissing }} is no longer kept (the last 50 revisions are), so its diff cannot be shown.</p>
+    <p v-if="linkMissing" role="status" class="text-sm text-warning" data-test="policy-revision-link-missing">{{ $t('policy.revisionHistory.noLongerKept', { linkMissing }) }}</p>
     <ul v-if="revisions.length" class="space-y-2">
       <li v-for="rev in revisions" :key="rev.id" class="rounded-lg border border-base-300" :data-test="`policy-revision-${rev.id}`">
         <div class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
-          <span class="font-semibold">Revision {{ rev.id }}</span>
-          <span v-if="rev.id === head" class="badge badge-primary badge-sm" data-test="policy-revision-current">current</span>
+          <span class="font-semibold">{{ $t('policy.revisionHistory.revision') }} {{ rev.id }}</span>
+          <span v-if="rev.id === head" class="badge badge-primary badge-sm" data-test="policy-revision-current">{{ $t('policy.revisionHistory.current') }}</span>
           <span v-if="rev.label" class="badge badge-sm" :class="rev.label === 'widening' ? 'badge-warning' : 'badge-ghost'">{{ LABEL_TEXT[rev.label] ?? rev.label }}</span>
           <span class="opacity-80">{{ when(rev.time) }}</span>
-          <span class="opacity-80">· {{ rev.source }}<template v-if="rev.actor?.name"> by {{ rev.actor.name }}</template><template v-else-if="rev.actor?.kind"> by {{ rev.actor.kind }}</template></span>
+          <span class="opacity-80">· {{ rev.source }}<template v-if="rev.actor?.name">{{ $t('policy.revisionHistory.by') }} {{ rev.actor.name }}</template><template v-else-if="rev.actor?.kind">{{ $t('policy.revisionHistory.by') }} {{ rev.actor.kind }}</template></span>
           <span class="flex-1" />
-          <button type="button" class="btn btn-ghost btn-xs" :aria-expanded="openId === rev.id ? 'true' : 'false'" :data-test="`policy-revision-diff-${rev.id}`" @click="toggleDiff(rev.id)">{{ openId === rev.id ? 'Hide' : 'Diff' }}</button>
-          <button type="button" class="btn btn-ghost btn-xs" :data-test="`policy-revision-source-${rev.id}`" @click="toggleSource(rev.id)">{{ sourceId === rev.id ? 'Hide source' : 'Source' }}</button>
-          <button v-if="rev.id !== head && editable" type="button" class="btn btn-outline btn-xs" :data-test="`policy-revision-rollback-${rev.id}`" @click="startRollback(rev.id)">Roll back to this&hellip;</button>
+          <button type="button" class="btn btn-ghost btn-xs" :aria-expanded="openId === rev.id ? 'true' : 'false'" :data-test="`policy-revision-diff-${rev.id}`" @click="toggleDiff(rev.id)">{{ openId === rev.id ? $t('policy.revisionHistory.hide') : $t('policy.revisionHistory.diff') }}</button>
+          <button type="button" class="btn btn-ghost btn-xs" :data-test="`policy-revision-source-${rev.id}`" @click="toggleSource(rev.id)">{{ sourceId === rev.id ? $t('policy.revisionHistory.hideSource') : $t('policy.revisionHistory.source') }}</button>
+          <button v-if="rev.id !== head && editable" type="button" class="btn btn-outline btn-xs" :data-test="`policy-revision-rollback-${rev.id}`" @click="startRollback(rev.id)">{{ $t('policy.revisionHistory.rollback') }}</button>
         </div>
         <p v-if="summaryText(rev.summary)" class="px-3 pb-2 text-xs opacity-80">{{ summaryText(rev.summary) }}</p>
         <div v-if="openId === rev.id" class="border-t border-base-300 px-3 py-2 text-sm" :data-test="`policy-revision-diff-body-${rev.id}`">
           <p v-if="diffLoading" aria-busy="true"><span class="loading loading-spinner loading-xs" /></p>
           <p v-else-if="diffError" role="alert" class="text-error">{{ diffError }}</p>
           <template v-else-if="diff">
-            <p v-if="!diff.base_kept" class="text-xs opacity-80">Its base revision {{ diff.base }} is no longer kept; this is the summary stored with it.</p>
-            <p v-else class="text-xs opacity-80">Compared with revision {{ diff.base || 'none (the first revision)' }}.</p>
+            <p v-if="!diff.base_kept" class="text-xs opacity-80">{{ $t('policy.revisionHistory.baseNotKept', { base: diff.base }) }}</p>
+            <p v-else class="text-xs opacity-80">{{ $t('policy.revisionHistory.comparedWith', { base: diff.base || $t('policy.revisionHistory.noneFirst') }) }}</p>
             <ul v-if="diff.changes?.length" class="list-disc list-inside text-xs">
               <li v-for="(c, i) in diff.changes" :key="i">{{ c.op }} {{ c.kind }} <code>{{ c.path }}</code></li>
             </ul>
-            <p v-else class="text-xs">{{ summaryText(diff.summary) || 'No change.' }}</p>
+            <p v-else class="text-xs">{{ summaryText(diff.summary) || $t('policy.revisionHistory.noChange') }}</p>
           </template>
         </div>
         <div v-if="sourceId === rev.id" class="border-t border-base-300 p-2">
@@ -41,7 +41,7 @@
         </div>
       </li>
     </ul>
-    <p v-else-if="!loading && !error" class="text-sm opacity-70" data-test="policy-history-empty">No revisions yet.</p>
+    <p v-else-if="!loading && !error" class="text-sm opacity-70" data-test="policy-history-empty">{{ $t('policy.revisionHistory.noRevisions') }}</p>
 
     <PolicyDiffDialog
       :open="rollbackTo !== null"
@@ -49,9 +49,9 @@
       :base="rollbackBase"
       :before="rollbackBefore"
       :after="rollbackDoc"
-      :title="`Roll back to revision ${rollbackTo}?`"
-      confirm-label="Roll back"
-      diff-heading="The whole policy, now and after the rollback"
+      :title="$t('policy.revisionHistory.rollbackConfirm', { id: rollbackTo })"
+      confirm-label="$t('policy.revisionHistory.rollbackButton')"
+      diff-heading="$t('policy.revisionHistory.rollbackDiffHeading')"
       :busy="rolling"
       @close="rollbackTo = null"
       @confirm="confirmRollback"
@@ -62,6 +62,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import PolicySource from './PolicySource.vue'
 import PolicyDiffDialog from './PolicyDiffDialog.vue'

@@ -4,8 +4,9 @@
  */
 
 import { policyChangeSummary } from '@/utils/policyActivity'
-import type { ActivityPolicyChange } from '@/types/api'
+import type { ActivityPolicyChange, ActivityPolicyRule } from '@/types/api'
 import { formatDateTime } from './datetime'
+import { i18n } from '@/i18n'
 import type { UiIconName } from './uiIcons'
 import {
   ActivityViewAll,
@@ -24,34 +25,34 @@ import {
 // fails if a new backend type is added without a label here. Declaration order
 // is the filter-dropdown order.
 export const ACTIVITY_TYPE_LABELS: Record<string, string> = {
-  'tool_call': 'Tool Call',
-  'system_start': 'System Start',
-  'system_stop': 'System Stop',
-  'internal_tool_call': 'Internal Tool Call',
-  'config_change': 'Config Change',
-  'policy_decision': 'Policy Decision',
+  get 'tool_call'() { return i18n.global.t('misc.activity.typeToolCall') },
+  get 'system_start'() { return i18n.global.t('misc.activity.typeSystemStart') },
+  get 'system_stop'() { return i18n.global.t('misc.activity.typeSystemStop') },
+  get 'internal_tool_call'() { return i18n.global.t('misc.activity.typeInternalToolCall') },
+  get 'config_change'() { return i18n.global.t('misc.activity.typeConfigChange') },
+  get 'policy_decision'() { return i18n.global.t('misc.activity.typePolicyDecision') },
   // Server-level quarantine. Deliberately NOT the same label as
-  // tool_quarantine_change below: collapsing the two is a real defect in the
-  // macOS tray's copy of this table.
-  'quarantine_change': 'Quarantine Change',
-  'server_change': 'Server Change',
+  // tool_quarantine_change below: collapsing the two is a real defect in
+  // the macOS tray's copy of this table.
+  get 'quarantine_change'() { return i18n.global.t('misc.activity.typeQuarantineChange') },
+  get 'server_change'() { return i18n.global.t('misc.activity.typeServerChange') },
   // Spec 098: one executed required-tools preflight.
-  'preflight': 'Preflight',
+  get 'preflight'() { return i18n.global.t('misc.activity.typePreflight') },
   // --- #1065: these four were emitted by the backend with no label ---
-  'tool_quarantine_change': 'Tool Quarantine Change', // Spec 032, tool-level
-  'security_scan': 'Security Scan', // Spec 077
-  'credential_broker': 'Credential Broker', // Spec 074, server edition only
-  'prompt_get': 'Prompt Fetch',
-  'resource_read': 'Resource Read', // Spec 139: an aggregated upstream resources/read
-  'profile_change': 'Profile Change', // Spec 108: client binding / credential change
-  'upstream_event': 'Upstream Event', // Spec 124: connection lost/restored, process exited, OAuth refresh failed, login required
-  'skill_quarantine_change': 'Skill Approval Change', // Spec 125: a skill's approval state (administrator-only)
-  'instructions_change': 'Instructions Review Change', // Spec 146: upstream instructions review decision (administrator-only)
-  'policy_change': 'Policy Change', // Spec 149: an attempt to change the policy document (administrator-only)
-  'skill_access': 'Skill Access', // Spec 125: an agent searched, loaded or read a skill
-  'client_request': 'Client Request', // #1964: an upstream asked the client for elicitation, sampling or roots
-  'tool_title_approved': 'Tool Title Approved', // Spec 137: a tool title was approved (administrator-only)
-  'tool_title_withheld': 'Tool Title Withheld' // Spec 137: a tool title is withheld until reviewed (administrator-only)
+  get 'tool_quarantine_change'() { return i18n.global.t('misc.activity.typeToolQuarantineChange') }, // Spec 032, tool-level
+  get 'security_scan'() { return i18n.global.t('misc.activity.typeSecurityScan') }, // Spec 077
+  get 'credential_broker'() { return i18n.global.t('misc.activity.typeCredentialBroker') }, // Spec 074, server edition only
+  get 'prompt_get'() { return i18n.global.t('misc.activity.typePromptGet') },
+  get 'resource_read'() { return i18n.global.t('misc.activity.typeResourceRead') }, // Spec 139: an aggregated upstream resources/read
+  get 'profile_change'() { return i18n.global.t('misc.activity.typeProfileChange') }, // Spec 108: client binding / credential change
+  get 'upstream_event'() { return i18n.global.t('misc.activity.typeUpstreamEvent') }, // Spec 124: connection lost/restored, process exited, OAuth refresh failed, login required
+  get 'skill_quarantine_change'() { return i18n.global.t('misc.activity.typeSkillQuarantineChange') }, // Spec 125: a skill's approval state (administrator-only)
+  get 'instructions_change'() { return i18n.global.t('misc.activity.typeInstructionsChange') }, // Spec 146: upstream instructions review decision (administrator-only)
+  get 'policy_change'() { return i18n.global.t('misc.activity.typePolicyChange') }, // Spec 149: an attempt to change the policy document (administrator-only)
+  get 'skill_access'() { return i18n.global.t('misc.activity.typeSkillAccess') }, // Spec 125: an agent searched, loaded or read a skill
+  get 'client_request'() { return i18n.global.t('misc.activity.typeClientRequest') }, // #1964: an upstream asked the client for elicitation, sampling or roots
+  get 'tool_title_approved'() { return i18n.global.t('misc.activity.typeToolTitleApproved') }, // Spec 137: a tool title was approved (administrator-only)
+  get 'tool_title_withheld'() { return i18n.global.t('misc.activity.typeToolTitleWithheld') }, // Spec 137: a tool title is withheld until reviewed (administrator-only)
 }
 
 const typeLabels = ACTIVITY_TYPE_LABELS
@@ -60,10 +61,10 @@ const typeLabels = ACTIVITY_TYPE_LABELS
 // ActivityView enum (contracts.ts) so a new Go view cannot ship without a word.
 // The same words are pinned for macOS (ActivityViewMode) by terminology.json.
 export const ACTIVITY_VIEW_LABELS: Record<ActivityView, string> = {
-  [ActivityViewCalls]: 'Tool calls',
-  [ActivityViewSessions]: 'Sessions',
-  [ActivityViewSystem]: 'System events',
-  [ActivityViewAll]: 'All',
+  get [ActivityViewCalls]() { return i18n.global.t('misc.activity.viewCalls') },
+  get [ActivityViewSessions]() { return i18n.global.t('misc.activity.viewSessions') },
+  get [ActivityViewSystem]() { return i18n.global.t('misc.activity.viewSystem') },
+  get [ActivityViewAll]() { return i18n.global.t('misc.activity.viewAll') },
 }
 
 // Spec 109-k (activity-scope-filters): the activity types the `view=calls`
@@ -141,20 +142,20 @@ const typeIcons: Record<string, UiIconName> = {
 
 // Status labels
 const statusLabels: Record<string, string> = {
-  'success': 'Success',
-  'error': 'Error',
-  'blocked': 'Blocked',
+  get 'success'() { return i18n.global.t('misc.activity.statusSuccess') },
+  get 'error'() { return i18n.global.t('misc.activity.statusError') },
+  get 'blocked'() { return i18n.global.t('misc.activity.statusBlocked') },
   // Spec 093: shed by a concurrency limit before reaching the upstream.
-  'rejected': 'Rejected',
+  get 'rejected'() { return i18n.global.t('misc.activity.statusRejected') },
   // Spec 149 FR-050: the rows of an ask rule's approval prompt.
-  'approval_requested': 'Approval requested',
-  'approved': 'Approved'
+  get 'approval_requested'() { return i18n.global.t('misc.activity.statusApprovalRequested') },
+  get 'approved'() { return i18n.global.t('misc.activity.statusApproved') }
 }
 
 // Status badge CSS classes (DaisyUI)
 const statusClasses: Record<string, string> = {
   'success': 'badge-success',
-  'error': 'badge-error',
+  'error': 'badge-error', // i18n-ignore
   'blocked': 'badge-warning',
   // Distinct from both error (upstream fault) and blocked (policy): backpressure.
   'rejected': 'badge-info'
@@ -253,19 +254,19 @@ export interface StatusPresentation {
 const statusPresentations: Record<string, StatusPresentation> = {
   // No pill, no colour: the default outcome must not compete for attention.
   success: {
-    label: 'Success',
+    get label() { return i18n.global.t('misc.activity.statusSuccess') },
     tone: 'muted',
     pill: false,
     className: 'text-sm text-base-content/60',
   },
   error: {
-    label: 'Error',
+    get label() { return i18n.global.t('misc.activity.statusError') },
     tone: 'error',
     pill: true,
     className: 'badge badge-sm badge-error',
   },
   blocked: {
-    label: 'Blocked',
+    get label() { return i18n.global.t('misc.activity.statusBlocked') },
     tone: 'warning',
     pill: true,
     className: 'badge badge-sm badge-warning',
@@ -273,7 +274,7 @@ const statusPresentations: Record<string, StatusPresentation> = {
   // Spec 093: shed by a concurrency limit. Worth noticing, not worth alarming —
   // badge-ghost is a neutral chip that reads in both light and dark themes.
   rejected: {
-    label: 'Rejected',
+    get label() { return i18n.global.t('misc.activity.statusRejected') },
     tone: 'neutral',
     pill: true,
     className: 'badge badge-sm badge-ghost',
@@ -315,16 +316,16 @@ export interface ActivityLegendEntry {
 }
 
 export const INTENT_LEGEND: ActivityLegendEntry[] = [
-  { icon: intentIcons.read, term: 'read', description: 'the agent declared this call reads data' },
-  { icon: intentIcons.write, term: 'write', description: 'it creates or modifies data' },
-  { icon: intentIcons.destructive, term: 'destructive', description: 'it deletes or overwrites data' },
+  { icon: intentIcons.read, get term() { return i18n.global.t('misc.activity.legendReadTerm') }, get description() { return i18n.global.t('misc.activity.legendReadDescription') } },
+  { icon: intentIcons.write, get term() { return i18n.global.t('misc.activity.legendWriteTerm') }, get description() { return i18n.global.t('misc.activity.legendWriteDescription') } },
+  { icon: intentIcons.destructive, get term() { return i18n.global.t('misc.activity.legendDestructiveTerm') }, get description() { return i18n.global.t('misc.activity.legendDestructiveDescription') } },
 ]
 
 export const SENSITIVE_LEGEND: ActivityLegendEntry[] = [
-  { icon: 'alertOctagon', term: 'critical', description: 'cloud credentials, private keys' },
-  { icon: 'alert', term: 'high', description: 'API tokens, connection strings' },
-  { icon: 'bolt', term: 'medium', description: 'card numbers, sensitive paths' },
-  { icon: 'info', term: 'low', description: 'high-entropy strings worth a look' },
+  { icon: 'alertOctagon', get term() { return i18n.global.t('misc.activity.sensitiveCriticalTerm') }, get description() { return i18n.global.t('misc.activity.sensitiveCriticalDescription') } },
+  { icon: 'alert', get term() { return i18n.global.t('misc.activity.sensitiveHighTerm') }, get description() { return i18n.global.t('misc.activity.sensitiveHighDescription') } },
+  { icon: 'bolt', get term() { return i18n.global.t('misc.activity.sensitiveMediumTerm') }, get description() { return i18n.global.t('misc.activity.sensitiveMediumDescription') } },
+  { icon: 'info', get term() { return i18n.global.t('misc.activity.sensitiveLowTerm') }, get description() { return i18n.global.t('misc.activity.sensitiveLowDescription') } },
 ]
 
 /**
@@ -591,8 +592,6 @@ interface ActivitySummaryCounts {
   other_count?: number
 }
 
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
-
 /**
  * Compact counts strip, e.g. "70 events · 42 calls · 6 errors · 1 blocked".
  *
@@ -621,8 +620,8 @@ export const compactSummaryParts = (
     {
       key: 'total',
       label: allRowsAreCalls
-        ? plural(total, 'call', 'calls')
-        : plural(total, 'event', 'events'),
+        ? i18n.global.t('misc.activity.calls', { count: total })
+        : i18n.global.t('misc.activity.events', { count: total }),
       tone: 'muted',
       status: '',
       filterable: true,
@@ -633,7 +632,7 @@ export const compactSummaryParts = (
   if (calls !== undefined && !allRowsAreCalls) {
     parts.push({
       key: 'calls',
-      label: plural(calls, 'call', 'calls'),
+      label: i18n.global.t('misc.activity.calls', { count: calls }),
       tone: 'muted',
       status: '',
       filterable: false,
@@ -643,7 +642,7 @@ export const compactSummaryParts = (
   if ((summary.error_count ?? 0) > 0) {
     parts.push({
       key: 'error',
-      label: plural(summary.error_count as number, 'error', 'errors'),
+      label: i18n.global.t('misc.activity.errors', { count: summary.error_count as number }),
       tone: 'error',
       status: 'error',
       filterable: true,
@@ -652,7 +651,7 @@ export const compactSummaryParts = (
   if ((summary.blocked_count ?? 0) > 0) {
     parts.push({
       key: 'blocked',
-      label: `${summary.blocked_count} blocked`,
+      label: i18n.global.t('misc.activity.blocked', { total: summary.blocked_count }),
       tone: 'warning',
       status: 'blocked',
       filterable: true,
@@ -661,7 +660,7 @@ export const compactSummaryParts = (
   if ((summary.rejected_count ?? 0) > 0) {
     parts.push({
       key: 'rejected',
-      label: `${summary.rejected_count} rejected`,
+      label: i18n.global.t('misc.activity.rejected', { total: summary.rejected_count }),
       tone: 'neutral',
       status: 'rejected',
       filterable: true,
@@ -718,23 +717,20 @@ export const statusBucketTiles = (summary?: ActivitySummaryCounts | null): Statu
   if (!summary) return []
 
   const tiles: StatusBucketTile[] = [
-    { status: 'success', label: 'Success', count: summary.success_count ?? 0, tone: 'muted' },
-    { status: 'error', label: 'Errors', count: summary.error_count ?? 0, tone: 'error' },
-    { status: 'blocked', label: 'Blocked', count: summary.blocked_count ?? 0, tone: 'warning' },
-    { status: 'rejected', label: 'Rejected', count: summary.rejected_count ?? 0, tone: 'neutral' },
+    { status: 'success', label: i18n.global.t('misc.activity.tileSuccess'), count: summary.success_count ?? 0, tone: 'muted' },
+    { status: 'error', label: i18n.global.t('misc.activity.tileErrors'), count: summary.error_count ?? 0, tone: 'error' },
+    { status: 'blocked', label: i18n.global.t('misc.activity.tileBlocked'), count: summary.blocked_count ?? 0, tone: 'warning' },
+    { status: 'rejected', label: i18n.global.t('misc.activity.tileRejected'), count: summary.rejected_count ?? 0, tone: 'neutral' },
   ]
 
   const other = summary.other_count ?? 0
   if (other > 0) {
     tiles.push({
       status: OTHER_STATUS,
-      label: 'Other / internal',
+      label: i18n.global.t('misc.activity.tileOther'),
       count: other,
       tone: 'neutral',
-      title:
-        'Rows whose outcome is not a tool-call status: quarantine approvals, ' +
-        'policy allow decisions and other bookkeeping. Counted here so the ' +
-        'tiles add up to the total above them.',
+      title: i18n.global.t('misc.activity.tileOtherTitle'),
     })
   }
 
@@ -867,6 +863,14 @@ const runIdentity = (a: ActivityRunFields): string => {
     // out: the same rule refusing the same call is one run (a re-created
     // profile gets a new revision); the lead's drawer shows its revision.
     a.policy_rule ? [a.policy_rule.profile ?? '', a.policy_rule.rule_id ?? ''] : '',
+    // policy_change records are keyed by their base+revision so a change
+    // against a different base is never folded under a previous one.
+    a.policy_change ? [String(a.policy_change.base ?? ''), String(a.policy_change.revision ?? '')] : '',
+    // Spec 149: refusals by different rules are not one row repeated: the
+    // drawer of the lead names one rule for all of them. The revision is left
+    // out: the same rule refusing the same call is one run (a re-created
+    // profile gets a new revision); the lead's drawer shows its revision.
+    a.policy_rule ? [a.policy_rule.profile ?? '', a.policy_rule.rule_id ?? ''] : '',
   ])
 }
 
@@ -885,8 +889,8 @@ export const quarantineBatchSummary = (
   count: number
 ): string => {
   const server = activity?.server_name ? `${activity.server_name}: ` : ''
-  const verb = activity?.status || 'changed'
-  return `${server}${count} tools ${verb}`
+  const verb = activity?.status || i18n.global.t('misc.activity.quarantineChanged')
+  return `${server}${i18n.global.t('misc.activity.quarantineBatch', { count, verb })}`
 }
 
 const intentOperationOf = (a: ActivityRunFields): string =>
@@ -1018,9 +1022,9 @@ export const formatRunSpan = (rows: ActivityRunFields[]): string => {
 
   const diff = latest - earliest
   if (diff < 1000) return ''
-  if (diff < 60_000) return `over ${Math.round(diff / 1000)}s`
-  if (diff < 3_600_000) return `over ${Math.round(diff / 60_000)}m`
-  return `over ${Math.round(diff / 3_600_000)}h`
+  if (diff < 60_000) return i18n.global.t('misc.activity.runSpanSeconds', { seconds: Math.round(diff / 1000) })
+  if (diff < 3_600_000) return i18n.global.t('misc.activity.runSpanMinutes', { minutes: Math.round(diff / 60_000) })
+  return i18n.global.t('misc.activity.runSpanHours', { hours: Math.round(diff / 3_600_000) })
 }
 
 /** Every filter the Activity Log can apply, in one plain object. */
@@ -1072,6 +1076,7 @@ const localDateLabel = (value: string): string => formatDateTime(value, value)
  * order the expanded controls present them.
  */
 export const activeFilterChips = (state: ActivityFilterState): ActiveFilterChip[] => {
+  const t = i18n.global.t
   const chips: ActiveFilterChip[] = []
 
   for (const type of state.types ?? []) {
@@ -1087,16 +1092,16 @@ export const activeFilterChips = (state: ActivityFilterState): ActiveFilterChip[
     chips.push({
       kind: 'parent',
       key: 'parent',
-      label: `↳ Sub-calls of ${shortId(state.parentId)}`,
+      label: t('misc.activity.subCallsOf', { id: shortId(state.parentId) }),
       value: state.parentId,
-      title: `Sub-calls of code_execution ${state.parentId}`,
+      title: t('misc.activity.subCallsOfCodeExecTitle', { id: state.parentId }),
     })
   }
   if (state.server) {
-    chips.push({ kind: 'server', key: 'server', label: `Server: ${state.server}` })
+    chips.push({ kind: 'server', key: 'server', label: t('misc.activity.serverChip', { server: state.server }) })
   }
   if (state.tool) {
-    chips.push({ kind: 'tool', key: 'tool', label: `Tool: ${state.tool}` })
+    chips.push({ kind: 'tool', key: 'tool', label: t('misc.activity.toolChip', { tool: state.tool }) })
   }
   if (state.status) {
     chips.push({
@@ -1104,25 +1109,29 @@ export const activeFilterChips = (state: ActivityFilterState): ActiveFilterChip[
       key: 'status',
       label:
         state.status === OTHER_STATUS
-          ? 'Status: other / internal'
-          : `Status: ${state.status}`,
+          ? t('misc.activity.statusOther')
+          : t('misc.activity.statusChip', { status: state.status }),
     })
   }
   if (state.authType) {
     chips.push({
       kind: 'auth',
       key: 'auth',
-      label: `Auth: ${state.authType === 'admin' ? 'Admin' : 'Agent'}`,
+      label: t('misc.activity.authChip', {
+        kind: state.authType === 'admin' ? t('misc.activity.authAdmin') : t('misc.activity.authAgent'),
+      }),
     })
   }
   if (state.agentName) {
-    chips.push({ kind: 'agent', key: 'agent', label: `Agent: ${state.agentName}` })
+    chips.push({ kind: 'agent', key: 'agent', label: t('misc.activity.agentChip', { agent: state.agentName }) })
   }
   if (state.sensitiveData) {
     chips.push({
       kind: 'sensitive',
       key: 'sensitive',
-      label: `Sensitive: ${state.sensitiveData === 'true' ? 'Detected' : 'Clean'}`,
+      label: t('misc.activity.sensitiveChip', {
+        state: state.sensitiveData === 'true' ? t('misc.activity.sensitiveDetected') : t('misc.activity.sensitiveClean'),
+      }),
     })
   }
   // Severity only narrows the list while the sensitive-data filter is
@@ -1130,20 +1139,20 @@ export const activeFilterChips = (state: ActivityFilterState): ActiveFilterChip[
   // value left behind after switching sensitive-data off must not read as an
   // active filter.
   if (state.severity && state.sensitiveData === 'true') {
-    chips.push({ kind: 'severity', key: 'severity', label: `Severity: ${state.severity}` })
+    chips.push({ kind: 'severity', key: 'severity', label: t('misc.activity.severityChip', { severity: state.severity }) })
   }
   if (state.session) {
     chips.push({
       kind: 'session',
       key: 'session',
-      label: `Session: ${state.sessionLabel || shortId(state.session)}`,
+      label: t('misc.activity.sessionChip', { session: state.sessionLabel || shortId(state.session) }),
     })
   }
   if (state.startDate) {
-    chips.push({ kind: 'start', key: 'start', label: `From: ${localDateLabel(state.startDate)}` })
+    chips.push({ kind: 'start', key: 'start', label: t('misc.activity.fromChip', { date: localDateLabel(state.startDate) }) })
   }
   if (state.endDate) {
-    chips.push({ kind: 'end', key: 'end', label: `To: ${localDateLabel(state.endDate)}` })
+    chips.push({ kind: 'end', key: 'end', label: t('misc.activity.toChip', { date: localDateLabel(state.endDate) }) })
   }
 
   return chips
@@ -1195,7 +1204,7 @@ export const formatPreflightReasons = (
   const shown = limit > 0 ? rollup.slice(0, limit) : rollup
   const remaining = rollup.length - shown.length
   const parts = shown.map(entry => `${entry.reason} x${entry.count}`)
-  if (remaining > 0) parts.push(`+${remaining} more`)
+  if (remaining > 0) parts.push(i18n.global.t('misc.activity.more', { remaining }))
   return parts.join(', ')
 }
 
@@ -1240,7 +1249,7 @@ export const formatPreflightSummary = (metadata?: Record<string, any> | null): s
   if (!verdict || typeof verdict !== 'string') return ''
 
   const count = preflightIdsCount(metadata)
-  const summary = `${verdict} (${count} ${count === 1 ? 'tool' : 'tools'})`
+  const summary = `${verdict} ${i18n.global.t('misc.activity.toolsParenthesized', { count })}`
   const reasons = formatPreflightReasons(
     preflightReasonRollup(metadata),
     MAX_PREFLIGHT_SUMMARY_REASONS
@@ -1280,11 +1289,11 @@ export const formatRelativeTime = (timestamp: string): string => {
   const time = new Date(timestamp).getTime()
   const diff = now - time
 
-  if (diff < 1000) return 'Just now'
-  if (diff < 60000) return `${Math.floor(diff / 1000)}s ago`
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`
-  return `${Math.floor(diff / 86400000)}d ago`
+  if (diff < 1000) return i18n.global.t('misc.activity.justNow')
+  if (diff < 60000) return i18n.global.t('misc.activity.secondsAgo', { seconds: Math.floor(diff / 1000) })
+  if (diff < 3600000) return i18n.global.t('misc.activity.minutesAgo', { minutes: Math.floor(diff / 60000) })
+  if (diff < 86400000) return i18n.global.t('misc.activity.hoursAgo', { hours: Math.floor(diff / 3600000) })
+  return i18n.global.t('misc.activity.daysAgo', { days: Math.floor(diff / 86400000) })
 }
 
 /**

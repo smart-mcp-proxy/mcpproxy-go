@@ -1,0 +1,29 @@
+{
+  "ru": [
+    "activity.drawer.id",
+    "activity.sensitive.maskNoteAfter",
+    "activity.timeline.upstream",
+    "diagnostics.errorPanel.fixToastTitle",
+    "misc.manualServerForm.url",
+    "misc.skillsPanel.rowActionAria",
+    "misc.carriedScopeChips.scopeLabel",
+    "nav.footer.github",
+    "review.screen.url",
+    "security.scannerSettings.dialog.placeholderKey",
+    "security.scanReport.finding.version",
+    "servers.facts.url",
+    "servers.detail.config.connection.url",
+    "servers.detail.scans.context.url",
+    "services.form.commandPlaceholder",
+    "services.form.argsPlaceholder",
+    "services.form.envPlaceholder",
+    "settings.fields.accordions.tls.title",
+    "teams.userServers.addDialog.url",
+    "usage.errorRate.p50",
+    "usage.errorRate.p95",
+    "policy.matcherEditor.typeNull",
+    "policy.ruleForm.whenPlaceholder",
+    "policy.ruleForm.celAbbrev",
+    "servers.detail.toast.saveSucceeded"
+  ]
+}

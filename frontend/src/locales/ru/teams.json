@@ -1,0 +1,268 @@
+{
+  "common": {
+    "tryAgain": "Повторить попытку",
+    "dismiss": "Скрыть"
+  },
+  "relativeTime": {
+    "justNow": "Только что",
+    "secondsAgo": "{count} сек назад | {count} сек назад | {count} сек назад | {count} сек назад",
+    "minutesAgo": "{count} мин назад | {count} мин назад | {count} мин назад | {count} мин назад",
+    "hoursAgo": "{count} ч назад | {count} ч назад | {count} ч назад | {count} ч назад",
+    "daysAgo": "{count} дн назад | {count} дн назад | {count} дн назад | {count} дн назад",
+    "never": "Никогда"
+  },
+  "login": {
+    "title": "Сервер MCPProxy",
+    "subtitle": "Войдите, чтобы получить доступ к инструментам MCP",
+    "signInWith": "Войти через {provider}",
+    "defaultProvider": "ваша организация",
+    "poweredBy": "Работает на MCPProxy"
+  },
+  "adminDashboard": {
+    "title": "Панель администратора",
+    "subtitle": "Обзор серверов и состояние системы",
+    "stats": {
+      "totalUsers": "Всего пользователей",
+      "activeUsers": "{count} активный | {count} активных | {count} активных | {count} активных",
+      "activeSessions": "Активные сессии",
+      "currentConnections": "Текущие подключения",
+      "totalServers": "Всего серверов",
+      "healthyServers": "{count} исправный | {count} исправных | {count} исправных | {count} исправных",
+      "toolCalls": "Вызовы инструментов (24 ч)",
+      "errorRate": "доля ошибок {count}% | доля ошибок {count}% | доля ошибок {count}% | доля ошибок {count}%"
+    },
+    "recentUsers": {
+      "title": "Недавние пользователи",
+      "empty": "Пользователей пока нет"
+    },
+    "recentActivity": {
+      "title": "Недавняя активность",
+      "empty": "Недавней активности нет",
+      "onServer": "на {server}",
+      "systemUser": "система"
+    },
+    "viewAll": "Все",
+    "loadFailed": "Не удалось загрузить данные панели"
+  },
+  "adminUsers": {
+    "title": "Пользователи",
+    "subtitle": "Управление пользователями и их доступом",
+    "stats": {
+      "total": "Всего пользователей",
+      "active": "Активные",
+      "disabled": "Отключённые"
+    },
+    "empty": "Пользователи не найдены",
+    "searchPlaceholder": "Поиск по email или имени…",
+    "columns": {
+      "user": "Пользователь",
+      "provider": "Провайдер",
+      "groups": "Группы",
+      "lastLogin": "Последний вход",
+      "status": "Статус",
+      "actions": "Действия"
+    },
+    "groupGrant": "Права группы: {group}",
+    "noStoredGroup": "Сохранённая группа отсутствует — применяются права по умолчанию",
+    "none": "нет",
+    "status": {
+      "active": "Активен",
+      "disabled": "Отключён"
+    },
+    "enableUser": "Включить пользователя",
+    "disableUser": "Отключить пользователя",
+    "enable": "Включить",
+    "disable": "Отключить",
+    "viewActivity": "Посмотреть активность пользователя",
+    "activity": "Активность",
+    "noMatch": "Нет пользователей по запросу «{query}»",
+    "loadFailed": "Не удалось загрузить пользователей",
+    "updateFailed": "Не удалось обновить пользователя"
+  },
+  "adminServers": {
+    "title": "Управление серверами",
+    "subtitle": "Управление upstream-серверами MCP. Общие серверы доступны всем пользователям.",
+    "stats": {
+      "total": "Всего",
+      "connected": "Подключено",
+      "shared": "Общие",
+      "disabled": "Отключённые"
+    },
+    "filterPlaceholder": "Фильтр серверов…",
+    "allStatus": "Любой статус",
+    "all": "Все",
+    "enabled": "Включённые",
+    "disabled": "Отключённые",
+    "shared": "Общие",
+    "private": "Личные",
+    "empty": "Серверы не настроены. Добавьте серверы в файле конфигурации.",
+    "columns": {
+      "server": "Сервер",
+      "protocol": "Протокол",
+      "endpoint": "Адрес",
+      "status": "Статус",
+      "sharing": "Доступ",
+      "groups": "Группы",
+      "actions": "Действия"
+    },
+    "badges": {
+      "shared": "общий",
+      "private": "личный",
+      "default": "по умолчанию"
+    },
+    "grantedViaGroup": "Предоставлен через access.group_servers.{group}",
+    "grantedViaDefault": "Предоставлен через access.default_servers (права для пользователей, чьи сохранённые группы не совпали ни с одним ключом)",
+    "disable": "Отключить",
+    "enable": "Включить",
+    "restart": "Перезапустить",
+    "makePrivate": "Сделать личным",
+    "shareWithUsers": "Открыть доступ пользователям",
+    "status": {
+      "connected": "подключено",
+      "disconnected": "отключено"
+    },
+    "messages": {
+      "serverEnabled": "Сервер \"{name}\" включён.",
+      "serverDisabled": "Сервер \"{name}\" отключён.",
+      "serverRestarted": "Сервер \"{name}\" перезапущен.",
+      "serverShared": "Сервер \"{name}\" теперь доступен всем пользователям.",
+      "serverPrivate": "Сервер \"{name}\" теперь личный."
+    },
+    "loadFailed": "Не удалось загрузить серверы",
+    "updateFailed": "Не удалось обновить сервер",
+    "restartFailed": "Не удалось перезапустить сервер"
+  },
+  "userActivity": {
+    "title": "Моя активность",
+    "subtitle": "Вызовы инструментов и активность ваших сессий",
+    "allServers": "Все серверы",
+    "allStatuses": "Все статусы",
+    "status": {
+      "success": "Успех",
+      "error": "Ошибка"
+    },
+    "allTypes": "Все типы",
+    "types": {
+      "toolCall": "Вызовы инструментов",
+      "connection": "Подключения",
+      "auth": "Аутентификация"
+    },
+    "clearFilters": "Сбросить фильтры",
+    "empty": {
+      "title": "Активности пока нет",
+      "hint": "Активность появится здесь, когда вы начнёте пользоваться инструментами"
+    },
+    "columns": {
+      "time": "Время",
+      "tool": "Инструмент",
+      "server": "Сервер",
+      "status": "Статус",
+      "duration": "Длительность"
+    },
+    "pagination": {
+      "showing": "Показано {shown} из {total} записей",
+      "previous": "Назад",
+      "next": "Далее"
+    },
+    "detail": {
+      "title": "Детали активности",
+      "type": "Тип",
+      "status": "Статус",
+      "server": "Сервер",
+      "tool": "Инструмент",
+      "time": "Время",
+      "duration": "Длительность",
+      "error": "Ошибка"
+    },
+    "loadFailed": "Не удалось загрузить активность"
+  },
+  "userDiagnostics": {
+    "title": "Диагностика",
+    "subtitle": "Состояние доступных вам серверов MCP",
+    "stats": {
+      "totalServers": "Всего серверов"
+    },
+    "health": {
+      "healthy": "Исправен",
+      "degraded": "С нарушениями",
+      "unhealthy": "Неисправен"
+    },
+    "empty": {
+      "title": "Серверы не найдены",
+      "hint": "У вас пока нет доступных серверов"
+    },
+    "badges": {
+      "connected": "подключено",
+      "disconnected": "отключено"
+    },
+    "tools": "{count} инструмент | {count} инструмента | {count} инструментов | {count} инструмента",
+    "healthSummary": {
+      "connected": "Подключено",
+      "notConnected": "Не подключено",
+      "disabled": "Отключено"
+    },
+    "actions": {
+      "login": "Войти",
+      "restart": "Перезапустить",
+      "enable": "Включить",
+      "approve": "Одобрить",
+      "viewLogs": "Открыть журналы",
+      "setSecret": "Задать секрет",
+      "configure": "Настроить"
+    },
+    "actionFailed": "Не удалось выполнить действие",
+    "loadFailed": "Не удалось загрузить диагностику"
+  },
+  "userServers": {
+    "title": "Мои серверы",
+    "addPersonal": "Добавить личный сервер",
+    "personal": {
+      "title": "Личные серверы",
+      "empty": "Личных серверов пока нет. Нажмите «Добавить личный сервер», чтобы начать."
+    },
+    "shared": {
+      "title": "Общие серверы",
+      "empty": "Общие серверы недоступны.",
+      "hint": "Администратор может открыть доступ к серверам на странице управления серверами."
+    },
+    "columns": {
+      "server": "Сервер",
+      "protocol": "Протокол",
+      "endpoint": "Адрес",
+      "status": "Статус",
+      "tools": "Инструменты",
+      "actions": "Действия"
+    },
+    "badges": {
+      "shared": "общий"
+    },
+    "status": {
+      "connected": "подключено",
+      "disconnected": "отключено",
+      "disabled": "отключено",
+      "disabledByYou": "отключено вами"
+    },
+    "enable": "Включить",
+    "disable": "Отключить",
+    "remove": "Удалить",
+    "addDialog": {
+      "title": "Добавить личный сервер",
+      "name": "Имя",
+      "protocol": "Протокол",
+      "url": "URL",
+      "command": "Команда",
+      "args": "Аргументы (по одному в строке)",
+      "addServer": "Добавить сервер",
+      "adding": "Добавление…"
+    },
+    "removeDialog": {
+      "title": "Удалить сервер",
+      "confirm": "Вы уверены, что хотите удалить {name}? Это действие нельзя отменить.",
+      "remove": "Удалить"
+    },
+    "loadFailed": "Не удалось загрузить серверы",
+    "updateFailed": "Не удалось обновить сервер",
+    "removeFailed": "Не удалось удалить сервер",
+    "addFailed": "Не удалось добавить сервер"
+  }
+}

@@ -1,0 +1,133 @@
+{
+  "common": {
+    "on": "on",
+    "off": "off",
+    "back": "← Back",
+    "done": "Done",
+    "closeForNow": "Close for now"
+  },
+  "wizard": {
+    "title": "MCPProxy setup",
+    "stepsToDo": "{count} step still to do | {count} steps still to do",
+    "allSet": "You're all set up.",
+    "tabs": {
+      "clients": "Clients",
+      "servers": "Servers",
+      "verify": "Verify"
+    },
+    "relativeTime": {
+      "justNow": "just now",
+      "minutesAgo": "{minutes}m ago",
+      "hoursAgo": "{hours}h ago"
+    },
+    "servers": {
+      "intro": "Pick which servers from your existing AI clients to import. Same name in multiple sources? We auto-rename collisions like {example} so each entry stays distinct.",
+      "approveToFinish": "Approve a server to finish this step.",
+      "serverAdded": "✓ Server added — it's currently in quarantine. Review it in the Review queue after this wizard.",
+      "importedCount": "{count} server imported. | {count} servers imported.",
+      "nextCheck": "Next: check that your client can reach them.",
+      "continueToVerify": "Continue to Verify",
+      "nothingToImport": "Nothing to import",
+      "nothingToImportHint": "We found no MCP servers in your AI clients' configs on this machine — so there is nothing to bring across. Start from the registry instead, or add a server yourself.",
+      "browseRegistry": "Browse the registry",
+      "addManually": "Add a server manually",
+      "securitySummary": "Docker isolation is {docker} and new-server quarantine is {quarantine} by default — {settings}",
+      "dockerOn": "on",
+      "dockerOff": "off",
+      "quarantineOn": "on",
+      "quarantineOff": "off",
+      "dockerNotDetected": "(Docker not detected)",
+      "changeInSettings": "change these in Settings →",
+      "manualAddSummary": "Add a single server manually instead",
+      "openAddServerForm": "Open the add-server form",
+      "serverCountConfigured": "{count} server configured. | {count} servers configured.",
+      "pasteConfig": "Paste a config to import instead"
+    },
+    "verify": {
+      "aiClientConnected": "AI client connected",
+      "handshakeWiring": "Your AI client completed an MCP handshake with mcpproxy, so the wiring is right.",
+      "noToolYet": "It does not yet mean a tool has run.",
+      "recognized": "Recognized: {clients}",
+      "upstream": {
+        "satisfied": "{label} — a tool on one of your MCP servers ran through mcpproxy and returned a result.",
+        "satisfiedLabel": "First upstream tool call",
+        "checking": "Checking whether an upstream tool call has been recorded…",
+        "pendingWithPrompts": "{label} — try the first prompt below, which calls a tool on one of your servers; the rest search and inspect mcpproxy itself.",
+        "pendingNoPrompts": "{label} — approve a server first, then ask your AI client to call one of its tools.",
+        "pendingLabel": "No upstream tool call recorded yet",
+        "unknown": "{label} — the status could not be read or does not say (older core, or direct or code-execution routing). Check Recent activity below.",
+        "unknownLabel": "Cannot tell from here whether a tool has run"
+      },
+      "waitingTitle": "Waiting for your first request",
+      "waitingHint": "Open your AI agent and ask it to call {tool} through mcpproxy. We'll detect the round-trip live.",
+      "listening": "Listening…",
+      "reloadHint": "Reload your client to pick it up",
+      "tryPrompts": "Try one of these prompts",
+      "approveFirst": "Approve a server first — {link}.",
+      "approveFirstLink": "review it on the Servers page",
+      "recentActivity": "Recent activity",
+      "viewAllActivity": "View all in Activity Log →",
+      "activityEmpty": "Once your AI starts calling tools, every request shows up here — and in the {link}.",
+      "activityLog": "Activity Log"
+    },
+    "prompts": {
+      "findTool": "Find a tool on {server} with mcpproxy, then call it.",
+      "searchTools": "Search for MCP tools.",
+      "listServers": "List my upstream MCP servers and their connection status.",
+      "pendingQuarantine": "Show me tools pending quarantine approval in mcpproxy."
+    },
+    "footer": {
+      "tip": "Tip: you can always re-open this from the sidebar's {setup} entry.",
+      "setupEntry": "Setup"
+    },
+    "toasts": {
+      "importCompleteTitle": "Import complete",
+      "importComplete": "{count} server | {count} servers",
+      "importCompleteRenamed": "{count} server ({renamed} renamed) | {count} servers ({renamed} renamed)",
+      "settingsSavedTitle": "Settings saved",
+      "settingsSavedMessage": "Updated",
+      "saveFailedTitle": "Save failed",
+      "clientConnectedTitle": "Client connected",
+      "clientConnectedMessage": "mcpproxy registered in {clientId}",
+      "connectUndoneTitle": "Connect undone",
+      "connectUndoneMessage": "{clientId} restored to its pre-connect state",
+      "serverAddedTitle": "Server added",
+      "serverAddedMessage": "It is in quarantine. Review and approve from the Review queue."
+    },
+    "selectionImport": {
+      "imported": "✓ Imported {count} server {dest} | ✓ Imported {count} servers {dest}",
+      "destQuarantine": "into quarantine",
+      "destActive": "as active",
+      "skipped": "{count} skipped ({label})",
+      "skippedNoReason": "{count} skipped",
+      "failed": "{count} failed",
+      "approveHint": ". Approve from the Servers page.",
+      "someFailed": "Some imports failed: {errors}"
+    },
+    "errors": {
+      "loadClientStatus": "Failed to load client status",
+      "previewFailed": "preview failed",
+      "loadPreviewFailed": "Failed to load preview",
+      "connectFailed": "Failed to connect",
+      "connectedFallback": "Connected {clientId}",
+      "undoFailed": "Failed to undo the connect",
+      "undoneFallback": "Undid the {clientId} connect"
+    },
+    "confirmSkipQuarantine": "Skip quarantine for this import? The imported servers will connect and expose their tools immediately, with no review."
+  },
+  "serversStep": {
+    "awaitingJustImportedOne": "The server you just imported is waiting in quarantine — review its tools before it can run.",
+    "awaitingJustImportedMany": "The {count} servers you just imported are waiting in quarantine — review their tools before they can run.",
+    "awaiting": "{count} server is waiting in quarantine — review its tools before it can run. | {count} servers are waiting in quarantine — review their tools before they can run.",
+    "awaitingIncludingOne": "{count} server is waiting in quarantine, including the one you just imported — review its tools before it can run. | {count} servers are waiting in quarantine, including the one you just imported — review their tools before they can run.",
+    "awaitingIncludingMany": "{count} server is waiting in quarantine, including the {imported} you just imported — review its tools before it can run. | {count} servers are waiting in quarantine, including the {imported} you just imported — review their tools before they can run.",
+    "summaryImported": "{count} server imported | {count} servers imported",
+    "summaryNone": "No servers imported",
+    "summaryRenamed": "{count} renamed",
+    "summarySkipped": "{count} skipped ({reason})"
+  },
+  "store": {
+    "fetchFailed": "Failed to fetch onboarding state",
+    "updateFailed": "Failed to update onboarding state"
+  }
+}

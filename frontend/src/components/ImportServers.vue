@@ -19,24 +19,24 @@
           </label>
         </div>
       </div>
-      <div v-else-if="showEmpty" class="text-sm opacity-70" data-test="detected-import-empty">{{ importedOnce ? 'Nothing left to import — every server in your client configs is on MCPProxy.' : 'No importable servers found in local client configs.' }}</div>
+      <div v-else-if="showEmpty" class="text-sm opacity-70" data-test="detected-import-empty">{{ importedOnce ? t('clients.import.nothingLeft') : t('clients.import.noServers') }}</div>
       <div v-if="detectedError" class="alert alert-error text-sm mt-3">{{ detectedError }}</div>
       <p v-if="detectedMessage && showMessage" class="text-sm mt-3" :class="detectedImportedCount > 0 ? 'text-success' : ''" data-test="detected-import-message">{{ detectedImportedCount > 0 ? '✓ ' : '' }}{{ detectedMessage }}</p>
       <p v-if="detectedSelectedCount" class="text-xs mt-2" data-test="detected-selection-summary">
-        <span class="font-semibold">{{ detectedSelectedCount }}</span> selected
-        <span v-if="detectedRenames.size" class="text-warning"> · {{ detectedRenames.size }} renamed</span>
+        <span class="font-semibold">{{ detectedSelectedCount }}</span> {{ t('clients.import.selected') }}
+        <span v-if="detectedRenames.size" class="text-warning"> · {{ t('clients.import.renamed', { total: detectedRenames.size }) }}</span>
       </p>
       <label v-if="detectedSources.length" class="label cursor-pointer justify-start gap-2 mt-2">
         <input :checked="detectedQuarantine" type="checkbox" class="checkbox checkbox-sm" data-test="footer-quarantine-checkbox" @change="toggleDetectedQuarantine" />
-        <span class="label-text text-sm">Quarantine imported servers for review</span>
+        <span class="label-text text-sm">{{ t('clients.import.quarantine') }}</span>
       </label>
       <button v-if="detectedSources.length" type="button" class="btn btn-primary btn-sm mt-3" :disabled="detectedImporting || detectedSelectedCount === 0" data-test="bulk-import-primary" @click="importDetected">
-        {{ detectedImporting ? 'Importing…' : `Import ${detectedSelectedCount} server${detectedSelectedCount === 1 ? '' : 's'}` }}
+        {{ detectedImporting ? t('clients.import.importing') : t('clients.import.importCount', { count: detectedSelectedCount }, detectedSelectedCount) }}
       </button>
     </template>
     <template v-else>
     <div v-if="canonicalPaths.length > 0" class="mb-4">
-      <label class="label"><span class="label-text font-semibold">Quick import</span></label>
+      <label class="label"><span class="label-text font-semibold">{{ t('clients.import.quickImport') }}</span></label>
       <div class="flex flex-wrap gap-2">
         <button
           v-for="p in canonicalPaths"
@@ -53,25 +53,26 @@
       </div>
     </div>
 
-    <label class="label"><span class="label-text font-semibold">Or paste a config file's content</span></label>
+    <label class="label"><span class="label-text font-semibold">{{ t('clients.import.pasteContent') }}</span></label>
     <textarea
       v-model="content"
       rows="6"
       class="textarea textarea-bordered w-full font-mono text-sm"
       placeholder='{ "mcpServers": { ... } }'
+      data-i18n-ignore
       data-test="import-content-textarea"
     />
     <div class="mt-2">
       <button type="button" class="btn btn-sm" :disabled="loading || !content.trim()" data-test="import-preview-button" @click="() => runPreview()">
-        Preview
+        {{ t('clients.import.preview') }}
       </button>
     </div>
 
-    <div v-if="loading" class="py-3 text-sm text-base-content/70" data-test="import-loading">Detecting servers…</div>
+    <div v-if="loading" class="py-3 text-sm text-base-content/70" data-test="import-loading">{{ t('clients.import.detecting') }}</div>
     <div v-else-if="error" class="alert alert-error text-sm mt-3" data-test="import-error">{{ error }}</div>
 
     <div v-else-if="preview" class="mt-4" data-test="import-preview">
-      <p class="text-sm text-base-content/70 mb-2">{{ preview.format_name }} — {{ preview.imported.length }} server(s) detected</p>
+      <p class="text-sm text-base-content/70 mb-2">{{ t('clients.import.detectedSummary', { format: preview.format_name, total: preview.imported.length }) }}</p>
       <div v-for="(s, i) in preview.imported" :key="s.name" class="flex items-start gap-2 py-1">
         <input v-model="selected[s.name]" type="checkbox" class="checkbox checkbox-sm" :data-test="`import-select-${i}`" />
         <span class="min-w-0">
@@ -85,7 +86,7 @@
       </div>
       <div v-if="addError" class="alert alert-error text-sm mt-3" data-test="import-add-error">{{ addError }}</div>
       <button type="button" class="btn btn-primary mt-3" :disabled="importing || selectedCount === 0" data-test="import-confirm-button" @click="handleImport">
-        {{ importing ? 'Importing…' : `Import ${selectedCount} server(s)` }}
+        {{ importing ? t('clients.import.importing') : t('clients.import.importSelected', { total: selectedCount }) }}
       </button>
     </div>
     </template>
@@ -94,6 +95,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api, { type CanonicalConfigPath } from '@/services/api'
 import type { ImportResponse, ImportedServer } from '@/types'
 import { importSummary } from '@/utils/onboardingServersStep'
@@ -102,6 +104,7 @@ import { importSummary } from '@/utils/onboardingServersStep'
 // this one off; standalone use keeps the first-load empty line.
 const props = withDefaults(defineProps<{ detected?: boolean; showEmpty?: boolean; showMessage?: boolean }>(), { detected: false, showEmpty: true, showMessage: true })
 const emit = defineEmits<{ imported: [count: number, names?: string[]] }>()
+const { t } = useI18n()
 
 const content = ref('')
 const loading = ref(false)
@@ -145,7 +148,7 @@ function detectedRename(source: DetectedSource, name: string) { return detectedR
 function toggleDetectedQuarantine(event: Event) {
   const target = event.target as HTMLInputElement
   const checked = target.checked
-  if (!checked && !window.confirm('Import without quarantine? Servers become active immediately.')) {
+  if (!checked && !window.confirm(t('clients.import.confirmNoQuarantine'))) {
     // `checked` is a one-way binding so a cancelled browser event needs an
     // explicit DOM restore as well as retaining the reactive safe default.
     target.checked = true
@@ -167,7 +170,7 @@ async function loadDetectedSources(clearMessage = true) {
       return { name: path.name, format: path.format, path: path.path, servers, selected: Object.fromEntries(servers.map(server => [server.name, false])), all: false }
     }))
     detectedSources.value = sources.filter(source => source.servers.length > 0)
-  } catch (error) { detectedError.value = error instanceof Error ? error.message : 'Could not discover client configs' }
+  } catch (error) { detectedError.value = error instanceof Error ? error.message : t('clients.import.discoverFailed') }
   finally { detectedLoading.value = false }
 }
 
@@ -197,7 +200,7 @@ async function importDetected() {
       }))
       renamed += Object.keys(rename).length
       const response = await api.importServersFromPath({ path: source.path, format: source.format, server_names, rename: Object.keys(rename).length ? rename : undefined, skip_quarantine: !detectedQuarantine.value })
-      if (!response.success) throw new Error(response.error || `Could not import ${source.name}`)
+      if (!response.success) throw new Error(response.error || t('clients.import.couldNotImport', { name: source.name }))
       imported += response.data?.summary?.imported ?? server_names.length
       importedNames.push(...actuallyImported(response.data, server_names, rename as Record<string, string>))
       skipped.push(...(response.data?.skipped ?? []))
@@ -207,7 +210,7 @@ async function importDetected() {
     importedOnce.value = true
     emit('imported', imported, importedNames)
     await loadDetectedSources(false)
-  } catch (error) { detectedError.value = error instanceof Error ? error.message : 'Import failed' }
+  } catch (error) { detectedError.value = error instanceof Error ? error.message : t('clients.import.importFailed') }
   finally { detectedImporting.value = false }
 }
 
@@ -227,7 +230,7 @@ async function runPreview() {
   try {
     const resp = await api.importServersFromJSON({ content: content.value, preview: true })
     if (!resp.success || !resp.data) {
-      error.value = resp.error || 'Preview failed'
+      error.value = resp.error || t('clients.import.previewFailed')
       preview.value = null
       return
     }
@@ -235,7 +238,7 @@ async function runPreview() {
     for (const key of Object.keys(selected)) delete selected[key]
     for (const s of resp.data.imported) selected[s.name] = true
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Preview failed'
+    error.value = e instanceof Error ? e.message : t('clients.import.previewFailed')
   } finally {
     loading.value = false
   }
@@ -248,7 +251,7 @@ async function importFromPath(path: string) {
   try {
     const resp = await api.importServersFromPath({ path, preview: true })
     if (!resp.success || !resp.data) {
-      error.value = resp.error || 'Preview failed'
+      error.value = resp.error || t('clients.import.previewFailed')
       preview.value = null
       return
     }
@@ -256,7 +259,7 @@ async function importFromPath(path: string) {
     for (const key of Object.keys(selected)) delete selected[key]
     for (const s of resp.data.imported) selected[s.name] = true
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Preview failed'
+    error.value = e instanceof Error ? e.message : t('clients.import.previewFailed')
   } finally {
     loading.value = false
   }
@@ -272,12 +275,12 @@ async function handleImport() {
       ? await api.importServersFromPath({ path: activePath, preview: false, server_names: names })
       : await api.importServersFromJSON({ content: content.value, preview: false, server_names: names })
     if (!resp.success) {
-      addError.value = resp.error || 'Import failed'
+      addError.value = resp.error || t('clients.import.importFailed')
       return
     }
     emit('imported', resp.data?.summary?.imported ?? resp.data?.imported?.length ?? names.length, actuallyImported(resp.data, names))
   } catch (e) {
-    addError.value = e instanceof Error ? e.message : 'Import failed'
+    addError.value = e instanceof Error ? e.message : t('clients.import.importFailed')
   } finally {
     importing.value = false
   }

@@ -9,20 +9,20 @@
       :lock="locks[f.key] ?? null"
       @update:model-value="onChange(f, $event)"
     />
-    <p v-if="!fields.length" class="text-sm text-base-content/50 py-4">No settings match your search.</p>
+    <p v-if="!fields.length" class="text-sm text-base-content/50 py-4">{{ $t('settings.settingsSection.noMatches') }}</p>
 
     <!-- per-section action bar -->
     <div class="flex flex-wrap items-center justify-between gap-2 pt-2" :data-test="`settings-save-row-${sectionId}`">
       <div class="text-sm min-h-[1.25rem]">
         <span v-if="lastResult?.requires_restart" class="text-warning" :data-test="`settings-restart-${sectionId}`">
-          <UiIcon name="alert" class="w-4 h-4 inline" /> Saved — restart required{{ lastResult.restart_reason ? `: ${lastResult.restart_reason}` : '' }}
+          <UiIcon name="alert" class="w-4 h-4 inline" /> {{ $t('settings.settingsSection.savedRestart') }}{{ lastResult.restart_reason ? `: ${lastResult.restart_reason}` : '' }}
         </span>
         <span v-else-if="lastResult" class="text-success" :data-test="`settings-saved-${sectionId}`">
-          ✓ Saved
+          ✓ {{ $t('settings.settingsSection.saved') }}
         </span>
         <span v-else-if="error" class="text-error">{{ error }}</span>
         <span v-else-if="dirtyKeys.length" class="text-base-content/60">
-          {{ dirtyKeys.length }} unsaved change{{ dirtyKeys.length > 1 ? 's' : '' }}
+          {{ $t('settings.settingsSection.unsavedChanges', { count: dirtyKeys.length }) }}
         </span>
       </div>
       <div class="flex items-center gap-2">
@@ -33,7 +33,7 @@
           :data-test="`settings-discard-${sectionId}`"
           @click="discard"
         >
-          Discard
+          {{ $t('settings.settingsSection.discard') }}
         </button>
         <button
           class="btn btn-primary btn-sm"
@@ -42,7 +42,7 @@
           @click="attemptSave"
         >
           <span v-if="saving" class="loading loading-spinner loading-xs"></span>
-          {{ SAVE_CHANGES_LABEL }}
+          {{ saveChangesLabel() }}
         </button>
       </div>
     </div>
@@ -51,14 +51,14 @@
     <dialog ref="confirmEl" class="modal" :data-test="`settings-confirm-${sectionId}`">
       <div class="modal-box">
         <h3 class="font-bold text-lg" :class="pendingInfoOnly ? '' : 'text-error'">
-          {{ pendingInfoOnly ? 'Are you sure?' : 'Confirm sensitive change' }}
+          {{ pendingInfoOnly ? $t('settings.settingsSection.confirmInfoTitle') : $t('settings.settingsSection.confirmDangerTitle') }}
         </h3>
         <ul class="list-disc list-inside text-sm mt-3 space-y-2">
           <li v-for="(m, i) in pendingMessages" :key="i">{{ m }}</li>
         </ul>
         <div class="modal-action">
           <button class="btn btn-sm" @click="cancelConfirm" data-test="settings-confirm-cancel">
-            {{ pendingInfoOnly ? 'Keep it on' : 'Cancel' }}
+            {{ pendingInfoOnly ? $t('settings.settingsSection.keepOn') : $t('common.actions.cancel') }}
           </button>
           <button
             class="btn btn-sm"
@@ -66,11 +66,11 @@
             @click="proceedConfirm"
             data-test="settings-confirm-proceed"
           >
-            {{ pendingInfoOnly ? 'Turn off anyway' : 'Apply anyway' }}
+            {{ pendingInfoOnly ? $t('settings.settingsSection.turnOffAnyway') : $t('settings.settingsSection.applyAnyway') }}
           </button>
         </div>
       </div>
-      <form method="dialog" class="modal-backdrop"><button @click="cancelConfirm">close</button></form>
+      <form method="dialog" class="modal-backdrop"><button @click="cancelConfirm">{{ $t('common.actions.close') }}</button></form>
     </dialog>
   </div>
 </template>
@@ -79,8 +79,9 @@
 import UiIcon from '@/components/UiIcon.vue'
 import { ref, computed, getCurrentInstance } from 'vue'
 import SettingField from './SettingField.vue'
-import { getPath, setPath, buildPartial, validateField, SAVE_CHANGES_LABEL, type SettingField as Field } from '@/views/settings/fields'
+import { getPath, setPath, buildPartial, validateField, saveChangesLabel, type SettingField as Field } from '@/views/settings/fields'
 import { useSystemStore } from '@/stores/system'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 
 const props = withDefaults(
@@ -98,6 +99,7 @@ const props = withDefaults(
 const emit = defineEmits<{ (e: 'saved', changed: string[]): void }>()
 
 const systemStore = useSystemStore()
+const { t } = useI18n()
 const saving = ref(false)
 const error = ref('')
 const lastResult = ref<any>(null)
@@ -225,16 +227,16 @@ async function doSave() {
         dirty.value = {}
         systemStore.addToast({
           type: resp.data.requires_restart ? 'warning' : 'success',
-          title: resp.data.requires_restart ? 'Saved — restart required' : 'Settings saved',
+          title: resp.data.requires_restart ? t('settings.settingsSection.toastRestart') : t('settings.settingsSection.toastSaved'),
           message: (resp.data.changed_fields || keys).join(', '),
         })
         emit('saved', keys)
       }
     } else {
-      error.value = resp.error || 'Failed to save'
+      error.value = resp.error || t('settings.settingsSection.saveFailed')
     }
   } catch (e: any) {
-    error.value = e?.message || 'Failed to save'
+    error.value = e?.message || t('settings.settingsSection.saveFailed')
   } finally {
     saving.value = false
   }

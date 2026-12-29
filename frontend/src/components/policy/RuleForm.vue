@@ -2,11 +2,11 @@
   <div class="space-y-3" :data-test="`${testPrefix}-form`">
     <div class="flex flex-wrap gap-3">
       <label class="form-control w-48">
-        <span class="label-text text-xs font-medium">Rule id</span>
+        <span class="label-text text-xs font-medium">{{ $t('policy.ruleForm.ruleId') }}</span>
         <input :value="modelValue.id" class="input input-bordered input-sm font-mono" :class="fieldIssues('id').length ? 'input-error' : ''" :disabled="disabled" :data-test="`${testPrefix}-id`" @input="set({ id: value($event) })" />
       </label>
       <fieldset class="form-control">
-        <legend class="label-text text-xs font-medium">Effect</legend>
+        <legend class="label-text text-xs font-medium">{{ $t('policy.ruleForm.effect') }}</legend>
         <select :value="modelValue.effect" class="select select-bordered select-sm" :aria-label="'Effect'" :disabled="disabled" :data-test="`${testPrefix}-effect`" @change="set({ effect: value($event) as RuleEffect })">
           <option v-for="e in RULE_EFFECTS" :key="e" :value="e">{{ EFFECT_LABELS[e] }} ({{ e }})</option>
         </select>
@@ -16,29 +16,29 @@
     <p v-for="(m, k) in [...fieldIssues('id'), ...fieldIssues('effect')]" :key="`ie${k}`" role="alert" class="text-error text-xs">{{ m }}</p>
 
     <label class="form-control">
-      <span class="label-text text-xs font-medium">Description (optional)</span>
+      <span class="label-text text-xs font-medium">{{ $t('policy.ruleForm.description') }}</span>
       <input :value="modelValue.description" class="input input-bordered input-sm" :disabled="disabled" :data-test="`${testPrefix}-description`" @input="set({ description: value($event) })" />
     </label>
     <p v-for="(m, k) in fieldIssues('description')" :key="`id${k}`" role="alert" class="text-error text-xs">{{ m }}</p>
 
     <fieldset class="space-y-1">
-      <legend class="label-text text-xs font-medium">Applies to</legend>
+      <legend class="label-text text-xs font-medium">{{ $t('policy.ruleForm.appliesTo') }}</legend>
       <div class="flex flex-wrap gap-3">
-        <label class="label cursor-pointer gap-2 py-0"><input type="radio" class="radio radio-xs" value="tools" :checked="modelValue.selector === 'tools'" :name="`${testPrefix}-selector`" :disabled="disabled" :data-test="`${testPrefix}-selector-tools`" @change="set({ selector: 'tools' })" /><span class="label-text text-sm">These tools</span></label>
-        <label class="label cursor-pointer gap-2 py-0"><input type="radio" class="radio radio-xs" value="match" :checked="modelValue.selector === 'match'" :name="`${testPrefix}-selector`" :disabled="disabled" :data-test="`${testPrefix}-selector-match`" @change="set({ selector: 'match' })" /><span class="label-text text-sm">Every tool of a tier</span></label>
+        <label class="label cursor-pointer gap-2 py-0"><input type="radio" class="radio radio-xs" value="tools" :checked="modelValue.selector === 'tools'" :name="`${testPrefix}-selector`" :disabled="disabled" :data-test="`${testPrefix}-selector-tools`" @change="set({ selector: 'tools' })" /><span class="label-text text-sm">{{ $t('policy.ruleForm.theseTools') }}</span></label>
+        <label class="label cursor-pointer gap-2 py-0"><input type="radio" class="radio radio-xs" value="match" :checked="modelValue.selector === 'match'" :name="`${testPrefix}-selector`" :disabled="disabled" :data-test="`${testPrefix}-selector-match`" @change="set({ selector: 'match' })" /><span class="label-text text-sm">{{ $t('policy.ruleForm.everyToolOfATier') }}</span></label>
       </div>
       <textarea
         v-if="modelValue.selector === 'tools'"
         :value="modelValue.tools"
         rows="2"
         class="textarea textarea-bordered textarea-sm w-full font-mono"
-        placeholder="server:tool, one per line ('*' matches any text)"
-        aria-label="Tools, one server:tool glob per line"
+        :placeholder="$t('policy.ruleForm.toolsPlaceholder')"
+        :aria-label="$t('policy.ruleForm.toolsAria')"
         :disabled="disabled"
         :data-test="`${testPrefix}-tools`"
         @input="set({ tools: value($event) })"
       />
-      <select v-else :value="modelValue.tier" class="select select-bordered select-sm" aria-label="Tier" :disabled="disabled" :data-test="`${testPrefix}-tier`" @change="set({ tier: value($event) })">
+      <select v-else :value="modelValue.tier" class="select select-bordered select-sm" :aria-label="$t('policy.ruleForm.tier')" :disabled="disabled" :data-test="`${testPrefix}-tier`" @change="set({ tier: value($event) })">
         <option v-for="t in TIERS" :key="t" :value="t">{{ t }}</option>
       </select>
       <p v-for="(m, k) in [...fieldIssues('tools'), ...fieldIssues('match')]" :key="`it${k}`" role="alert" class="text-error text-xs">{{ m }}</p>
@@ -48,24 +48,24 @@
     <p v-for="(m, k) in argsGeneral" :key="`ia${k}`" role="alert" class="text-error text-xs" :data-test="`${testPrefix}-args-error`">{{ m }}</p>
 
     <label class="form-control">
-      <span class="label-text text-xs font-medium">Condition (<abbr title="Common Expression Language">CEL</abbr>, optional)</span>
-      <textarea :value="modelValue.when" rows="2" class="textarea textarea-bordered textarea-sm w-full font-mono" :class="fieldIssues('when').length ? 'textarea-error' : ''" placeholder="args.branch != 'main'" :disabled="disabled" :aria-describedby="`${testPrefix}-when-status`" :data-test="`${testPrefix}-when`" @input="set({ when: value($event) })" />
+      <span class="label-text text-xs font-medium">{{ $t('policy.ruleForm.condition') }}<abbr :title="$t('policy.ruleForm.celTitle')">{{ $t('policy.ruleForm.celAbbrev') }}</abbr>{{ $t('policy.ruleForm.optional') }}</span>
+      <textarea :value="modelValue.when" rows="2" class="textarea textarea-bordered textarea-sm w-full font-mono" :class="fieldIssues('when').length ? 'textarea-error' : ''" :placeholder="$t('policy.ruleForm.whenPlaceholder')" :disabled="disabled" :aria-describedby="`${testPrefix}-when-status`" :data-test="`${testPrefix}-when`" @input="set({ when: value($event) })" />
     </label>
     <p :id="`${testPrefix}-when-status`" class="text-xs" aria-live="polite" :data-test="`${testPrefix}-when-status`">
-      <template v-if="!modelValue.when.trim()"><span class="opacity-70">Checked by the server as you type.</span></template>
-      <template v-else-if="validating"><span class="opacity-70">Checking&hellip;</span></template>
+      <template v-if="!modelValue.when.trim()"><span class="opacity-70">{{ $t('policy.ruleForm.checkedAsYouType') }}</span></template>
+      <template v-else-if="validating"><span class="opacity-70">{{ $t('policy.ruleForm.checking') }}</span></template>
       <template v-else-if="fieldIssues('when').length"><span v-for="(m, k) in fieldIssues('when')" :key="k" role="alert" class="text-error block">{{ m }}</span></template>
-      <template v-else-if="validated"><span class="text-success">The server accepts this condition.</span></template>
+      <template v-else-if="validated"><span class="text-success">{{ $t('policy.ruleForm.accepted') }}</span></template>
     </p>
 
     <fieldset v-if="modelValue.effect === 'limit'" class="space-y-1" :data-test="`${testPrefix}-limit`">
-      <legend class="label-text text-xs font-medium">Limit</legend>
+      <legend class="label-text text-xs font-medium">{{ $t('policy.ruleForm.limit') }}</legend>
       <div class="flex flex-wrap items-center gap-2">
-        <input :value="modelValue.limitValue" inputmode="numeric" class="input input-bordered input-sm w-28" aria-label="Calls allowed" :disabled="disabled" :data-test="`${testPrefix}-limit-value`" @input="set({ limitValue: value($event) })" />
-        <span class="text-sm">calls</span>
-        <select :value="modelValue.limitWindow" class="select select-bordered select-sm" aria-label="Window" :disabled="disabled" :data-test="`${testPrefix}-limit-window`" @change="set({ limitWindow: value($event) as RuleForm['limitWindow'] })">
-          <option value="per_minute">per minute</option>
-          <option value="per_hour">per hour</option>
+        <input :value="modelValue.limitValue" inputmode="numeric" class="input input-bordered input-sm w-28" :aria-label="$t('policy.ruleForm.callsAllowed')" :disabled="disabled" :data-test="`${testPrefix}-limit-value`" @input="set({ limitValue: value($event) })" />
+        <span class="text-sm">{{ $t('policy.ruleForm.calls') }}</span>
+        <select :value="modelValue.limitWindow" class="select select-bordered select-sm" :aria-label="$t('policy.ruleForm.window')" :disabled="disabled" :data-test="`${testPrefix}-limit-window`" @change="set({ limitWindow: value($event) as RuleForm['limitWindow'] })">
+          <option value="per_minute">{{ $t('policy.ruleForm.perMinute') }}</option>
+          <option value="per_hour">{{ $t('policy.ruleForm.perHour') }}</option>
         </select>
       </div>
       <p v-for="(m, k) in fieldIssues('limit')" :key="`il${k}`" role="alert" class="text-error text-xs">{{ m }}</p>
@@ -79,6 +79,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import MatcherEditor from './MatcherEditor.vue'
 import { EFFECT_LABELS, RULE_EFFECTS, TIERS, pointerSegments, type FormProblem, type RuleEffect, type RuleForm } from '@/utils/policyRules'
 import type { PolicyIssue } from '@/types/policy'

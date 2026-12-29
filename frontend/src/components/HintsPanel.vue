@@ -35,9 +35,9 @@
                 <button
                   @click="copyToClipboard(section.codeBlock.code)"
                   class="btn btn-xs btn-ghost"
-                  title="Copy to clipboard"
+                  :title="t('misc.hintsPanel.copyToClipboard')"
                 >
-                  <UiIcon name="copy" class="w-4 h-4" /> Copy
+                  <UiIcon name="copy" class="w-4 h-4" /> {{ t('common.actions.copy') }}
                 </button>
               </div>
               <pre class="text-xs overflow-x-auto"><code>{{ section.codeBlock.code }}</code></pre>
@@ -57,6 +57,7 @@
 import UiIcon from '@/components/UiIcon.vue'
 import type { UiIconName } from '@/utils/uiIcons'
 import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 export interface HintSection {
   title?: string
@@ -84,6 +85,8 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   defaultOpen: false
 })
+
+const { t } = useI18n()
 
 const openHints = ref<boolean[]>(
   props.hints.map(() => props.defaultOpen)

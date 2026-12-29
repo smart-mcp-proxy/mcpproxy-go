@@ -10,15 +10,9 @@
     </svg>
     <div class="flex-1 min-w-0 break-words">
       <span>
-        Update available: <span class="font-semibold">{{ latestVersion }}</span>
-        <template v-if="currentVersion"> — you are running {{ currentVersion }}</template
-        ><!-- Spec 079 FR-002: the "N releases / M weeks behind" delta. The
-             clause is rendered by the daemon (updatecheck.FormatBehindSummary)
-             and printed verbatim, so this banner cannot word it differently
-             from status/doctor/the tray — do not rebuild it from the numeric
-             fields. Absent when the delta could not be resolved or the daemon
-             predates it, and the sentence then reads exactly as before. -->
-        <template v-if="behindSummary">, <span data-test="update-banner-behind">{{ behindSummary }}</span></template>.
+        {{ t('misc.updateBanner.updateAvailable') }} <span class="font-semibold">{{ latestVersion }}</span>
+        <template v-if="currentVersion"> {{ t('misc.updateBanner.running', { version: currentVersion }) }}</template
+        ><template v-if="behindSummary">, <span data-test="update-banner-behind">{{ behindSummary }}</span></template>.
       </span>
       <a
         v-if="releaseUrl"
@@ -27,7 +21,7 @@
         rel="noopener noreferrer"
         class="link link-hover underline inline-block max-sm:py-3"
         data-test="update-banner-release-link"
-      >Release notes</a>
+      >{{ t('misc.updateBanner.releaseNotes') }}</a>
       <!-- Spec 079 US2 (FR-009): the exact one-line command for the detected
            install channel, copyable. Absent for channels without a safe
            command (dmg/windows-installer/docker/unknown). Spec 092 FR-020
@@ -43,14 +37,14 @@
         >{{ updateCommand }}</code>
         <button
           class="btn btn-sm btn-ghost btn-square shrink-0 max-sm:h-11 max-sm:w-11"
-          :aria-label="copied ? 'Copied' : 'Copy update command'"
+          :aria-label="copied ? t('misc.updateBanner.copied') : t('misc.updateBanner.copyUpdateCommand')"
           data-test="update-banner-copy"
           @click="copyCommand"
         >
           <svg v-if="!copied" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
           </svg>
-          <span v-else class="text-xs">Copied</span>
+          <span v-else class="text-xs">{{ t('misc.updateBanner.copied') }}</span>
         </button>
       </div>
       <!-- Guidance fallback for channels that intentionally have no safe
@@ -66,7 +60,7 @@
     </div>
     <button
       class="btn btn-sm btn-ghost btn-square shrink-0 max-sm:h-11 max-sm:w-11"
-      aria-label="Dismiss"
+      :aria-label="t('misc.updateBanner.dismiss')"
       data-test="update-banner-dismiss"
       @click="dismiss"
     >
@@ -79,6 +73,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useSystemStore } from '@/stores/system'
 
 // Per-version dismissal key (FR-005): stores the latest_version the user
@@ -87,6 +82,7 @@ import { useSystemStore } from '@/stores/system'
 const STORAGE_KEY = 'update-banner-dismissed-version'
 
 const systemStore = useSystemStore()
+const { t } = useI18n()
 
 // localStorage can throw (blocked storage in embedded/private contexts);
 // degrade to session-only dismissal instead of breaking component setup
@@ -122,18 +118,18 @@ const guidance = computed(() => {
   if (updateCommand.value) return ''
   switch (installChannel.value) {
     case 'dmg':
-      return 'Download the latest DMG from the releases page.'
+      return t('misc.updateBanner.downloadDmg')
     case 'windows-installer':
-      return 'Download the latest Windows installer from the releases page.'
+      return t('misc.updateBanner.downloadWindows')
     case 'docker':
-      return 'Pull or rebuild the newer image for your deployment.'
+      return t('misc.updateBanner.pullDocker')
     case '':
       return ''
     // Spec 092: `tarball` carries `mcpproxy update` for stable AND prerelease
     // offers alike, so it never reaches this switch — the `updateCommand`
     // guard above returns first. Listing it here would be misleading.
     default: // unknown, prerelease-suppressed command channels, …
-      return 'Download the latest release from the releases page.'
+      return t('misc.updateBanner.downloadRelease')
   }
 })
 

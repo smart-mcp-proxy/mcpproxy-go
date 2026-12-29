@@ -2,10 +2,10 @@
   <div class="space-y-6" data-test="profiles-page">
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div>
-        <h1 class="text-3xl font-bold">Profiles</h1>
-        <p class="text-base-content/70 mt-1">Profiles limit which servers and tool tiers a client or token can use.</p>
+        <h1 class="text-3xl font-bold">{{ t('profiles.profilesPage.title') }}</h1>
+        <p class="text-base-content/70 mt-1">{{ t('profiles.profilesPage.subtitle') }}</p>
       </div>
-      <button v-if="!tenant" type="button" class="btn btn-primary" data-test="profiles-add" @click="createOpen = true">Add profile</button>
+      <button v-if="!tenant" type="button" class="btn btn-primary" data-test="profiles-add" @click="createOpen = true">{{ t('profiles.profilesPage.addProfile') }}</button>
     </div>
 
     <PolicyHealthBanner v-if="!tenant" :health="policy?.health" />
@@ -13,7 +13,7 @@
 
     <div v-if="store.error" role="alert" class="alert alert-error" data-test="profiles-error">
       <span>{{ errorText }}</span>
-      <button type="button" class="btn btn-sm" data-test="profiles-retry" @click="store.fetchProfiles()">Retry</button>
+      <button type="button" class="btn btn-sm" data-test="profiles-retry" @click="store.fetchProfiles()">{{ t('common.actions.retry') }}</button>
     </div>
 
     <div v-else-if="store.loading && !store.loaded" class="grid gap-4 grid-cols-1 min-[768px]:grid-cols-2 min-[1280px]:grid-cols-3" aria-busy="true" data-test="profiles-skeleton">
@@ -24,12 +24,12 @@
       <!-- The All servers card is the default everything falls back to. -->
       <article class="card bg-base-100 border border-base-300" data-test="profile-card-all-servers" aria-labelledby="profile-card-title-all-servers">
         <div class="card-body p-4 space-y-2">
-          <h2 id="profile-card-title-all-servers" class="card-title text-base">All servers</h2>
-          <p class="text-sm">Clients and agents with no profile, and anonymous callers when no anonymous profile is set, reach every enabled server.</p>
+          <h2 id="profile-card-title-all-servers" class="card-title text-base">{{ t('profiles.profilesPage.allServers.title') }}</h2>
+          <p class="text-sm">{{ t('profiles.profilesPage.allServers.description') }}</p>
           <p class="text-sm" data-test="profile-anonymous-status">
-            <span class="opacity-70">Anonymous callers</span>
-            {{ store.anonymousProfile ? profileTitle(store.anonymousProfile) : 'unconfined' }}
-            <router-link v-if="!tenant" class="link ml-1" :to="{ path: '/settings', query: { tab: 'security', focus: 'anonymous_profile' } }" data-test="profile-anonymous-link">Change in Settings</router-link>
+            <span class="opacity-70">{{ t('profiles.profilesPage.allServers.anonymousCallers') }}</span>
+            {{ store.anonymousProfile ? profileTitle(store.anonymousProfile) : t('profiles.profilesPage.allServers.unconfined') }}
+            <router-link v-if="!tenant" class="link ml-1" :to="{ path: '/settings', query: { tab: 'security', focus: 'anonymous_profile' } }" data-test="profile-anonymous-link">{{ t('profiles.profilesPage.allServers.changeInSettings') }}</router-link>
           </p>
         </div>
       </article>
@@ -46,8 +46,8 @@
 
       <div v-if="!store.profiles.length" class="card bg-base-100 border border-dashed border-base-300" data-test="profiles-empty">
         <div class="card-body p-4 space-y-2">
-          <p class="text-sm">No profiles yet. Profiles limit which servers and tool tiers a client or token can use.</p>
-          <button v-if="!tenant" type="button" class="btn btn-primary btn-sm self-start" data-test="profiles-create-empty" @click="createOpen = true">Create a profile</button>
+          <p class="text-sm">{{ t('profiles.profilesPage.empty.text') }}</p>
+          <button v-if="!tenant" type="button" class="btn btn-primary btn-sm self-start" data-test="profiles-create-empty" @click="createOpen = true">{{ t('profiles.profilesPage.empty.create') }}</button>
         </div>
       </div>
     </div>
@@ -68,6 +68,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import ProfileCard from '@/components/profiles/ProfileCard.vue'
 import ProfileCreateDialog from '@/components/profiles/ProfileCreateDialog.vue'
 import ProfileDeleteDialog from '@/components/profiles/ProfileDeleteDialog.vue'
@@ -88,6 +89,7 @@ import type { EffectiveToolsResult, ProfileView } from '@/types/api'
 // profiles it can reach, read only and without `used_by`.
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 // Spec 149 T124: an Activity policy_change row links here with ?revision=N
 // (that revision's diff) or ?proposal=<id> (its review).
 const linkedRevision = computed(() => {
@@ -146,8 +148,8 @@ function onPolicyEvent() {
 }
 
 const errorText = computed(() => {
-  if (store.errorStatus === 503) return 'Profile evaluation is unavailable; retry in a moment'
-  return store.error ?? 'Failed to load profiles'
+  if (store.errorStatus === 503) return t('profiles.profilesPage.errors.evaluationUnavailable')
+  return store.error ?? t('profiles.profilesPage.errors.loadFailed')
 })
 
 function profileTitle(name: string): string { return store.titleFor(name) }

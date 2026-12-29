@@ -3,8 +3,8 @@
     <!-- Page Header -->
     <div class="flex flex-wrap justify-between items-center gap-3">
       <div class="min-w-0">
-        <h1 class="text-3xl font-bold">Agent Tokens</h1>
-        <p class="text-base-content/70 mt-1">Create and manage scoped API tokens for AI agents and automation</p>
+        <h1 class="text-3xl font-bold">{{ t('tokens.agentTokens.title') }}</h1>
+        <p class="text-base-content/70 mt-1">{{ t('tokens.agentTokens.subtitle') }}</p>
       </div>
       <div class="flex gap-2">
         <button
@@ -16,7 +16,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
           </svg>
           <span v-if="loading" class="loading loading-spinner loading-sm"></span>
-          {{ loading ? 'Refreshing...' : 'Refresh' }}
+          {{ loading ? t('tokens.agentTokens.refreshing') : t('common.actions.refresh') }}
         </button>
         <button
           @click="openCreateDialog"
@@ -25,7 +25,7 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
           </svg>
-          Create Token
+          {{ t('tokens.agentTokens.createToken') }}
         </button>
       </div>
     </div>
@@ -44,9 +44,9 @@
         :aria-pressed="tokenFilter === 'all'"
         @click="tokenFilter = 'all'"
       >
-        <div class="stat-title">Total Tokens</div>
+        <div class="stat-title">{{ t('tokens.agentTokens.stats.total') }}</div>
         <div class="stat-value">{{ tokens.length }}</div>
-        <div class="stat-desc">All agent tokens</div>
+        <div class="stat-desc">{{ t('tokens.agentTokens.stats.allTokens') }}</div>
       </button>
       <button
         type="button"
@@ -55,9 +55,9 @@
         :aria-pressed="tokenFilter === 'active'"
         @click="tokenFilter = tokenFilter === 'active' ? 'all' : 'active'"
       >
-        <div class="stat-title">Active</div>
+        <div class="stat-title">{{ t('tokens.agentTokens.stats.active') }}</div>
         <div class="stat-value text-success">{{ activeCount }}</div>
-        <div class="stat-desc">Currently valid</div>
+        <div class="stat-desc">{{ t('tokens.agentTokens.stats.currentlyValid') }}</div>
       </button>
       <button
         type="button"
@@ -66,16 +66,16 @@
         :aria-pressed="tokenFilter === 'expired'"
         @click="tokenFilter = tokenFilter === 'expired' ? 'all' : 'expired'"
       >
-        <div class="stat-title">Expired / Revoked</div>
+        <div class="stat-title">{{ t('tokens.agentTokens.stats.expiredOrRevoked') }}</div>
         <div class="stat-value text-warning">{{ expiredOrRevokedCount }}</div>
-        <div class="stat-desc">No longer usable</div>
+        <div class="stat-desc">{{ t('tokens.agentTokens.stats.noLongerUsable') }}</div>
       </button>
     </div>
 
     <!-- Loading State -->
     <div v-if="loading" class="text-center py-12">
       <span class="loading loading-spinner loading-lg"></span>
-      <p class="mt-4">Loading tokens...</p>
+      <p class="mt-4">{{ t('tokens.agentTokens.loading') }}</p>
     </div>
 
     <!-- Error State -->
@@ -84,11 +84,11 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
       </svg>
       <div>
-        <h3 class="font-bold">Failed to load tokens</h3>
+        <h3 class="font-bold">{{ t('tokens.agentTokens.loadFailed') }}</h3>
         <div class="text-sm">{{ error }}</div>
       </div>
       <button @click="refreshTokens" class="btn btn-sm">
-        Try Again
+        {{ t('tokens.common.tryAgain') }}
       </button>
     </div>
 
@@ -97,25 +97,25 @@
       <svg class="w-24 h-24 mx-auto mb-4 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
       </svg>
-      <h3 class="text-xl font-semibold mb-2">No agent tokens yet</h3>
+      <h3 class="text-xl font-semibold mb-2">{{ t('tokens.agentTokens.empty.title') }}</h3>
       <p class="text-base-content/70 mb-4">
-        Create scoped tokens for your AI agents and automated workflows.
+        {{ t('tokens.agentTokens.empty.hint') }}
       </p>
       <button @click="openCreateDialog" class="btn btn-primary">
         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
         </svg>
-        Create Your First Token
+        {{ t('tokens.agentTokens.empty.cta') }}
       </button>
     </div>
 
     <!-- Filter empty state: tokens exist but none match the active filter -->
     <div v-else-if="filteredTokens.length === 0" class="text-center py-12" data-test="tokens-filter-empty">
-      <p class="text-base-content/70 mb-4">
-        No tokens match the <span class="font-semibold">{{ tokenFilter }}</span> filter.
-      </p>
+      <i18n-t keypath="tokens.agentTokens.filterEmpty" tag="p" class="text-base-content/70 mb-4">
+        <template #filter><span class="font-semibold">{{ filterLabel }}</span></template>
+      </i18n-t>
       <button @click="tokenFilter = 'all'" class="btn btn-sm btn-outline">
-        Show all
+        {{ t('tokens.agentTokens.showAll') }}
       </button>
     </div>
 
@@ -126,11 +126,11 @@
       <table class="table w-full max-sm:block">
         <thead class="max-sm:sr-only">
           <tr>
-            <th scope="col">Name</th>
-            <th scope="col">Profile</th>
-            <th scope="col">Expires</th>
-            <th scope="col">Status</th>
-            <th scope="col">Actions</th>
+            <th scope="col">{{ t('tokens.agentTokens.table.name') }}</th>
+            <th scope="col">{{ t('tokens.agentTokens.table.profile') }}</th>
+            <th scope="col">{{ t('tokens.agentTokens.table.expires') }}</th>
+            <th scope="col">{{ t('tokens.agentTokens.table.status') }}</th>
+            <th scope="col">{{ t('tokens.agentTokens.table.actions') }}</th>
           </tr>
         </thead>
         <tbody class="max-sm:block">
@@ -146,7 +146,7 @@
               >{{ token.name }}</button>
               <!-- Spec 134 FR-061: describes the configured limits (own server and permission
                    list), not effective access, which a profile or a lock can narrow further. -->
-              <StateTag v-if="token.legacy_scope" tone="review" class="ml-2" :data-test="`token-legacy-badge-${token.name}`" title="This token carries its own server list and permissions">Own server list</StateTag>
+              <StateTag v-if="token.legacy_scope" tone="review" class="ml-2" :data-test="`token-legacy-badge-${token.name}`" :title="t('tokens.agentTokens.legacyBadge.title')">{{ t('tokens.agentTokens.legacyBadge.text') }}</StateTag>
               <CredentialLifecycle
                 v-if="token.issuer || token.purpose || token.profile_state === 'dangling'"
                 class="mt-1"
@@ -169,62 +169,62 @@
               <!-- Spec 109-l: the Token-row links of the link map (agent rows only;
                    a client credential is filtered as a client, from Clients). -->
               <div v-if="tokenLinksAvailable && !isClientCredential(token)" class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm font-normal">
-                <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`token-row-link-activity-${token.name}`" :aria-label="`Activity for token ${token.name}`" :to="scopeQuery!.linkTo('activity', { view: 'calls', token: token.name, client: '' })">Activity</router-link>
-                <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`token-row-link-usage-${token.name}`" :aria-label="`Usage for token ${token.name}`" :to="scopeQuery!.linkTo('usage', { token: token.name, client: '' })">Usage</router-link>
+                <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`token-row-link-activity-${token.name}`" :aria-label="t('tokens.agentTokens.rowLink.activityAria', { name: token.name })" :to="scopeQuery!.linkTo('activity', { view: 'calls', token: token.name, client: '' })">{{ t('tokens.agentTokens.rowLink.activity') }}</router-link>
+                <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`token-row-link-usage-${token.name}`" :aria-label="t('tokens.agentTokens.rowLink.usageAria', { name: token.name })" :to="scopeQuery!.linkTo('usage', { token: token.name, client: '' })">{{ t('tokens.agentTokens.rowLink.usage') }}</router-link>
               </div>
             </td>
             <td class="align-top max-sm:p-0 max-sm:border-0!">
-              <span class="sm:hidden text-sm text-base-content/70">Profile </span>
+              <span class="sm:hidden text-sm text-base-content/70">{{ t('tokens.agentTokens.mobile.profile') }} </span>
               <span v-if="token.profile_pin" class="badge badge-outline badge-sm max-w-[12rem] min-w-0 justify-start overflow-hidden whitespace-nowrap" :title="profilesStore.titleFor(token.profile_pin)" :data-test="`token-profile-${token.name}`"><span class="truncate">{{ profilesStore.titleFor(token.profile_pin) }}</span></span>
-              <span v-else class="text-base-content/70 text-sm">&mdash;<span class="sr-only">No profile</span></span>
+              <span v-else class="text-base-content/70 text-sm">&mdash;<span class="sr-only">{{ t('tokens.agentTokens.noProfile') }}</span></span>
             </td>
             <td class="align-top whitespace-nowrap max-sm:p-0 max-sm:border-0! text-sm">
-              <span class="sm:hidden text-base-content/70">Expires </span><span :class="{ 'text-warning': isExpiringSoon(token), 'text-error': isExpired(token) && !token.lease }" :data-test="`token-expiry-${token.name}`">
+              <span class="sm:hidden text-base-content/70">{{ t('tokens.agentTokens.mobile.expires') }} </span><span :class="{ 'text-warning': isExpiringSoon(token), 'text-error': isExpired(token) && !token.lease }" :data-test="`token-expiry-${token.name}`">
                 {{ expiryText(token) }}
               </span>
             </td>
             <td class="align-top max-sm:p-0 max-sm:border-0!">
               <span v-if="token.revoked" class="flex flex-col items-start gap-0.5" :data-test="`token-state-${token.name}`">
-                <StateTag tone="error">Revoked</StateTag>
+                <StateTag tone="error">{{ t('tokens.agentTokens.state.revoked') }}</StateTag>
                 <span v-if="token.revoked_at" class="text-xs text-base-content/70 whitespace-nowrap">{{ formatDate(token.revoked_at) }}</span>
               </span>
-              <StateTag v-else-if="isExpired(token) && token.lease" tone="off" :data-test="`token-state-${token.name}`">Lease ended</StateTag>
-              <StateTag v-else-if="isExpired(token)" tone="review">Expired</StateTag>
-              <StateTag v-else tone="ok">Active</StateTag>
+              <StateTag v-else-if="isExpired(token) && token.lease" tone="off" :data-test="`token-state-${token.name}`">{{ t('tokens.agentTokens.state.leaseEnded') }}</StateTag>
+              <StateTag v-else-if="isExpired(token)" tone="review">{{ t('tokens.agentTokens.state.expired') }}</StateTag>
+              <StateTag v-else tone="ok">{{ t('tokens.agentTokens.state.active') }}</StateTag>
             </td>
             <td class="align-top max-sm:p-0 max-sm:border-0!">
               <!-- A client credential is rotated through the staged path on the
                    Clients page, never regenerated or deleted here (Spec 108-i I20). -->
               <div v-if="isClientCredential(token)" class="text-sm" :data-test="`token-client-note-${token.name}`">
-                Client credential for {{ token.client_id }} &mdash;
-                <router-link class="link" :to="{ name: 'clients', query: { focus: token.client_id } }">manage from Clients</router-link>
+                {{ t('tokens.agentTokens.clientCredential', { clientId: token.client_id }) }}
+                <router-link class="link" :to="{ name: 'clients', query: { focus: token.client_id } }">{{ t('tokens.agentTokens.manageFromClients') }}</router-link>
               </div>
               <div v-else class="flex flex-wrap gap-1">
                 <button
                   @click="handleRegenerate(token.name)"
                   :disabled="token.revoked"
                   class="btn btn-xs btn-outline whitespace-nowrap max-sm:min-h-11"
-                  title="Regenerate token secret"
+                  :title="t('tokens.agentTokens.actions.regenerateTitle')"
                 >
                   <UiIcon name="refresh" class="w-4 h-4" />
-                  Regenerate
+                  {{ t('tokens.agentTokens.actions.regenerate') }}
                 </button>
                 <button
                   @click="handleRevoke(token.name)"
                   :disabled="token.revoked"
                   class="btn btn-xs btn-error btn-outline whitespace-nowrap max-sm:min-h-11"
-                  title="Revoke token"
+                  :title="t('tokens.agentTokens.actions.revokeTitle')"
                 >
                   <UiIcon name="x" class="w-4 h-4" />
-                  Revoke
+                  {{ t('tokens.agentTokens.actions.revoke') }}
                 </button>
                 <button
                   v-if="token.revoked || isExpired(token)"
                   @click="handleDelete(token.name)"
                   class="btn btn-xs btn-error btn-outline whitespace-nowrap max-sm:min-h-11"
-                  title="Permanently delete token and free its name for reuse"
+                  :title="t('tokens.agentTokens.actions.deleteTitle')"
                 >
-                  Delete
+                  {{ t('tokens.agentTokens.actions.delete') }}
                 </button>
               </div>
             </td>
@@ -235,21 +235,21 @@
           <tr v-if="expandedToken === token.name" :data-test="`token-detail-${token.name}`" class="max-sm:block">
             <td colspan="5" class="bg-base-200/40 space-y-2 max-sm:block">
               <dl class="flex flex-wrap gap-x-6 gap-y-1 text-sm" :data-test="`token-facts-${token.name}`">
-                <div v-if="token.profile_pin" class="flex gap-2"><dt class="text-base-content/70">Profile id</dt><dd :data-test="`token-profile-id-${token.name}`"><code class="text-sm">{{ token.profile_pin }}</code></dd></div>
-                <div class="flex gap-2"><dt class="text-base-content/70">Kind</dt><dd :data-test="`token-kind-${token.name}`">{{ isClientCredential(token) ? 'Client' : 'Agent' }}</dd></div>
-                <div class="flex gap-2"><dt class="text-base-content/70">Mode</dt><dd>{{ isClientCredential(token) && token.profile_mode ? modeLabel(token.profile_mode) : '—' }}</dd></div>
-                <div class="flex gap-2"><dt class="text-base-content/70">Prefix</dt><dd><code class="text-sm bg-base-200 px-2 py-1 rounded">{{ token.token_prefix }}</code></dd></div>
-                <div class="flex gap-2"><dt class="text-base-content/70">Last used</dt><dd :data-test="`token-last-used-${token.name}`">{{ token.last_used_at ? formatDate(token.last_used_at) : 'Never' }}</dd></div>
+                <div v-if="token.profile_pin" class="flex gap-2"><dt class="text-base-content/70">{{ t('tokens.agentTokens.detail.profileId') }}</dt><dd :data-test="`token-profile-id-${token.name}`"><code class="text-sm">{{ token.profile_pin }}</code></dd></div>
+                <div class="flex gap-2"><dt class="text-base-content/70">{{ t('tokens.agentTokens.detail.kind') }}</dt><dd :data-test="`token-kind-${token.name}`">{{ isClientCredential(token) ? t('tokens.agentTokens.detail.kindClient') : t('tokens.agentTokens.detail.kindAgent') }}</dd></div>
+                <div class="flex gap-2"><dt class="text-base-content/70">{{ t('tokens.agentTokens.detail.mode') }}</dt><dd>{{ isClientCredential(token) && token.profile_mode ? modeLabel(token.profile_mode) : '—' }}</dd></div>
+                <div class="flex gap-2"><dt class="text-base-content/70">{{ t('tokens.agentTokens.detail.prefix') }}</dt><dd><code class="text-sm bg-base-200 px-2 py-1 rounded">{{ token.token_prefix }}</code></dd></div>
+                <div class="flex gap-2"><dt class="text-base-content/70">{{ t('tokens.agentTokens.detail.lastUsed') }}</dt><dd :data-test="`token-last-used-${token.name}`">{{ token.last_used_at ? formatDate(token.last_used_at) : t('tokens.agentTokens.detail.never') }}</dd></div>
               </dl>
               <div class="flex flex-wrap items-center gap-2 text-sm">
-                <span class="text-base-content/70">Servers</span>
+                <span class="text-base-content/70">{{ t('tokens.agentTokens.detail.servers') }}</span>
                 <span v-for="server in token.allowed_servers" :key="server" class="badge badge-outline badge-sm">{{ server }}</span>
-                <span class="text-base-content/70 ml-3">Permissions</span>
+                <span class="text-base-content/70 ml-3">{{ t('tokens.agentTokens.detail.permissions') }}</span>
                 <span v-for="perm in token.permissions" :key="perm" class="badge badge-sm" :class="permissionBadgeClass(perm)">{{ perm }}</span>
               </div>
               <div v-if="token.legacy_scope && !isClientCredential(token)" class="flex flex-wrap items-center gap-2 text-sm" :data-test="`token-migrate-${token.name}`">
-                <span>Migrate: create a new token with a profile.</span>
-                <button type="button" class="btn btn-xs btn-outline max-sm:min-h-11" :data-test="`token-migrate-button-${token.name}`" @click="openMigrateDialog(token)">Create with a profile&hellip;</button>
+                <span>{{ t('tokens.agentTokens.migrate.hint') }}</span>
+                <button type="button" class="btn btn-xs btn-outline max-sm:min-h-11" :data-test="`token-migrate-button-${token.name}`" @click="openMigrateDialog(token)">{{ t('tokens.agentTokens.migrate.cta') }}</button>
               </div>
             </td>
           </tr>
@@ -264,8 +264,8 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
       </svg>
       <div class="flex-1">
-        <h3 class="font-bold">Save this token now!</h3>
-        <p class="text-sm mb-2">This token cannot be retrieved again after you dismiss this message.</p>
+        <h3 class="font-bold">{{ t('tokens.agentTokens.secret.saveNow') }}</h3>
+        <p class="text-sm mb-2">{{ t('tokens.agentTokens.secret.warning') }}</p>
         <div class="flex items-center gap-2">
           <code class="text-sm bg-neutral text-neutral-content px-3 py-2 rounded font-mono break-all">{{ newTokenSecret }}</code>
           <button
@@ -273,29 +273,29 @@
             class="btn btn-sm btn-neutral shrink-0"
             :class="{ 'btn-success': copied }"
           >
-            {{ copied ? 'Copied!' : 'Copy' }}
+            {{ copied ? t('tokens.agentTokens.secret.copied') : t('common.actions.copy') }}
           </button>
         </div>
       </div>
-      <button @click="dismissTokenSecret" class="btn btn-sm btn-ghost shrink-0">Dismiss</button>
+      <button @click="dismissTokenSecret" class="btn btn-sm btn-ghost shrink-0">{{ t('tokens.common.dismiss') }}</button>
     </div>
 
     <!-- Create Token Dialog -->
     <dialog ref="createDialog" class="modal" aria-labelledby="create-token-title">
       <div class="modal-box">
-        <h3 id="create-token-title" class="font-bold text-lg mb-4">Create Agent Token</h3>
+        <h3 id="create-token-title" class="font-bold text-lg mb-4">{{ t('tokens.agentTokens.create.title') }}</h3>
 
         <div class="space-y-4">
           <!-- Name -->
           <div class="form-control">
             <label class="label" for="token-name">
-              <span class="label-text font-medium">Token Name</span>
+              <span class="label-text font-medium">{{ t('tokens.agentTokens.create.name') }}</span>
             </label>
             <input
               id="token-name"
               v-model="createForm.name"
               type="text"
-              placeholder="e.g., ci-pipeline, dev-agent"
+              :placeholder="t('tokens.agentTokens.create.namePlaceholder')"
               class="input input-bordered w-full"
               :class="{ 'input-error': createFormErrors.name }"
             />
@@ -303,14 +303,14 @@
               <span class="label-text-alt text-error">{{ createFormErrors.name }}</span>
             </label>
             <label class="label" v-else>
-              <span class="label-text-alt">Alphanumeric, hyphens, and underscores only</span>
+              <span class="label-text-alt">{{ t('tokens.agentTokens.create.nameHint') }}</span>
             </label>
           </div>
 
           <!-- Profile first (Spec 108-i I20): scope comes from the profile. -->
           <div class="form-control">
             <label class="label" for="token-profile">
-              <span class="label-text font-medium">Profile</span>
+              <span class="label-text font-medium">{{ t('tokens.agentTokens.create.profile') }}</span>
             </label>
             <select
               id="token-profile"
@@ -319,40 +319,40 @@
               :class="{ 'select-error': createFormErrors.profile }"
               data-test="token-profile-select"
             >
-              <option value="" disabled>Choose&hellip;</option>
+              <option value="" disabled>{{ t('tokens.agentTokens.create.choose') }}</option>
               <option v-for="profile in profilesStore.profiles" :key="profile.name" :value="profile.name">{{ profile.title || profile.name }}{{ profile.title ? ` (${profile.name})` : '' }}</option>
-              <option :value="LEGACY">None &mdash; legacy scope</option>
+              <option :value="LEGACY">{{ t('tokens.agentTokens.create.noneLegacy') }}</option>
             </select>
             <label class="label" v-if="createFormErrors.profile">
               <span class="label-text-alt text-error">{{ createFormErrors.profile }}</span>
             </label>
             <label class="label" v-else-if="!profilesStore.hasProfiles">
-              <span class="label-text-alt" data-test="token-no-profiles-hint">Create a profile to scope tokens simply</span>
+              <span class="label-text-alt" data-test="token-no-profiles-hint">{{ t('tokens.agentTokens.create.profileHint') }}</span>
             </label>
           </div>
 
           <!-- Expiry -->
           <div class="form-control">
             <label class="label">
-              <span class="label-text font-medium">Expires In</span>
+              <span class="label-text font-medium">{{ t('tokens.agentTokens.create.expiresIn') }}</span>
             </label>
-            <select v-model="createForm.expiresIn" aria-label="Expires in" class="select select-bordered w-full">
-              <option value="168h">7 days</option>
-              <option value="720h">30 days</option>
-              <option value="2160h">90 days</option>
-              <option value="8760h">365 days</option>
+            <select v-model="createForm.expiresIn" :aria-label="t('tokens.agentTokens.create.expiresInAria')" class="select select-bordered w-full">
+              <option value="168h">{{ t('tokens.agentTokens.create.expiry.days7') }}</option>
+              <option value="720h">{{ t('tokens.agentTokens.create.expiry.days30') }}</option>
+              <option value="2160h">{{ t('tokens.agentTokens.create.expiry.days90') }}</option>
+              <option value="8760h">{{ t('tokens.agentTokens.create.expiry.days365') }}</option>
             </select>
           </div>
 
           <details class="collapse collapse-arrow border border-base-300 rounded-lg" data-test="token-legacy-scope">
-            <summary class="collapse-title text-sm font-medium">Legacy scope (advanced)</summary>
+            <summary class="collapse-title text-sm font-medium">{{ t('tokens.agentTokens.create.legacyTitle') }}</summary>
             <div class="collapse-content space-y-4">
-              <p v-if="!legacyEnabled" class="text-xs text-base-content/60">Choose &ldquo;None &mdash; legacy scope&rdquo; as the profile to set servers and permissions by hand.</p>
+              <p v-if="!legacyEnabled" class="text-xs text-base-content/60">{{ t('tokens.agentTokens.create.legacyHint') }}</p>
               <fieldset :disabled="!legacyEnabled" class="space-y-4">
           <!-- Allowed Servers -->
           <div class="form-control">
             <label class="label">
-              <span class="label-text font-medium">Allowed Servers</span>
+              <span class="label-text font-medium">{{ t('tokens.agentTokens.create.allowedServers') }}</span>
             </label>
             <label class="flex items-center gap-2 cursor-pointer mb-2 px-1">
               <input
@@ -361,15 +361,15 @@
                 @change="toggleAllServers"
                 class="checkbox checkbox-sm checkbox-primary"
               />
-              <span class="text-sm font-medium">All servers</span>
-              <span class="badge badge-ghost badge-xs">wildcard</span>
+              <span class="text-sm font-medium">{{ t('tokens.agentTokens.create.allServers') }}</span>
+              <span class="badge badge-ghost badge-xs">{{ t('tokens.agentTokens.create.wildcard') }}</span>
             </label>
             <div
               v-if="!createForm.allServers"
               class="border border-base-300 rounded-lg p-3 max-h-48 overflow-y-auto space-y-1"
             >
               <div v-if="availableServers.length === 0" class="text-sm text-base-content/50 py-2 text-center">
-                No servers configured
+                {{ t('tokens.agentTokens.create.noServers') }}
               </div>
               <label
                 v-for="server in availableServers"
@@ -386,11 +386,11 @@
                 <span
                   v-if="server.connected"
                   class="badge badge-success badge-xs ml-auto"
-                >connected</span>
+                >{{ t('tokens.agentTokens.create.connected') }}</span>
                 <span
                   v-else
                   class="badge badge-ghost badge-xs ml-auto"
-                >offline</span>
+                >{{ t('tokens.agentTokens.create.offline') }}</span>
               </label>
             </div>
             <label class="label" v-if="!createForm.allServers && createFormErrors.servers">
@@ -401,13 +401,13 @@
           <!-- Permissions -->
           <div class="form-control">
             <label class="label">
-              <span class="label-text font-medium">Permissions</span>
+              <span class="label-text font-medium">{{ t('tokens.agentTokens.create.permissions') }}</span>
             </label>
             <div class="flex flex-col gap-2">
               <label class="flex items-center gap-2 cursor-not-allowed">
                 <input type="checkbox" checked disabled class="checkbox checkbox-sm checkbox-info" />
-                <span class="text-sm">read</span>
-                <span class="badge badge-info badge-xs">always included</span>
+                <span class="text-sm">{{ t('tokens.agentTokens.create.permRead') }}</span>
+                <span class="badge badge-info badge-xs">{{ t('tokens.agentTokens.create.alwaysIncluded') }}</span>
               </label>
               <label class="flex items-center gap-2 cursor-pointer">
                 <input
@@ -415,7 +415,7 @@
                   type="checkbox"
                   class="checkbox checkbox-sm checkbox-warning"
                 />
-                <span class="text-sm">write</span>
+                <span class="text-sm">{{ t('tokens.agentTokens.create.permWrite') }}</span>
               </label>
               <label class="flex items-center gap-2 cursor-pointer">
                 <input
@@ -423,7 +423,7 @@
                   type="checkbox"
                   class="checkbox checkbox-sm checkbox-error"
                 />
-                <span class="text-sm">destructive</span>
+                <span class="text-sm">{{ t('tokens.agentTokens.create.permDestructive') }}</span>
               </label>
             </div>
           </div>
@@ -435,19 +435,19 @@
         </div>
 
         <div class="modal-action">
-          <button @click="closeCreateDialog" class="btn">Cancel</button>
+          <button @click="closeCreateDialog" class="btn">{{ t('common.actions.cancel') }}</button>
           <button
             @click="handleCreate"
             :disabled="creating"
             class="btn btn-primary"
           >
             <span v-if="creating" class="loading loading-spinner loading-sm"></span>
-            {{ creating ? 'Creating...' : 'Create Token' }}
+            {{ creating ? t('tokens.agentTokens.create.creating') : t('tokens.agentTokens.createToken') }}
           </button>
         </div>
       </div>
       <form method="dialog" class="modal-backdrop">
-        <button>close</button>
+        <button>{{ t('tokens.agentTokens.create.close') }}</button>
       </form>
     </dialog>
   </div>
@@ -455,6 +455,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import ScopeChips from '@/components/scope/ScopeChips.vue'
 import { useRoute, useRouter } from 'vue-router'
 import apiClient from '@/services/api'
@@ -475,6 +476,7 @@ import type { ApiError } from '@/services/api'
 import type { AgentTokenInfo, CreateAgentTokenRequest, Server } from '@/types'
 
 const route = useRoute()
+const { t } = useI18n()
 // Spec 134 FR-016: a carried value the build does not list stays visible and removable.
 const scopeUnavailable = computed(() =>
   (['profile', 'token'] as const).filter((name) => typeof route?.query[name] === 'string' && route.query[name] !== '' && !isScopeParamAvailable(name)))
@@ -558,6 +560,8 @@ const filteredTokens = computed(() => {
   return tokens.value
 })
 
+const filterLabel = computed(() => t(`tokens.agentTokens.filters.${tokenFilter.value}`))
+
 // Helper functions
 // A reactive clock: an open page advances lease countdowns and expiry states.
 const now = useNow()
@@ -607,11 +611,11 @@ async function loadTokens(silent = false) {
     if (response.success && response.data) {
       tokens.value = response.data.tokens || []
     } else {
-      error.value = response.error || 'Failed to load tokens'
+      error.value = response.error || t('tokens.agentTokens.loadFailed')
     }
   } catch (err: any) {
     if (ticket !== tokensTicket) return
-    error.value = err.message || 'Failed to load tokens'
+    error.value = err.message || t('tokens.agentTokens.loadFailed')
     console.error('Failed to load tokens:', err)
   } finally {
     if (ticket === tokensTicket) loading.value = false
@@ -655,24 +659,24 @@ async function handleCreate() {
   const name = createForm.value.name.trim()
 
   if (!name) {
-    createFormErrors.value.name = 'Token name is required'
+    createFormErrors.value.name = t('tokens.agentTokens.errors.nameRequired')
     return
   }
 
   if (!/^[a-zA-Z0-9_-]+$/.test(name)) {
-    createFormErrors.value.name = 'Only alphanumeric characters, hyphens, and underscores allowed'
+    createFormErrors.value.name = t('tokens.agentTokens.errors.nameInvalid')
     return
   }
 
   if (!createForm.value.profile) {
-    createFormErrors.value.profile = 'Choose a profile, or "None \u2014 legacy scope"'
+    createFormErrors.value.profile = t('tokens.agentTokens.errors.profileRequired')
     return
   }
 
   const legacy = createForm.value.profile === LEGACY
   // Validate servers (legacy scope only: a profile supplies its own)
   if (legacy && !createForm.value.allServers && createForm.value.selectedServers.length === 0) {
-    createFormErrors.value.servers = 'Select at least one server or choose "All servers"'
+    createFormErrors.value.servers = t('tokens.agentTokens.errors.serversRequired')
     return
   }
 
@@ -704,14 +708,14 @@ async function handleCreate() {
 
       systemStore.addToast({
         type: 'success',
-        title: 'Token Created',
-        message: `Agent token "${name}" created successfully`,
+        title: t('tokens.agentTokens.toasts.createdTitle'),
+        message: t('tokens.agentTokens.toasts.createdMessage', { name }),
       })
     } else {
       systemStore.addToast({
         type: 'error',
-        title: 'Create Failed',
-        message: response.error || 'Failed to create token',
+        title: t('tokens.agentTokens.toasts.createFailedTitle'),
+        message: response.error || t('tokens.agentTokens.toasts.createFailedMessage'),
       })
     }
   } catch (err: any) {
@@ -722,8 +726,8 @@ async function handleCreate() {
     else if (refused.field === 'profile') createFormErrors.value.profile = refused.message
     else systemStore.addToast({
       type: 'error',
-      title: 'Create Failed',
-      message: describeError(err, 'Failed to create token'),
+      title: t('tokens.agentTokens.toasts.createFailedTitle'),
+      message: describeError(err, t('tokens.agentTokens.toasts.createFailedMessage')),
     })
   } finally {
     creating.value = false
@@ -732,7 +736,7 @@ async function handleCreate() {
 
 // Regenerate token
 async function handleRegenerate(name: string) {
-  if (!confirm(`Regenerate the secret for token "${name}"? The old secret will stop working immediately.`)) {
+  if (!confirm(t('tokens.agentTokens.confirms.regenerate', { name }))) {
     return
   }
 
@@ -744,28 +748,28 @@ async function handleRegenerate(name: string) {
 
       systemStore.addToast({
         type: 'success',
-        title: 'Token Regenerated',
-        message: `Token "${name}" has been regenerated. Save the new secret now.`,
+        title: t('tokens.agentTokens.toasts.regeneratedTitle'),
+        message: t('tokens.agentTokens.toasts.regeneratedMessage', { name }),
       })
     } else {
       systemStore.addToast({
         type: 'error',
-        title: 'Regenerate Failed',
-        message: response.error || 'Failed to regenerate token',
+        title: t('tokens.agentTokens.toasts.regenerateFailedTitle'),
+        message: response.error || t('tokens.agentTokens.toasts.regenerateFailedMessage'),
       })
     }
   } catch (err: any) {
     systemStore.addToast({
       type: 'error',
-      title: 'Regenerate Failed',
-      message: err.message || 'Failed to regenerate token',
+      title: t('tokens.agentTokens.toasts.regenerateFailedTitle'),
+      message: err.message || t('tokens.agentTokens.toasts.regenerateFailedMessage'),
     })
   }
 }
 
 // Revoke token
 async function handleRevoke(name: string) {
-  if (!confirm(`Revoke token "${name}"? This action cannot be undone.`)) {
+  if (!confirm(t('tokens.agentTokens.confirms.revoke', { name }))) {
     return
   }
 
@@ -776,28 +780,28 @@ async function handleRevoke(name: string) {
 
       systemStore.addToast({
         type: 'success',
-        title: 'Token Revoked',
-        message: `Token "${name}" has been revoked`,
+        title: t('tokens.agentTokens.toasts.revokedTitle'),
+        message: t('tokens.agentTokens.toasts.revokedMessage', { name }),
       })
     } else {
       systemStore.addToast({
         type: 'error',
-        title: 'Revoke Failed',
-        message: response.error || 'Failed to revoke token',
+        title: t('tokens.agentTokens.toasts.revokeFailedTitle'),
+        message: response.error || t('tokens.agentTokens.toasts.revokeFailedMessage'),
       })
     }
   } catch (err: any) {
     systemStore.addToast({
       type: 'error',
-      title: 'Revoke Failed',
-      message: err.message || 'Failed to revoke token',
+      title: t('tokens.agentTokens.toasts.revokeFailedTitle'),
+      message: err.message || t('tokens.agentTokens.toasts.revokeFailedMessage'),
     })
   }
 }
 
 // Permanently delete a (revoked or expired) token, freeing its name for reuse
 async function handleDelete(name: string) {
-  if (!confirm(`Permanently delete token "${name}"? This removes it completely and frees the name for reuse. This action cannot be undone.`)) {
+  if (!confirm(t('tokens.agentTokens.confirms.delete', { name }))) {
     return
   }
 
@@ -808,21 +812,21 @@ async function handleDelete(name: string) {
 
       systemStore.addToast({
         type: 'success',
-        title: 'Token Deleted',
-        message: `Token "${name}" has been permanently deleted`,
+        title: t('tokens.agentTokens.toasts.deletedTitle'),
+        message: t('tokens.agentTokens.toasts.deletedMessage', { name }),
       })
     } else {
       systemStore.addToast({
         type: 'error',
-        title: 'Delete Failed',
-        message: response.error || 'Failed to delete token',
+        title: t('tokens.agentTokens.toasts.deleteFailedTitle'),
+        message: response.error || t('tokens.agentTokens.toasts.deleteFailedMessage'),
       })
     }
   } catch (err: any) {
     systemStore.addToast({
       type: 'error',
-      title: 'Delete Failed',
-      message: err.message || 'Failed to delete token',
+      title: t('tokens.agentTokens.toasts.deleteFailedTitle'),
+      message: err.message || t('tokens.agentTokens.toasts.deleteFailedMessage'),
     })
   }
 }

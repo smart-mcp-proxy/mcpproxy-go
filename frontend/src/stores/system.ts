@@ -1,9 +1,20 @@
 import { defineStore } from 'pinia'
-import { ref, computed, onScopeDispose, toRaw } from 'vue'
+import { ref, computed, onScopeDispose, toRaw, watch } from 'vue'
 import type { StatusUpdate, Theme, Toast, InfoResponse, RoutingInfo } from '@/types'
 import api from '@/services/api'
 import { oauthEventPayload, routeOAuthEvent } from '@/utils/remoteOAuth'
 import { isScopeParamAvailable, setAvailableFeatures } from '@/composables/useScopeQuery'
+import { i18n, isLocaleLoaded, loadLocaleMessages } from '@/i18n'
+import {
+  LOCALE_STORAGE_KEY,
+  applyDocumentLang,
+  isLocalePreference,
+  readStoredLocalePreference,
+  resolveLocale,
+  type AppLocale,
+  type LocalePreference,
+} from '@/i18n/locale'
+import { DEFAULT_LOCALE } from '@/i18n/supported-locales'
 
 /** Pseudo-theme: follow the operating system's light/dark preference. */
 export const SYSTEM_THEME = 'system'
@@ -11,6 +22,7 @@ export const SYSTEM_THEME = 'system'
 export const SYSTEM_LIGHT_THEME = 'corporate'
 export const SYSTEM_DARK_THEME = 'dark'
 export const THEME_STORAGE_KEY = 'mcpproxy-theme'
+export const LOCALE_PREFERENCE_STORAGE_KEY = LOCALE_STORAGE_KEY
 
 /** `true` when the OS asks for a dark UI (false in environments without matchMedia). */
 export function prefersDarkColorScheme(): boolean {
@@ -38,6 +50,10 @@ export const useSystemStore = defineStore('system', () => {
   const currentTheme = ref<string>(SYSTEM_THEME)
   // The daisyUI theme actually applied to <html data-theme>.
   const resolvedTheme = ref<string>(SYSTEM_LIGHT_THEME)
+  // Language preference mirrors the theme pattern: `auto` follows the
+  // browser, a locale code is an explicit choice persisted in localStorage.
+  const locale = ref<LocalePreference>('auto')
+  const resolvedLocale = computed<AppLocale>(() => resolveLocale(locale.value))
   const sidebarCollapsed = ref<boolean>(
     (() => {
       try {
@@ -320,11 +336,11 @@ export const useSystemStore = defineStore('system', () => {
         const payload = oauthEventPayload(detail)
         window.dispatchEvent(new CustomEvent('mcpproxy:remote-oauth-changed', { detail: payload }))
         if (name === 'oauth.authorization_pending') {
-          const label = String(payload.client_label ?? 'a remote client')
+          const label = String(payload.client_label ?? i18n.global.t('errors.system.remoteClient'))
           addToast({
             type: 'info',
-            title: 'Remote sign-in request',
-            message: `${label} wants to sign in. Open Clients, Remote and type the code shown in the requesting browser.`,
+            title: i18n.global.t('errors.system.remoteSignInTitle'),
+            message: i18n.global.t('errors.system.remoteSignInMessage', { client: label }),
             duration: 15000,
           })
         }
@@ -615,6 +631,45 @@ export const useSystemStore = defineStore('system', () => {
     watchColorScheme()
   }
 
+  // A fast Auto -> English switch must not be overwritten by the slower RU
+  // load it superseded, so only the newest application may commit.
+  let localeGeneration = 0
+
+  /** Applies one preference to vue-i18n; non-EN fragments load on demand. */
+  async function applyLocale(preference: LocalePreference) {
+    const generation = ++localeGeneration
+    const resolved = resolveLocale(preference)
+    if (resolved !== DEFAULT_LOCALE && !isLocaleLoaded(resolved)) {
+      try {
+        await loadLocaleMessages(resolved)
+      } catch {
+        // A failed lazy chunk must not break the app: keep English (FR-008).
+      }
+    }
+    if (generation !== localeGeneration) return
+    i18n.global.locale.value =
+      resolved !== DEFAULT_LOCALE && isLocaleLoaded(resolved) ? resolved : DEFAULT_LOCALE
+  }
+
+  async function setLocale(preference: LocalePreference) {
+    if (!isLocalePreference(preference)) return
+    locale.value = preference
+    try {
+      localStorage.setItem(LOCALE_STORAGE_KEY, preference)
+    } catch {
+      // localStorage unavailable (private browsing, etc.) - keep in-memory
+    }
+    await applyLocale(preference)
+  }
+
+  function loadLocale() {
+    locale.value = readStoredLocalePreference()
+    void applyLocale(locale.value)
+  }
+
+  // <html lang> mirrors whichever locale is actually active (FR-004).
+  watch(() => i18n.global.locale.value, (active) => applyDocumentLang(active as AppLocale))
+
   function toggleSidebar() {
     sidebarCollapsed.value = !sidebarCollapsed.value
     try {
@@ -673,7 +728,7 @@ export const useSystemStore = defineStore('system', () => {
   }
 
   async function checkForUpdates(): Promise<{ ok: boolean; error?: string }> {
-    if (checkingForUpdates.value) return { ok: false, error: 'already checking' }
+    if (checkingForUpdates.value) return { ok: false, error: i18n.global.t('errors.system.updateAlreadyChecking') }
     checkingForUpdates.value = true
     try {
       const response = await api.getInfo({ refresh: true })
@@ -686,8 +741,8 @@ export const useSystemStore = defineStore('system', () => {
         if (!response.data.update) {
           addToast({
             type: 'info',
-            title: 'Update checks are disabled',
-            message: 'Enable update_check in the configuration to check for updates.',
+            title: i18n.global.t('errors.system.updateChecksDisabled'),
+            message: i18n.global.t('errors.system.updateChecksDisabledMessage'),
           })
           return { ok: true }
         }
@@ -698,29 +753,29 @@ export const useSystemStore = defineStore('system', () => {
           // "unknown", never an alarming error state — inform, don't alarm.
           addToast({
             type: 'info',
-            title: 'Could not check for updates',
-            message: 'The update service was unreachable (offline or rate-limited). Try again later.',
+            title: i18n.global.t('errors.system.updateCheckUnreachableTitle'),
+            message: i18n.global.t('errors.system.updateCheckUnreachableMessage'),
           })
           return { ok: false, error: checkErr }
         }
         if (response.data.update?.available) {
           addToast({
             type: 'info',
-            title: 'Update available',
+            title: i18n.global.t('errors.system.updateAvailable'),
             message: response.data.update.latest_version || '',
           })
         } else {
-          addToast({ type: 'success', title: 'You are running the latest version.' })
+          addToast({ type: 'success', title: i18n.global.t('errors.system.updateLatest') })
         }
         return { ok: true }
       }
-      const err = response.error || 'Request failed'
-      addToast({ type: 'error', title: 'Update check failed', message: err })
+      const err = response.error || i18n.global.t('errors.system.requestFailed')
+      addToast({ type: 'error', title: i18n.global.t('errors.system.updateCheckFailed'), message: err })
       return { ok: false, error: err }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
       console.error('Failed to check for updates:', error)
-      addToast({ type: 'error', title: 'Update check failed', message: msg })
+      addToast({ type: 'error', title: i18n.global.t('errors.system.updateCheckFailed'), message: msg })
       return { ok: false, error: msg }
     } finally {
       checkingForUpdates.value = false
@@ -740,8 +795,8 @@ export const useSystemStore = defineStore('system', () => {
     try {
       const response = await api.patchConfig({ [field]: value })
       if (!response.success || !response.data) {
-        const msg = response.error || 'Failed to apply the change'
-        addToast({ type: 'error', title: 'Could not change mode', message: msg })
+        const msg = response.error || i18n.global.t('errors.system.applyFailed')
+        addToast({ type: 'error', title: i18n.global.t('errors.system.changeModeFailed'), message: msg })
         return { ok: false as const, requiresRestart: false, error: msg }
       }
       // Refresh from the server rather than assuming: on the restart path the
@@ -755,7 +810,7 @@ export const useSystemStore = defineStore('system', () => {
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
-      addToast({ type: 'error', title: 'Could not change mode', message: msg })
+      addToast({ type: 'error', title: i18n.global.t('errors.system.changeModeFailed'), message: msg })
       return { ok: false as const, requiresRestart: false, error: msg }
     }
   }
@@ -822,8 +877,9 @@ export const useSystemStore = defineStore('system', () => {
     }
   }
 
-  // Initialize theme on store creation
+  // Initialize theme and locale on store creation
   loadTheme()
+  loadLocale()
 
   return {
     // State
@@ -831,6 +887,8 @@ export const useSystemStore = defineStore('system', () => {
     connected,
     currentTheme,
     resolvedTheme,
+    locale,
+    resolvedLocale,
     toasts,
     themes,
     info,
@@ -865,6 +923,8 @@ export const useSystemStore = defineStore('system', () => {
     disconnectEventSource,
     setTheme,
     loadTheme,
+    setLocale,
+    loadLocale,
     toggleSidebar,
     addToast,
     removeToast,

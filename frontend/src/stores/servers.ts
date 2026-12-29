@@ -4,6 +4,7 @@ import type { Server, LoadingState } from '@/types'
 import api from '@/services/api'
 import { isServerConnected } from '@/utils/health'
 import { openOAuthLogin } from '@/utils/oauthLogin'
+import { i18n } from '@/i18n'
 
 export const useServersStore = defineStore('servers', () => {
   // State
@@ -160,10 +161,10 @@ export const useServersStore = defineStore('servers', () => {
       if (response.success && response.data) {
         applyServerList(response.data.servers, ticket)
       } else {
-        recordError(response.error || 'Failed to fetch servers')
+        recordError(response.error || i18n.global.t('errors.servers.fetchFailed'))
       }
     } catch (error) {
-      recordError(error instanceof Error ? error.message : 'Unknown error')
+      recordError(error instanceof Error ? error.message : i18n.global.t('errors.servers.unknownError'))
     } finally {
       if (!silent) {
         loading.value.loading = false
@@ -192,7 +193,7 @@ export const useServersStore = defineStore('servers', () => {
           server.enabled = false
           server.connecting = false
         }
-        throw new Error(response.error || 'Failed to enable server')
+        throw new Error(response.error || i18n.global.t('errors.servers.enableFailed'))
       }
     } catch (error) {
       console.error('Failed to enable server:', error)
@@ -242,7 +243,7 @@ export const useServersStore = defineStore('servers', () => {
           server.enabled = true
           server.health = prevHealth
         }
-        throw new Error(response.error || 'Failed to disable server')
+        throw new Error(response.error || i18n.global.t('errors.servers.disableFailed'))
       }
     } catch (error) {
       console.error('Failed to disable server:', error)
@@ -268,7 +269,7 @@ export const useServersStore = defineStore('servers', () => {
         }
         return true
       } else {
-        throw new Error(response.error || 'Failed to restart server')
+        throw new Error(response.error || i18n.global.t('errors.servers.restartFailed'))
       }
     } catch (error) {
       console.error('Failed to restart server:', error)
@@ -299,7 +300,7 @@ export const useServersStore = defineStore('servers', () => {
         if (server) {
           server.authenticated = true
         }
-        throw new Error(response.error || 'Failed to trigger OAuth logout')
+        throw new Error(response.error || i18n.global.t('errors.servers.oauthLogoutFailed'))
       }
     } catch (error) {
       console.error('Failed to trigger OAuth logout:', error)
@@ -323,7 +324,7 @@ export const useServersStore = defineStore('servers', () => {
         }
         return true
       } else {
-        throw new Error(response.error || 'Failed to quarantine server')
+        throw new Error(response.error || i18n.global.t('errors.servers.quarantineFailed'))
       }
     } catch (error) {
       console.error('Failed to quarantine server:', error)
@@ -351,7 +352,7 @@ export const useServersStore = defineStore('servers', () => {
         }
         return true
       } else {
-        throw new Error(response.error || 'Failed to approve server')
+        throw new Error(response.error || i18n.global.t('errors.servers.approveFailed'))
       }
     } catch (error) {
       console.error('Failed to approve server via security scanner:', error)
@@ -373,7 +374,7 @@ export const useServersStore = defineStore('servers', () => {
         )
         return true
       } else {
-        throw new Error(response.error || 'Failed to delete server')
+        throw new Error(response.error || i18n.global.t('errors.servers.deleteFailed'))
       }
     } catch (error) {
       console.error('Failed to delete server:', error)
@@ -398,7 +399,7 @@ export const useServersStore = defineStore('servers', () => {
         await fetchServers()
         return true
       } else {
-        throw new Error(response.error || 'Failed to add server')
+        throw new Error(response.error || i18n.global.t('errors.servers.addFailed'))
       }
     } catch (error) {
       console.error('Failed to add server:', error)

@@ -1,62 +1,62 @@
 <template>
-  <section class="space-y-2 rounded border bg-base-100 p-3" style="border-color: var(--ds-border)" aria-label="Server facts" data-test="server-facts">
+  <section class="space-y-2 rounded border bg-base-100 p-3" style="border-color: var(--ds-border)" :aria-label="$t('servers.facts.ariaLabel')" data-test="server-facts">
     <dl class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-x-6 gap-y-2 text-sm">
       <div class="flex items-center gap-1.5 min-w-0" data-test="fact-identity">
-        <dt class="text-base-content/70">Id</dt>
+        <dt class="text-base-content/70">{{ $t('servers.facts.idLabel') }}</dt>
         <dd class="font-mono break-all" data-test="fact-id">{{ server.name }}</dd>
         <template v-if="titleDiffers">
-          <dt class="text-base-content/70 ml-2">Title</dt>
+          <dt class="text-base-content/70 ml-2">{{ $t('servers.facts.titleLabel') }}</dt>
           <dd data-test="fact-title">{{ server.title }}</dd>
         </template>
       </div>
       <div class="flex items-center gap-1.5" data-test="fact-transport">
-        <dt class="text-base-content/70">Transport</dt>
+        <dt class="text-base-content/70">{{ $t('servers.facts.transport') }}</dt>
         <dd>{{ server.protocol }}<span class="text-base-content/70">, {{ connectionText }}</span></dd>
       </div>
       <div v-if="adminState" class="flex items-center gap-1.5" data-test="fact-admin-state">
-        <dt class="text-base-content/70">State</dt>
+        <dt class="text-base-content/70">{{ $t('servers.facts.state') }}</dt>
         <dd><span class="font-medium" :class="adminTone" data-test="server-admin-state">{{ adminState }}</span><span class="text-base-content/70">, <span data-test="server-admin-state-desc">{{ adminStateDesc }}</span></span></dd>
       </div>
       <div v-if="toolCount !== undefined" class="flex items-center gap-1.5" data-test="fact-tools">
-        <dt class="text-base-content/70">Tools</dt>
-        <dd data-test="server-tools-count"><span>{{ toolCount }} available</span><span v-if="(disabledTools ?? 0) > 0" class="text-error">, {{ disabledTools }} disabled{{ server.quarantine?.blocked_count_stale ? ' (stale)' : '' }}</span></dd>
+        <dt class="text-base-content/70">{{ $t('servers.facts.tools') }}</dt>
+        <dd data-test="server-tools-count"><span>{{ $t('servers.facts.toolsAvailable', { count: toolCount }) }}</span><span v-if="(disabledTools ?? 0) > 0" class="text-error">, {{ $t('servers.facts.toolsDisabled', { count: disabledTools ?? 0 }) }}{{ server.quarantine?.blocked_count_stale ? $t('servers.facts.stale') : '' }}</span></dd>
       </div>
       <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 col-span-full" data-test="fact-trust">
-        <dt class="text-base-content/70">Trust mode</dt>
+        <dt class="text-base-content/70">{{ $t('servers.facts.trustMode') }}</dt>
         <dd class="flex items-center gap-1" :title="trust.title">
           <span role="img" :class="['tooltip tooltip-bottom', trust.tone]" :data-tip="trust.title" :title="trust.title" :aria-label="trust.title" data-test="server-trust-mode" :data-trust-invalid="trust.invalid ? 'true' : undefined"><UiIcon name="shield" class="w-4 h-4" /></span>
-          <span data-test="server-facts-trust-label">{{ trust.label }}{{ trust.invalid ? ' (configured value not recognised)' : '' }}</span>
+          <span data-test="server-facts-trust-label">{{ trust.label }}{{ trust.invalid ? $t('servers.facts.trustInvalid') : '' }}</span>
         </dd>
         <dd class="text-base-content/70 w-full" data-test="server-facts-trust-detail">{{ trust.detail }}</dd>
       </div>
       <div v-if="security" class="flex items-center gap-1.5" data-test="fact-scan">
-        <span data-test="server-facts-security" class="flex items-center gap-1.5"><dt class="text-base-content/70">Scan</dt>{{ ' ' }}<dd><span :class="securityToneClass" :data-test="server.quarantined ? 'server-card-quarantine-scan-note' : 'security-scan-badge'">{{ security }}</span></dd></span>
+        <span data-test="server-facts-security" class="flex items-center gap-1.5"><dt class="text-base-content/70">{{ $t('servers.facts.scan') }}</dt>{{ ' ' }}<dd><span :class="securityToneClass" :data-test="server.quarantined ? 'server-card-quarantine-scan-note' : 'security-scan-badge'">{{ security }}</span></dd></span>
       </div>
       <div class="flex items-center gap-1.5" data-test="fact-held">
-        <dt class="text-base-content/70">Held tools</dt>
+        <dt class="text-base-content/70">{{ $t('servers.facts.heldTools') }}</dt>
         <dd data-test="fact-held-counts">
-          <template v-if="held.total > 0"><span :data-test="server.quarantined ? undefined : 'server-facts-held'">{{ held.pending }} pending, {{ held.changed }} changed</span></template>
-          <template v-else>none</template>
+          <template v-if="held.total > 0"><span :data-test="server.quarantined ? undefined : 'server-facts-held'">{{ $t('servers.facts.heldCounts', { pending: held.pending, changed: held.changed }) }}</span></template>
+          <template v-else>{{ $t('servers.facts.none') }}</template>
         </dd>
       </div>
       <div v-if="myServices.length" class="flex flex-wrap items-center gap-1.5" data-test="fact-services">
-        <dt class="text-base-content/70">Depends on</dt>
-        <dd v-for="dep in myServices" :key="dep.name"><router-link to="/services" class="link link-hover font-mono">{{ dep.name }}</router-link> <span v-if="servicesStore.loaded" :class="dep.service ? 'text-base-content/70' : 'text-error'">({{ dep.service ? serviceStateLabel(dep.service.status.state) : 'no such service' }})</span></dd>
+        <dt class="text-base-content/70">{{ $t('servers.facts.dependsOn') }}</dt>
+        <dd v-for="dep in myServices" :key="dep.name"><router-link to="/services" class="link link-hover font-mono">{{ dep.name }}</router-link> <span v-if="servicesStore.loaded" :class="dep.service ? 'text-base-content/70' : 'text-error'">({{ dep.service ? serviceStateLabel(dep.service.status.state) : $t('servers.facts.noSuchService') }})</span></dd>
       </div>
       <div class="flex items-center gap-1.5" data-test="fact-activity">
-        <dt class="sr-only">Activity</dt>
+        <dt class="sr-only">{{ $t('servers.facts.activityLabel') }}</dt>
         <dd><router-link :to="activityLink" class="link link-hover" data-test="fact-activity-link">{{ activityText }}</router-link></dd>
       </div>
       <div v-if="hasDiagnostic" class="flex items-center">
-        <button type="button" class="btn btn-sm btn-outline min-h-11" data-test="open-diagnostic" aria-haspopup="dialog" @click="openDiagnostic">Full diagnostic</button>
+        <button type="button" class="btn btn-sm btn-outline min-h-11" data-test="open-diagnostic" aria-haspopup="dialog" @click="openDiagnostic">{{ $t('servers.facts.fullDiagnostic') }}</button>
       </div>
     </dl>
 
     <!-- The launch line (or URL) on its own row: monospace, wraps cleanly, with Copy. -->
     <div v-if="launchLine" class="flex flex-wrap items-start gap-2 border-t pt-2 text-sm" style="border-color: var(--ds-border)" data-test="fact-launch">
-      <span class="text-base-content/70 shrink-0">{{ server.command ? 'Launch line' : 'URL' }}</span>
+      <span class="text-base-content/70 shrink-0">{{ server.command ? $t('servers.facts.launchLine') : $t('servers.facts.url') }}</span>
       <code class="min-w-0 flex-1 basis-60 break-all whitespace-pre-wrap font-mono text-xs bg-base-200 rounded px-2 py-1" data-test="fact-endpoint">{{ launchLine }}</code>
-      <button type="button" class="btn btn-xs min-h-11 sm:min-h-0" data-test="fact-launch-copy" @click="copyLaunch">{{ launchCopied ? 'Copied' : 'Copy' }}</button>
+      <button type="button" class="btn btn-xs min-h-11 sm:min-h-0" data-test="fact-launch-copy" @click="copyLaunch">{{ launchCopied ? $t('servers.facts.copied') : $t('common.actions.copy') }}</button>
     </div>
 
     <ul v-if="lines.length" class="space-y-1 border-t pt-2" style="border-color: var(--ds-border)" data-test="attention-lines">
@@ -67,8 +67,8 @@
 
     <dialog ref="dialogEl" class="modal" data-test="diagnostic-dialog" aria-labelledby="diag-title" @close="onClose">
       <div v-if="isOpen" class="modal-box max-w-3xl">
-        <h3 id="diag-title" class="font-bold text-lg">Full diagnostic for {{ server.name }}</h3>
-        <p v-if="sections.length === 0" class="py-3 text-base-content/70" data-test="diagnostic-empty">This server reports no diagnostic and no error.</p>
+        <h3 id="diag-title" class="font-bold text-lg">{{ $t('servers.facts.fullDiagnosticFor', { name: server.name }) }}</h3>
+        <p v-if="sections.length === 0" class="py-3 text-base-content/70" data-test="diagnostic-empty">{{ $t('servers.facts.noDiagnostic') }}</p>
         <dl v-else class="py-3 space-y-3 text-sm">
           <div v-for="s in sections" :key="s.label" class="min-w-0">
             <dt class="font-medium">{{ s.label }}</dt>
@@ -76,8 +76,8 @@
           </div>
         </dl>
         <div class="modal-action">
-          <button v-if="sections.length" type="button" class="btn min-h-11" data-test="diagnostic-copy" @click="copy">{{ copied ? 'Copied' : 'Copy' }}</button>
-          <button type="button" class="btn min-h-11" data-test="diagnostic-close" @click="closeDiagnostic">Close</button>
+          <button v-if="sections.length" type="button" class="btn min-h-11" data-test="diagnostic-copy" @click="copy">{{ copied ? $t('servers.facts.copied') : $t('common.actions.copy') }}</button>
+          <button type="button" class="btn min-h-11" data-test="diagnostic-close" @click="closeDiagnostic">{{ $t('common.actions.close') }}</button>
         </div>
       </div>
     </dialog>
@@ -86,6 +86,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import { formatLaunchCommand } from '@/utils/reviewPresentation'
 import type { Server } from '@/types'
@@ -97,6 +98,8 @@ import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ server: Server; primaryAction?: string; primaryLabel?: string; adminState?: string; adminStateDesc?: string; adminTone?: string; toolCount?: number; disabledTools?: number }>()
 defineEmits<{ go: [target: AttentionTarget] }>()
+
+const { t } = useI18n()
 
 const dialogEl = ref<HTMLDialogElement | null>(null)
 const copied = ref(false)
@@ -122,15 +125,19 @@ if (useAuthStore().principalKind !== 'tenant') {
 }
 const sections = computed(() => diagnosticSections(props.server))
 // The dialog is worth opening only when it holds more than the one-line summary the page header already shows
-// (a healthy server's whole diagnostic is "Connected (15 tools)").
-const hasDiagnostic = computed(() => sections.value.some(section => section.label !== 'Summary'))
+// (a healthy server's whole diagnostic is "Connected (15 tools)"). Decided from the payload, not a label, so it
+// stays correct when the section labels are localized.
+const hasDiagnostic = computed(() => {
+  const health = props.server.health
+  return !!(health?.detail || health?.action || props.server.diagnostic || props.server.last_error)
+})
 const lines = computed(() => attentionLines(props.server, { primaryAction: props.primaryAction, primaryLabel: props.primaryLabel }))
 const connectionText = computed(() => {
   const s = props.server
-  if (s.enabled === false) return 'not running (disabled)'
-  if (s.connected) return 'connected'
-  if (s.connecting) return 'connecting'
-  return 'not connected'
+  if (s.enabled === false) return t('servers.facts.connection.disabled')
+  if (s.connected) return t('servers.facts.connection.connected')
+  if (s.connecting) return t('servers.facts.connection.connecting')
+  return t('servers.facts.connection.notConnected')
 })
 const launchLine = computed(() => props.server.command ? formatLaunchCommand(props.server.command, props.server.args ?? []) : (props.server.url || ''))
 const launchCopied = ref(false)
@@ -157,12 +164,15 @@ async function loadActivityStats() {
 }
 onMounted(loadActivityStats)
 watch(() => props.server.name, loadActivityStats)
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 const activityText = computed(() => {
   const c = calls24h.value
-  if (!c) return 'Calls in Activity'
-  const blocked = c.blocked > 0 ? `, ${c.blocked} blocked` : ''
-  return `Last 24 h: ${plural(c.calls, 'call')}, ${plural(c.errors, 'error')}${blocked}`
+  if (!c) return t('servers.facts.callsInActivity')
+  const calls = t('servers.facts.activity.calls', { count: c.calls })
+  const errors = t('servers.facts.activity.errors', { count: c.errors })
+  if (c.blocked > 0) {
+    return t('servers.facts.activity.summaryBlocked', { calls, errors, blocked: t('servers.facts.activity.blocked', { count: c.blocked }) })
+  }
+  return t('servers.facts.activity.summary', { calls, errors })
 })
 const activityLink = computed(() => {
   const base = `/activity?server=${encodeURIComponent(props.server.name)}&from=-24h`

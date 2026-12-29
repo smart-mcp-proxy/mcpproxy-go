@@ -8,7 +8,7 @@
         data-test="activity-active-filters"
         class="flex flex-nowrap items-center gap-2 overflow-x-auto min-w-0 flex-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        <span class="text-xs text-base-content/70 shrink-0">Filters:</span>
+        <span class="text-xs text-base-content/70 shrink-0">{{ t('activity.filters.label') }}</span>
         <button
           v-for="chip in chips"
           :key="chip.key"
@@ -16,7 +16,7 @@
           :data-test="chipTestId(chip)"
           class="badge badge-ghost gap-1 shrink-0 h-8 max-sm:h-11 max-sm:px-3 border border-[var(--ds-border)] hover:bg-base-300"
           :title="chip.title || chip.label"
-          :aria-label="`Remove filter ${chip.label}`"
+          :aria-label="t('activity.filters.remove', { label: chip.label })"
           @click="emit('remove', chip)"
         >
           <span class="max-w-[16rem] truncate">{{ chip.label }}</span>
@@ -33,11 +33,11 @@
           aria-haspopup="dialog"
           :aria-expanded="overflowOpen"
           @click="overflowOpen = !overflowOpen"
-        >All {{ chips.length }} filters</button>
+        >{{ t('activity.filters.allActive', { count: chips.length }, chips.length) }}</button>
         <div
           v-if="overflowOpen"
           role="dialog"
-          aria-label="Active filters"
+          :aria-label="t('activity.filters.activeAria')"
           data-test="activity-filter-overflow-list"
           class="absolute left-0 right-0 sm:left-auto sm:w-96 top-full mt-1 max-h-72 overflow-y-auto p-2 bg-base-100 border border-[var(--ds-border)] rounded-box shadow-lg z-[calc(var(--z-dropdown)+1)] space-y-1"
         >
@@ -47,9 +47,9 @@
               type="button"
               :data-test="`activity-overflow-chip-${chip.kind}`"
               class="btn btn-xs btn-outline max-sm:min-h-11 shrink-0 border-[var(--ds-border)]"
-              :aria-label="`Remove filter ${chip.label}`"
+              :aria-label="t('activity.filters.remove', { label: chip.label })"
               @click="removeFromList(chip)"
-            >Remove</button>
+            >{{ t('activity.filters.removeShort') }}</button>
           </div>
         </div>
       </div>
@@ -59,19 +59,21 @@
         data-test="activity-clear-all"
         class="btn btn-xs btn-ghost max-sm:min-h-11 shrink-0"
         @click="emit('clear-all')"
-      >Clear all</button>
+      >{{ t('activity.filters.clearAll') }}</button>
     </template>
-    <span v-else class="text-xs text-base-content/60" data-test="activity-active-filters-empty">{{ scopeActive ? 'No other filters applied' : 'No filters applied' }}</span>
+    <span v-else class="text-xs text-base-content/60" data-test="activity-active-filters-empty">{{ scopeActive ? t('activity.filters.noneScope') : t('activity.filters.none') }}</span>
   </div>
 </template>
 
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import UiIcon from '@/components/UiIcon.vue'
 import type { ActiveFilterChip } from '@/utils/activity'
 
 // Spec 134 FR-047: the active filters as removable chips in one row, with an
 // overflow control that lists and removes every one of them when they do not fit.
+const { t } = useI18n()
 const props = defineProps<{ chips: ActiveFilterChip[]; scopeActive?: boolean }>()
 const emit = defineEmits<{ (e: 'remove', chip: ActiveFilterChip): void; (e: 'clear-all'): void }>()
 

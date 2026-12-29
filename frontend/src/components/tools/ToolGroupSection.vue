@@ -6,7 +6,7 @@
         class="btn btn-ghost btn-sm min-h-11 min-w-11 px-2"
         :aria-expanded="expanded"
         :aria-controls="bodyId"
-        :aria-label="`${expanded ? 'Collapse' : 'Expand'} ${group.server}`"
+        :aria-label="expanded ? t('tools.group.collapseAria', { server: group.server }) : t('tools.group.expandAria', { server: group.server })"
         data-test="tools-section-toggle"
         @click="emit('toggle')"
       >
@@ -17,7 +17,7 @@
       </h3>
       <StatusPill v-if="info?.status" :status="info.status" :level="info.level" />
       <span class="text-xs text-base-content/70" data-test="tools-section-count">
-        {{ group.total }} tool{{ group.total === 1 ? '' : 's' }}<template v-if="group.tools.length < group.total"> · {{ group.tools.length }} on this page</template>
+        {{ t('tools.group.count', { count: group.total }, group.total) }}<template v-if="group.tools.length < group.total"> · {{ t('tools.group.onThisPage', { total: group.tools.length }) }}</template>
       </span>
     </div>
     <ul v-show="expanded" :id="bodyId" class="divide-y divide-[var(--ds-border)]" data-test="tools-section-body">
@@ -32,7 +32,7 @@
         <input
           type="checkbox"
           class="checkbox checkbox-sm mt-2 shrink-0"
-          :aria-label="`Select tool ${tool.name}`"
+          :aria-label="t('tools.group.selectAria', { name: tool.name })"
           :checked="selectedKeys.has(toolKey(tool))"
           :disabled="viewAsActive"
           :title="viewAsActive ? leaveViewAs : undefined"
@@ -46,17 +46,17 @@
           <p class="text-sm text-base-content/70 truncate min-w-0 md:flex-1 order-last md:order-none" :title="tool.description || undefined" data-test="tool-description">{{ tool.description || '—' }}</p>
           <div class="flex flex-wrap items-center gap-1 md:justify-end md:shrink-0">
             <ToolExceptionLabels :tool="tool" />
-            <span v-if="viewAsAdmin && tool.access?.callable === false" class="text-xs text-base-content/70 whitespace-nowrap" data-test="tool-not-callable">Not callable by this subject</span>
+            <span v-if="viewAsAdmin && tool.access?.callable === false" class="text-xs text-base-content/70 whitespace-nowrap" data-test="tool-not-callable">{{ t('tools.group.notCallable') }}</span>
           </div>
           <div class="flex items-center gap-3 text-xs text-base-content/60 md:shrink-0">
-            <span class="whitespace-nowrap md:w-28" data-test="tool-last-used">Last used: <template v-if="tool.last_used">{{ formatRelativeTime(tool.last_used) }}</template><template v-else>never</template></span>
+            <span class="whitespace-nowrap md:w-28" data-test="tool-last-used">{{ t('tools.group.lastUsed') }}: <template v-if="tool.last_used">{{ formatRelativeTime(tool.last_used) }}</template><template v-else>{{ t('tools.group.never') }}</template></span>
             <button
               type="button"
               class="btn btn-outline btn-sm min-h-11 sm:min-h-8"
-              :aria-label="`Details for ${tool.name}`"
+              :aria-label="t('tools.group.detailsAria', { name: tool.name })"
               data-test="tool-details-button"
               @click="emit('details', tool, $event.currentTarget as HTMLElement)"
-            >Details</button>
+            >{{ t('tools.group.details') }}</button>
           </div>
         </div>
       </li>
@@ -66,6 +66,7 @@
 
 <script setup lang="ts">
 import { useId } from 'vue'
+import { useI18n } from 'vue-i18n'
 import StatusPill from '@/components/StatusPill.vue'
 import UiIcon from '@/components/UiIcon.vue'
 import ToolExceptionLabels from '@/components/tools/ToolExceptionLabels.vue'
@@ -91,6 +92,7 @@ const emit = defineEmits<{
   (e: 'select', tool: GlobalTool): void
   (e: 'details', tool: GlobalTool, opener: HTMLElement): void
 }>()
+const { t } = useI18n()
 
 // A server name may differ from another only by a character an id cannot hold.
 const bodyId = `tools-section-body-${useId()}`

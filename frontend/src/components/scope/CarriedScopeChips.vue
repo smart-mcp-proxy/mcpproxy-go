@@ -8,11 +8,11 @@
       :data-test="`carried-scope-chip-${item.name}`"
     >
       <span>{{ item.label }}</span>
-      <span class="text-xs">&mdash; not applied on this page</span>
+      <span class="text-xs">{{ t('misc.carriedScopeChips.notApplied') }}</span>
       <button
         type="button"
         class="btn btn-ghost btn-xs btn-circle min-h-6 h-6 w-6"
-        :aria-label="`Remove ${item.label} filter (${item.name})`"
+        :aria-label="t('misc.carriedScopeChips.removeAria', { label: item.label, name: item.name })"
         :data-test="`carried-scope-remove-${item.name}`"
         @click="remove(item.name)"
       >
@@ -25,6 +25,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import UiIcon from '@/components/UiIcon.vue'
 import { useScopeLabels, type ScopeName } from '@/composables/useScopeLabels'
 import { pageIdForRouteName, scopeParamAppliesToPage } from '@/composables/useScopeQuery'
@@ -39,6 +40,7 @@ const NAMES: ScopeName[] = ['profile', 'client', 'token']
 
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 const { valueLabel } = useScopeLabels()
 
 const page = computed(() => pageIdForRouteName(route.name, route.query.tab))
@@ -57,8 +59,13 @@ const items = computed(() => {
   return NAMES.filter((name) => queryValue(name) !== '').map((name) => {
     const value = queryValue(name)
     const label = name === 'token' || value === '-'
-      ? `${name === 'profile' ? 'Profile' : name === 'client' ? 'Client' : 'Token'}: ${valueLabel(name, value)}`
-      : `Viewing as ${valueLabel(name, value)}`
+      ? t('misc.carriedScopeChips.scopeLabel', {
+          scope: name === 'profile'
+            ? t('misc.carriedScopeChips.profile')
+            : name === 'client' ? t('misc.carriedScopeChips.client') : t('misc.carriedScopeChips.token'),
+          value: valueLabel(name, value),
+        })
+      : t('misc.carriedScopeChips.viewingAs', { value: valueLabel(name, value) })
     return { name, label }
   })
 })

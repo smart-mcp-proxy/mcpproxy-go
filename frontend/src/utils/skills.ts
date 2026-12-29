@@ -1,5 +1,6 @@
 // Spec 125 (skills over MCP, PR-4a): pure helpers for the Skills tab.
 import type { SkillEntry, SkillFileInfo, SkillContentResponse, SkillsListResponse } from '@/types/api'
+import { i18n } from '@/i18n'
 
 export function skillsChangeIncludesServer(event: Event, serverName: string): boolean {
   const payload = (event as CustomEvent).detail?.payload
@@ -10,12 +11,13 @@ export type SkillTone = 'error' | 'warning' | 'info' | 'success' | 'neutral'
 
 /** The one state chip of a skill: blocked > unusable > changed > pending > approved. */
 export function skillStateChip(entry: Pick<SkillEntry, 'status' | 'blocked'>): { label: string; tone: SkillTone } {
-  if (entry.blocked) return { label: 'Blocked', tone: 'error' }
+  const t = i18n.global.t
+  if (entry.blocked) return { label: t('misc.skills.blocked'), tone: 'error' }
   switch (entry.status) {
-    case 'unusable': return { label: 'Unusable', tone: 'neutral' }
-    case 'changed': return { label: 'Changed', tone: 'warning' }
-    case 'pending': return { label: 'Awaiting review', tone: 'info' }
-    case 'approved': return { label: 'Approved', tone: 'success' }
+    case 'unusable': return { label: t('misc.skills.unusable'), tone: 'neutral' }
+    case 'changed': return { label: t('misc.skills.changed'), tone: 'warning' }
+    case 'pending': return { label: t('misc.skills.awaitingReview'), tone: 'info' }
+    case 'approved': return { label: t('misc.skills.approved'), tone: 'success' }
     default: return { label: entry.status, tone: 'neutral' }
   }
 }
@@ -34,11 +36,11 @@ export function skillStateTone(entry: Pick<SkillEntry, 'status' | 'blocked'>): S
 }
 
 /** The one action of a skill row (FR-036). It opens the skill card, where the guarded decision is made. */
-export function skillRowAction(entry: Pick<SkillEntry, 'status' | 'blocked'>): 'Review' | 'Review changes' | 'View' | 'Unblock' {
-  if (entry.blocked) return 'Unblock'
-  if (entry.status === 'pending') return 'Review'
-  if (entry.status === 'changed') return 'Review changes'
-  return 'View'
+export function skillRowAction(entry: Pick<SkillEntry, 'status' | 'blocked'>): string {
+  if (entry.blocked) return i18n.global.t('misc.skills.unblock')
+  if (entry.status === 'pending') return i18n.global.t('misc.skills.review')
+  if (entry.status === 'changed') return i18n.global.t('misc.skills.reviewChanges')
+  return i18n.global.t('misc.skills.view')
 }
 
 export type FileDiffState = 'added' | 'removed' | 'changed' | 'same'
@@ -110,7 +112,7 @@ export function lineDiff(a: string, b: string, maxCells = LINE_DIFF_MAX_CELLS, m
     // A skip stands for more than LINE_DIFF_CONTEXT lines; a shorter run is shown whole.
     if (n <= keepBefore + keepAfter + LINE_DIFF_CONTEXT) { for (let k = from; k < to; k++) ops.push({ op: 'same', text: x[k] }); return }
     for (let k = from; k < from + keepBefore; k++) ops.push({ op: 'same', text: x[k] })
-    ops.push({ op: 'skip', text: `${n - keepBefore - keepAfter} unchanged lines` })
+    ops.push({ op: 'skip', text: i18n.global.t('misc.skills.unchangedLines', { count: n - keepBefore - keepAfter }) })
     for (let k = to - keepAfter; k < to; k++) ops.push({ op: 'same', text: x[k] })
   }
   const changed = mx.length > 0 || my.length > 0
@@ -153,7 +155,7 @@ export type WholeFileResult =
  * answers another offset. The text read so far is dropped, never joined.
  */
 export const SKILL_CONTENT_CHANGED = 'content_changed'
-export const SKILL_CONTENT_CHANGED_MESSAGE = 'This file changed; reload to review the new version.'
+export const SKILL_CONTENT_CHANGED_MESSAGE = () => i18n.global.t('misc.skills.contentChanged')
 
 /** True when a part is the expected version (digest) at the expected offset. */
 export function skillPartMatches(part: Pick<SkillContentResponse, 'digest' | 'offset'>, expectedDigest: string, expectedOffset: number): boolean {
@@ -172,14 +174,14 @@ export async function readWholeSkillFile(fetchPart: (offset: number) => Promise<
   let offset = 0
   for (let n = 0; n < maxParts; n++) {
     const res = await fetchPart(offset)
-    if (!res.success || !res.data) return { success: false, error: res.error || 'Could not read the file', errorCode: res.errorCode }
+    if (!res.success || !res.data) return { success: false, error: res.error || i18n.global.t('misc.skills.couldNotRead'), errorCode: res.errorCode }
     if (!skillPartMatches(res.data, expectedDigest, offset)) {
-      return { success: false, error: SKILL_CONTENT_CHANGED_MESSAGE, errorCode: SKILL_CONTENT_CHANGED }
+      return { success: false, error: SKILL_CONTENT_CHANGED_MESSAGE(), errorCode: SKILL_CONTENT_CHANGED }
     }
     text += res.data.text
     const next = res.data.next_offset
     if (next === undefined || next === null) return { success: true, text, capped: false }
-    if (next <= offset) return { success: false, error: 'The server returned a part that does not advance' }
+    if (next <= offset) return { success: false, error: i18n.global.t('misc.skills.partNotAdvance') }
     offset = next
   }
   return { success: true, text, capped: true }
@@ -217,26 +219,33 @@ export function skillErrorCode(code: string | undefined, message: string | undef
 
 /** The request a notice answers: the refresh, or one of the writes. */
 export type SkillAction = 'refresh' | 'approve' | 'block' | 'unblock'
-const NOTHING_DONE: Record<SkillAction, string> = {
-  refresh: 'nothing was refreshed', approve: 'nothing was approved', block: 'nothing was blocked', unblock: 'nothing was unblocked',
+const nothingDone = (action: SkillAction): string => {
+  const t = i18n.global.t
+  switch (action) {
+    case 'refresh': return t('misc.skills.nothingRefreshed')
+    case 'approve': return t('misc.skills.nothingApproved')
+    case 'block': return t('misc.skills.nothingBlocked')
+    case 'unblock': return t('misc.skills.nothingUnblocked')
+  }
 }
 
 /** Operator-facing words for a failed skills request, worded for the action it refused. */
 export function skillErrorNotice(code: string | undefined, message: string | undefined, action: SkillAction = 'refresh'): string {
+  const t = i18n.global.t
   switch (skillErrorCode(code, message)) {
     case 'review_out_of_date':
-      return 'This skill changed since you opened it, so nothing was approved. The list was reloaded; review it again.'
+      return t('misc.skills.outOfDate')
     case 'server_replaced':
-      return `This server was removed and added again since you opened it, so ${NOTHING_DONE[action]}. The list was reloaded.`
+      return t('misc.skills.serverReplaced', { done: nothingDone(action) })
     // The refresh codes of POST /skills/refresh (a concurrent refresh is joined, never refused).
     case 'refresh_superseded':
-      return 'The server reconnected during the refresh, so its skills are read again after the reconnect. The list was reloaded.'
+      return t('misc.skills.refreshSuperseded')
     case 'skills_not_supported':
-      return 'This server does not announce the skills extension, so there is nothing to refresh. The list was reloaded.'
+      return t('misc.skills.notSupported')
     case 'skills_disabled':
-      return `Skills over MCP was turned off (enable_skills), so ${NOTHING_DONE[action]}. The list was reloaded.`
+      return t('misc.skills.disabled', { done: nothingDone(action) })
     default:
-      return message || 'The request failed'
+      return message || t('misc.skills.requestFailed')
   }
 }
 
@@ -249,14 +258,15 @@ export function skillErrorNotice(code: string | undefined, message: string | und
  * no listing (the reload failed) or no such skill gives a neutral "Approved.".
  */
 export function skillApprovedNotice(listing: SkillsListResponse | null | undefined, path: string): string {
+  const t = i18n.global.t
   const s = listing?.skills?.find(k => k.path === path)
-  if (!listing || !s) return 'Approved.'
-  if (s.available) return 'Approved. Agents can use this skill now.'
+  if (!listing || !s) return t('misc.skills.approvedShort')
+  if (s.available) return t('misc.skills.approvedAvailable')
   let reason = ''
-  if (!listing.enabled) reason = 'Skills over MCP is turned off (enable_skills).'
-  else if (listing.expose_skills === false) reason = 'this server is excluded from agents (expose_skills: false).'
-  else if (s.blocked) reason = 'the skill is blocked.'
-  else if (!s.listed) reason = 'the server no longer lists this skill.'
-  else if (s.status !== 'approved') reason = `its state is now ${skillStateChip(s).label}.`
-  return reason ? `Approved. Not offered to agents yet: ${reason}` : 'Approved. Not offered to agents yet.'
+  if (!listing.enabled) reason = t('misc.skills.reasonDisabled')
+  else if (listing.expose_skills === false) reason = t('misc.skills.reasonExcluded')
+  else if (s.blocked) reason = t('misc.skills.reasonBlocked')
+  else if (!s.listed) reason = t('misc.skills.reasonNotListed')
+  else if (s.status !== 'approved') reason = t('misc.skills.reasonState', { state: skillStateChip(s).label })
+  return reason ? t('misc.skills.approvedNotOfferedReason', { reason }) : t('misc.skills.approvedNotOffered')
 }

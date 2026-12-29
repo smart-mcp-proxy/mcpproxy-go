@@ -24,7 +24,7 @@
       data-test="hold-verdict-badge"
       class="badge badge-sm badge-outline"
       :class="verdictClass"
-      title="Scan verdict recorded when this tool change was held"
+      :title="t('misc.holdEvidenceBadge.scanVerdictTitle')"
     >{{ verdict.label }}</span>
 
     <!-- Matched signature ids: TPA signatures first and never collapsed. -->
@@ -50,7 +50,7 @@
       data-test="hold-signal-overflow"
       class="text-xs text-base-content/60"
       :title="collapsedTitle"
-    >+{{ chips.collapsedCount }} more</span>
+    >{{ t('misc.holdEvidenceBadge.more', { more: chips.collapsedCount }) }}</span>
 
     <!-- Best-effort link to the server's latest scan report. The query carries
          the FULL RAW signal strings so ScanReport.vue can intersect them with
@@ -62,14 +62,15 @@
       :to="reportLink"
       data-test="hold-evidence-report-link"
       class="link link-primary text-xs"
-      title="Open the server's most recent scan report (best-effort match on the matched signals)"
-    >View scan report</router-link>
+      :title="t('misc.holdEvidenceBadge.viewScanReportTitle')"
+    >{{ t('misc.holdEvidenceBadge.viewScanReport') }}</router-link>
   </div>
 </template>
 
 <script setup lang="ts">
 import UiIcon from '@/components/UiIcon.vue'
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { UiIconName } from '@/utils/uiIcons'
 import {
   parseHoldEvidence,
@@ -92,6 +93,8 @@ const props = defineProps<{
   /** Route path of the server's most recent scan report, when one exists. */
   reportPath?: string | null
 }>()
+
+const { t } = useI18n()
 
 function isParsed(value: HoldEvidenceInput): value is HoldEvidence {
   const candidate = value as HoldEvidence

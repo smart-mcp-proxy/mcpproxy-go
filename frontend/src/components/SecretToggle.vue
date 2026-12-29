@@ -7,11 +7,11 @@
       <div class="flex items-center gap-1">
         <input
           :id="inputId"
-          :aria-label="inputLabel || `${kind === 'env' ? 'Environment variable' : 'Header'} ${name} value`"
+          :aria-label="inputLabel || (kind === 'env' ? t('misc.secretToggle.envValueAria', { name }) : t('misc.secretToggle.headerValueAria', { name }))"
           :type="masked ? 'password' : 'text'"
           class="input input-bordered input-sm w-full font-mono"
           :value="modelValue"
-          :placeholder="mode === 'secret' ? 'Value stored in the OS keyring on Add' : 'Value'"
+          :placeholder="mode === 'secret' ? t('misc.secretToggle.secretPlaceholder') : t('misc.secretToggle.valuePlaceholder')"
           autocomplete="off"
           spellcheck="false"
           data-1p-ignore
@@ -24,15 +24,15 @@
           type="button"
           class="btn btn-ghost btn-xs shrink-0"
           :aria-pressed="revealed"
-          :aria-label="`${revealed ? 'Hide' : 'Show'} ${name} value`"
+          :aria-label="revealed ? t('misc.secretToggle.hideAria', { name }) : t('misc.secretToggle.showAria', { name })"
           data-test="secret-toggle-reveal"
           @click="revealed = !revealed"
         >
-          {{ revealed ? 'Hide' : 'Show' }}
+          {{ revealed ? t('misc.secretToggle.hide') : t('misc.secretToggle.show') }}
         </button>
       </div>
     </div>
-    <div class="join mt-6 shrink-0" role="group" :aria-label="`${name} storage`">
+    <div class="join mt-6 shrink-0" role="group" :aria-label="t('misc.secretToggle.storageAria', { name })">
       <button
         type="button"
         class="btn btn-xs join-item"
@@ -40,18 +40,18 @@
         data-test="secret-toggle-mode-value"
         @click="setMode('value')"
       >
-        Value
+        {{ t('misc.secretToggle.value') }}
       </button>
       <button
         type="button"
         class="btn btn-xs join-item"
         :class="mode === 'secret' ? 'btn-active' : ''"
         :disabled="!keyringAvailable"
-        :title="!keyringAvailable ? keyringReason || 'OS keyring unavailable' : 'Store in the OS keyring'"
+        :title="!keyringAvailable ? keyringReason || t('misc.secretToggle.keyringUnavailable') : t('misc.secretToggle.storeInKeyring')"
         data-test="secret-toggle-mode-secret"
         @click="setMode('secret')"
       >
-        Secret
+        {{ t('misc.secretToggle.secret') }}
       </button>
     </div>
   </div>
@@ -59,6 +59,7 @@
 
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { looksSecret } from '@/utils/secretLike'
 
 // One Value/Secret toggle for a single env var or header field (Spec 109
@@ -82,6 +83,7 @@ interface Props {
   inputLabel?: string
 }
 const props = defineProps<Props>()
+const { t } = useI18n()
 const inputId = `secret-toggle-${useId()}`
 const emit = defineEmits<{
   'update:modelValue': [value: string]

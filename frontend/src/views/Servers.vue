@@ -3,8 +3,8 @@
     <!-- Page Header -->
     <div class="flex flex-wrap justify-between items-center gap-3">
       <div>
-        <h1 class="text-3xl font-bold">Servers</h1>
-        <p class="text-base-content/70 mt-1">Manage upstream MCP servers</p>
+        <h1 class="text-3xl font-bold">{{ $t('servers.list.title') }}</h1>
+        <p class="text-base-content/70 mt-1">{{ $t('servers.list.subtitle') }}</p>
       </div>
       <div class="flex items-center space-x-2">
         <button
@@ -15,7 +15,7 @@
         >
           <UiIcon name="refresh" class="w-5 h-5" />
           <span v-if="serversStore.loading.loading" class="loading loading-spinner loading-sm"></span>
-          {{ serversStore.loading.loading ? 'Refreshing...' : 'Refresh' }}
+          {{ serversStore.loading.loading ? $t('servers.list.refreshing') : $t('common.actions.refresh') }}
         </button>
         <button
           v-if="hasEnabledScanners()"
@@ -26,7 +26,7 @@
         >
           <UiIcon name="shield" class="w-5 h-5" />
           <span v-if="scanAllRunning" class="loading loading-spinner loading-sm"></span>
-          {{ scanAllRunning ? 'Scanning...' : 'Scan All' }}
+          {{ scanAllRunning ? $t('servers.list.scanning') : $t('servers.list.scanAll') }}
         </button>
       </div>
     </div>
@@ -42,7 +42,7 @@
                container, SC-005) with "More filters" at its end, so the list stays
                in the first screen. -->
           <div class="flex items-center gap-2 w-full md:w-auto min-w-0" data-test="servers-chip-row">
-          <div class="flex gap-2 min-w-0 overflow-x-auto md:overflow-visible md:flex-wrap pb-1 md:pb-0" role="group" aria-label="Server filter" data-test="servers-chips">
+          <div class="flex gap-2 min-w-0 overflow-x-auto md:overflow-visible md:flex-wrap pb-1 md:pb-0" role="group" :aria-label="$t('servers.list.filterAria')" data-test="servers-chips">
             <button
               v-for="chip in chips"
               :key="chip.value"
@@ -55,7 +55,7 @@
           </div>
           <details ref="moreFilters" class="dropdown shrink-0" data-test="servers-more-filters">
             <summary class="btn btn-sm btn-outline min-h-11 md:min-h-8" data-test="servers-more-filters-toggle">
-              More filters<span v-if="legacyActiveLabel"> ({{ legacyActiveLabel }})</span>
+              {{ $t('servers.list.moreFilters') }}<span v-if="legacyActiveLabel"> ({{ legacyActiveLabel }})</span>
             </summary>
             <ul class="dropdown-content menu dropdown-end z-[var(--z-dropdown)] bg-base-100 rounded-box shadow-lg border border-base-300 w-64 p-2">
               <li v-for="item in legacyItems" :key="item.value">
@@ -74,8 +74,8 @@
           <input
             v-model="searchQuery"
             type="search"
-            placeholder="Search servers..."
-            aria-label="Search servers"
+            :placeholder="$t('servers.list.searchPlaceholder')"
+            :aria-label="$t('servers.list.searchAria')"
             data-test="servers-search"
             class="input input-bordered input-sm min-h-11 md:min-h-8 w-full sm:w-64"
           />
@@ -83,11 +83,11 @@
       </div>
       <ScopeChips page="servers" :scope-query="scopeQuery" :disabled="disabledScope" :unavailable="scopeUnavailableNames" />
       <p v-if="hasServers" class="text-sm text-base-content/70" data-test="servers-totals">
-        <span data-test="servers-total-count">{{ counts.total }} servers, {{ counts.enabled }} enabled</span>
+        <span data-test="servers-total-count">{{ $t('servers.list.totals.servers', { count: counts.total }) }}, {{ $t('servers.list.totals.enabled', { count: counts.enabled }) }}</span>
         <span> · </span>
         <span data-test="servers-connected-denominator">{{ connectedSummary }}</span>
         <span> · </span>
-        <span data-test="kpi-card-total-tools">{{ totalTools }} tools available</span>
+        <span data-test="kpi-card-total-tools">{{ $t('servers.list.toolsAvailable', { count: totalTools }) }}</span>
       </p>
     </div>
 
@@ -100,27 +100,27 @@
     >
       <UiIcon name="alert" class="w-6 h-6" />
       <div class="flex-1 text-sm">
-        Couldn't refresh the server list — showing the last known state.
+        {{ $t('servers.list.refreshError') }}
         <span class="opacity-70">{{ serversStore.loading.error }}</span>
       </div>
-      <button @click="refreshServers" class="btn btn-sm min-h-11 md:min-h-8">Retry</button>
+      <button @click="refreshServers" class="btn btn-sm min-h-11 md:min-h-8">{{ $t('common.actions.retry') }}</button>
     </div>
 
     <!-- Loading State -->
     <div v-if="serversStore.loading.loading || scopedBusy" class="text-center py-12">
       <span class="loading loading-spinner loading-lg"></span>
-      <p class="mt-4">Loading servers...</p>
+      <p class="mt-4">{{ $t('servers.list.loading') }}</p>
     </div>
 
     <!-- Spec 109-l: the viewed profile does not exist (404) or the scoped list
          failed. An inline message with a way out, never a blanked page. -->
     <div v-else-if="profileActive && scopedNotFound" class="alert alert-warning" role="alert" data-test="servers-profile-not-found">
-      <div class="flex-1 text-sm">Profile not found</div>
-      <button type="button" class="btn btn-sm" data-test="servers-profile-clear" @click="clearProfile">Clear</button>
+      <div class="flex-1 text-sm">{{ $t('servers.list.profileNotFound') }}</div>
+      <button type="button" class="btn btn-sm" data-test="servers-profile-clear" @click="clearProfile">{{ $t('servers.list.clear') }}</button>
     </div>
     <div v-else-if="profileActive && scopedError" class="alert alert-error" role="alert" data-test="servers-profile-error">
       <div class="flex-1 text-sm">{{ scopedError }}</div>
-      <button type="button" class="btn btn-sm" @click="loadScoped(false)">Try Again</button>
+      <button type="button" class="btn btn-sm" @click="loadScoped(false)">{{ $t('servers.list.tryAgain') }}</button>
     </div>
 
     <!-- Error State: the load failed and we have nothing to fall back on.
@@ -135,11 +135,11 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
       </svg>
       <div>
-        <h3 class="font-bold">Failed to load servers</h3>
+        <h3 class="font-bold">{{ $t('servers.list.failedToLoad') }}</h3>
         <div class="text-sm">{{ serversStore.loading.error }}</div>
       </div>
       <button @click="refreshServers" class="btn btn-sm">
-        Try Again
+        {{ $t('servers.list.tryAgain') }}
       </button>
     </div>
 
@@ -152,11 +152,9 @@
       <svg class="w-24 h-24 mx-auto mb-4 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2" />
       </svg>
-      <h3 class="text-xl font-semibold mb-2">No servers yet</h3>
+      <h3 class="text-xl font-semibold mb-2">{{ $t('servers.list.firstRun.title') }}</h3>
       <p class="text-base-content/70 mb-4 max-w-lg mx-auto">
-        Upstream MCP servers are where your tools come from. Add one and MCPProxy
-        indexes its tools, so your AI agent can find them without loading every
-        schema into its context.
+        {{ $t('servers.list.firstRun.description') }}
       </p>
       <div class="flex flex-wrap gap-2 justify-center">
         <button
@@ -167,14 +165,14 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
           </svg>
-          Add Server
+          {{ $t('servers.addServer.title') }}
         </button>
         <router-link
           to="/add-server?tab=catalog"
           class="btn btn-outline"
           data-test="servers-empty-registry"
         >
-          Browse catalog
+          {{ $t('servers.list.firstRun.browseCatalog') }}
         </router-link>
       </div>
       <p class="mt-4 text-sm">
@@ -184,7 +182,7 @@
           data-test="servers-empty-import"
           @click="openImportWizard"
         >
-          Import from your AI client configs
+          {{ $t('servers.list.firstRun.importFromConfigs') }}
         </button>
       </p>
     </div>
@@ -208,18 +206,18 @@
       <svg class="w-24 h-24 mx-auto mb-4 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2" />
       </svg>
-      <h3 class="text-xl font-semibold mb-2">{{ profileActive && !searchQuery && filter === 'all' ? 'No servers in this profile' : 'No servers found' }}</h3>
+      <h3 class="text-xl font-semibold mb-2">{{ profileActive && !searchQuery && filter === 'all' ? $t('servers.list.empty.profileTitle') : $t('servers.list.empty.notFoundTitle') }}</h3>
       <p class="text-base-content/70 mb-4">
-        {{ searchQuery ? 'No servers match your search criteria' : emptyFilterText }}
+        {{ searchQuery ? $t('servers.list.empty.searchNoMatch') : emptyFilterText }}
       </p>
       <button v-if="profileActive && !searchQuery && filter === 'all'" type="button" class="btn btn-outline" data-test="servers-profile-clear" @click="clearProfile">
-        Clear
+        {{ $t('servers.list.clear') }}
       </button>
       <button v-else-if="searchQuery" @click="searchQuery = ''" class="btn btn-outline">
-        Clear Search
+        {{ $t('servers.list.empty.clearSearch') }}
       </button>
       <button v-else @click="selectChip('all')" class="btn btn-outline" data-test="servers-show-all">
-        Show all servers
+        {{ $t('servers.list.empty.showAll') }}
       </button>
     </div>
 
@@ -227,19 +225,19 @@
     <div
       v-else
       role="table"
-      aria-label="Servers"
+      :aria-label="$t('servers.list.title')"
       class="servers-table bg-base-100 rounded-box shadow-sm"
       data-test="servers-table"
       :style="{ '--servers-cols': COLS }"
     >
       <div class="servers-table__head" role="row">
-        <div role="columnheader">Server</div>
-        <div role="columnheader">Status</div>
-        <div role="columnheader">Reason</div>
-        <div role="columnheader">Tools</div>
-        <div role="columnheader">Last call</div>
-        <div role="columnheader"><span class="sr-only">Action</span></div>
-        <div role="columnheader"><span class="sr-only">More</span></div>
+        <div role="columnheader">{{ $t('servers.list.columns.server') }}</div>
+        <div role="columnheader">{{ $t('servers.list.columns.status') }}</div>
+        <div role="columnheader">{{ $t('servers.list.columns.reason') }}</div>
+        <div role="columnheader">{{ $t('servers.list.columns.tools') }}</div>
+        <div role="columnheader">{{ $t('servers.list.columns.lastCall') }}</div>
+        <div role="columnheader"><span class="sr-only">{{ $t('servers.list.columns.action') }}</span></div>
+        <div role="columnheader"><span class="sr-only">{{ $t('servers.list.columns.more') }}</span></div>
       </div>
       <div role="rowgroup">
         <ServerRow
@@ -283,6 +281,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { isScopeParamAvailable, useScopeQuery } from '@/composables/useScopeQuery'
 import { useServersStore } from '@/stores/servers'
@@ -311,6 +310,7 @@ const profilesStore = useProfilesStore()
 const onboardingStore = useOnboardingStore()
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 const scopeQuery = useScopeQuery('servers')
 const searchQuery = ref('')
 const scanAllRunning = ref(false)
@@ -359,14 +359,12 @@ function applyScopeQueryParams() {
 // list (the sidebar, header and Dashboard read it), so a scoped view never
 // leaks into them.
 // ---------------------------------------------------------------------------
-const UNATTRIBUTED_NOTE = 'Unattributed applies to Activity and Usage only'
-
 const profileScopeAvailable = computed(() => isScopeParamAvailable('profile'))
 const profileValue = computed(() => scopeQuery.state.profile ?? '')
 const profileChipVisible = computed(() => scopeQuery.chips.value.some(chip => chip.name === 'profile'))
 const disabledScope = computed<Record<string, string>>(() => {
   const out: Record<string, string> = {}
-  if (profileValue.value === '-' && profileScopeAvailable.value) out.profile = UNATTRIBUTED_NOTE
+  if (profileValue.value === '-' && profileScopeAvailable.value) out.profile = t('servers.list.unattributedNote')
   return out
 })
 
@@ -418,14 +416,14 @@ async function loadScoped(silent: boolean) {
       scopedServers.value = response.data.servers ?? []
     } else {
       scopedServers.value = []
-      scopedError.value = response.error || 'Failed to load servers'
+      scopedError.value = response.error || t('servers.list.failedToLoad')
     }
   } catch (err) {
     if (seq !== scopedSeq) return
     scopedServers.value = []
     const status = (err as { status?: number } | null)?.status
     if (status === 404) scopedNotFound.value = true
-    else scopedError.value = err instanceof Error ? err.message : 'Failed to load servers'
+    else scopedError.value = err instanceof Error ? err.message : t('servers.list.failedToLoad')
   } finally {
     if (seq === scopedSeq) scopedLoading.value = false
   }
@@ -522,8 +520,8 @@ const connectedSummary = computed(() => {
   // (Spec 134 FR-012); the transport-connected count is the Connected filter.
   const { online, notOnline } = counts.value
   const enabled = online + notOnline
-  if (enabled === 0) return 'no servers enabled'
-  return `${online} of ${enabled} enabled online`
+  if (enabled === 0) return t('servers.list.noServersEnabled')
+  return t('servers.list.connectedRatio', { online, enabled })
 })
 
 // FR-023: the filter in force, from the URL (`status` legacy, `filter` chip) or
@@ -549,16 +547,16 @@ const filter = computed<ServerFilter>(() => resolveFilter({
 }))
 
 const chips = computed<{ value: ServerChip; label: string; count: number }[]>(() => [
-  { value: 'not-online', label: 'Not online', count: counts.value.notOnline },
-  { value: 'all', label: 'All', count: counts.value.total },
-  { value: 'online', label: 'Online', count: counts.value.online },
-  { value: 'disabled', label: 'Disabled', count: counts.value.disabled },
+  { value: 'not-online', label: t('servers.list.chips.notOnline'), count: counts.value.notOnline },
+  { value: 'all', label: t('servers.list.chips.all'), count: counts.value.total },
+  { value: 'online', label: t('servers.list.chips.online'), count: counts.value.online },
+  { value: 'disabled', label: t('servers.list.chips.disabled'), count: counts.value.disabled },
 ])
 const legacyItems = computed<{ value: LegacyServerFilter; label: string; count: number; note?: string }[]>(() => [
-  { value: 'connected', label: 'Connected', count: counts.value.connected },
-  { value: 'enabled', label: 'Enabled', count: counts.value.enabled },
-  { value: 'quarantined', label: 'Quarantined', count: counts.value.quarantined, note: 'Need security review' },
-  { value: 'needs_review', label: 'Needs review', count: counts.value.needsReview },
+  { value: 'connected', label: t('servers.list.legacy.connected'), count: counts.value.connected },
+  { value: 'enabled', label: t('servers.list.legacy.enabled'), count: counts.value.enabled },
+  { value: 'quarantined', label: t('servers.list.legacy.quarantined'), count: counts.value.quarantined, note: t('servers.list.legacy.needSecurityReview') },
+  { value: 'needs_review', label: t('servers.list.legacy.needsReview'), count: counts.value.needsReview },
 ])
 const legacyActiveLabel = computed(() => legacyItems.value.find(i => i.value === filter.value)?.label ?? '')
 
@@ -575,17 +573,17 @@ function selectLegacy(value: LegacyServerFilter) {
   if (moreFilters.value) moreFilters.value.open = false
 }
 
-const EMPTY_TEXT: Record<ServerFilter, string> = {
-  all: 'No servers available',
-  'not-online': 'No enabled servers are offline',
-  online: 'No servers are online',
-  disabled: 'No servers are disabled',
-  connected: 'No connected servers available',
-  enabled: 'No enabled servers available',
-  quarantined: 'No quarantined servers available',
-  needs_review: 'No servers need review',
-}
-const emptyFilterText = computed(() => EMPTY_TEXT[filter.value])
+const EMPTY_TEXT = computed<Record<ServerFilter, string>>(() => ({
+  all: t('servers.list.emptyFilter.all'),
+  'not-online': t('servers.list.emptyFilter.notOnline'),
+  online: t('servers.list.emptyFilter.online'),
+  disabled: t('servers.list.emptyFilter.disabled'),
+  connected: t('servers.list.emptyFilter.connected'),
+  enabled: t('servers.list.emptyFilter.enabled'),
+  quarantined: t('servers.list.emptyFilter.quarantined'),
+  needs_review: t('servers.list.emptyFilter.needsReview'),
+}))
+const emptyFilterText = computed(() => EMPTY_TEXT.value[filter.value])
 
 // One shared clock for "last call" ages (a per-row timer would be 300 timers).
 const nowMs = ref(Date.now())
@@ -609,21 +607,21 @@ async function scanAllServers() {
     if (res.success) {
       systemStore.addToast({
         type: 'success',
-        title: 'Batch Scan Started',
-        message: 'Scanning all servers. Check the Security page for progress.',
+        title: t('servers.list.toast.batchStartedTitle'),
+        message: t('servers.list.toast.batchStartedMessage'),
       })
     } else {
       systemStore.addToast({
         type: 'error',
-        title: 'Scan Failed',
-        message: res.error || 'Failed to start batch scan',
+        title: t('servers.list.toast.scanFailedTitle'),
+        message: res.error || t('servers.list.toast.batchScanStartFailed'),
       })
     }
   } catch (e: any) {
     systemStore.addToast({
       type: 'error',
-      title: 'Scan Failed',
-      message: e.message || 'Failed to start batch scan',
+      title: t('servers.list.toast.scanFailedTitle'),
+      message: e.message || t('servers.list.toast.batchScanStartFailed'),
     })
   } finally {
     scanAllRunning.value = false
@@ -635,25 +633,25 @@ const serversHints = computed<Hint[]>(() => {
   return [
     {
       icon: 'plus',
-      title: 'Add New MCP Servers',
-      description: 'Multiple ways to add servers to MCPProxy',
+      title: t('servers.list.hints.addServers.title'),
+      description: t('servers.list.hints.addServers.description'),
       sections: [
         {
-          title: 'Add HTTP/HTTPS server',
+          title: t('servers.list.hints.addServers.httpTitle'),
           codeBlock: {
             language: 'bash',
             code: `# Add a remote MCP server\nmcpproxy call tool --tool-name=upstream_servers \\\n  --json_args='{"operation":"add","name":"my-server","url":"https://api.example.com/mcp","protocol":"http","enabled":true}'`
           }
         },
         {
-          title: 'Add stdio server (npx)',
+          title: t('servers.list.hints.addServers.stdioNpxTitle'),
           codeBlock: {
             language: 'bash',
             code: `# Add an npm-based MCP server\nmcpproxy call tool --tool-name=upstream_servers \\\n  --json_args='{"operation":"add","name":"filesystem","command":"npx","args_json":"[\\"@modelcontextprotocol/server-filesystem\\"]","protocol":"stdio","enabled":true}'`
           }
         },
         {
-          title: 'Add stdio server (uvx)',
+          title: t('servers.list.hints.addServers.stdioUvxTitle'),
           codeBlock: {
             language: 'bash',
             code: `# Add a Python-based MCP server\nmcpproxy call tool --tool-name=upstream_servers \\\n  --json_args='{"operation":"add","name":"python-server","command":"uvx","args_json":"[\\"mcp-server-package\\"]","protocol":"stdio","enabled":true}'`
@@ -663,25 +661,25 @@ const serversHints = computed<Hint[]>(() => {
     },
     {
       icon: 'wrench',
-      title: 'Manage Servers via CLI',
-      description: 'Common server management operations',
+      title: t('servers.list.hints.manage.title'),
+      description: t('servers.list.hints.manage.description'),
       sections: [
         {
-          title: 'List all servers',
+          title: t('servers.list.hints.manage.listTitle'),
           codeBlock: {
             language: 'bash',
             code: `# View all upstream servers\nmcpproxy upstream list`
           }
         },
         {
-          title: 'Enable/disable server',
+          title: t('servers.list.hints.manage.toggleTitle'),
           codeBlock: {
             language: 'bash',
             code: `# Disable a server\nmcpproxy call tool --tool-name=upstream_servers \\\n  --json_args='{"operation":"update","name":"server-name","enabled":false}'\n\n# Enable a server\nmcpproxy call tool --tool-name=upstream_servers \\\n  --json_args='{"operation":"update","name":"server-name","enabled":true}'`
           }
         },
         {
-          title: 'Remove server',
+          title: t('servers.list.hints.manage.removeTitle'),
           codeBlock: {
             language: 'bash',
             code: `# Delete a server\nmcpproxy call tool --tool-name=upstream_servers \\\n  --json_args='{"operation":"delete","name":"server-name"}'`
@@ -691,16 +689,16 @@ const serversHints = computed<Hint[]>(() => {
     },
     {
       icon: 'bot',
-      title: 'Use LLM Agents to Manage Servers',
-      description: 'Let AI agents help you configure MCPProxy',
+      title: t('servers.list.hints.agents.title'),
+      description: t('servers.list.hints.agents.description'),
       sections: [
         {
-          title: 'Example LLM prompts',
+          title: t('servers.list.hints.agents.promptsTitle'),
           list: [
-            'Add the GitHub MCP server from @modelcontextprotocol/server-github to my configuration',
-            'Show me all quarantined servers and help me review them',
-            'Disable all servers that haven\'t been used in the last 24 hours',
-            'Find and add MCP servers for working with Slack'
+            t('servers.list.hints.agents.prompt1'),
+            t('servers.list.hints.agents.prompt2'),
+            t('servers.list.hints.agents.prompt3'),
+            t('servers.list.hints.agents.prompt4')
           ]
         }
       ]

@@ -11,7 +11,7 @@ import { makeClient, makeProfile } from './fixtures/profiles108i'
 
 vi.mock('@/services/api', () => ({
   default: {
-    hasAPIKey: vi.fn(() => true), getProfile: vi.fn(), getPolicy: vi.fn(async () => ({ revision: 0 })), getProfiles: vi.fn(), getProfileEffectiveTools: vi.fn(),
+    hasAPIKey: vi.fn(() => true), getProfile: vi.fn(), getPolicy: vi.fn(), getProfiles: vi.fn(), getProfileEffectiveTools: vi.fn(),
     updateProfile: vi.fn(), tryProfile: vi.fn(), renameProfile: vi.fn(), deleteProfile: vi.fn(),
     getServers: vi.fn(), getClients: vi.fn(), setClientBinding: vi.fn(),
   },
@@ -41,8 +41,9 @@ describe('Profile editor action row (FR-052)', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     ;(api.getProfile as any).mockResolvedValue(P)
+    ;(api.getPolicy as any).mockResolvedValue({ revision: 0 })
     ;(api.getProfiles as any).mockResolvedValue({ profiles: [P] })
-    ;(api.getProfileEffectiveTools as any).mockResolvedValue({ profile: 'work-ro', tools: [], counts: { visible: 0, hidden: 0 } })
+    ;(api.getProfileEffectiveTools as any).mockResolvedValue({ profile: 'work-ro', tools: [], counts: { visible: 0, hidden: 0 }, stale_classifications: [] })
     ;(api.updateProfile as any).mockImplementation(async (_n: string, cfg: any) => ({ profile: { ...P, ...cfg }, warnings: [] }))
     ;(api.getServers as any).mockResolvedValue({ success: true, data: { servers: [{ name: 'github' }] } })
     ;(api.getClients as any).mockResolvedValue({ success: true, data: { clients: [makeClient('cursor')], warnings: [] } })

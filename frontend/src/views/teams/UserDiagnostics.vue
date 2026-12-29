@@ -3,33 +3,33 @@
     <!-- Page Header -->
     <div class="flex justify-between items-center">
       <div>
-        <h1 class="text-2xl font-bold">Diagnostics</h1>
-        <p class="text-base-content/70 mt-1">Server health for your accessible MCP servers</p>
+        <h1 class="text-2xl font-bold">{{ t('teams.userDiagnostics.title') }}</h1>
+        <p class="text-base-content/70 mt-1">{{ t('teams.userDiagnostics.subtitle') }}</p>
       </div>
       <button @click="loadDiagnostics" class="btn btn-sm btn-ghost" :disabled="loading">
         <svg class="w-4 h-4" :class="{ 'animate-spin': loading }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
         </svg>
-        Refresh
+        {{ t('common.actions.refresh') }}
       </button>
     </div>
 
     <!-- Summary Stats -->
     <div class="stats shadow bg-base-100 w-full">
       <div class="stat">
-        <div class="stat-title">Total Servers</div>
+        <div class="stat-title">{{ t('teams.userDiagnostics.stats.totalServers') }}</div>
         <div class="stat-value">{{ servers.length }}</div>
       </div>
       <div class="stat">
-        <div class="stat-title">Healthy</div>
+        <div class="stat-title">{{ t('teams.userDiagnostics.health.healthy') }}</div>
         <div class="stat-value text-success">{{ healthyCounts.healthy }}</div>
       </div>
       <div class="stat">
-        <div class="stat-title">Degraded</div>
+        <div class="stat-title">{{ t('teams.userDiagnostics.health.degraded') }}</div>
         <div class="stat-value text-warning">{{ healthyCounts.degraded }}</div>
       </div>
       <div class="stat">
-        <div class="stat-title">Unhealthy</div>
+        <div class="stat-title">{{ t('teams.userDiagnostics.health.unhealthy') }}</div>
         <div class="stat-value text-error">{{ healthyCounts.unhealthy }}</div>
       </div>
     </div>
@@ -45,13 +45,13 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
       </svg>
       <span>{{ error }}</span>
-      <button class="btn btn-sm" @click="loadDiagnostics">Try Again</button>
+      <button class="btn btn-sm" @click="loadDiagnostics">{{ t('teams.common.tryAgain') }}</button>
     </div>
 
     <!-- Empty -->
     <div v-else-if="servers.length === 0" class="text-center py-12 text-base-content/60">
-      <p class="text-lg font-medium">No servers found</p>
-      <p class="text-sm mt-1">You don't have any accessible servers yet</p>
+      <p class="text-lg font-medium">{{ t('teams.userDiagnostics.empty.title') }}</p>
+      <p class="text-sm mt-1">{{ t('teams.userDiagnostics.empty.hint') }}</p>
     </div>
 
     <!-- Server Health Cards -->
@@ -69,7 +69,7 @@
           <div class="flex items-center gap-2 mb-3">
             <div class="w-3 h-3 rounded-full" :class="healthDotClass(server.health_level)"></div>
             <span class="text-sm font-medium" :class="healthTextClass(server.health_level)">
-              {{ capitalize(server.health_level) }}
+              {{ healthLevelLabel(server.health_level) }}
             </span>
           </div>
 
@@ -81,9 +81,9 @@
           <!-- Server Info -->
           <div class="flex flex-wrap gap-2 mt-auto">
             <span class="badge badge-outline badge-xs">{{ server.protocol }}</span>
-            <span v-if="server.connected" class="badge badge-outline badge-xs badge-success">connected</span>
-            <span v-else class="badge badge-outline badge-xs badge-error">disconnected</span>
-            <span v-if="server.tool_count > 0" class="badge badge-outline badge-xs">{{ server.tool_count }} tools</span>
+            <span v-if="server.connected" class="badge badge-outline badge-xs badge-success">{{ t('teams.userDiagnostics.badges.connected') }}</span>
+            <span v-else class="badge badge-outline badge-xs badge-error">{{ t('teams.userDiagnostics.badges.disconnected') }}</span>
+            <span v-if="server.tool_count > 0" class="badge badge-outline badge-xs">{{ t('teams.userDiagnostics.tools', { count: server.tool_count }) }}</span>
           </div>
 
           <!-- Health Detail / Action -->
@@ -103,6 +103,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 interface DiagServer {
   name: string
@@ -117,6 +118,7 @@ interface DiagServer {
   health_action: string
 }
 
+const { t } = useI18n()
 const loading = ref(false)
 const error = ref('')
 const servers = ref<DiagServer[]>([])
@@ -131,8 +133,13 @@ const healthyCounts = computed(() => {
   return counts
 })
 
-function capitalize(s: string): string {
-  return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''
+function healthLevelLabel(level: string): string {
+  switch (level) {
+    case 'healthy': return t('teams.userDiagnostics.health.healthy')
+    case 'degraded': return t('teams.userDiagnostics.health.degraded')
+    case 'unhealthy': return t('teams.userDiagnostics.health.unhealthy')
+    default: return level ? level.charAt(0).toUpperCase() + level.slice(1) : ''
+  }
 }
 
 function healthDotClass(level: string): string {
@@ -159,13 +166,13 @@ function ownerBadgeClass(type: string): string {
 
 function actionLabel(action: string): string {
   switch (action) {
-    case 'login': return 'Login'
-    case 'restart': return 'Restart'
-    case 'enable': return 'Enable'
-    case 'approve': return 'Approve'
-    case 'view_logs': return 'View Logs'
-    case 'set_secret': return 'Set Secret'
-    case 'configure': return 'Configure'
+    case 'login': return t('teams.userDiagnostics.actions.login')
+    case 'restart': return t('teams.userDiagnostics.actions.restart')
+    case 'enable': return t('teams.userDiagnostics.actions.enable')
+    case 'approve': return t('teams.userDiagnostics.actions.approve')
+    case 'view_logs': return t('teams.userDiagnostics.actions.viewLogs')
+    case 'set_secret': return t('teams.userDiagnostics.actions.setSecret')
+    case 'configure': return t('teams.userDiagnostics.actions.configure')
     default: return action
   }
 }
@@ -191,7 +198,7 @@ async function handleAction(server: DiagServer) {
     // Refresh after action
     setTimeout(loadDiagnostics, 1000)
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Action failed'
+    error.value = err instanceof Error ? err.message : t('teams.userDiagnostics.actionFailed')
   }
 }
 
@@ -206,12 +213,12 @@ async function loadDiagnostics() {
       ...s,
       owner_type: s.ownership || 'shared',
       health_level: s.connected ? 'healthy' : (s.enabled ? 'unhealthy' : 'degraded'),
-      health_summary: s.connected ? 'Connected' : (s.enabled ? 'Not connected' : 'Disabled'),
+      health_summary: s.connected ? t('teams.userDiagnostics.healthSummary.connected') : (s.enabled ? t('teams.userDiagnostics.healthSummary.notConnected') : t('teams.userDiagnostics.healthSummary.disabled')),
       health_detail: '',
       health_action: '',
     }))
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to load diagnostics'
+    error.value = err instanceof Error ? err.message : t('teams.userDiagnostics.loadFailed')
   } finally {
     loading.value = false
   }

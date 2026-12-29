@@ -2,6 +2,7 @@
 // import summary line (Spec 109 US7-4 / FR-043). Kept out of the components so
 // the completion rules are unit-testable without mounting a dialog.
 import { skipReasonLabel } from '@/utils/importSkipReason'
+import { i18n } from '@/i18n'
 
 // Skip reasons that describe the user's own choice (an unchecked server, or the
 // self entry filtered before the self-reference check), not an outcome. They
@@ -49,19 +50,18 @@ export function countImportedStillQuarantined(
 
 /** The one-sentence status under "Approve a server to finish this step.". */
 export function awaitingReviewSentence(awaiting: number, justImported: number): string {
-  const plural = awaiting !== 1
-  const tail = `review ${plural ? 'their' : 'its'} tools before ${plural ? 'they' : 'it'} can run.`
+  const t = i18n.global.t
   if (justImported > 0 && justImported >= awaiting) {
     return awaiting === 1
-      ? `The server you just imported is waiting in quarantine — ${tail}`
-      : `The ${awaiting} servers you just imported are waiting in quarantine — ${tail}`
+      ? t('onboarding.serversStep.awaitingJustImportedOne')
+      : t('onboarding.serversStep.awaitingJustImportedMany', { count: awaiting })
   }
-  const head = `${awaiting} server${plural ? 's are' : ' is'} waiting in quarantine`
   if (justImported > 0) {
-    const mine = justImported === 1 ? 'the one' : `the ${justImported}`
-    return `${head}, including ${mine} you just imported — ${tail}`
+    return justImported === 1
+      ? t('onboarding.serversStep.awaitingIncludingOne', { count: awaiting })
+      : t('onboarding.serversStep.awaitingIncludingMany', { count: awaiting, imported: justImported })
   }
-  return `${head} — ${tail}`
+  return t('onboarding.serversStep.awaiting', { count: awaiting })
 }
 
 export interface ImportSummaryInput {
@@ -72,14 +72,15 @@ export interface ImportSummaryInput {
 
 /** "2 servers imported · 1 renamed · 1 skipped (already configured)". */
 export function importSummary(input: ImportSummaryInput): string {
-  const parts = [input.imported > 0 ? `${input.imported} server${input.imported === 1 ? '' : 's'} imported` : 'No servers imported']
-  if (input.renamed) parts.push(`${input.renamed} renamed`)
+  const t = i18n.global.t
+  const parts = [input.imported > 0 ? t('onboarding.serversStep.summaryImported', { count: input.imported }) : t('onboarding.serversStep.summaryNone')]
+  if (input.renamed) parts.push(t('onboarding.serversStep.summaryRenamed', { count: input.renamed }))
   const byReason = new Map<string, number>()
   for (const skipped of input.skipped ?? []) {
     const reason = skipped.reason ?? ''
     if (UNREPORTED_SKIP_REASONS.has(reason)) continue
     byReason.set(reason, (byReason.get(reason) ?? 0) + 1)
   }
-  for (const [reason, count] of byReason) parts.push(`${count} skipped (${skipReasonLabel(reason)})`)
+  for (const [reason, count] of byReason) parts.push(t('onboarding.serversStep.summarySkipped', { count, reason: skipReasonLabel(reason) }))
   return parts.join(' · ')
 }

@@ -10,7 +10,7 @@
       class="text-sm text-base-content/70"
       role="status"
       data-test="attention-loading"
-    >Checking what needs attention…</p>
+    >{{ t('misc.attentionList.checking') }}</p>
     <div
       v-else-if="!attentionStore.loaded"
       class="flex flex-wrap items-center gap-3 rounded border px-3 py-2 text-sm"
@@ -18,19 +18,19 @@
       role="alert"
       data-test="attention-failed"
     >
-      <span class="min-w-0 break-words">Could not load the attention list: {{ attentionStore.loading.error }}</span>
-      <button type="button" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="attention-retry" @click="attentionStore.fetchAttention()">Retry</button>
+      <span class="min-w-0 break-words">{{ t('misc.attentionList.loadFailed', { error: attentionStore.loading.error }) }}</span>
+      <button type="button" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="attention-retry" @click="attentionStore.fetchAttention()">{{ t('common.actions.retry') }}</button>
     </div>
     <p
       v-else-if="attentionStore.items.length === 0"
       class="flex items-center gap-2 text-sm text-base-content/70"
       data-test="attention-all-clear"
-    >Nothing needs attention.</p>
+    >{{ t('misc.attentionList.allClear') }}</p>
     <div v-else class="card bg-base-100 border shadow-sm" style="border-color: var(--ds-border)" data-test="attention-list-card">
       <div class="card-body p-4">
         <h3 class="font-bold flex items-center gap-2" id="home-attention-title">
           <UiIcon name="alert" class="w-5 h-5 shrink-0" style="color: var(--status-review)" />
-          Needs attention ({{ attentionStore.items.length }})
+          {{ t('misc.attentionList.needsAttention', { total: attentionStore.items.length }) }}
         </h3>
         <ul class="mt-2" aria-labelledby="home-attention-title">
           <li
@@ -61,7 +61,7 @@
           data-test="attention-see-all"
           @click="expanded = !expanded"
         >
-          {{ expanded ? 'Show fewer' : `See all ${attentionStore.items.length}` }}
+          {{ expanded ? t('misc.attentionList.showFewer') : t('misc.attentionList.seeAll', { total: attentionStore.items.length }) }}
         </button>
       </div>
     </div>
@@ -70,9 +70,11 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useAttentionStore } from '@/stores/attention'
 import UiIcon from '@/components/UiIcon.vue'
 
+const { t } = useI18n()
 const LIMIT = 5
 const attentionStore = useAttentionStore()
 const expanded = ref(false)

@@ -1,10 +1,10 @@
 <template>
   <div class="rounded-lg border border-base-300 p-3 space-y-2" data-test="setting-row-anonymous_profile" :class="highlight && 'ring-2 ring-primary ring-offset-2'">
     <div data-test="settings-anonymous-profile">
-      <label class="font-medium text-sm" for="anonymous-profile-select">Anonymous callers</label>
+      <label class="font-medium text-sm" for="anonymous-profile-select">{{ $t('security.anonymousProfile.label') }}</label>
       <p class="text-xs text-base-content/70 mt-1" data-test="anonymous-profile-explanation">
-        <template v-if="requireMcpAuth">Anonymous callers are refused because authentication is required. This setting applies only if you turn authentication off.</template>
-        <template v-else>Callers that send no credential get this profile. If any client is bound to a profile, anonymous callers must not reach more than it, or they are denied everything (binding guard).</template>
+        <template v-if="requireMcpAuth">{{ $t('security.anonymousProfile.explanationAuthRequired') }}</template>
+        <template v-else>{{ $t('security.anonymousProfile.explanationBinding') }}</template>
       </p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
@@ -16,14 +16,14 @@
         :disabled="profiles.loading && !profiles.loaded"
         data-test="anonymous-profile-select"
       >
-        <option value="">Unconfined &mdash; all servers</option>
+        <option value="">{{ $t('security.anonymousProfile.unconfined') }}</option>
         <option v-for="profile in profiles.profiles" :key="profile.name" :value="profile.name">{{ profile.title || profile.name }}{{ profile.title ? ` (${profile.name})` : '' }}</option>
       </select>
       <button type="button" class="btn btn-primary btn-sm" :disabled="saving || !dirty" data-test="anonymous-profile-save" @click="save">
         <span v-if="saving" class="loading loading-spinner loading-xs" />
-        Save
+        {{ $t('common.actions.save') }}
       </button>
-      <router-link v-if="profiles.loaded && !profiles.hasProfiles" class="link text-sm" to="/profiles?create=1" data-test="anonymous-profile-create-link">Create a profile first</router-link>
+      <router-link v-if="profiles.loaded && !profiles.hasProfiles" class="link text-sm" to="/profiles?create=1" data-test="anonymous-profile-create-link">{{ $t('security.anonymousProfile.createProfileFirst') }}</router-link>
     </div>
     <GuardRefusal v-if="refusal" :refusal="refusal" />
     <p v-else-if="error" role="alert" class="text-sm text-error" data-test="anonymous-profile-error">{{ error }}</p>
@@ -34,6 +34,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import GuardRefusal from '@/components/GuardRefusal.vue'
 import api from '@/services/api'
 import { useProfilesStore } from '@/stores/profiles'
@@ -46,6 +47,7 @@ import type { ApiError } from '@/services/api'
 // fields.ts entry. A 409 is the FR-008a guard: the change would leave a bound
 // client reachable without authentication, and nothing was written.
 defineProps<{ requireMcpAuth: boolean }>()
+const { t } = useI18n()
 const route = useRoute()
 const profiles = useProfilesStore()
 const system = useSystemStore()
@@ -87,11 +89,11 @@ async function save() {
   try {
     await api.setAnonymousProfile(selected.value)
     await profiles.fetchProfiles()
-    savedMessage.value = selected.value ? `Anonymous callers now get ${profiles.titleFor(selected.value)}.` : 'Anonymous callers are unconfined.'
-    system.addToast({ type: 'success', title: 'Settings saved', message: 'anonymous_profile' })
+    savedMessage.value = selected.value ? t('security.anonymousProfile.nowGets', { title: profiles.titleFor(selected.value) }) : t('security.anonymousProfile.nowUnconfined')
+    system.addToast({ type: 'success', title: t('security.anonymousProfile.toastTitle'), message: 'anonymous_profile' }) // i18n-ignore: config key
   } catch (err) {
     if (isGuardRefusal(err)) refusal.value = err
-    else error.value = describeError(err, 'Failed to save')
+    else error.value = describeError(err, t('security.anonymousProfile.saveFailed'))
   } finally {
     saving.value = false
   }

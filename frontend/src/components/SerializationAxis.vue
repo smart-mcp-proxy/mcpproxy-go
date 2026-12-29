@@ -31,7 +31,7 @@
           rel="noopener"
           class="text-xs link link-hover text-base-content/60"
           :data-test="`serialization-doc-${axisId}`"
-        >Docs ↗</a>
+        >{{ t('misc.serializationAxis.docs') }}</a>
       </span>
     </div>
     <p
@@ -76,6 +76,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import type { SerializationModeMeta } from '@/utils/routingMode'
 
 defineProps<{
@@ -96,4 +97,5 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{ (e: 'select', value: string): void }>()
+const { t } = useI18n()
 </script>

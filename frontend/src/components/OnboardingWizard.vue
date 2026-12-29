@@ -7,17 +7,15 @@
       <!-- Header: title + close -->
       <div class="flex items-start justify-between px-6 pt-5 pb-3">
         <div>
-          <h3 class="font-bold text-lg">MCPProxy setup</h3>
+          <h3 class="font-bold text-lg">{{ t('onboarding.wizard.title') }}</h3>
           <p class="text-xs opacity-60 mt-1">
             <template v-if="onboarding.incompleteTabCount > 0">
-              {{ onboarding.incompleteTabCount }}
-              {{ onboarding.incompleteTabCount === 1 ? 'step' : 'steps' }}
-              still to do
+              {{ t('onboarding.wizard.stepsToDo', { count: onboarding.incompleteTabCount }) }}
             </template>
-            <template v-else>You're all set up.</template>
+            <template v-else>{{ t('onboarding.wizard.allSet') }}</template>
           </p>
         </div>
-        <button class="btn btn-ghost btn-sm btn-square" @click="dismiss" aria-label="Close">✕</button>
+        <button class="btn btn-ghost btn-sm btn-square" @click="dismiss" :aria-label="t('common.actions.close')">✕</button>
       </div>
 
       <!-- Tabs -->
@@ -60,7 +58,7 @@
                second preview/write flow. -->
           <ClientConnectList :show="show" embedded @close="dismiss" />
         </section>
-        <section v-if="false" aria-hidden="true">
+        <section v-if="false" aria-hidden="true" data-i18n-ignore>
           <p class="text-sm opacity-70 mb-4">
             Pick at least one AI tool. MCPProxy registers itself in that tool's config so the assistant can talk to mcpproxy. You'll see the exact change before anything is written, and a timestamped backup is created first.
           </p>
@@ -208,10 +206,9 @@
         <!-- Tab: Servers -->
         <!-- ============================ -->
         <section v-else-if="activeTab === 'servers'" id="wizard-panel-servers" role="tabpanel" tabindex="0" aria-labelledby="wizard-tab-servers" data-test="panel-servers">
-          <p class="text-sm opacity-70 mb-4">
-            Pick which servers from your existing AI clients to import. Same name in multiple sources? We auto-rename collisions like
-            <code class="font-mono text-xs bg-base-200 px-1 rounded">mcpproxy_claude_code</code> so each entry stays distinct.
-          </p>
+          <i18n-t keypath="onboarding.wizard.servers.intro" tag="p" class="text-sm opacity-70 mb-4">
+            <template #example><code class="font-mono text-xs bg-base-200 px-1 rounded">mcpproxy_claude_code</code></template>
+          </i18n-t>
 
           <!-- The done card below is the one completion state; suppress the
                importer's own "imported" line while it shows (review F2.1). -->
@@ -238,11 +235,11 @@
             data-test="servers-inline-review"
           >
             <p class="px-4 pt-4 pb-2 text-sm">
-              <span class="font-semibold">Approve a server to finish this step.</span>{{ ' ' }}<span class="opacity-70">{{ awaitingReviewText }}</span>
+              <span class="font-semibold">{{ t('onboarding.wizard.servers.approveToFinish') }}</span>{{ ' ' }}<span class="opacity-70">{{ awaitingReviewText }}</span>
             </p>
             <ReviewQueueList :rows="quarantinedReviewRows" @review="goToServerReview" />
             <p v-if="serverAddedJustNow" class="text-xs text-success px-4 pb-3 pt-1">
-              ✓ Server added — it's currently in quarantine. Review it in the Review queue after this wizard.
+              {{ t('onboarding.wizard.servers.serverAdded') }}
             </p>
           </div>
           <!-- Nothing to import. Step 2 is otherwise entirely about picking
@@ -255,16 +252,16 @@
             data-test="servers-import-done"
           >
             <div class="font-semibold text-success">
-              {{ importedThisSession }} server{{ importedThisSession === 1 ? '' : 's' }} imported.
+              {{ t('onboarding.wizard.servers.importedCount', { count: importedThisSession }) }}
             </div>
-            <p class="text-sm opacity-70 mt-1">Next: check that your client can reach them.</p>
+            <p class="text-sm opacity-70 mt-1">{{ t('onboarding.wizard.servers.nextCheck') }}</p>
             <button
               type="button"
               class="btn btn-primary btn-sm mt-4"
               data-test="servers-import-done-verify"
               @click="selectTab('verify')"
             >
-              Continue to Verify
+              {{ t('onboarding.wizard.servers.continueToVerify') }}
             </button>
           </div>
           <div
@@ -273,11 +270,9 @@
             data-test="servers-nothing-to-import"
           >
             <div class="opacity-40 mb-2 flex justify-center"><UiIcon name="package" class="w-8 h-8" /></div>
-            <div class="font-semibold">Nothing to import</div>
+            <div class="font-semibold">{{ t('onboarding.wizard.servers.nothingToImport') }}</div>
             <p class="text-sm opacity-70 mt-1 max-w-md mx-auto">
-              We found no MCP servers in your AI clients' configs on this machine —
-              so there is nothing to bring across. Start from the registry instead,
-              or add a server yourself.
+              {{ t('onboarding.wizard.servers.nothingToImportHint') }}
             </p>
             <div class="flex flex-wrap gap-2 justify-center mt-4">
               <button
@@ -285,21 +280,21 @@
                 data-test="nothing-to-import-registry"
                 @click="goToRegistry"
               >
-                Browse the registry
+                {{ t('onboarding.wizard.servers.browseRegistry') }}
               </button>
               <button
                 class="btn btn-outline btn-sm"
                 data-test="nothing-to-import-manual"
                 @click="openAddServer"
               >
-                Add a server manually
+                {{ t('onboarding.wizard.servers.addManually') }}
               </button>
             </div>
             <div v-if="addServerOpen" class="text-left mt-4" data-test="wizard-manual-form">
               <ManualServerForm :navigate-after-add="false" :allow-trust-mode-selection="false" @added="onServerAdded" />
             </div>
             <p v-if="serverAddedJustNow" class="text-xs text-success mt-3">
-              ✓ Server added — it's currently in quarantine. Review it in the Review queue after this wizard.
+              {{ t('onboarding.wizard.servers.serverAdded') }}
             </p>
           </div>
           <!-- The list is capped and scrolls in place. Uncapped it ran off the
@@ -307,7 +302,7 @@
                that more existed; the cap also leaves the security panel below
                it partly on screen, so the choice it offers is visible rather
                than something the user has to go looking for. -->
-          <div v-else-if="false" class="border border-base-300 rounded-lg overflow-hidden mb-4 max-h-[32vh] overflow-y-auto">
+          <div v-else-if="false" class="border border-base-300 rounded-lg overflow-hidden mb-4 max-h-[32vh] overflow-y-auto" data-i18n-ignore>
             <div
               v-for="(src, idx) in importSourcesWithServers"
               :key="src.path"
@@ -399,8 +394,11 @@
             class="text-xs opacity-70 mb-4 leading-relaxed"
             data-test="security-defaults-summary"
           >
-            Docker isolation is <strong>{{ dockerIsolationDefault ? 'on' : 'off' }}</strong><span v-if="dockerIsolationDefault && dockerStatus === false" class="text-warning"> (Docker not detected)</span> and new-server quarantine is <strong>{{ quarantineEnabled ? 'on' : 'off' }}</strong> by default —
-            <a :href="hrefFor('/settings?tab=security')" class="link link-primary" @click="goToSettings">change these in Settings →</a>
+            <i18n-t keypath="onboarding.wizard.servers.securitySummary">
+              <template #docker><strong>{{ dockerIsolationDefault ? t('onboarding.wizard.servers.dockerOn') : t('onboarding.wizard.servers.dockerOff') }}</strong><span v-if="dockerIsolationDefault && dockerStatus === false" class="text-warning"> {{ t('onboarding.wizard.servers.dockerNotDetected') }}</span></template>
+              <template #quarantine><strong>{{ quarantineEnabled ? t('onboarding.wizard.servers.quarantineOn') : t('onboarding.wizard.servers.quarantineOff') }}</strong></template>
+              <template #settings><a :href="hrefFor('/settings?tab=security')" class="link link-primary" @click="goToSettings">{{ t('onboarding.wizard.servers.changeInSettings') }}</a></template>
+            </i18n-t>
           </p>
 
           <!-- Only an alternative when there is something to import; the
@@ -413,7 +411,7 @@
           >
             <summary class="cursor-pointer font-medium flex items-center gap-2 select-none">
               <span class="transition-transform group-open:rotate-90">▸</span>
-              Add a single server manually instead
+              {{ t('onboarding.wizard.servers.manualAddSummary') }}
             </summary>
             <div class="mt-3">
               <button
@@ -422,21 +420,21 @@
                 @click="openAddServer"
                 data-test="add-server-button"
               >
-                Open the add-server form
+                {{ t('onboarding.wizard.servers.openAddServerForm') }}
               </button>
               <div v-else data-test="wizard-manual-form">
                 <ManualServerForm :navigate-after-add="false" :allow-trust-mode-selection="false" @added="onServerAdded" />
               </div>
               <p v-if="serverAddedJustNow" class="text-xs text-success mt-2">
-                ✓ Server added — it's currently in quarantine. Review it in the Review queue after this wizard.
+                {{ t('onboarding.wizard.servers.serverAdded') }}
               </p>
               <p v-else-if="onboarding.hasConfiguredServer" class="text-xs opacity-60 mt-2">
-                {{ serverCountLabel }} configured.
+                {{ t('onboarding.wizard.servers.serverCountConfigured', { count: onboarding.state?.configured_server_count ?? 0 }) }}
               </p>
             </div>
           </details>
           <details class="border border-base-300 rounded-lg p-3 text-sm mt-3" data-test="wizard-shared-import-details">
-            <summary class="cursor-pointer font-medium">Paste a config to import instead</summary>
+            <summary class="cursor-pointer font-medium">{{ t('onboarding.wizard.servers.pasteConfig') }}</summary>
             <div class="mt-3"><ImportServers @imported="onSharedImport" /></div>
           </details>
         </section>
@@ -452,12 +450,12 @@
           <template v-if="onboarding.firstMCPClientEver">
             <div class="flex flex-col items-center gap-2 pt-6 pb-4 text-center" data-test="verify-client-connected" data-state="satisfied">
               <div class="text-success flex justify-center"><UiIcon name="checkCircle" class="w-10 h-10" /></div>
-              <div class="font-semibold text-lg">AI client connected</div>
+              <div class="font-semibold text-lg">{{ t('onboarding.wizard.verify.aiClientConnected') }}</div>
               <div class="text-sm opacity-70 max-w-md">
-                Your AI client completed an MCP handshake with mcpproxy, so the wiring is right.<span v-if="upstreamCallState === 'pending'"> It does not yet mean a tool has run.</span>
+                {{ t('onboarding.wizard.verify.handshakeWiring') }}<span v-if="upstreamCallState === 'pending'"> {{ t('onboarding.wizard.verify.noToolYet') }}</span>
               </div>
               <div v-if="onboarding.mcpClientsSeenEver.length > 0" class="text-xs opacity-60 mt-2">
-                Recognized: <span class="font-medium">{{ onboarding.mcpClientsSeenEver.join(', ') }}</span>
+                {{ t('onboarding.wizard.verify.recognized', { clients: onboarding.mcpClientsSeenEver.join(', ') }) }}
               </div>
             </div>
             <!-- Pending is a neutral next step, never an error: nothing here
@@ -475,25 +473,29 @@
               <template v-if="upstreamCallState === 'satisfied'">
                 <span class="text-success"><UiIcon name="checkCircle" class="w-4 h-4" /></span>
                 <span>
-                  <span class="font-semibold">First upstream tool call</span> — a tool on one of your MCP servers ran through mcpproxy and returned a result.
+                  <i18n-t keypath="onboarding.wizard.verify.upstream.satisfied">
+                    <template #label><span class="font-semibold">{{ t('onboarding.wizard.verify.upstream.satisfiedLabel') }}</span></template>
+                  </i18n-t>
                 </span>
               </template>
               <template v-else-if="upstreamCallState === 'checking'">
                 <span class="opacity-50"><span class="loading loading-dots loading-xs"></span></span>
-                <span class="opacity-70">Checking whether an upstream tool call has been recorded…</span>
+                <span class="opacity-70">{{ t('onboarding.wizard.verify.upstream.checking') }}</span>
               </template>
               <template v-else-if="upstreamCallState === 'pending'">
                 <span class="opacity-50"><UiIcon name="signal" class="w-4 h-4" /></span>
                 <span class="opacity-70">
-                  <span class="font-semibold">No upstream tool call recorded yet</span>
-                  <template v-if="suggestedPrompts.length > 0"> — try the first prompt below, which calls a tool on one of your servers; the rest search and inspect mcpproxy itself.</template>
-                  <template v-else> — approve a server first, then ask your AI client to call one of its tools.</template>
+                  <i18n-t :keypath="suggestedPrompts.length > 0 ? 'onboarding.wizard.verify.upstream.pendingWithPrompts' : 'onboarding.wizard.verify.upstream.pendingNoPrompts'">
+                    <template #label><span class="font-semibold">{{ t('onboarding.wizard.verify.upstream.pendingLabel') }}</span></template>
+                  </i18n-t>
                 </span>
               </template>
               <template v-else>
                 <span class="opacity-50"><UiIcon name="signal" class="w-4 h-4" /></span>
                 <span class="opacity-70">
-                  <span class="font-semibold">Cannot tell from here whether a tool has run</span> — the status could not be read or does not say (older core, or direct or code-execution routing). Check Recent activity below.
+                  <i18n-t keypath="onboarding.wizard.verify.upstream.unknown">
+                    <template #label><span class="font-semibold">{{ t('onboarding.wizard.verify.upstream.unknownLabel') }}</span></template>
+                  </i18n-t>
                 </span>
               </template>
             </div>
@@ -501,13 +503,15 @@
           <template v-else>
             <div class="flex flex-col items-center gap-3 py-6 text-center">
               <div class="opacity-50 flex justify-center"><UiIcon name="signal" class="w-10 h-10" /></div>
-              <div class="font-semibold text-lg">Waiting for your first request</div>
+              <div class="font-semibold text-lg">{{ t('onboarding.wizard.verify.waitingTitle') }}</div>
               <div class="text-sm opacity-70 max-w-md">
-                Open your AI agent and ask it to call <code class="font-mono text-[12px]">retrieve_tools</code> through mcpproxy. We'll detect the round-trip live.
+                <i18n-t keypath="onboarding.wizard.verify.waitingHint">
+                  <template #tool><code class="font-mono text-[12px]">retrieve_tools</code></template>
+                </i18n-t>
               </div>
               <div class="flex items-center gap-2 mt-2 text-xs opacity-60">
                 <span class="loading loading-dots loading-sm"></span>
-                <span>Listening…</span>
+                <span>{{ t('onboarding.wizard.verify.listening') }}</span>
               </div>
             </div>
           </template>
@@ -516,7 +520,7 @@
                clients only read their MCP config at startup, so a connect
                that succeeded doesn't mean the client is using it yet. -->
           <div v-if="connectedClientsWithHints.length > 0" class="mt-4 border-t border-base-300 pt-4" data-test="verify-reload-hints">
-            <div class="text-xs font-semibold uppercase tracking-wider opacity-50 mb-2">Reload your client to pick it up</div>
+            <div class="text-xs font-semibold uppercase tracking-wider opacity-50 mb-2">{{ t('onboarding.wizard.verify.reloadHint') }}</div>
             <ul class="space-y-1">
               <li
                 v-for="c in connectedClientsWithHints"
@@ -535,14 +539,15 @@
                only generated from usable servers — with none, there is
                nothing an agent could actually call yet. -->
           <div class="mt-4 border-t border-base-300 pt-4">
-            <div class="text-xs font-semibold uppercase tracking-wider opacity-50 mb-2">Try one of these prompts</div>
+            <div class="text-xs font-semibold uppercase tracking-wider opacity-50 mb-2">{{ t('onboarding.wizard.verify.tryPrompts') }}</div>
             <div
               v-if="suggestedPrompts.length === 0"
               class="bg-base-200 rounded-lg p-3 text-sm opacity-70 text-center"
               data-test="verify-no-usable-server"
             >
-              Approve a server first —
-              <a :href="hrefFor('/servers')" class="link link-primary" @click="goToServersList">review it on the Servers page</a>.
+              <i18n-t keypath="onboarding.wizard.verify.approveFirst">
+                <template #link><a :href="hrefFor('/servers')" class="link link-primary" @click="goToServersList">{{ t('onboarding.wizard.verify.approveFirstLink') }}</a></template>
+              </i18n-t>
             </div>
             <ul v-else class="space-y-1.5" data-test="verify-sample-prompts">
               <li
@@ -560,9 +565,9 @@
                and on the Activity Log page (Spec 046 v2) -->
           <div class="mt-4 border-t border-base-300 pt-4" data-test="verify-activity-section">
             <div class="flex items-center justify-between mb-2">
-              <div class="text-xs font-semibold uppercase tracking-wider opacity-50">Recent activity</div>
+              <div class="text-xs font-semibold uppercase tracking-wider opacity-50">{{ t('onboarding.wizard.verify.recentActivity') }}</div>
               <router-link to="/activity" class="text-xs link link-primary opacity-80 hover:opacity-100" data-test="link-activity-log">
-                View all in Activity Log →
+                {{ t('onboarding.wizard.verify.viewAllActivity') }}
               </router-link>
             </div>
             <div v-if="loadingActivity" class="flex justify-center py-3">
@@ -573,8 +578,9 @@
               class="bg-base-200 rounded-lg p-3 text-sm opacity-70 text-center"
               data-test="verify-activity-empty"
             >
-              Once your AI starts calling tools, every request shows up here — and in the
-              <router-link to="/activity" class="link link-primary">Activity Log</router-link>.
+              <i18n-t keypath="onboarding.wizard.verify.activityEmpty">
+                <template #link><router-link to="/activity" class="link link-primary">{{ t('onboarding.wizard.verify.activityLog') }}</router-link></template>
+              </i18n-t>
             </div>
             <ul v-else class="space-y-1.5" data-test="verify-activity-list">
               <li
@@ -611,6 +617,7 @@
       <div
         v-if="false"
         class="border-t border-base-300 shrink-0 bg-base-200/40"
+        data-i18n-ignore
       >
         <!-- Action footer. Only shown when there is something to import — the
              nothing-to-import branch has its own actions in the body. -->
@@ -670,7 +677,7 @@
         <div v-else class="flex items-center justify-between px-6 py-3">
           <button class="btn btn-ghost btn-sm" @click="goBack" data-test="wizard-back">← Back</button>
           <button class="btn btn-primary btn-sm" @click="dismiss" data-test="close-wizard">
-            {{ onboarding.incompleteTabCount === 0 ? 'Done' : 'Close for now' }}
+            {{ onboarding.incompleteTabCount === 0 ? t('onboarding.common.done') : t('onboarding.common.closeForNow') }}
           </button>
         </div>
       </div>
@@ -685,17 +692,19 @@
             class="btn btn-ghost btn-sm"
             @click="goBack"
             data-test="wizard-back"
-          >← Back</button>
+          >{{ t('onboarding.common.back') }}</button>
           <div class="text-xs opacity-50 truncate">
-            Tip: you can always re-open this from the sidebar's <span class="font-medium">Setup</span> entry.
+            <i18n-t keypath="onboarding.wizard.footer.tip">
+              <template #setup><span class="font-medium">{{ t('onboarding.wizard.footer.setupEntry') }}</span></template>
+            </i18n-t>
           </div>
         </div>
         <button class="btn btn-primary btn-sm" @click="dismiss" data-test="close-wizard">
-          {{ onboarding.incompleteTabCount === 0 ? 'Done' : 'Close for now' }}
+          {{ onboarding.incompleteTabCount === 0 ? t('onboarding.common.done') : t('onboarding.common.closeForNow') }}
         </button>
       </div>
     </div>
-    <form method="dialog" class="modal-backdrop" @click.prevent="dismiss"><button>close</button></form>
+    <form method="dialog" class="modal-backdrop" @click.prevent="dismiss"><button>{{ t('common.actions.close') }}</button></form>
   </dialog>
 
 </template>
@@ -703,6 +712,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onUnmounted, nextTick, h, type FunctionalComponent } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import { useOnboardingStore } from '@/stores/onboarding'
 import { useSystemStore } from '@/stores/system'
@@ -733,6 +743,7 @@ const emit = defineEmits<Emits>()
 const { dialogEl } = useDialogOpen(() => props.show, () => dismiss())
 
 const onboarding = useOnboardingStore()
+const { t, locale } = useI18n()
 const systemStore = useSystemStore()
 const serversStore = useServersStore()
 const router = useRouter()
@@ -1006,13 +1017,13 @@ let pollHandle: ReturnType<typeof setInterval> | null = null
 const tabs = computed(() => [
   {
     id: 'clients' as TabID,
-    label: 'Clients',
+    label: t('onboarding.wizard.tabs.clients'),
     idx: 1,
     complete: onboarding.hasConnectedClient,
   },
   {
     id: 'servers' as TabID,
-    label: 'Servers',
+    label: t('onboarding.wizard.tabs.servers'),
     idx: 2,
     // Spec 109-b FR-041: complete only once a server is actually usable
     // (enabled, not quarantined, connected, with an approved tool) — a
@@ -1021,7 +1032,7 @@ const tabs = computed(() => [
   },
   {
     id: 'verify' as TabID,
-    label: 'Verify',
+    label: t('onboarding.wizard.tabs.verify'),
     idx: 3,
     complete: onboarding.firstMCPClientEver,
   },
@@ -1064,11 +1075,6 @@ const moreClients = computed(() => {
   return mergedClients.value.filter(c => !detectedIds.has(c.id) && !pinnedIds.has(c.id))
 })
 
-const serverCountLabel = computed(() => {
-  const n = onboarding.state?.configured_server_count ?? 0
-  return n === 1 ? '1 server' : `${n} servers`
-})
-
 // Spec 109-b FR-042: the Verify step shows each connected client's reload
 // hint — most clients only read their MCP config at startup, so a connect
 // that succeeded is not yet a client that has picked it up.
@@ -1086,12 +1092,12 @@ const suggestedPrompts = computed(() => {
   if (usable.length === 0) return []
   return [
     {
-      text: `Find a tool on ${usable[0]} with mcpproxy, then call it.`,
-      hint: 'retrieve_tools + call_tool_read',
+      text: t('onboarding.wizard.prompts.findTool', { server: usable[0] }),
+      hint: 'retrieve_tools + call_tool_read', // i18n-ignore: MCP tool names
     },
-    { text: 'Search for MCP tools.', hint: 'retrieve_tools' },
-    { text: 'List my upstream MCP servers and their connection status.', hint: 'upstream_servers' },
-    { text: 'Show me tools pending quarantine approval in mcpproxy.', hint: 'quarantine_security' },
+    { text: t('onboarding.wizard.prompts.searchTools'), hint: 'retrieve_tools' }, // i18n-ignore: MCP tool name
+    { text: t('onboarding.wizard.prompts.listServers'), hint: 'upstream_servers' }, // i18n-ignore: MCP tool name
+    { text: t('onboarding.wizard.prompts.pendingQuarantine'), hint: 'quarantine_security' }, // i18n-ignore: MCP tool name
   ]
 })
 
@@ -1329,7 +1335,7 @@ async function fetchClients() {
     if (res.success && res.data) {
       clients.value = Array.isArray(res.data) ? res.data : []
     } else {
-      clientsError.value = res.error ?? 'Failed to load client status'
+      clientsError.value = res.error ?? t('onboarding.wizard.errors.loadClientStatus')
     }
   } catch (err) {
     clientsError.value = (err as Error).message
@@ -1380,10 +1386,10 @@ function formatTime(ts: string): string {
   const d = new Date(ts)
   const now = Date.now()
   const diff = now - d.getTime()
-  if (diff < 60_000) return 'just now'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`
-  return d.toLocaleDateString()
+  if (diff < 60_000) return t('onboarding.wizard.relativeTime.justNow')
+  if (diff < 3_600_000) return t('onboarding.wizard.relativeTime.minutesAgo', { minutes: Math.floor(diff / 60_000) })
+  if (diff < 86_400_000) return t('onboarding.wizard.relativeTime.hoursAgo', { hours: Math.floor(diff / 3_600_000) })
+  return d.toLocaleDateString(locale.value)
 }
 
 // `seq` (when given) ties this read to one open sequence. Unlike the other
@@ -1482,7 +1488,7 @@ async function fetchImportSources() {
             importSources.value[idx] = {
               ...src,
               previewLoading: false,
-              previewError: r.error ?? 'preview failed',
+              previewError: r.error ?? t('onboarding.wizard.errors.previewFailed'),
             }
           }
         } catch (err) {
@@ -1569,18 +1575,18 @@ async function onBulkImport(quarantine: boolean) {
       // (review round 3 finding) always evaluates to 0 and the toast never
       // reports a rename count even when the footer just showed one.
       const renamedCount = conflictCount.value
-      const dest = quarantine ? 'into quarantine' : 'as active'
-      let msg = `✓ Imported ${totalImported} server${totalImported === 1 ? '' : 's'} ${dest}`
+      const dest = quarantine ? t('onboarding.wizard.selectionImport.destQuarantine') : t('onboarding.wizard.selectionImport.destActive')
+      let msg = t('onboarding.wizard.selectionImport.imported', { count: totalImported, dest })
       if (skippedByLabel.size > 0) {
         msg += Array.from(skippedByLabel.entries())
-          .map(([label, count]) => ` · ${count} skipped (${label})`)
+          .map(([label, count]) => ` · ${t('onboarding.wizard.selectionImport.skipped', { count, label })}`)
           .join('')
       } else if (totalSkipped > 0) {
         // Reasons weren't returned (older core) — fall back to the count alone.
-        msg += ` · ${totalSkipped} skipped`
+        msg += ` · ${t('onboarding.wizard.selectionImport.skippedNoReason', { count: totalSkipped })}`
       }
-      if (totalFailed > 0) msg += ` · ${totalFailed} failed`
-      if (quarantine && totalImported > 0) msg += '. Approve from the Servers page.'
+      if (totalFailed > 0) msg += ` · ${t('onboarding.wizard.selectionImport.failed', { count: totalFailed })}`
+      if (quarantine && totalImported > 0) msg += t('onboarding.wizard.selectionImport.approveHint')
       selectionImportMessage.value = msg
       selection.value = new Set()
       // Spec 046 — bulk-import counts as completing the server step.
@@ -1589,11 +1595,13 @@ async function onBulkImport(quarantine: boolean) {
       }
       systemStore.addToast({
         type: 'success',
-        title: 'Import complete',
-        message: `${totalImported} server${totalImported === 1 ? '' : 's'}${renamedCount > 0 ? ` (${renamedCount} renamed)` : ''}`,
+        title: t('onboarding.wizard.toasts.importCompleteTitle'),
+        message: renamedCount > 0
+          ? t('onboarding.wizard.toasts.importCompleteRenamed', { count: totalImported, renamed: renamedCount })
+          : t('onboarding.wizard.toasts.importComplete', { count: totalImported }),
       })
     } else {
-      selectionImportMessage.value = `Some imports failed: ${errors.join(' · ')}`
+      selectionImportMessage.value = t('onboarding.wizard.selectionImport.someFailed', { errors: errors.join(' · ') })
     }
     await Promise.all([
       serversStore.fetchServers(),
@@ -1628,11 +1636,11 @@ async function patchConfig(patch: Record<string, unknown>) {
       throw new Error(res.error ?? 'failed to apply config')
     }
     await fetchSecurityState()
-    systemStore.addToast({ type: 'success', title: 'Settings saved', message: 'Updated' })
+    systemStore.addToast({ type: 'success', title: t('onboarding.wizard.toasts.settingsSavedTitle'), message: t('onboarding.wizard.toasts.settingsSavedMessage') })
   } catch (err) {
     systemStore.addToast({
       type: 'error',
-      title: 'Save failed',
+      title: t('onboarding.wizard.toasts.saveFailedTitle'),
       message: (err as Error).message,
     })
   } finally {
@@ -1657,7 +1665,7 @@ function onToggleQuarantineOnImport(event: Event) {
   const target = event.target as HTMLInputElement
   if (!target.checked) {
     const ok = confirm(
-      'Skip quarantine for this import? The imported servers will connect and expose their tools immediately, with no review.'
+      t('onboarding.wizard.confirmSkipQuarantine')
     )
     if (!ok) {
       target.checked = true
@@ -1679,7 +1687,7 @@ async function startConnect(clientId: string) {
     if (res.success && res.data) {
       previews[clientId] = res.data
     } else {
-      previewErrors[clientId] = res.error || 'Failed to load preview'
+      previewErrors[clientId] = res.error || t('onboarding.wizard.errors.loadPreviewFailed')
     }
   } catch (err) {
     previewErrors[clientId] = (err as Error).message
@@ -1712,7 +1720,7 @@ async function connectOne(clientId: string, force = false, preview?: ConnectPrev
     const res = await api.connectClient(clientId, 'mcpproxy', force)
     if (res.success && res.data) {
       connectMessageOk.value = true
-      connectMessage.value = res.data.message || `Connected ${clientId}`
+      connectMessage.value = res.data.message || t('onboarding.wizard.errors.connectedFallback', { clientId })
       connectReloadHint.value = res.data.reload_hint || ''
       // Spec 078 US2: keep the backup path so the row can surface it; an
       // empty/absent backup_path on success means no prior file existed.
@@ -1731,12 +1739,12 @@ async function connectOne(clientId: string, force = false, preview?: ConnectPrev
       await onboarding.fetchState()
       systemStore.addToast({
         type: 'success',
-        title: 'Client connected',
-        message: `mcpproxy registered in ${clientId}`,
+        title: t('onboarding.wizard.toasts.clientConnectedTitle'),
+        message: t('onboarding.wizard.toasts.clientConnectedMessage', { clientId }),
       })
     } else {
       connectMessageOk.value = false
-      connectMessage.value = res.error ?? 'Failed to connect'
+      connectMessage.value = res.error ?? t('onboarding.wizard.errors.connectFailed')
     }
   } catch (err) {
     connectMessageOk.value = false
@@ -1780,7 +1788,7 @@ async function confirmUndo(clientId: string) {
     const res = await api.undoConnectClient(clientId, 'mcpproxy', connectBackups[clientId] ?? null)
     if (res.success && res.data) {
       connectMessageOk.value = true
-      connectMessage.value = res.data.message || `Undid the ${clientId} connect`
+      connectMessage.value = res.data.message || t('onboarding.wizard.errors.undoneFallback', { clientId })
       delete connectBackups[clientId]
       delete undoPreviews[clientId]
       delete undoOpen[clientId]
@@ -1792,14 +1800,14 @@ async function confirmUndo(clientId: string) {
       await onboarding.fetchState()
       systemStore.addToast({
         type: 'info',
-        title: 'Connect undone',
-        message: `${clientId} restored to its pre-connect state`,
+        title: t('onboarding.wizard.toasts.connectUndoneTitle'),
+        message: t('onboarding.wizard.toasts.connectUndoneMessage', { clientId }),
       })
     } else {
       // Honest refusal (e.g. the config changed since the connect): show the
       // backend's message and keep the row's state so the user can decide.
       connectMessageOk.value = false
-      connectMessage.value = res.error ?? 'Failed to undo the connect'
+      connectMessage.value = res.error ?? t('onboarding.wizard.errors.undoFailed')
       delete undoOpen[clientId]
     }
   } catch (err) {
@@ -1828,8 +1836,8 @@ async function onServerAdded() {
   ])
   systemStore.addToast({
     type: 'success',
-    title: 'Server added',
-    message: 'It is in quarantine. Review and approve from the Review queue.',
+    title: t('onboarding.wizard.toasts.serverAddedTitle'),
+    message: t('onboarding.wizard.toasts.serverAddedMessage'),
   })
 }
 
@@ -2021,7 +2029,7 @@ const ClientRow: FunctionalComponent<
       class: 'btn btn-ghost btn-xs shrink-0 text-error',
       disabled: props.undoBusy,
       'data-test': `client-undo-${c.id}`,
-      title: 'Revert this connect: restore the config to its pre-connect state',
+      title: 'Revert this connect: restore the config to its pre-connect state', // i18n-ignore: dead ClientRow markup
       onClick: () => rowEmit('undo', c.id),
     },
     'Undo'
@@ -2046,7 +2054,7 @@ const ClientRow: FunctionalComponent<
                     {
                       class: 'btn btn-ghost btn-xs shrink-0',
                       'data-test': `client-copy-backup-${c.id}`,
-                      title: 'Copy the backup path to the clipboard',
+                      title: 'Copy the backup path to the clipboard', // i18n-ignore: dead ClientRow markup
                       onClick: () => rowEmit('copy-backup', c.id),
                     },
                     props.copiedBackup ? 'Copied ✓' : 'Copy path'

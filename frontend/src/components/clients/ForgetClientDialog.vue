@@ -1,35 +1,38 @@
 <template>
-  <BaseDialog :open="open" :title="`Forget ${client.display_name}?`" test-id="forget-client-dialog" @close="close">
+  <BaseDialog :open="open" :title="t('clients.forget.title', { name: client.display_name })" test-id="forget-client-dialog" @close="close">
     <template v-if="!result">
       <p class="text-sm">
-        This revokes the client credential <code>{{ client.token_name || `client-${client.id}` }}</code>. The client can no longer call MCPProxy until you connect it again.
+        <i18n-t keypath="clients.forget.body" scope="global">
+          <template #credential><code>{{ client.token_name || `client-${client.id}` }}</code></template>
+        </i18n-t>
       </p>
       <label v-if="client.kind === 'supported'" class="label cursor-pointer justify-start gap-2">
         <input v-model="disconnect" type="checkbox" class="checkbox checkbox-sm" data-test="forget-disconnect" />
-        <span class="label-text">Also remove MCPProxy from {{ client.display_name }}'s config</span>
+        <span class="label-text">{{ t('clients.forget.removeFromConfig', { name: client.display_name }) }}</span>
       </label>
       <div v-if="error" role="alert" class="alert alert-error text-sm" data-test="forget-error">{{ error }}</div>
     </template>
     <div v-else role="status" aria-live="polite" class="alert text-sm" :class="result.disconnect_error ? 'alert-warning' : 'alert-success'" data-test="forget-result">
-      <span v-if="result.disconnect_error">Credential revoked; the config entry could not be removed: {{ result.disconnect_error }}</span>
-      <span v-else-if="result.disconnected">Credential revoked and MCPProxy removed from {{ client.display_name }}'s config.</span>
-      <span v-else>Credential revoked.</span>
+      <span v-if="result.disconnect_error">{{ t('clients.forget.disconnectError', { error: result.disconnect_error }) }}</span>
+      <span v-else-if="result.disconnected">{{ t('clients.forget.disconnected', { name: client.display_name }) }}</span>
+      <span v-else>{{ t('clients.forget.revoked') }}</span>
     </div>
     <template #actions>
       <template v-if="!result">
-        <button type="button" class="btn btn-ghost btn-sm" @click="close">Cancel</button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="close">{{ t('common.actions.cancel') }}</button>
         <button type="button" class="btn btn-error btn-sm" :disabled="busy" data-test="forget-confirm" @click="confirm">
           <span v-if="busy" class="loading loading-spinner loading-xs" />
-          Forget client
+          {{ t('clients.forget.confirm') }}
         </button>
       </template>
-      <button v-else type="button" class="btn btn-primary btn-sm" data-test="forget-close" @click="close">Close</button>
+      <button v-else type="button" class="btn btn-primary btn-sm" data-test="forget-close" @click="close">{{ t('common.actions.close') }}</button>
     </template>
   </BaseDialog>
 </template>
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/BaseDialog.vue'
 import api from '@/services/api'
 import { describeError } from '@/utils/profiles'
@@ -40,6 +43,7 @@ import type { ClientPresence, ForgetClientResponse } from '@/types/api'
 // that file write, so a failure to edit the file is reported beside a success.
 const props = defineProps<{ open: boolean; client: ClientPresence }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done'): void }>()
+const { t } = useI18n()
 const disconnect = ref(true)
 const busy = ref(false)
 const error = ref('')

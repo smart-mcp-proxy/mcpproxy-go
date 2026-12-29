@@ -1,3 +1,4 @@
+import { i18n } from '@/i18n'
 import { activityDurationMs, type ActivityDurationFields } from './activity'
 
 // The Activity sort keys, in both directions (Spec 134 FR-046). The table has
@@ -25,14 +26,14 @@ export const compareActivityDuration = (
 }
 
 export const ACTIVITY_SORT_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'timestamp:desc', label: 'Time, newest first' },
-  { value: 'timestamp:asc', label: 'Time, oldest first' },
-  { value: 'type:asc', label: 'Type, A to Z' },
-  { value: 'type:desc', label: 'Type, Z to A' },
-  { value: 'server_name:asc', label: 'Server, A to Z' },
-  { value: 'server_name:desc', label: 'Server, Z to A' },
-  { value: 'status:asc', label: 'Status, A to Z' },
-  { value: 'status:desc', label: 'Status, Z to A' },
-  { value: 'duration_ms:desc', label: 'Duration, longest first' },
-  { value: 'duration_ms:asc', label: 'Duration, shortest first' },
+  { value: 'timestamp:desc', get label() { return i18n.global.t('misc.activitySort.timeNewest') } },
+  { value: 'timestamp:asc', get label() { return i18n.global.t('misc.activitySort.timeOldest') } },
+  { value: 'type:asc', get label() { return i18n.global.t('misc.activitySort.typeAsc') } },
+  { value: 'type:desc', get label() { return i18n.global.t('misc.activitySort.typeDesc') } },
+  { value: 'server_name:asc', get label() { return i18n.global.t('misc.activitySort.serverAsc') } },
+  { value: 'server_name:desc', get label() { return i18n.global.t('misc.activitySort.serverDesc') } },
+  { value: 'status:asc', get label() { return i18n.global.t('misc.activitySort.statusAsc') } },
+  { value: 'status:desc', get label() { return i18n.global.t('misc.activitySort.statusDesc') } },
+  { value: 'duration_ms:desc', get label() { return i18n.global.t('misc.activitySort.durationLongest') } },
+  { value: 'duration_ms:asc', get label() { return i18n.global.t('misc.activitySort.durationShortest') } },
 ]

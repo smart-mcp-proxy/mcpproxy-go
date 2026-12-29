@@ -1,0 +1,329 @@
+{
+  "scanHistory": {
+    "title": "Scan history",
+    "subtitle": "Security scan results remain available from the review workflow.",
+    "scanAll": "Scan all servers",
+    "scanning": "Scanning…",
+    "batchProgress": "Batch scan: {completed}/{total} completed, {running} running",
+    "cancelAll": "Cancel all scans",
+    "empty": "No scan history yet.",
+    "details": "Details",
+    "columns": {
+      "server": "Server",
+      "started": "Started",
+      "status": "Status",
+      "findings": "Findings"
+    },
+    "relative": {
+      "justNow": "just now",
+      "minutesAgo": "{minutes}m ago",
+      "hoursAgo": "{hours}h ago",
+      "daysAgo": "{days}d ago"
+    }
+  },
+  "scannerSettings": {
+    "heading": "Scanners",
+    "description": "Optional deep scanners run in Docker alongside the built-in offline baseline. Deep-scan and Docker isolation controls remain in the settings above.",
+    "loading": "Loading scanners…",
+    "configure": "Configure",
+    "disable": "Disable",
+    "enable": "Enable",
+    "empty": "No optional scanners are installed. The offline baseline remains active.",
+    "dialog": {
+      "title": "Configure {name}",
+      "description": "Scanner secrets are stored through MCPProxy's existing secure configuration flow.",
+      "optional": "Optional",
+      "dockerImage": "Docker Image",
+      "alreadyConfigured": "Already configured",
+      "enterValue": "Enter value",
+      "defaultImage": "default image",
+      "addCustomVariable": "Add Custom Variable",
+      "placeholderKey": "VARIABLE_NAME",
+      "placeholderValue": "Value",
+      "add": "Add"
+    }
+  },
+  "scanReport": {
+    "reviewQueue": "Review queue",
+    "title": "Scan Report",
+    "risk": "Risk: {score}/100",
+    "loading": "Loading scan report...",
+    "metadata": {
+      "title": "Scan Metadata",
+      "scanId": "Scan ID",
+      "status": "Status",
+      "scannedAt": "Scanned At",
+      "scanners": "Scanners",
+      "scannersLine": "{run} run, {failed} failed, {total} total"
+    },
+    "context": {
+      "title": "Scan Context",
+      "source": "Source: {method}",
+      "dockerIsolated": "Docker Isolated",
+      "localNoDocker": "Local (no Docker)",
+      "protocol": "Protocol: {protocol}",
+      "files": "{count} files"
+    },
+    "threat": {
+      "dangerous": "Dangerous",
+      "warnings": "Warnings",
+      "info": "Info",
+      "total": "Total"
+    },
+    "riskDisclaimer": "The risk score is an experimental heuristic combining findings from multiple scanners using logarithmic aggregation. There is no industry standard for scoring MCP security risks. Treat the score as directional guidance, not a definitive safety assessment.",
+    "deepScan": {
+      "title": "Deep scan (optional)",
+      "unavailable": "{count} deep scanner(s) were unavailable this run ({ids}). This does not affect the baseline verdict shown above.",
+      "ran": "Deep scan ran. Its findings are merged into the report above."
+    },
+    "noFiles": {
+      "title": "No Files Scanned",
+      "body": "Scanners ran but found no files to analyze. The server may have been disconnected during source extraction."
+    },
+    "incomplete": {
+      "title": "Scan Incomplete",
+      "body": "{failed} of {total} scanner(s) failed. Check scanner logs for details."
+    },
+    "clean": "No security issues detected. This server appears to be safe.",
+    "findings": "Findings",
+    "highlighted": "{count} finding(s) highlighted below match the signature(s) from the held tool change.",
+    "highlightedFromCard": "The finding opened from the tool card is highlighted below.",
+    "finding": {
+      "matched": "matched",
+      "matchedTitle": "Matches a signature from the held tool change",
+      "fromCardTitle": "The finding opened from the tool card",
+      "fieldLabel": "Field:",
+      "consensus": "consensus ×{count}",
+      "consensusTip": "Flagged independently by {count} scanner | Flagged independently by {count} scanners",
+      "fix": "fix: {version}",
+      "triggeringContent": "Triggering content:",
+      "rule": "Rule:",
+      "cvssSeverity": "CVSS Severity:",
+      "package": "Package:",
+      "version": "v{version}",
+      "fixedIn": "Fixed in:",
+      "location": "Location:",
+      "locationTitle": "Show these words in the tool description",
+      "source": "Source:",
+      "sources": "Sources:",
+      "viewAdvisory": "View Advisory Details →"
+    },
+    "supply": {
+      "inProgressTitle": "Supply Chain Audit",
+      "inProgressBody": "Deep dependency analysis running in background. Additional CVEs will appear here when complete.",
+      "cvesTitle": "Supply Chain Audit (CVEs)",
+      "complete": "Supply chain audit complete. No CVEs found in dependencies."
+    },
+    "files": {
+      "title": "Scanned Files",
+      "fileCount": "{count} file | {count} files",
+      "suspicious": "{count} suspicious",
+      "clickToLoad": "Click to load the file list.",
+      "loading": "Loading file list…",
+      "pass1": "Pass 1 — Security",
+      "pass2": "Pass 2 — Supply Chain",
+      "suspiciousOnly": "Suspicious only",
+      "noSuspicious": "No suspicious files in this pass. Untoggle \"Suspicious only\" to see all scanned files.",
+      "noSourceFilesA": "No source files were extracted for this server — the AI scanner ran on the exported tool definitions only. Findings located at",
+      "noSourceFilesB": "refer to that synthetic file, not real source code.",
+      "urlBased": "URL-based scan — no local files. Scanners connected to the server endpoint directly.",
+      "noFilesPass": "No files in Pass {pass}.",
+      "fileHasFinding": "File has at least one finding",
+      "showing": "Showing {shown} of {total}",
+      "loadMore": "Load more"
+    },
+    "logs": {
+      "title": "Scanner Execution Logs",
+      "scanners": "{count} scanners",
+      "findings": "{count} findings",
+      "exit": "exit {code}",
+      "noOutput": "No output captured",
+      "unknown": "unknown"
+    },
+    "serverStatus": {
+      "label": "Server Status:",
+      "quarantine": "Quarantine Server",
+      "review": "Review Server",
+      "approveTip": "Approve and unquarantine this server",
+      "approveBlockedTip": "Unresolved dangerous findings — use Force Approve",
+      "forceTip": "Unquarantine this server despite its dangerous findings",
+      "reviewDangerous": "Review dangerous findings",
+      "reject": "Reject",
+      "rejectTip": "Reject the scan and keep the server quarantined"
+    },
+    "confirms": {
+      "quarantine": "Quarantine {name}? This will disconnect the server.",
+      "reject": "Reject the scan for {name}? The server will remain quarantined."
+    },
+    "toasts": {
+      "rejectedTitle": "Scan Rejected",
+      "rejectedMessage": "{name} remains quarantined",
+      "rejectFailedTitle": "Reject Failed"
+    },
+    "errors": {
+      "loadFailed": "Failed to load scan report",
+      "rejectFailed": "Failed to reject scan",
+      "unknown": "Unknown error"
+    },
+    "threatTypes": {
+      "toolPoisoning": "Tool Poisoning",
+      "promptInjection": "Prompt Injection",
+      "exfiltration": "Data Exfiltration",
+      "rugPull": "Rug Pull Detection",
+      "maliciousCode": "Malicious Code",
+      "uncategorized": "Other Findings"
+    }
+  },
+  "view": {
+    "title": "Security",
+    "subtitle": "Configure security scanner plugins and review scan results",
+    "scanning": "Scanning...",
+    "scanAll": "Scan All Servers",
+    "refreshing": "Refreshing...",
+    "deepScan": "Deep scan",
+    "on": "on",
+    "off": "off",
+    "baselineNote": "The offline baseline scan is always on and needs no setup. Deep-scan failures are informational and never change the baseline verdict.",
+    "alsoIn": "Also in",
+    "settingsAccessKeys": "Settings → Access and keys",
+    "dockerDeepScanWarning": "Docker is not running — deep scanners cannot start until it is.",
+    "loadingData": "Loading security data...",
+    "progress": {
+      "title": "Scanning All Servers",
+      "line": "Progress: {completed}/{total} completed, {running} running",
+      "lineSkipped": "Progress: {completed}/{total} completed, {running} running, {skipped} skipped",
+      "server": "Server",
+      "status": "Status",
+      "error": "Error",
+      "cancelAll": "Cancel All",
+      "batchStatus": "Batch scan {status}."
+    },
+    "stats": {
+      "scannersInstalled": "Scanners Installed",
+      "totalScans": "Total Scans",
+      "activeScans": "Active Scans",
+      "findings": "Findings",
+      "loading": "Loading",
+      "severity": "{critical} critical, {high} high"
+    },
+    "docker": {
+      "unavailable": "Docker is not running, so the optional deep scanners are skipped. The built-in offline baseline scan still runs.",
+      "isolationOff": "Docker isolation is off.",
+      "nudge": "You have {count} stdio server running directly on your host. Enable Docker isolation to sandbox them. | You have {count} stdio servers running directly on your host. Enable Docker isolation to sandbox them.",
+      "enable": "Enable",
+      "learnMore": "Learn more",
+      "dismiss": "Dismiss",
+      "isolationTitle": "Docker Isolation",
+      "isolationDescription": "Wrap each stdio MCP server in its own Docker container so it can't touch the host filesystem.",
+      "isolated": "Currently isolated: {isolated} of {count} stdio server. | Currently isolated: {isolated} of {count} stdio servers.",
+      "on": "On",
+      "off": "Off"
+    },
+    "scanners": {
+      "title": "Security Scanners",
+      "description": "Each scanner is a third-party security tool that runs inside an isolated Docker container — sandboxed from your host, with no access to your filesystem or network beyond what the scan requires. Enable or disable individual scanners and configure their API keys below.",
+      "none": "No scanners available. Check Docker connectivity.",
+      "scanner": "Scanner",
+      "vendor": "Vendor",
+      "inputs": "Inputs",
+      "status": "Status",
+      "actions": "Actions",
+      "wontRun": "won’t run",
+      "wontRunTip": "Selected, but deep scan is off — this scanner will not run. Turn deep scan on above.",
+      "apiKeyRequired": "API key required",
+      "pulling": "pulling {image}",
+      "setApiKey": "Set API Key",
+      "configure": "Configure",
+      "enabled": "enabled",
+      "pullingImage": "pulling image…",
+      "disabled": "disabled",
+      "failed": "failed"
+    },
+    "history": {
+      "title": "Scan History",
+      "subtitle": "All security scan results across servers",
+      "loading": "Loading scan history...",
+      "empty": "No scan history yet. Use \"Scan All Servers\" to start scanning.",
+      "server": "Server",
+      "date": "Date",
+      "status": "Status",
+      "findings": "Findings",
+      "pass2": "(Pass 2)",
+      "details": "Details →",
+      "showing": "Showing {from}-{to} of {total}"
+    },
+    "configDialog": {
+      "title": "Configure {name}",
+      "description": "Set API keys and environment variables. Secrets are stored in your OS keychain.",
+      "required": "Required",
+      "optional": "Optional",
+      "dockerImage": "Docker Image",
+      "defaultImage": "Default: {image}",
+      "defaultImagePlaceholder": "default image",
+      "addCustomVariable": "Add Custom Variable",
+      "value": "Value",
+      "add": "Add",
+      "configuredVariables": "Configured variables:",
+      "storedInKeyring": "stored in keyring",
+      "set": "set",
+      "configuredPlaceholder": "(configured)",
+      "storedInKeyringPlaceholder": "(stored in keyring)"
+    },
+    "toast": {
+      "dockerFailedTitle": "Failed to update Docker isolation",
+      "unknownError": "Unknown error",
+      "dockerEnabledTitle": "Docker isolation enabled",
+      "dockerDisabledTitle": "Docker isolation disabled",
+      "dockerEnabledMessage": "New connections will isolate immediately. Existing connections will isolate after restart.",
+      "dockerDisabledMessage": "Servers will run directly on the host.",
+      "deepScanOnTitle": "Deep scan on",
+      "deepScanOffTitle": "Deep scan off",
+      "deepScanOnMessage": "Enabled scanners run with every scan.",
+      "deepScanOffMessage": "Scans run only the offline baseline.",
+      "deepScanChangeFailedTitle": "Could not change deep scan",
+      "configRejected": "config update rejected"
+    },
+    "errors": {
+      "enableFailed": "Failed to enable: {error}",
+      "retryFailed": "Retry failed: {error}",
+      "batchStartFailed": "Failed to start batch scan: {error}"
+    }
+  },
+  "anonymousProfile": {
+    "label": "Anonymous callers",
+    "explanationAuthRequired": "Anonymous callers are refused because authentication is required. This setting applies only if you turn authentication off.",
+    "explanationBinding": "Callers that send no credential get this profile. If any client is bound to a profile, anonymous callers must not reach more than it, or they are denied everything (binding guard).",
+    "unconfined": "Unconfined — all servers",
+    "createProfileFirst": "Create a profile first",
+    "nowGets": "Anonymous callers now get {title}.",
+    "nowUnconfined": "Anonymous callers are unconfined.",
+    "saveFailed": "Failed to save",
+    "toastTitle": "Settings saved"
+  },
+  "signatureBundle": {
+    "title": "Signature bundle",
+    "pinned": "pinned",
+    "rolledBack": "rolled back",
+    "fingerprint": "Fingerprint",
+    "showFullDigest": "Show full digest",
+    "hideFullDigest": "Hide full digest",
+    "copied": "Copied",
+    "lastRefusedCandidate": "Last refused candidate:",
+    "previousStillServing": "The previous bundle is still serving.",
+    "degradedTitle": "Signature coverage degraded",
+    "database": "Signature database",
+    "runnable": "{value} runnable"
+  },
+  "deepScan": {
+    "tooltip": {
+      "dockerUnavailable": "Optional deep scanners need Docker; the offline baseline scan is built in",
+      "baselineOnly": "Runs the built-in offline baseline scan on every server"
+    },
+    "summary": {
+      "checking": "Checking configuration…",
+      "enabled": "Enabled scanners below run in Docker with every scan, alongside the built-in offline baseline.",
+      "offWithScanners": "Off — scans run only the built-in offline baseline. The {count} scanner enabled below will not run until deep scan is on. | Off — scans run only the built-in offline baseline. The {count} scanners enabled below will not run until deep scan is on.",
+      "offNoScanners": "Off — scans run only the built-in offline baseline. Enable scanners below and turn deep scan on to add them."
+    }
+  }
+}

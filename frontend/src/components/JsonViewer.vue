@@ -2,13 +2,13 @@
   <div class="json-viewer-container">
     <div class="flex justify-between items-start mb-2">
       <div class="text-xs text-base-content/60">
-        {{ byteSize }} bytes
+        {{ t('misc.jsonViewer.bytes', { size: byteSize }) }}
       </div>
       <button
         @click="copyToClipboard"
         class="btn btn-xs btn-ghost gap-1"
         :class="{ 'btn-success': copied }"
-        :title="copied ? 'Copied!' : 'Copy to clipboard'"
+        :title="copied ? t('misc.jsonViewer.copied') : t('misc.jsonViewer.copyToClipboard')"
       >
         <svg
           v-if="!copied"
@@ -38,7 +38,7 @@
             d="M5 13l4 4L19 7"
           />
         </svg>
-        {{ copied ? 'Copied!' : 'Copy' }}
+        {{ copied ? t('misc.jsonViewer.copied') : t('common.actions.copy') }}
       </button>
     </div>
     <pre
@@ -51,6 +51,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useSystemStore } from '@/stores/system'
 
 interface Props {
@@ -63,6 +64,7 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const systemStore = useSystemStore()
+const { t, locale } = useI18n()
 const copied = ref(false)
 let copyTimeout: ReturnType<typeof setTimeout> | null = null
 
@@ -77,7 +79,8 @@ const formattedJson = computed(() => {
 
 // Compute byte size
 const byteSize = computed(() => {
-  return new Blob([formattedJson.value]).size.toLocaleString()
+  // Route the grouping through the app locale instead of the browser one (FR-024).
+  return new Intl.NumberFormat(locale.value).format(new Blob([formattedJson.value]).size)
 })
 
 // Syntax highlighting for JSON
@@ -114,8 +117,8 @@ const copyToClipboard = async () => {
 
     systemStore.addToast({
       type: 'success',
-      title: 'Copied!',
-      message: 'JSON copied to clipboard'
+      title: t('misc.jsonViewer.copied'),
+      message: t('misc.jsonViewer.jsonCopied')
     })
 
     // Reset copied state after 2 seconds
@@ -126,8 +129,8 @@ const copyToClipboard = async () => {
   } catch (error) {
     systemStore.addToast({
       type: 'error',
-      title: 'Copy Failed',
-      message: 'Failed to copy to clipboard'
+      title: t('misc.jsonViewer.copyFailed'),
+      message: t('misc.jsonViewer.copyFailedMessage')
     })
   }
 }

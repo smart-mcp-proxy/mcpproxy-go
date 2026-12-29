@@ -1,0 +1,28 @@
+{
+  "actions": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "close": "Close",
+    "search": "Search",
+    "copy": "Copy",
+    "retry": "Retry",
+    "refresh": "Refresh",
+    "back": "Back",
+    "next": "Next",
+    "done": "Done"
+  },
+  "states": {
+    "loading": "Loading…",
+    "error": "Error",
+    "warning": "Warning"
+  },
+  "units": {
+    "files": "{count} file | {count} files"
+  },
+  "locale": {
+    "label": "Language",
+    "menuLabel": "Choose language",
+    "auto": "Auto"
+  }
+}

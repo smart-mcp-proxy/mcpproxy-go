@@ -6,10 +6,8 @@
     data-test="client-connect-list"
   >
     <div :class="embedded ? 'w-full' : 'modal-box max-w-lg'">
-      <h3 class="font-bold text-lg mb-2">Connect MCPProxy to AI Agents</h3>
-      <p class="text-sm opacity-70 mb-4">
-        Register MCPProxy as an MCP server in your AI tools. Clicking a client shows the exact change first — nothing is written until you confirm (backup created automatically).
-      </p>
+      <h3 class="font-bold text-lg mb-2">{{ t('clients.connectList.heading') }}</h3>
+      <p class="text-sm opacity-70 mb-4">{{ ' ' }}{{ t('clients.connectList.intro') }}{{ ' ' }}</p>
 
       <!-- Loading state -->
       <div v-if="loading.initial" class="flex justify-center py-8">
@@ -39,7 +37,7 @@
                 <UiIcon :name="clientIcon(client)" class="w-5 h-5" />
               </div>
               <div class="min-w-0 flex-1">
-                <div class="font-medium text-sm truncate">{{ client.name }} <span v-if="client.connected" class="badge badge-success badge-xs align-middle">Connected</span></div>
+                <div class="font-medium text-sm truncate">{{ client.name }} <span v-if="client.connected" class="badge badge-success badge-xs align-middle">{{ t('clients.connectList.connectedBadge') }}</span></div>
                 <div class="text-xs opacity-50 truncate" :title="client.config_path" :data-test="`client-path-${client.id}`">{{ client.display_path || client.config_path }}</div>
                 <!-- Audit F18: "which endpoint am I registered to?" was
                      unanswerable — a config merely holding an entry NAMED
@@ -55,30 +53,28 @@
                   → {{ client.registered_url }}
                 </div>
                 <div v-if="client.note" class="text-xs opacity-60 italic mt-0.5" :title="client.note">{{ client.note }}</div>
-                <p v-if="showTccNote(client)" :data-test="`client-tcc-note-${client.id}`" class="text-xs text-warning mt-1">
-                  macOS may ask for permission to access data from other apps. Choose Allow to continue.
-                </p>
+                <p v-if="showTccNote(client)" :data-test="`client-tcc-note-${client.id}`" class="text-xs text-warning mt-1">{{ ' ' }}{{ t('clients.connectList.tccNote') }}{{ ' ' }}</p>
               </div>
             </div>
             <div class="shrink-0 ml-2 flex flex-col items-end gap-1">
-              <span v-if="!client.supported" class="badge badge-ghost badge-sm">{{ client.reason || 'Not supported' }}</span>
+              <span v-if="!client.supported" class="badge badge-ghost badge-sm">{{ client.reason || t('clients.connectList.notSupported') }}</span>
               <!-- Spec 075 US2: macOS blocked reading this client's config. -->
               <span
                 v-else-if="accessState(client) === 'denied'"
                 data-test="connect-blocked-badge"
                 class="badge badge-error badge-sm gap-1"
-                title="macOS blocked access to this client's config (Privacy & Security ▸ App Data)"
+                :title="t('clients.connectList.macBlockedTitle')"
               >
                 <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
-                Blocked
+                {{ t('clients.connectList.blockedBadge') }}
               </span>
               <!-- Spec 075 FR-003: config exists but is unparseable — distinct from a denial. -->
               <span
                 v-else-if="accessState(client) === 'malformed'"
                 data-test="connect-malformed-badge"
                 class="badge badge-warning badge-sm"
-                title="Config exists but could not be parsed"
-              >Unreadable config</span>
+                :title="t('clients.connectList.configUnreadableTitle')"
+              >{{ t('clients.connectList.unreadableConfig') }}</span>
               <!-- Audit F18: one action pattern for every actionable row — a
                    button in one of three states — instead of a bare red text
                    link on some rows and a primary button on others. -->
@@ -87,17 +83,17 @@
                 class="badge badge-ghost badge-sm"
                 :title="notFoundTitle(client)"
                 :data-test="`connect-not-found-${client.id}`"
-              >Not installed</span>
+              >{{ t('clients.connectList.notInstalled') }}</span>
               <button
                 v-else-if="client.connected && client.endpoint_match === 'other'"
                 :data-test="`connect-repoint-${client.id}`"
                 @click="startConnect(client.id)"
                 class="btn btn-warning btn-xs"
                 :disabled="loading.clients[client.id] || previewLoading[client.id]"
-                title="This client points at a different MCPProxy instance — review the change to repoint it here"
+                :title="t('clients.connectList.repointTitle')"
               >
                 <span v-if="loading.clients[client.id] || previewLoading[client.id]" class="loading loading-spinner loading-xs"></span>
-                <span v-else>Point here</span>
+                <span v-else>{{ t('clients.connectList.pointHere') }}</span>
               </button>
               <button
                 v-else-if="client.connected"
@@ -107,7 +103,7 @@
                 :disabled="loading.clients[client.id]"
               >
                 <span v-if="loading.clients[client.id]" class="loading loading-spinner loading-xs"></span>
-                <span v-else>Disconnect</span>
+                <span v-else>{{ t('clients.connectList.disconnect') }}</span>
               </button>
               <button
                 v-else
@@ -117,13 +113,13 @@
                 :disabled="loading.clients[client.id] || previewLoading[client.id]"
               >
                 <span v-if="loading.clients[client.id] || previewLoading[client.id]" class="loading loading-spinner loading-xs"></span>
-                <span v-else>Review &amp; connect</span>
+                <span v-else>{{ t('clients.connectList.reviewConnect') }}</span>
               </button>
               <span
                 v-if="client.connected && client.endpoint_match === 'other'"
                 class="text-xs text-warning"
                 :data-test="`connect-other-instance-${client.id}`"
-              >Connected to another instance</span>
+              >{{ t('clients.connectList.connectedElsewhere') }}</span>
               <!-- Spec 075 US1: explicit, no-eager-read access check. The stat-only
                    listing leaves installed clients 'unknown'; this is the only
                    action that reads the config (the sole macOS privacy-prompt site). -->
@@ -137,12 +133,10 @@
                 @click="checkAccess(client.id)"
                 class="btn btn-ghost btn-2xs h-auto min-h-0 py-0.5 text-xs opacity-60 hover:opacity-100"
                 :disabled="checking[client.id]"
-                :title="client.connected
-                  ? `Read this client's config now to see which MCPProxy endpoint it points at (may prompt on macOS)`
-                  : `Read this client's config now to verify access (may prompt on macOS)`"
+                :title="client.connected ? t('clients.connectList.verifyEndpointTitle') : t('clients.connectList.verifyAccessTitle')"
               >
                 <span v-if="checking[client.id]" class="loading loading-spinner loading-xs"></span>
-                <span v-else>{{ client.connected ? 'Verify endpoint' : 'Check access' }}</span>
+                <span v-else>{{ client.connected ? t('clients.connectList.verifyEndpoint') : t('clients.connectList.checkAccess') }}</span>
               </button>
             </div>
           </div>
@@ -161,7 +155,7 @@
                 @click="copyTccutil(client)"
                 class="btn btn-xs btn-outline btn-error"
               >
-                {{ copiedClient === client.id ? 'Copied ✓' : 'Copy reset command' }}
+                {{ copiedClient === client.id ? t('clients.connectList.copiedCheck') : t('clients.connectList.copyResetCommand') }}
               </button>
               <button
                 @click="checkAccess(client.id)"
@@ -169,7 +163,7 @@
                 :disabled="checking[client.id]"
               >
                 <span v-if="checking[client.id]" class="loading loading-spinner loading-xs"></span>
-                <span v-else>Re-check</span>
+                <span v-else>{{ t('clients.connectList.reCheck') }}</span>
               </button>
             </div>
           </div>
@@ -181,38 +175,30 @@
             :data-test="`client-preview-${client.id}`"
             class="border-t border-base-300 bg-base-200/40 px-3 py-3 space-y-2"
           >
-            <p class="text-xs opacity-70 leading-relaxed">
-              Only this entry is added to
-              <code class="font-mono text-xs break-all" :title="previews[client.id]!.config_path">{{ previews[client.id]!.config_path }}</code>.
-              Everything else in the file stays untouched, and a timestamped backup is created first.
-            </p>
+            <p class="text-xs opacity-70 leading-relaxed">{{ ' ' }}<i18n-t keypath="clients.connectList.previewIntro" scope="parent">
+                <template #path><code class="font-mono text-xs break-all" :title="previews[client.id]!.config_path">{{ previews[client.id]!.config_path }}</code></template>
+              </i18n-t>{{ ' ' }}</p>
             <!-- Overwrite warning (FR-003): an entry with this name already exists. -->
             <p
               v-if="previews[client.id]!.entry_exists"
               :data-test="`client-preview-overwrite-${client.id}`"
               class="text-xs text-warning leading-relaxed"
-            >
-              An entry named “{{ previews[client.id]!.server_name }}” already exists — connecting will overwrite it (a backup is saved first).
-            </p>
+            >{{ ' ' }}{{ t('clients.connectList.overwriteWarning', { name: previews[client.id]!.server_name }) }}{{ ' ' }}</p>
             <!-- Malformed config (Spec 075): the write parses the same bytes and
                  would fail, so connecting is blocked until the file is fixed. -->
             <p
               v-else-if="previews[client.id]!.access_state === 'malformed'"
               :data-test="`client-preview-malformed-${client.id}`"
               class="text-xs text-warning leading-relaxed"
-            >
-              Your current config could not be parsed, so connecting would fail rather than modify an unreadable file. Fix or remove {{ previews[client.id]!.config_path }} first, then try again.
-            </p>
+            >{{ ' ' }}{{ t('clients.connectList.malformedPreview', { path: previews[client.id]!.config_path }) }}{{ ' ' }}</p>
             <!-- No prior file (bridge / absent): nothing to back up. -->
             <p
               v-else-if="previews[client.id]!.access_state === 'absent'"
               :data-test="`connect-preview-no-file-${client.id}`"
               class="text-xs opacity-60 leading-relaxed"
-            >
-              This file will be created; there is no prior file to back up.
-            </p>
+            >{{ ' ' }}{{ t('clients.connectList.absentPreview') }}{{ ' ' }}</p>
             <div>
-              <div class="text-xs font-semibold uppercase tracking-wider text-success/80 mb-1">+ will be added</div>
+              <div class="text-xs font-semibold uppercase tracking-wider text-success/80 mb-1">{{ t('clients.connectList.willBeAdded') }}</div>
               <pre
                 :data-test="`client-preview-entry-${client.id}`"
                 class="text-xs font-mono whitespace-pre-wrap break-all rounded bg-base-300/60 border-l-2 border-success px-2 py-1.5 leading-relaxed"
@@ -222,7 +208,7 @@
                  login is on and this client passed a real-client check; it sits
                  after the diff and backup notice, before the Connect button. -->
             <fieldset v-if="client.browser_login_available" class="space-y-1" :data-test="`connect-auth-choice-${client.id}`">
-              <legend class="text-xs font-medium mb-1">How {{ client.name }} signs in</legend>
+              <legend class="text-xs font-medium mb-1">{{ t('clients.connectList.signInHow', { name: client.name }) }}</legend>
               <label class="label cursor-pointer justify-start gap-2 py-0">
                 <input
                   v-model="formFor(client.id).auth"
@@ -233,7 +219,7 @@
                   :data-test="`connect-auth-key-${client.id}`"
                   @change="onAuthChange(client.id)"
                 />
-                <span class="label-text text-xs">API key</span>
+                <span class="label-text text-xs">{{ t('clients.connectList.apiKey') }}</span>
               </label>
               <label class="label cursor-pointer justify-start gap-2 py-0">
                 <input
@@ -245,28 +231,22 @@
                   :data-test="`connect-auth-oauth-${client.id}`"
                   @change="onAuthChange(client.id)"
                 />
-                <span class="label-text text-xs">Sign in with browser</span>
+                <span class="label-text text-xs">{{ t('clients.connectList.signInWithBrowser') }}</span>
               </label>
             </fieldset>
             <div v-if="formFor(client.id).auth === 'oauth'" class="space-y-1" :data-test="`connect-auth-oauth-notice-${client.id}`">
-              <p class="text-xs leading-relaxed">
-                No credential is written. {{ client.name }} gets only the sign-in address; the first time it connects, your browser opens a page where you approve it.
-              </p>
+              <p class="text-xs leading-relaxed">{{ ' ' }}{{ t('clients.connectList.oauthNotice', { name: client.name }) }}{{ ' ' }}</p>
               <p v-if="previews[client.id]!.auth_note" class="text-xs opacity-70 leading-relaxed" :data-test="`connect-auth-note-${client.id}`">{{ previews[client.id]!.auth_note }}</p>
             </div>
             <!-- Spec 108-i I15 (T042w): every connect mints the client its OWN
                  credential, bound to a profile. The admin API key is never
                  written, so there is no API-key notice any more. -->
             <div v-if="!formFor(client.id).keyless && formFor(client.id).auth !== 'oauth'" class="space-y-2" :data-test="`client-preview-credential-${client.id}`">
-              <p class="text-xs leading-relaxed" :data-test="`connect-credential-notice-${client.id}`">
-                MCPProxy writes a client credential for {{ client.name }}. The admin API key is never written.
-              </p>
-              <p class="text-xs font-mono opacity-80" :data-test="`connect-credential-${client.id}`">
-                Credential: {{ previews[client.id]!.credential || 'mcp_cli_••••' }} (client credential)
-              </p>
+              <p class="text-xs leading-relaxed" :data-test="`connect-credential-notice-${client.id}`">{{ ' ' }}{{ t('clients.connectList.credentialNotice', { name: client.name }) }}{{ ' ' }}</p>
+              <p class="text-xs font-mono opacity-80" :data-test="`connect-credential-${client.id}`">{{ ' ' }}{{ t('clients.connectList.credentialLine', { credential: previews[client.id]!.credential || 'mcp_cli_••••' }) }}{{ ' ' }}</p>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end">
                 <div class="form-control">
-                  <label class="label py-0" :for="`connect-profile-${client.id}`"><span class="label-text text-xs font-medium">Profile</span></label>
+                  <label class="label py-0" :for="`connect-profile-${client.id}`"><span class="label-text text-xs font-medium">{{ t('clients.connectList.profileLabel') }}</span></label>
                   <select
                     :id="`connect-profile-${client.id}`"
                     v-model="formFor(client.id).profile"
@@ -274,45 +254,45 @@
                     :data-test="`connect-profile-select-${client.id}`"
                     @change="onProfileChange(client.id)"
                   >
-                    <option value="">All servers</option>
+                    <option value="">{{ t('clients.connectList.allServers') }}</option>
                     <option v-for="profile in profilesStore.profiles" :key="profile.name" :value="profile.name">{{ profile.title || profile.name }}{{ profile.title ? ` (${profile.name})` : '' }}</option>
                   </select>
                 </div>
-                <label class="label cursor-pointer justify-start gap-2 py-0" :title="formFor(client.id).profile ? '' : 'Choose a profile to lock'">
+                <label class="label cursor-pointer justify-start gap-2 py-0" :title="formFor(client.id).profile ? '' : t('clients.connectList.chooseProfileToLock')">
                   <input
                     type="checkbox"
                     role="switch"
                     class="toggle toggle-xs"
                     v-model="formFor(client.id).locked"
                     :disabled="!formFor(client.id).profile"
-                    :aria-label="`Lock ${client.name} to this profile`"
+                    :aria-label="t('clients.connectList.lockAria', { name: client.name })"
                     :data-test="`connect-lock-switch-${client.id}`"
                     @change="onBindingToggle(client.id)"
                   />
-                  <span class="label-text text-xs">Locked</span>
+                  <span class="label-text text-xs">{{ t('clients.connectList.locked') }}</span>
                 </label>
               </div>
-              <p class="text-xs opacity-70" :data-test="`connect-binding-summary-${client.id}`">
-                Profile: {{ formFor(client.id).profile ? profilesStore.titleFor(formFor(client.id).profile) : 'All servers' }} &middot; Mode: {{ previews[client.id]!.mode || (formFor(client.id).profile && formFor(client.id).locked ? 'locked' : 'switchable') }}
-              </p>
+              <p class="text-xs opacity-70" :data-test="`connect-binding-summary-${client.id}`">{{ ' ' }}{{ t('clients.connectList.bindingSummary', { profile: formFor(client.id).profile ? profilesStore.titleFor(formFor(client.id).profile) : t('clients.connectList.allServers'), mode: previews[client.id]!.mode || (formFor(client.id).profile && formFor(client.id).locked ? 'locked' : 'switchable') }) }}</p>
               <p
                 v-if="showMgmtNotice(client.id)"
                 class="text-xs text-warning leading-relaxed"
                 :data-test="`connect-mgmt-notice-${client.id}`"
-              >{{ MGMT_NOTICE }}</p>
+              >{{ t('clients.connectList.managementNotice') }}</p>
             </div>
             <!-- Keyless (unidentified client): only while authentication is off. -->
             <details v-if="requireMcpAuth === false && formFor(client.id).auth !== 'oauth'" class="text-xs" :data-test="`connect-advanced-${client.id}`">
-              <summary class="cursor-pointer opacity-70">Advanced</summary>
+              <summary class="cursor-pointer opacity-70">{{ t('clients.connectList.advanced') }}</summary>
               <label class="label cursor-pointer justify-start gap-2">
                 <input v-model="formFor(client.id).keyless" type="checkbox" class="checkbox checkbox-xs" :data-test="`connect-keyless-${client.id}`" @change="onBindingToggle(client.id)" />
-                <span class="label-text text-xs">Connect without a credential (unidentified client)</span>
+                <span class="label-text text-xs">{{ t('clients.connectList.keyless') }}</span>
               </label>
             </details>
             <GuardRefusal v-if="guardOf(client.id)" :refusal="guardOf(client.id)!" @navigate="close" />
             <div v-else-if="conflictOf(client.id)" role="alert" class="alert alert-error text-xs flex-col items-start" :data-test="`connect-conflict-${client.id}`">
               <span>{{ conflictOf(client.id)!.message }}</span>
-              <span>Revoke or delete token <code>{{ conflictOf(client.id)!.conflicting_token }}</code>, then connect again.</span>
+              <i18n-t keypath="clients.connectList.conflict" scope="parent">
+                <template #token><code>{{ conflictOf(client.id)!.conflicting_token }}</code></template>
+              </i18n-t>
             </div>
             <!-- A failed re-fetch leaves the old preview up with Connect disabled;
                  say why. (Mutually exclusive with the no-preview error below.) -->
@@ -329,16 +309,14 @@
                 :disabled="loading.clients[client.id] || previewLoading[client.id] || previewRefreshing[client.id] || previewStale[client.id] || previews[client.id]!.access_state === 'malformed'"
               >
                 <span v-if="loading.clients[client.id]" class="loading loading-spinner loading-xs"></span>
-                <span v-else>Connect</span>
+                <span v-else>{{ t('clients.connectList.connect') }}</span>
               </button>
               <button
                 :data-test="`client-preview-cancel-${client.id}`"
                 @click="cancelPreview(client.id)"
                 class="btn btn-ghost btn-xs"
                 :disabled="loading.clients[client.id]"
-              >
-                Cancel
-              </button>
+              >{{ ' ' }}{{ t('common.actions.cancel') }}{{ ' ' }}</button>
             </div>
           </div>
           <!-- Spec 078 US1: preview fetch failed (non-denial). Denials fall
@@ -353,7 +331,7 @@
         </div>
 
         <div v-if="clients.length === 0 && !loading.initial" class="text-center py-6 opacity-60">
-          <p class="text-sm">No AI clients detected on this system.</p>
+          <p class="text-sm">{{ t('clients.connectList.noClients') }}</p>
         </div>
       </div>
 
@@ -373,26 +351,23 @@
           data-test="connect-backup-path"
           class="mt-2 flex items-start justify-between gap-2 rounded-lg bg-base-200 px-3 py-2"
         >
-          <span class="text-xs leading-relaxed min-w-0">
-            A backup of your previous config was saved to
-            <code class="font-mono text-xs break-all" :title="resultBackupPath">{{ resultBackupPath }}</code>
-          </span>
+          <span class="text-xs leading-relaxed min-w-0">{{ ' ' }}<i18n-t keypath="clients.connectList.backupSaved" scope="parent">
+              <template #path><code class="font-mono text-xs break-all" :title="resultBackupPath">{{ resultBackupPath }}</code></template>
+            </i18n-t>{{ ' ' }}</span>
           <button
             data-test="connect-copy-backup"
             @click="copyBackupPath"
             class="btn btn-ghost btn-xs shrink-0"
-            title="Copy the backup path to the clipboard"
+            :title="t('clients.connectList.copyBackupPathTitle')"
           >
-            {{ copiedBackup ? 'Copied ✓' : 'Copy path' }}
+            {{ copiedBackup ? t('clients.connectList.copiedCheck') : t('clients.connectList.copyPath') }}
           </button>
         </div>
         <div
           v-else-if="resultBackupPath === null && lastConnect"
           data-test="connect-no-backup"
           class="mt-2 rounded-lg bg-base-200 px-3 py-2 text-xs opacity-70"
-        >
-          No prior config file existed, so no backup was needed.
-        </div>
+        >{{ ' ' }}{{ t('clients.connectList.noBackup') }}{{ ' ' }}</div>
         <!-- Spec 078 US3: one-click undo of the connect just performed (session-
              scoped). Clicking Undo first shows the change to be reverted
              (FR-009); the restore only runs on the panel's confirm. -->
@@ -401,36 +376,28 @@
           data-test="connect-undo-offer"
           class="mt-2 flex items-center justify-between gap-2 rounded-lg bg-base-200 px-3 py-2"
         >
-          <span class="text-xs opacity-70">Changed your mind? You can revert this connect.</span>
+          <span class="text-xs opacity-70">{{ t('clients.connectList.undoOffer') }}</span>
           <button
             data-test="connect-undo"
             @click="undoPanelOpen = true"
             class="btn btn-ghost btn-xs shrink-0 text-error"
             :disabled="undoBusy"
-            title="Revert this connect: restore the config to its pre-connect state"
-          >
-            Undo
-          </button>
+            :title="t('clients.connectList.undoTitle')"
+          >{{ ' ' }}{{ t('clients.connectList.undo') }}{{ ' ' }}</button>
         </div>
         <div
           v-if="resultSuccess && lastConnect && undoPanelOpen"
           data-test="connect-undo-panel"
           class="mt-2 rounded-lg bg-base-200/60 border border-error/40 px-3 py-2 space-y-2"
         >
-          <p class="text-xs opacity-70 leading-relaxed">
-            <template v-if="lastConnect.backupPath">
-              Undo restores
-              <code class="font-mono text-xs break-all">{{ lastConnect.configPath }}</code>
-              to its exact pre-connect state from the backup (a safety copy of the current file is saved first).
-            </template>
-            <template v-else>
-              Undo removes
-              <code class="font-mono text-xs break-all">{{ lastConnect.configPath }}</code>
-              — it did not exist before mcpproxy connected (a safety copy is saved first).
-            </template>
-          </p>
+          <p class="text-xs opacity-70 leading-relaxed">{{ ' ' }}<i18n-t v-if="lastConnect.backupPath" keypath="clients.connectList.undoRestores" scope="parent">
+              <template #path><code class="font-mono text-xs break-all">{{ lastConnect.configPath }}</code></template>
+            </i18n-t>
+            <i18n-t v-else keypath="clients.connectList.undoRemoves" scope="parent">
+              <template #path><code class="font-mono text-xs break-all">{{ lastConnect.configPath }}</code></template>
+            </i18n-t>{{ ' ' }}</p>
           <div v-if="lastConnect.preview">
-            <div class="text-xs font-semibold uppercase tracking-wider text-error/80 mb-1">− will be reverted</div>
+            <div class="text-xs font-semibold uppercase tracking-wider text-error/80 mb-1">{{ t('clients.connectList.willBeReverted') }}</div>
             <pre
               data-test="connect-undo-entry"
               class="text-xs font-mono whitespace-pre-wrap break-all rounded bg-base-300/60 border-l-2 border-error px-2 py-1.5 leading-relaxed"
@@ -444,16 +411,14 @@
               :disabled="undoBusy"
             >
               <span v-if="undoBusy" class="loading loading-spinner loading-xs"></span>
-              <span v-else>Undo connect</span>
+              <span v-else>{{ t('clients.connectList.undoConnect') }}</span>
             </button>
             <button
               data-test="connect-undo-cancel"
               @click="undoPanelOpen = false"
               class="btn btn-ghost btn-xs"
               :disabled="undoBusy"
-            >
-              Keep
-            </button>
+            >{{ ' ' }}{{ t('clients.connectList.keep') }}{{ ' ' }}</button>
           </div>
         </div>
         <!-- Review round 1 (F3.2, FR-008a): a bulk connect has no per-client
@@ -461,7 +426,7 @@
              here with its bindings and fix buttons. -->
         <div v-if="bulkRefusals.length > 0" data-test="connect-bulk-refusals" class="mt-2 space-y-2">
           <div v-for="r in bulkRefusals" :key="r.id" :data-test="`connect-bulk-refusal-${r.id}`">
-            <p class="text-xs font-medium mb-1">{{ r.name }} was not connected</p>
+            <p class="text-xs font-medium mb-1">{{ t('clients.connectList.notConnected', { name: r.name }) }}</p>
             <GuardRefusal :refusal="r.refusal" @navigate="close" />
           </div>
         </div>
@@ -477,13 +442,10 @@
           >
             <span class="text-xs leading-relaxed min-w-0">
               <span class="font-medium">{{ b.name }}:</span>
-              <template v-if="b.backupPath">
-                a backup of your previous config was saved to
-                <code class="font-mono text-xs break-all" :title="b.backupPath">{{ b.backupPath }}</code>
-              </template>
-              <template v-else>
-                No prior config file existed, so no backup was needed.
-              </template>
+              <template v-if="b.backupPath">{{ ' ' }}<i18n-t keypath="clients.connectList.bulkBackupSaved" scope="parent">
+                  <template #path><code class="font-mono text-xs break-all" :title="b.backupPath">{{ b.backupPath }}</code></template>
+                </i18n-t>{{ ' ' }}</template>
+              <template v-else>{{ ' ' }}{{ t('clients.connectList.noBackup') }}{{ ' ' }}</template>
               <span v-if="b.reloadHint" :data-test="`connect-reload-hint-${b.id}`" class="mt-1 block opacity-80">
                 {{ b.reloadHint }}
               </span>
@@ -493,9 +455,9 @@
               :data-test="`connect-bulk-copy-${b.id}`"
               @click="copyBulkBackupPath(b)"
               class="btn btn-ghost btn-xs shrink-0"
-              title="Copy this backup path to the clipboard"
+              :title="t('clients.connectList.copyBulkBackupTitle')"
             >
-              {{ copiedBulkClient === b.id ? 'Copied ✓' : 'Copy path' }}
+              {{ copiedBulkClient === b.id ? t('clients.connectList.copiedCheck') : t('clients.connectList.copyPath') }}
             </button>
           </div>
         </div>
@@ -519,66 +481,56 @@
           :title="connectableClients.length === 0 ? connectAllDisabledReason : ''"
         >
           {{ connectableClients.length === 0
-            ? 'Connect All'
-            : `Connect ${connectableClients.length} client${connectableClients.length === 1 ? '' : 's'}` }}
+            ? t('clients.connectList.connectAll')
+            : t('clients.connectList.connectCount', { count: connectableClients.length }, connectableClients.length) }}
         </button>
-        <button v-if="!embedded" @click="close" class="btn btn-ghost btn-sm">Close</button>
+        <button v-if="!embedded" @click="close" class="btn btn-ghost btn-sm">{{ t('common.actions.close') }}</button>
       </div>
 
       <!-- Audit F18: disconnecting rewrites a user-owned config file. That is
            never a one-click, unconfirmed text link. -->
       <div v-if="disconnectTarget" class="modal modal-open" data-test="connect-disconnect-confirm">
         <div class="modal-box max-w-md">
-          <h3 class="font-bold text-lg">Disconnect {{ disconnectTarget.name }}?</h3>
-          <p class="text-sm mt-2">
-            This removes the
-            <code class="font-mono">{{ disconnectTarget.server_name || 'mcpproxy' }}</code>
-            entry from
-            <code class="font-mono break-all" :title="disconnectTarget.config_path" data-test="connect-disconnect-path">{{ disconnectTarget.display_path || disconnectTarget.config_path }}</code>.
-          </p>
-          <p class="text-sm text-base-content/70 mt-2">
-            A timestamped backup of the file is written first, and the path is shown afterwards
-            so you can restore it.
-          </p>
-          <p class="text-sm text-base-content/70 mt-2" data-test="connect-disconnect-revokes">
-            The client's credential is revoked too. Restoring the file does not bring it back;
-            connect again to issue a new one.
-          </p>
+          <h3 class="font-bold text-lg">{{ t('clients.connectList.disconnectTitle', { name: disconnectTarget.name }) }}</h3>
+          <p class="text-sm mt-2">{{ ' ' }}<i18n-t keypath="clients.connectList.disconnectBody" scope="parent">
+              <template #server><code class="font-mono">{{ disconnectTarget.server_name || 'mcpproxy' }}</code></template>
+              <template #path><code class="font-mono break-all" :title="disconnectTarget.config_path" data-test="connect-disconnect-path">{{ disconnectTarget.display_path || disconnectTarget.config_path }}</code></template>
+            </i18n-t>{{ ' ' }}</p>
+          <p class="text-sm text-base-content/70 mt-2">{{ ' ' }}{{ t('clients.connectList.disconnectBackupNote') }}{{ ' ' }}</p>
+          <p class="text-sm text-base-content/70 mt-2" data-test="connect-disconnect-revokes">{{ ' ' }}{{ t('clients.connectList.disconnectRevokes') }}{{ ' ' }}</p>
           <div class="modal-action">
-            <button class="btn btn-ghost btn-sm" data-test="connect-disconnect-cancel" @click="disconnectTarget = null">Cancel</button>
+            <button class="btn btn-ghost btn-sm" data-test="connect-disconnect-cancel" @click="disconnectTarget = null">{{ t('common.actions.cancel') }}</button>
             <button
               class="btn btn-error btn-sm"
               data-test="connect-disconnect-confirm-button"
               :disabled="loading.clients[disconnectTarget.id]"
               @click="confirmDisconnect"
             >
-              <span v-if="loading.clients[disconnectTarget.id]" class="loading loading-spinner loading-xs"></span>
-              Disconnect
-            </button>
+              <span v-if="loading.clients[disconnectTarget.id]" class="loading loading-spinner loading-xs"></span>{{ ' ' }}{{ t('clients.connectList.disconnect') }}{{ ' ' }}</button>
           </div>
         </div>
       </div>
       <div v-if="bulkPreview.length" class="modal modal-open" data-test="connect-bulk-preview">
         <div class="modal-box max-w-xl">
-          <h3 class="font-bold text-lg">Review {{ bulkPreview.length }} client changes</h3>
-          <p class="text-sm opacity-70 mt-2">Nothing is written until you confirm every change below. Each existing config is backed up first.</p>
+          <h3 class="font-bold text-lg">{{ t('clients.connectList.bulkReviewTitle', { total: bulkPreview.length }) }}</h3>
+          <p class="text-sm opacity-70 mt-2">{{ t('clients.connectList.bulkReviewIntro') }}</p>
           <div class="mt-3 flex flex-wrap items-end gap-3" data-test="connect-bulk-binding">
             <div class="form-control">
-              <label class="label py-0" for="connect-bulk-profile"><span class="label-text text-xs font-medium">Profile for every client</span></label>
+              <label class="label py-0" for="connect-bulk-profile"><span class="label-text text-xs font-medium">{{ t('clients.connectList.bulkProfileLabel') }}</span></label>
               <select id="connect-bulk-profile" v-model="bulkForm.profile" class="select select-bordered select-xs" data-test="connect-bulk-profile-select" @change="onBulkProfileChange">
-                <option value="">All servers</option>
+                <option value="">{{ t('clients.connectList.allServers') }}</option>
                 <option v-for="profile in profilesStore.profiles" :key="profile.name" :value="profile.name">{{ profile.title || profile.name }}</option>
               </select>
             </div>
             <label class="label cursor-pointer justify-start gap-2 py-0">
-              <input v-model="bulkForm.locked" type="checkbox" role="switch" class="toggle toggle-xs" :disabled="!bulkForm.profile" aria-label="Lock every client to this profile" data-test="connect-bulk-lock-switch" @change="onBulkLockChange" />
-              <span class="label-text text-xs">Locked</span>
+              <input v-model="bulkForm.locked" type="checkbox" role="switch" class="toggle toggle-xs" :disabled="!bulkForm.profile" :aria-label="t('clients.connectList.bulkLockAria')" data-test="connect-bulk-lock-switch" @change="onBulkLockChange" />
+              <span class="label-text text-xs">{{ t('clients.connectList.locked') }}</span>
             </label>
           </div>
-          <p v-if="bulkMgmtNotice" class="text-xs text-warning mt-2" data-test="connect-bulk-mgmt-notice">{{ MGMT_NOTICE }}</p>
+          <p v-if="bulkMgmtNotice" class="text-xs text-warning mt-2" data-test="connect-bulk-mgmt-notice">{{ t('clients.connectList.managementNotice') }}</p>
           <div class="mt-3 space-y-2 max-h-64 overflow-y-auto">
             <div v-for="entry in bulkPreview" :key="entry.id" class="rounded border border-base-300 p-2">
-              <p class="text-sm font-medium">{{ entry.client.name }} <span v-if="entry.preview.entry_exists" class="text-warning">(will replace existing entry)</span></p>
+              <p class="text-sm font-medium">{{ entry.client.name }} <span v-if="entry.preview.entry_exists" class="text-warning">{{ t('clients.connectList.willReplace') }}</span></p>
               <!-- FR-032: the combined diff names every file it will write. -->
               <p
                 class="text-xs font-mono opacity-70 break-all"
@@ -589,16 +541,16 @@
             </div>
           </div>
           <div class="modal-action">
-            <button class="btn btn-ghost btn-sm" data-test="connect-bulk-preview-cancel" :disabled="bulkPreviewLoading" @click="bulkPreview = []">Cancel</button>
+            <button class="btn btn-ghost btn-sm" data-test="connect-bulk-preview-cancel" :disabled="bulkPreviewLoading" @click="bulkPreview = []">{{ t('common.actions.cancel') }}</button>
             <button class="btn btn-primary btn-sm" data-test="connect-bulk-preview-confirm" :disabled="bulkPreviewLoading" @click="connectAll">
               <span v-if="bulkPreviewLoading" class="loading loading-spinner loading-xs" />
-              <span v-else>Connect {{ bulkPreview.length }} client{{ bulkPreview.length === 1 ? '' : 's' }}</span>
+              <span v-else>{{ t('clients.connectList.connectCount', { count: bulkPreview.length }, bulkPreview.length) }}</span>
             </button>
           </div>
         </div>
       </div>
     </div>
-    <form v-if="!embedded" method="dialog" class="modal-backdrop" @click.prevent="close"><button>close</button></form>
+    <form v-if="!embedded" method="dialog" class="modal-backdrop" @click.prevent="close"><button>{{ t('clients.connectList.backdropClose') }}</button></form>
   </component>
 </template>
 
@@ -606,6 +558,7 @@
 import UiIcon from '@/components/UiIcon.vue'
 import type { UiIconName } from '@/utils/uiIcons'
 import { ref, reactive, computed, nextTick, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import { useSystemStore } from '@/stores/system'
 import { useOnboardingStore } from '@/stores/onboarding'
@@ -641,9 +594,8 @@ const systemStore = useSystemStore()
 const onboarding = useOnboardingStore()
 const profilesStore = useProfilesStore()
 const clientsStore = useClientsStore()
+const { t } = useI18n()
 
-// Spec 108-i I15 (D5): what a client without management tools can no longer do.
-const MGMT_NOTICE = 'This client can no longer add, change or restart servers; manage servers from the Web UI, the macOS app or the CLI'
 // Known only once GET /config answers; keyless is offered only for `false`.
 const requireMcpAuth = ref<boolean | null>(null)
 // `touched` is set once the operator changes a binding control. Until then the
@@ -756,24 +708,24 @@ const connectableClients = computed(() =>
 // mutually exclusive in practice, so the most specific one wins.
 const connectAllDisabledReason = computed(() => {
   const supported = mergedClients.value.filter(c => c.supported)
-  if (supported.length === 0) return 'No supported MCP clients found on this machine.'
-  if (supported.every(c => c.connected)) return 'Every supported client is already connected.'
+  if (supported.length === 0) return t('clients.connectList.disabledNoSupported')
+  if (supported.every(c => c.connected)) return t('clients.connectList.disabledAllConnected')
   if (supported.some(c => accessState(c) === 'denied')) {
-    return 'The remaining clients are blocked by macOS — fix access above first.'
+    return t('clients.connectList.disabledDenied')
   }
-  return 'No client on this machine is ready to connect.'
+  return t('clients.connectList.disabledNotReady')
 })
 
 function endpointTitle(client: ClientStatus): string {
   if (client.endpoint_match === 'other') {
-    return `This client is registered to ${client.registered_url}, not to this instance (${client.proxy_url ?? 'unknown'}).`
+    return t('clients.connectList.endpointOther', { url: client.registered_url, proxy: client.proxy_url ?? t('clients.connectList.unknown') })
   }
-  return `Registered to ${client.registered_url}`
+  return t('clients.connectList.endpointRegistered', { url: client.registered_url })
 }
 
 function notFoundTitle(client: ClientStatus): string {
   const paths = client.checked_paths?.length ? client.checked_paths : [client.config_path]
-  return `No config file found. Looked in:\n${paths.join('\n')}`
+  return t('clients.connectList.notFoundTitle', { paths: paths.join('\n') })
 }
 
 // --- Disconnect confirmation (audit F18) ---
@@ -822,10 +774,10 @@ async function fetchClients() {
       // A fresh stat-only listing supersedes any earlier on-demand resolutions.
       resolved.value = {}
     } else {
-      error.value = response.error || 'Failed to load client status'
+      error.value = response.error || t('clients.connectList.loadFailed')
     }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to connect to API'
+    error.value = err instanceof Error ? err.message : t('clients.connectList.apiFailed')
   } finally {
     loading.initial = false
   }
@@ -939,13 +891,13 @@ async function refreshPreview(clientId: string) {
       previewError.value = { ...previewError.value, [clientId]: '' }
     } else {
       setStale(clientId, true)
-      previewError.value = { ...previewError.value, [clientId]: response.error || 'Failed to refresh preview' }
+      previewError.value = { ...previewError.value, [clientId]: response.error || t('clients.connectList.refreshPreviewFailed') }
     }
   } catch (err) {
     if (ticket !== previewTickets[clientId]) return
     setStale(clientId, true)
     setRefusal(clientId, err as ApiError)
-    previewError.value = { ...previewError.value, [clientId]: describeError(err, 'Failed to refresh preview') }
+    previewError.value = { ...previewError.value, [clientId]: describeError(err, t('clients.connectList.refreshPreviewFailed')) }
   } finally {
     if (ticket === previewTickets[clientId]) setRefreshing(clientId, false)
   }
@@ -982,13 +934,13 @@ async function startConnect(clientId: string) {
       // The preview read may have been blocked by macOS App-Data — resolve the
       // access state so a denial renders the existing remediation banner.
       if (previews.value[clientId]) setStale(clientId, true)
-      previewError.value = { ...previewError.value, [clientId]: response.error || 'Failed to load preview' }
+      previewError.value = { ...previewError.value, [clientId]: response.error || t('clients.connectList.loadPreviewFailed') }
       void checkAccess(clientId)
     }
   } catch (err) {
     if (ticket !== previewTickets[clientId]) return
     if (previews.value[clientId]) setStale(clientId, true)
-    previewError.value = { ...previewError.value, [clientId]: describeError(err, 'Failed to load preview') }
+    previewError.value = { ...previewError.value, [clientId]: describeError(err, t('clients.connectList.loadPreviewFailed')) }
     void checkAccess(clientId)
   } finally {
     previewLoading[clientId] = false
@@ -1090,7 +1042,7 @@ async function connect(
       ? await api.connectClient(clientId, 'mcpproxy', force, extra)
       : await api.connectClient(clientId, 'mcpproxy', force)
     if (response.success && response.data) {
-      resultMessage.value = response.data.message || `Connected to ${clientId}`
+      resultMessage.value = response.data.message || t('clients.connectList.connectedTo', { clientId })
       resultSuccess.value = true
       resultReloadHint.value = response.data.reload_hint || ''
       // A stale refusal from an earlier attempt no longer applies.
@@ -1105,18 +1057,18 @@ async function connect(
       if (verify) void checkAccess(clientId)
       systemStore.addToast({
         type: 'success',
-        title: 'Client Connected',
-        message: `MCPProxy registered in ${clientId}`,
+        title: t('clients.connectList.toastConnectedTitle'),
+        message: t('clients.connectList.toastConnectedMessage', { clientId }),
       })
       return { ok: true, backupPath, configPath: response.data.config_path, reloadHint: response.data.reload_hint || '' }
     }
-    resultMessage.value = response.error || 'Failed to connect'
+    resultMessage.value = response.error || t('clients.connectList.connectFailed')
     resultSuccess.value = false
     // The write may have failed because macOS blocked the config. Resolve the
     // access state in-band so a denial surfaces as the actionable banner.
     void checkAccess(clientId)
   } catch (err) {
-    resultMessage.value = err instanceof Error ? err.message : 'Unknown error'
+    resultMessage.value = err instanceof Error ? err.message : t('clients.connectList.unknownError')
     resultSuccess.value = false
     // A guard refusal or a token-name conflict is shown under the preview.
     const refused = err as ApiError
@@ -1138,7 +1090,7 @@ async function confirmUndo() {
   try {
     const response = await api.undoConnectClient(target.id, target.serverName, target.backupPath)
     if (response.success && response.data) {
-      resultMessage.value = response.data.message || `Reverted the ${target.id} connect`
+      resultMessage.value = response.data.message || t('clients.connectList.revertedConnect', { clientId: target.id })
       resultSuccess.value = true
       resultReloadHint.value = ''
       resultBackupPath.value = undefined
@@ -1147,16 +1099,16 @@ async function confirmUndo() {
       await refreshAfterWrite(target.id)
       systemStore.addToast({
         type: 'info',
-        title: 'Connect undone',
-        message: `${target.id} restored to its pre-connect state`,
+        title: t('clients.connectList.toastUndoneTitle'),
+        message: t('clients.connectList.toastUndoneMessage', { clientId: target.id }),
       })
     } else {
-      resultMessage.value = response.error || 'Failed to undo the connect'
+      resultMessage.value = response.error || t('clients.connectList.undoFailed')
       resultSuccess.value = false
       undoPanelOpen.value = false
     }
   } catch (err) {
-    resultMessage.value = err instanceof Error ? err.message : 'Unknown error'
+    resultMessage.value = err instanceof Error ? err.message : t('clients.connectList.unknownError')
     resultSuccess.value = false
     undoPanelOpen.value = false
   } finally {
@@ -1181,10 +1133,10 @@ async function disconnect(clientId: string) {
     const response = await api.disconnectClient(clientId, client?.server_name || 'mcpproxy')
     if (response.success && response.data) {
       const revokeError = response.data.credential_revoke_error
-      resultMessage.value = response.data.message || `Disconnected from ${clientId}`
+      resultMessage.value = response.data.message || t('clients.connectList.disconnectedFrom', { clientId })
       if (revokeError) {
         // The entry is gone but the credential is still live: say so, with the retry.
-        resultMessage.value += `. Its credential was NOT revoked (${revokeError}); retry with: mcpproxy client forget ${clientId}`
+        resultMessage.value += t('clients.connectList.revokeFailedSuffix', { error: revokeError, clientId })
       }
       resultSuccess.value = !revokeError
       resultBackupPath.value = response.data.backup_path || null
@@ -1193,21 +1145,21 @@ async function disconnect(clientId: string) {
       systemStore.addToast(revokeError
         ? {
             type: 'warning',
-            title: 'Disconnected, credential still active',
-            message: `MCPProxy removed from ${clientId}, but its credential was not revoked`,
+            title: t('clients.connectList.toastRevokeTitle'),
+            message: t('clients.connectList.toastRevokeMessage', { clientId }),
           }
         : {
             type: 'info',
-            title: 'Client Disconnected',
-            message: `MCPProxy removed from ${clientId}`,
+            title: t('clients.connectList.toastDisconnectedTitle'),
+            message: t('clients.connectList.toastDisconnectedMessage', { clientId }),
           })
     } else {
-      resultMessage.value = response.error || 'Failed to disconnect'
+      resultMessage.value = response.error || t('clients.connectList.disconnectFailed')
       resultSuccess.value = false
       void checkAccess(clientId)
     }
   } catch (err) {
-    resultMessage.value = err instanceof Error ? err.message : 'Unknown error'
+    resultMessage.value = err instanceof Error ? err.message : t('clients.connectList.unknownError')
     resultSuccess.value = false
     void checkAccess(clientId)
   } finally {
@@ -1248,18 +1200,9 @@ function isMacDenial(client: ClientStatus): boolean {
 // cannot). Mirrors connect/access.go for the host platform.
 function defaultRemediation(client: ClientStatus): string {
   if (!isMacDenial(client)) {
-    return (
-      `mcpproxy was denied access to ${client.name}'s configuration.\n` +
-      'Fix: make sure the account running mcpproxy can read and write the file ' +
-      'and that no other program has it open or locked, then try again.'
-    )
+    return t('clients.connectList.remediationDenied', { name: client.name })
   }
-  return (
-    `macOS blocked mcpproxy from reading ${client.name}'s configuration (Privacy & Security ▸ App Data).\n` +
-    'Fix: System Settings ▸ Privacy & Security ▸ App Data ▸ enable mcpproxy,\n' +
-    'or run: tccutil reset SystemPolicyAppData com.smartmcpproxy.mcpproxy\n' +
-    '(dev builds: com.smartmcpproxy.mcpproxy.dev)'
-  )
+  return t('clients.connectList.remediation', { name: client.name })
 }
 
 // Extract the exact `tccutil reset …` command from the remediation text so the
@@ -1318,13 +1261,13 @@ async function prepareConnectAll() {
     })))
     const failed = responses.find(({ response }) => !response.success || !response.data)
     if (failed) {
-      resultMessage.value = failed.response.error || `Could not preview ${failed.client.name}`
+      resultMessage.value = failed.response.error || t('clients.connectList.previewClientFailed', { name: failed.client.name })
       resultSuccess.value = false
       return
     }
     bulkPreview.value = responses.map(({ client, response }) => ({ id: client.id, client, preview: response.data! }))
   } catch (err) {
-    resultMessage.value = err instanceof Error ? err.message : 'Could not preview client changes'
+    resultMessage.value = err instanceof Error ? err.message : t('clients.connectList.previewChangesFailed')
     resultSuccess.value = false
   } finally {
     bulkPreviewLoading.value = false
@@ -1351,7 +1294,7 @@ async function refreshBulkPreview() {
     const responses = await Promise.all(bulkPreview.value.map(async entry => ({ entry, response: await fetchPreview(entry.id, bulkIntent()) })))
     bulkPreview.value = responses.map(({ entry, response }) => (response.success && response.data ? { ...entry, preview: response.data } : entry))
   } catch (err) {
-    resultMessage.value = describeError(err, 'Could not preview client changes')
+    resultMessage.value = describeError(err, t('clients.connectList.previewChangesFailed'))
     resultSuccess.value = false
   } finally {
     bulkPreviewLoading.value = false

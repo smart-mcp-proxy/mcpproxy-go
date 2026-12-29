@@ -1,3 +1,4 @@
+import { i18n } from '@/i18n'
 import type { ActivityRecord, WorkSessionTimelineResponse } from '@/types/api'
 
 // Spec 124 PR-3: pure helpers of the work-session list and timeline.
@@ -200,9 +201,10 @@ export function failureNavigation(
 ): FailureNavigation {
   const total = page.failure_total
   const index = page.failure_index
+  const t = i18n.global.t
   if (total <= 0) {
     return {
-      label: page.lifetime_failures > 0 ? 'No failures left in this timeline' : 'No failures in this session',
+      label: page.lifetime_failures > 0 ? t('misc.workSessions.noFailuresLeft') : t('misc.workSessions.noFailures'),
       prev: undefined,
       next: undefined,
     }
@@ -215,13 +217,15 @@ export function failureNavigation(
   const onFailure = positioned ? positioned.failed === true : askedForFailure
   const next = index < total ? `failure:${index + 1}` : undefined
   if (onFailure) {
-    return { label: `failure ${index} of ${total}`, prev: index > 1 ? `failure:${index - 1}` : undefined, next }
+    return { label: t('misc.workSessions.failureOf', { index, total }), prev: index > 1 ? `failure:${index - 1}` : undefined, next }
   }
-  if (index < 1) return { label: `before failure 1 of ${total}`, prev: undefined, next }
+  if (index < 1) return { label: t('misc.workSessions.beforeFailure', { total }), prev: undefined, next }
   // Without the row there is no telling whether it was that failure or a row
   // after it: the door counted the failures up to the position, no more.
-  const where = positioned ? 'after' : 'at or after'
-  return { label: `${where} failure ${index} of ${total}`, prev: `failure:${index}`, next }
+  const label = positioned
+    ? t('misc.workSessions.afterFailure', { index, total })
+    : t('misc.workSessions.atOrAfterFailure', { index, total })
+  return { label, prev: `failure:${index}`, next }
 }
 
 /**
@@ -235,18 +239,21 @@ export function sessionTokenName(session: { token_name?: string; client_id?: str
   return session.client_id && token === `client-${session.client_id}` ? '' : token
 }
 
-const UPSTREAM_EVENT_LABELS: Record<string, string> = {
-  connection_lost: 'Connection lost',
-  process_exited: 'Process exited',
-  oauth_refresh_failed: 'Token refresh failed',
-  login_required: 'Login required',
-  connection_restored: 'Connection restored',
+const upstreamEventLabels = (): Record<string, string> => {
+  const t = i18n.global.t
+  return {
+    connection_lost: t('misc.workSessions.connectionLost'),
+    process_exited: t('misc.workSessions.processExited'),
+    oauth_refresh_failed: t('misc.workSessions.tokenRefreshFailed'),
+    login_required: t('misc.workSessions.loginRequired'),
+    connection_restored: t('misc.workSessions.connectionRestored'),
+  }
 }
 
 /** The short name of an upstream event kind; an unknown kind keeps its value. */
 export function upstreamEventLabel(activity: ActivityRecord | undefined): string {
   const kind = typeof activity?.metadata?.kind === 'string' ? activity.metadata.kind : ''
-  return UPSTREAM_EVENT_LABELS[kind] ?? (kind || 'Upstream event')
+  return upstreamEventLabels()[kind] ?? (kind || i18n.global.t('misc.workSessions.upstreamEvent'))
 }
 
 /** True for the one event kind that reports a recovery, not a problem. */

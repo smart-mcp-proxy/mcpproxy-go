@@ -1,9 +1,17 @@
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
+import VueI18nPlugin from '@intlify/unplugin-vue-i18n'
 import { resolve } from 'path'
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    // Mirror the Vite i18n plugin so tests see the same precompiled messages.
+    VueI18nPlugin.vite({
+      include: resolve(__dirname, 'src/locales/**/*.json'),
+      runtimeOnly: true,
+    }),
+  ],
   test: {
     globals: true,
     environment: 'jsdom',

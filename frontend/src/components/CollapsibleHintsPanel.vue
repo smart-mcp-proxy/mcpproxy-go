@@ -10,7 +10,7 @@
       class="hints-collapsed"
     >
       <UiIcon name="lightbulb" class="w-4 h-4 bulb-icon" />
-      <span class="hints-title">Hints: {{ getSummaryText() }}</span>
+      <span class="hints-title">{{ t('misc.collapsibleHints.hintsWithSummary', { summary: getSummaryText() }) }}</span>
       <svg class="expand-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
       </svg>
@@ -22,7 +22,7 @@
       <button type="button" class="hints-header" aria-expanded="true" data-test="hints-toggle" @click="toggleExpanded">
         <div class="hints-header-left">
           <UiIcon name="lightbulb" class="w-4 h-4 bulb-icon" />
-          <span class="hints-title">Hints</span>
+          <span class="hints-title">{{ t('misc.collapsibleHints.hints') }}</span>
         </div>
         <svg class="collapse-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7" />
@@ -56,9 +56,9 @@
                 <button
                   @click.stop="copyToClipboard(section.codeBlock.code)"
                   class="copy-button"
-                  title="Copy to clipboard"
+                  :title="t('misc.collapsibleHints.copyToClipboard')"
                 >
-                  <UiIcon name="copy" class="w-4 h-4" /> Copy
+                  <UiIcon name="copy" class="w-4 h-4" /> {{ t('common.actions.copy') }}
                 </button>
               </div>
               <pre class="code-block"><code>{{ section.codeBlock.code }}</code></pre>
@@ -84,6 +84,7 @@
 import UiIcon from '@/components/UiIcon.vue'
 import type { UiIconName } from '@/utils/uiIcons'
 import { ref, nextTick } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 export interface HintSection {
   title?: string
@@ -112,6 +113,8 @@ const props = withDefaults(defineProps<Props>(), {
   defaultExpanded: false
 })
 
+const { t } = useI18n()
+
 const isExpanded = ref(props.defaultExpanded)
 
 const root = ref<HTMLElement | null>(null)
@@ -135,7 +138,7 @@ const getSummaryText = () => {
   const hasCLI = props.hints.some(h => h.title.toLowerCase().includes('cli') || h.title.toLowerCase().includes('command'))
   const hasManage = props.hints.some(h => h.title.toLowerCase().includes('manage') || h.title.toLowerCase().includes('add'))
 
-  if (hasManage) categories.push('Manage Servers')
+  if (hasManage) categories.push(t('misc.collapsibleHints.manageServers'))
   if (hasCLI) categories.push('CLI')
   if (hasLLM) categories.push('LLM')
 

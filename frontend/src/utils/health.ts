@@ -3,8 +3,15 @@
  * Extracted for consistent health checks across the application
  */
 
+import { i18n } from '@/i18n'
 import type { HealthStatus, Server } from '@/types'
 import { HEALTH_STATUS_LABELS, HEALTH_ACTION_LABELS, type HealthStatusValue } from '@/types/contracts'
+
+// The status/action words below are the Spec 109 label table
+// (internal/health/constants.go) rendered for the Web UI. The table in
+// types/contracts.ts stays the cross-surface EN reference (R1: byte-identical);
+// the render helpers speak it through the servers.health.* catalog keys so the
+// RU UI localizes the same vocabulary.
 
 /**
  * Health level constants matching Go backend (internal/health/constants.go)
@@ -96,7 +103,8 @@ export const HealthStatusValues = {
  */
 export function healthStatusLabel(status: string | undefined | null): string {
   if (!status) return ''
-  return HEALTH_STATUS_LABELS[status as HealthStatusValue] ?? status
+  if (!Object.prototype.hasOwnProperty.call(HEALTH_STATUS_LABELS, status)) return status
+  return i18n.global.t(`servers.health.status.${status}`)
 }
 
 /**
@@ -144,8 +152,8 @@ export function healthStatusText(
   // SC-003: a server the core reported as not usable never reads "Connected",
   // even when the legacy `connected` field is true (a version-skew payload that
   // carries neither status nor summary).
-  if (health.usable === false && connected) return 'Unavailable'
-  return connected ? 'Connected' : 'Disconnected'
+  if (health.usable === false && connected) return i18n.global.t('servers.health.unavailable')
+  return connected ? i18n.global.t('servers.row.status.connected') : i18n.global.t('servers.row.status.disconnected')
 }
 
 /**
@@ -158,7 +166,8 @@ export function healthStatusText(
  */
 export function healthActionLabel(action: string | undefined | null): string {
   if (!action) return ''
-  return HEALTH_ACTION_LABELS[action] ?? ''
+  if (!Object.prototype.hasOwnProperty.call(HEALTH_ACTION_LABELS, action)) return ''
+  return i18n.global.t(`servers.health.action.${action}`)
 }
 
 /**

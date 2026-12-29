@@ -19,27 +19,27 @@
           <svg class="w-16 h-16 mx-auto mb-4 opacity-30" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
           </svg>
-          <p class="text-lg" data-test="sessions-empty-title">{{ scopeSummary ? `No sessions for ${scopeSummary}` : 'No sessions found' }}</p>
-          <p class="text-sm mt-1">{{ scopeSummary ? 'Remove a filter chip above to see more.' : 'Sessions will appear here when MCP clients connect' }}</p>
+          <p class="text-lg" data-test="sessions-empty-title">{{ scopeSummary ? t('activity.sessions.emptyFor', { scope: scopeSummary }) : t('activity.sessions.empty') }}</p>
+          <p class="text-sm mt-1">{{ scopeSummary ? t('activity.sessions.emptyHintFiltered') : t('activity.sessions.emptyHint') }}</p>
         </div>
 
         <div v-else class="overflow-x-auto" data-test="sessions-table">
           <table class="table">
             <thead>
               <tr>
-                <th>Session ID</th>
-                <th>Client</th>
+                <th>{{ t('activity.sessions.table.sessionId') }}</th>
+                <th>{{ t('activity.sessions.table.client') }}</th>
                 <!-- Spec 108-j J11 (FR-033): the credential and profile the
                      session initialized with. Folded away below lg. -->
-                <th class="hidden lg:table-cell" data-test="sessions-profile-col">Profile</th>
-                <th class="hidden lg:table-cell" data-test="sessions-token-col">Token</th>
-                <th>Status</th>
-                <th class="hidden 2xl:table-cell">Capabilities</th>
-                <th>Tool Calls</th>
-                <th>Tokens</th>
-                <th>Started</th>
-                <th>Last Active</th>
-                <th class="whitespace-nowrap">Actions</th>
+                <th class="hidden lg:table-cell" data-test="sessions-profile-col">{{ t('activity.sessions.table.profile') }}</th>
+                <th class="hidden lg:table-cell" data-test="sessions-token-col">{{ t('activity.sessions.table.token') }}</th>
+                <th>{{ t('activity.sessions.table.status') }}</th>
+                <th class="hidden 2xl:table-cell">{{ t('activity.sessions.table.capabilities') }}</th>
+                <th>{{ t('activity.sessions.table.toolCalls') }}</th>
+                <th>{{ t('activity.sessions.table.tokens') }}</th>
+                <th>{{ t('activity.sessions.table.started') }}</th>
+                <th>{{ t('activity.sessions.table.lastActive') }}</th>
+                <th class="whitespace-nowrap">{{ t('activity.sessions.table.actions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -59,12 +59,12 @@
                       class="link link-hover font-medium"
                       data-test="sessions-client"
                     >{{ clientLabel(session.client_id) }}</router-link>
-                    <div v-if="session.client_name" class="text-xs text-base-content/60">~{{ session.client_name }} (reported)</div>
+                    <div v-if="session.client_name" class="text-xs text-base-content/60">{{ t('activity.attribution.reported', { name: session.client_name }) }}</div>
                   </template>
                   <template v-else>
-                    <div class="font-medium" data-test="sessions-client">{{ session.client_name || 'Unknown' }}</div>
+                    <div class="font-medium" data-test="sessions-client">{{ session.client_name || t('activity.sessions.unknown') }}</div>
                   </template>
-                  <div v-if="session.client_version" class="text-xs text-base-content/60">
+                  <div v-if="session.client_version" class="text-xs text-base-content/60" data-i18n-ignore>
                     v{{ session.client_version }}
                   </div>
                 </td>
@@ -86,27 +86,27 @@
                 </td>
                 <td>
                   <div class="badge" :class="session.status === 'active' ? 'badge-success' : 'badge-neutral'">
-                    {{ session.status === 'active' ? 'Active' : 'Closed' }}
+                    {{ session.status === 'active' ? t('activity.sessions.status.active') : t('activity.sessions.status.closed') }}
                   </div>
                 </td>
                 <td class="hidden 2xl:table-cell">
                   <div class="flex flex-wrap gap-1">
-                    <span v-if="session.has_roots" class="badge badge-sm badge-info" title="Client supports roots capability">Roots</span>
-                    <span v-if="session.has_sampling" class="badge badge-sm badge-info" title="Client supports sampling capability">Sampling</span>
+                    <span v-if="session.has_roots" class="badge badge-sm badge-info" :title="t('activity.sessions.capabilities.rootsTitle')" data-i18n-ignore>Roots</span>
+                    <span v-if="session.has_sampling" class="badge badge-sm badge-info" :title="t('activity.sessions.capabilities.samplingTitle')" data-i18n-ignore>Sampling</span>
                     <span
                       v-if="session.experimental && session.experimental.length > 0"
                       class="badge badge-sm badge-warning"
-                      :title="`Experimental features: ${session.experimental.join(', ')}`"
+                      :title="t('activity.sessions.capabilities.experimentalTitle', { features: session.experimental.join(', ') })"
                     >
-                      Experimental ({{ session.experimental.length }})
+                      {{ t('activity.sessions.capabilities.experimental', { n: session.experimental.length }) }}
                     </span>
                     <span v-if="!session.has_roots && !session.has_sampling && (!session.experimental || session.experimental.length === 0)" class="text-xs text-base-content/40">
-                      None
+                      {{ t('activity.sessions.capabilities.none') }}
                     </span>
                   </div>
                 </td>
                 <td><span class="font-mono">{{ session.tool_call_count }}</span></td>
-                <td><span class="font-mono text-sm" title="Total tokens used in this session">{{ session.total_tokens.toLocaleString() }}</span></td>
+                <td><span class="font-mono text-sm" :title="t('activity.sessions.totalTokensTitle')">{{ session.total_tokens.toLocaleString(locale) }}</span></td>
                 <td>
                   <div class="text-sm">{{ formatTimestamp(session.start_time) }}</div>
                   <div class="text-xs text-base-content/60">{{ formatRelativeTime(session.start_time) }}</div>
@@ -124,7 +124,7 @@
                     class="btn btn-xs btn-outline whitespace-nowrap max-sm:min-h-11"
                     :data-test="`sessions-tools-it-sees-${session.id}`"
                   >
-                    Tools it sees
+                    {{ t('activity.sessions.toolsItSees') }}
                   </router-link>
                   <!-- Link map: "Activity row (Sessions view)" -> session ->
                        `/activity?view=calls&session=<work_session_id>` — the
@@ -134,10 +134,10 @@
                   <router-link
                     :to="scopeQuery.linkTo('activity', { view: 'calls', session: session.work_session_id || session.id })"
                     class="btn btn-xs btn-primary whitespace-nowrap max-sm:min-h-11"
-                    title="View activity for this session"
+                    :title="t('activity.sessions.viewActivityTitle')"
                     data-test="session-view-activity"
                   >
-                    View Activity
+                    {{ t('activity.sessions.viewActivity') }}
                   </router-link>
                   </div>
                 </td>
@@ -147,26 +147,25 @@
         </div>
 
         <div v-if="sessions.length > 0" class="text-sm text-base-content/60 mt-4 text-center">
-          Showing {{ sessions.length }} most recent connections
+          {{ t('activity.sessions.showing', { count: sessions.length }, sessions.length) }}
         </div>
       </div>
     </div>
 
     <div>
       <div>
-        <h3 class="font-semibold text-base">About MCP Sessions</h3>
+        <h3 class="font-semibold text-base">{{ t('activity.sessions.about.title') }}</h3>
         <div class="prose prose-sm max-w-none">
           <p>
-            MCP sessions represent individual connections from AI clients (like Claude Code) to MCPProxy.
-            Each session tracks:
+            {{ t('activity.sessions.about.intro') }}
           </p>
           <ul class="text-sm space-y-1 mt-2">
-            <li><strong>Tool Calls:</strong> Number of tool invocations made during the session</li>
-            <li><strong>Token Usage:</strong> Total tokens consumed across all tool calls</li>
-            <li><strong>Duration:</strong> Time from connection to disconnection</li>
+            <li><strong>{{ t('activity.sessions.about.toolCallsLabel') }}</strong> {{ t('activity.sessions.about.toolCallsText') }}</li>
+            <li><strong>{{ t('activity.sessions.about.tokenUsageLabel') }}</strong> {{ t('activity.sessions.about.tokenUsageText') }}</li>
+            <li><strong>{{ t('activity.sessions.about.durationLabel') }}</strong> {{ t('activity.sessions.about.durationText') }}</li>
           </ul>
           <p class="mt-2 text-xs text-base-content/60">
-            Sessions are retained for the 100 most recent connections.
+            {{ t('activity.sessions.about.retention') }}
           </p>
         </div>
       </div>
@@ -176,6 +175,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { MCPSession } from '@/types/api'
 import { formatDateTime } from '@/utils/datetime'
 import { isScopeParamAvailable, useScopeQuery } from '@/composables/useScopeQuery'
@@ -186,6 +186,7 @@ import { useProfilesStore } from '@/stores/profiles'
 
 defineProps<{ sessions: MCPSession[] }>()
 
+const { t, locale } = useI18n()
 const scopeQuery = useScopeQuery('activity')
 const profiles = useProfilesStore()
 const { valueLabel, chipLabel } = useScopeLabels()
@@ -221,10 +222,10 @@ const formatRelativeTime = (timestamp: string): string => {
   const time = new Date(timestamp).getTime()
   const diff = now - time
 
-  if (diff < 1000) return 'Just now'
-  if (diff < 60000) return `${Math.floor(diff / 1000)}s ago`
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`
-  return `${Math.floor(diff / 86400000)}d ago`
+  if (diff < 1000) return t('activity.relative.justNow')
+  if (diff < 60000) return t('activity.relative.secondsAgo', { n: Math.floor(diff / 1000) })
+  if (diff < 3600000) return t('activity.relative.minutesAgo', { n: Math.floor(diff / 60000) })
+  if (diff < 86400000) return t('activity.relative.hoursAgo', { n: Math.floor(diff / 3600000) })
+  return t('activity.relative.daysAgo', { n: Math.floor(diff / 86400000) })
 }
 </script>

@@ -1,0 +1,52 @@
+{
+  "system": {
+    "remoteClient": "удалённый клиент",
+    "remoteSignInTitle": "Запрос удалённого входа",
+    "remoteSignInMessage": "{client} хочет войти. Откройте раздел Clients, Remote и введите код, показанный в браузере, отправившем запрос.",
+    "updateAlreadyChecking": "проверка уже идёт",
+    "updateChecksDisabled": "Проверка обновлений отключена",
+    "updateChecksDisabledMessage": "Включите update_check в конфигурации, чтобы проверять обновления.",
+    "updateCheckUnreachableTitle": "Не удалось проверить обновления",
+    "updateCheckUnreachableMessage": "Служба обновлений недоступна (нет сети или превышен лимит запросов). Повторите попытку позже.",
+    "updateAvailable": "Доступно обновление",
+    "updateLatest": "У вас последняя версия.",
+    "requestFailed": "Запрос не выполнен",
+    "updateCheckFailed": "Проверка обновлений не удалась",
+    "applyFailed": "Не удалось применить изменение",
+    "changeModeFailed": "Не удалось изменить режим"
+  },
+  "attention": {
+    "loadFailed": "Не удалось загрузить список внимания",
+    "unknownError": "Неизвестная ошибка"
+  },
+  "auth": {
+    "bootstrapFailed": "Не удалось определить состояние входа. Повторите попытку.",
+    "invalidSession": "Некорректный ответ о состоянии сессии"
+  },
+  "clients": {
+    "loadFailed": "Не удалось загрузить клиентов"
+  },
+  "profiles": {
+    "allServers": "Все серверы",
+    "loadFailed": "Не удалось загрузить профили"
+  },
+  "servers": {
+    "fetchFailed": "Не удалось получить серверы",
+    "unknownError": "Неизвестная ошибка",
+    "enableFailed": "Не удалось включить сервер",
+    "disableFailed": "Не удалось отключить сервер",
+    "restartFailed": "Не удалось перезапустить сервер",
+    "oauthLogoutFailed": "Не удалось выполнить выход из OAuth",
+    "quarantineFailed": "Не удалось поместить сервер в карантин",
+    "approveFailed": "Не удалось одобрить сервер",
+    "deleteFailed": "Не удалось удалить сервер",
+    "addFailed": "Не удалось добавить сервер"
+  },
+  "api": {
+    "unknownError": "Неизвестная ошибка",
+    "networkError": "Сетевая ошибка"
+  },
+  "authApi": {
+    "invalidSession": "Некорректный ответ о состоянии сессии"
+  }
+}

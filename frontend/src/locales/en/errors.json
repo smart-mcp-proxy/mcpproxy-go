@@ -1,0 +1,52 @@
+{
+  "system": {
+    "remoteClient": "a remote client",
+    "remoteSignInTitle": "Remote sign-in request",
+    "remoteSignInMessage": "{client} wants to sign in. Open Clients, Remote and type the code shown in the requesting browser.",
+    "updateAlreadyChecking": "already checking",
+    "updateChecksDisabled": "Update checks are disabled",
+    "updateChecksDisabledMessage": "Enable update_check in the configuration to check for updates.",
+    "updateCheckUnreachableTitle": "Could not check for updates",
+    "updateCheckUnreachableMessage": "The update service was unreachable (offline or rate-limited). Try again later.",
+    "updateAvailable": "Update available",
+    "updateLatest": "You are running the latest version.",
+    "requestFailed": "Request failed",
+    "updateCheckFailed": "Update check failed",
+    "applyFailed": "Failed to apply the change",
+    "changeModeFailed": "Could not change mode"
+  },
+  "attention": {
+    "loadFailed": "Failed to load attention list",
+    "unknownError": "Unknown error"
+  },
+  "auth": {
+    "bootstrapFailed": "Unable to determine sign-in status. Please retry.",
+    "invalidSession": "Invalid session status response"
+  },
+  "clients": {
+    "loadFailed": "Unable to load clients"
+  },
+  "profiles": {
+    "allServers": "All servers",
+    "loadFailed": "Failed to load profiles"
+  },
+  "servers": {
+    "fetchFailed": "Failed to fetch servers",
+    "unknownError": "Unknown error",
+    "enableFailed": "Failed to enable server",
+    "disableFailed": "Failed to disable server",
+    "restartFailed": "Failed to restart server",
+    "oauthLogoutFailed": "Failed to trigger OAuth logout",
+    "quarantineFailed": "Failed to quarantine server",
+    "approveFailed": "Failed to approve server",
+    "deleteFailed": "Failed to delete server",
+    "addFailed": "Failed to add server"
+  },
+  "api": {
+    "unknownError": "Unknown error",
+    "networkError": "Network error"
+  },
+  "authApi": {
+    "invalidSession": "Invalid session status response"
+  }
+}

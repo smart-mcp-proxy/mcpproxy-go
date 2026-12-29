@@ -17,10 +17,10 @@
       data-test="home-signature-degraded"
     >
       <div class="flex-1 min-w-0">
-        <div class="font-semibold">Scan-mode auto-approval is suspended<span v-if="bundleDegraded.reason" class="font-mono text-xs font-normal"> ({{ bundleDegraded.reason }})</span></div>
+        <div class="font-semibold">{{ $t('home.signatureDegraded.title') }}<span v-if="bundleDegraded.reason" class="font-mono text-xs font-normal"> ({{ bundleDegraded.reason }})</span></div>
         <div class="text-sm">{{ bundleDegraded.explanation }}</div>
       </div>
-      <router-link to="/review" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-signature-degraded-link">Open Review</router-link>
+      <router-link to="/review" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-signature-degraded-link">{{ $t('home.signatureDegraded.openReview') }}</router-link>
     </div>
 
     <!-- 1. Spec 109 FR-051/FR-001/FR-003, Spec 134 FR-040: the ONE needs-attention
@@ -37,22 +37,22 @@
     >
       <div class="card-body p-4 gap-3">
         <div>
-          <h3 class="font-bold text-lg">Get started</h3>
-          <p class="text-sm text-base-content/70">MCPProxy has no servers yet. Add one and connect an AI client to start using tools through the proxy.</p>
+          <h3 class="font-bold text-lg">{{ $t('home.gettingStarted.title') }}</h3>
+          <p class="text-sm text-base-content/70">{{ $t('home.gettingStarted.description') }}</p>
         </div>
         <ol class="space-y-2 text-sm">
           <li class="flex flex-wrap items-center gap-3">
-            <span class="font-medium">1. Add a server</span>
-            <button type="button" class="btn btn-sm btn-primary max-sm:min-h-11" data-test="home-getting-started-add-server" @click="router.push('/add-server')">Add a server</button>
+            <span class="font-medium">{{ $t('home.gettingStarted.addServerStep') }}</span>
+            <button type="button" class="btn btn-sm btn-primary max-sm:min-h-11" data-test="home-getting-started-add-server" @click="router.push('/add-server')">{{ $t('home.gettingStarted.addServer') }}</button>
           </li>
           <li class="flex flex-wrap items-center gap-3">
-            <span class="font-medium">2. Connect a client</span>
-            <button type="button" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-getting-started-connect-client" @click="router.push('/clients')">Connect a client</button>
-            <span v-if="clientConnected" class="inline-flex items-center gap-1 text-sm" style="color: var(--status-ok)" data-test="home-getting-started-client-done"><UiIcon name="check" class="w-4 h-4" />connected</span>
+            <span class="font-medium">{{ $t('home.gettingStarted.connectClientStep') }}</span>
+            <button type="button" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-getting-started-connect-client" @click="router.push('/clients')">{{ $t('home.gettingStarted.connectClient') }}</button>
+            <span v-if="clientConnected" class="inline-flex items-center gap-1 text-sm" style="color: var(--status-ok)" data-test="home-getting-started-client-done"><UiIcon name="check" class="w-4 h-4" />{{ $t('home.gettingStarted.clientConnected') }}</span>
           </li>
         </ol>
         <div>
-          <button type="button" class="link link-hover text-sm max-sm:min-h-11" data-test="home-getting-started-wizard" @click="onboardingStore.openWizard()">Run setup wizard</button>
+          <button type="button" class="link link-hover text-sm max-sm:min-h-11" data-test="home-getting-started-wizard" @click="onboardingStore.openWizard()">{{ $t('home.gettingStarted.runWizard') }}</button>
         </div>
       </div>
     </div>
@@ -69,12 +69,12 @@
          spec 134 FR-011). Usable = tools on servers whose health.usable is
          true; the topology below keeps its separately labelled "tools
          available" total. -->
-    <p v-if="authStore.principalKind !== 'tenant' && !serversStore.loaded" class="text-sm text-base-content/70" data-test="home-fleet-state">{{ serversStore.loading.error ? 'Servers unavailable' : 'Loading servers…' }}</p>
+    <p v-if="authStore.principalKind !== 'tenant' && !serversStore.loaded" class="text-sm text-base-content/70" data-test="home-fleet-state">{{ serversStore.loading.error ? $t('home.fleet.serversUnavailable') : $t('home.fleet.loading') }}</p>
     <p v-else-if="authStore.principalKind !== 'tenant'" class="text-sm flex flex-wrap items-baseline gap-x-2 gap-y-1" data-test="home-fleet-line">
-      <span><span class="font-bold tabular-nums" data-test="home-fleet-tools">{{ usableTools }}</span> usable {{ usableTools === 1 ? 'tool' : 'tools' }}</span>
+      <span><span class="font-bold tabular-nums" data-test="home-fleet-tools">{{ usableTools }}</span> {{ usableToolsLabel }}</span>
       <span class="text-base-content/50" aria-hidden="true">·</span>
-      <span>Routing mode: <span class="font-medium" data-test="home-fleet-mode" :title="modeMeta.detail">{{ modeMeta.label }}</span></span>
-      <span v-if="systemStore.routingRestartRequired" class="rounded border px-2 py-0.5 text-xs" style="background: var(--status-review-soft); color: var(--status-review); border-color: var(--status-review)" data-test="home-fleet-pending">Restart pending: /mcp will serve {{ pendingModeLabel }} after the next start</span>
+      <span>{{ $t('home.fleet.routingMode') }} <span class="font-medium" data-test="home-fleet-mode" :title="modeMeta.detail">{{ modeMeta.label }}</span></span>
+      <span v-if="systemStore.routingRestartRequired" class="rounded border px-2 py-0.5 text-xs" style="background: var(--status-review-soft); color: var(--status-review); border-color: var(--status-review)" data-test="home-fleet-pending">{{ $t('home.fleet.restartPending', { mode: pendingModeLabel }) }}</span>
     </p>
 
     <!-- 5. Shortcuts. Connect, Import, Sessions and Add are admin doors, so a
@@ -82,12 +82,12 @@
          per unit: none here; the page's primary actions are the fixes above. -->
     <div class="flex flex-wrap gap-2" data-test="home-shortcuts">
       <template v-if="authStore.principalKind !== 'tenant'">
-        <router-link to="/clients" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-shortcut-connect"><UiIcon name="plug" class="w-4 h-4" />Connect clients</router-link>
-        <router-link to="/add-server?tab=import" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-shortcut-import"><UiIcon name="send" class="w-4 h-4" />Import from client configs</router-link>
-        <router-link to="/sessions" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-shortcut-sessions"><UiIcon name="eye" class="w-4 h-4" />Recent sessions</router-link>
-        <router-link to="/add-server" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-shortcut-add-server"><UiIcon name="plus" class="w-4 h-4" />Add server</router-link>
+        <router-link to="/clients" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-shortcut-connect"><UiIcon name="plug" class="w-4 h-4" />{{ $t('home.shortcuts.connectClients') }}</router-link>
+        <router-link to="/add-server?tab=import" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-shortcut-import"><UiIcon name="send" class="w-4 h-4" />{{ $t('home.shortcuts.importFromConfigs') }}</router-link>
+        <router-link to="/sessions" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-shortcut-sessions"><UiIcon name="eye" class="w-4 h-4" />{{ $t('home.shortcuts.recentSessions') }}</router-link>
+        <router-link to="/add-server" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-shortcut-add-server"><UiIcon name="plus" class="w-4 h-4" />{{ $t('home.shortcuts.addServer') }}</router-link>
       </template>
-      <router-link to="/repositories" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-shortcut-catalog"><UiIcon name="search" class="w-4 h-4" />Browse catalog</router-link>
+      <router-link to="/repositories" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-shortcut-catalog"><UiIcon name="search" class="w-4 h-4" />{{ $t('home.shortcuts.browseCatalog') }}</router-link>
     </div>
 
     <!-- 6. Security-scan summary (was the Security Scan button in the topology). -->
@@ -95,14 +95,14 @@
       <div class="card-body p-4 flex-row flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2 min-w-0">
           <UiIcon name="shield" class="w-5 h-5 shrink-0" />
-          <span class="font-medium">Security scan</span>
+          <span class="font-medium">{{ $t('home.securityScan.title') }}</span>
           <!-- Same facts as before: "Run first scan" or the issue count; no
                "clean" claim, because a scan count that includes running jobs
                cannot show that nothing was found. -->
-          <span v-if="securityScannerLoaded && securityTotalScans === 0" class="text-sm" style="color: var(--status-review)">Run first scan</span>
-          <span v-else-if="securityScannerLoaded && securityTotalFindings > 0" class="text-sm font-medium" style="color: var(--status-review)">{{ securityTotalFindings }} issue{{ securityTotalFindings === 1 ? '' : 's' }}</span>
+          <span v-if="securityScannerLoaded && securityTotalScans === 0" class="text-sm" style="color: var(--status-review)">{{ $t('home.securityScan.runFirstScan') }}</span>
+          <span v-else-if="securityScannerLoaded && securityTotalFindings > 0" class="text-sm font-medium" style="color: var(--status-review)">{{ $t('home.securityScan.issues', { count: securityTotalFindings }) }}</span>
         </div>
-        <router-link to="/security" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-security-scan-link">Open security scan</router-link>
+        <router-link to="/security" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="home-security-scan-link">{{ $t('home.securityScan.openScan') }}</router-link>
       </div>
     </div>
 
@@ -111,7 +111,7 @@
          tool catalog, not a running total, and says so. -->
     <section v-if="tokenSavingsData" class="space-y-3" aria-labelledby="home-token-savings-title" data-test="dashboard-token-savings-section">
       <div class="flex flex-wrap items-center gap-3">
-        <h2 id="home-token-savings-title" class="font-bold">Token savings</h2>
+        <h2 id="home-token-savings-title" class="font-bold">{{ $t('home.tokenSavings.title') }}</h2>
         <button
           v-if="tokenSavingsData.saved_tokens_percentage > 0"
           type="button"
@@ -121,13 +121,13 @@
           @click="openTokenSavingsDetails"
         >
           <span class="font-bold">{{ tokenSavingsData.saved_tokens_percentage >= 99.995 ? '99.99' : tokenSavingsData.saved_tokens_percentage >= 10 ? tokenSavingsData.saved_tokens_percentage.toFixed(1) : tokenSavingsData.saved_tokens_percentage.toFixed(0) }}%</span>
-          <span class="font-normal">smaller tool context per request</span>
+          <span class="font-normal">{{ $t('home.tokenSavings.smallerContext') }}</span>
           <span
             v-if="tokenSavingsData.estimated"
             class="badge badge-ghost badge-sm"
             data-test="dashboard-token-savings-estimate"
             :title="TOKEN_ESTIMATE_TITLE"
-          >estimate</span>
+          >{{ $t('home.tokenSavings.estimate') }}</span>
         </button>
       </div>
     <!-- Token Savings Collapsible Detail — where the headline chip lands. -->
@@ -136,10 +136,10 @@
       data-test="dashboard-token-savings-details"
       class="collapse collapse-arrow bg-base-100 border" style="border-color: var(--ds-border)"
     >
-      <input type="checkbox" v-model="tokenDetailsOpen" aria-label="Show token savings details" />
+      <input type="checkbox" v-model="tokenDetailsOpen" :aria-label="$t('home.tokenSavings.showDetailsAria')" />
       <div class="collapse-title font-medium flex items-center gap-3">
-        Token savings details
-        <span class="badge badge-ghost badge-sm ml-auto" data-test="dashboard-token-savings-saved-badge">{{ formatNumber(tokenSavingsData.saved_tokens) }} saved{{ tokenSavingsData.estimated ? ' · estimate' : '' }}</span>
+        {{ $t('home.tokenSavings.detailsTitle') }}
+        <span class="badge badge-ghost badge-sm ml-auto" data-test="dashboard-token-savings-saved-badge">{{ tokenSavingsData.estimated ? $t('home.tokenSavings.savedEstimate', { amount: formatNumber(tokenSavingsData.saved_tokens) }) : $t('home.tokenSavings.saved', { amount: formatNumber(tokenSavingsData.saved_tokens) }) }}</span>
       </div>
       <div class="collapse-content">
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-2">
@@ -147,7 +147,7 @@
           <div>
             <div class="grid grid-cols-3 gap-4">
               <div :title="tokensSavedExplainer">
-                <div class="text-sm opacity-60">Tokens Saved / request</div>
+                <div class="text-sm opacity-60">{{ $t('home.tokenSavings.tokensSavedPerRequest') }}</div>
                 <div class="text-2xl font-bold">
                   {{ formatNumber(tokenSavingsData.saved_tokens) }}
                   <span
@@ -155,19 +155,19 @@
                     class="badge badge-ghost badge-sm align-middle"
                     data-test="dashboard-token-savings-details-estimate"
                     :title="TOKEN_ESTIMATE_TITLE"
-                  >estimate</span>
+                  >{{ $t('home.tokenSavings.estimate') }}</span>
                 </div>
-                <div class="text-xs opacity-60">{{ tokenSavingsData.saved_tokens_percentage.toFixed(1) }}% reduction</div>
+                <div class="text-xs opacity-60">{{ $t('home.tokenSavings.reduction', { percent: tokenSavingsData.saved_tokens_percentage.toFixed(1) }) }}</div>
               </div>
               <div>
-                <div class="text-sm opacity-60">Full Tool List</div>
+                <div class="text-sm opacity-60">{{ $t('home.tokenSavings.fullToolList') }}</div>
                 <div class="text-xl font-bold">{{ formatNumber(tokenSavingsData.total_server_tool_list_size) }}</div>
-                <div class="text-xs opacity-60">All servers</div>
+                <div class="text-xs opacity-60">{{ $t('home.tokenSavings.allServers') }}</div>
               </div>
               <div>
-                <div class="text-sm opacity-60">Typical Query</div>
+                <div class="text-sm opacity-60">{{ $t('home.tokenSavings.typicalQuery') }}</div>
                 <div class="text-xl font-bold">{{ formatNumber(tokenSavingsData.average_query_result_size) }}</div>
-                <div class="text-xs opacity-60">BM25 result</div>
+                <div class="text-xs opacity-60">{{ $t('home.tokenSavings.bm25Result') }}</div>
               </div>
             </div>
           </div>
@@ -214,13 +214,13 @@
         @click="toggleTopology"
       >
         <UiIcon name="chevronDown" class="w-4 h-4 transition-transform" :class="topologyOpen ? '' : '-rotate-90'" />
-        Topology: clients, proxy and servers
+        {{ $t('home.topology.toggle') }}
       </button>
       <div v-if="topologyOpen" id="home-topology-body" data-test="home-topology-body" class="space-y-6">
         <div class="grid grid-cols-1 lg:grid-cols-[280px_1fr_280px] gap-0 relative">
       <!-- Left Column: AI Agents / Clients -->
       <div class="flex flex-col justify-center items-center lg:items-end space-y-3 py-6 lg:pr-0">
-        <h3 class="text-xs font-bold uppercase tracking-widest text-base-content/60 mb-1 w-full max-w-[260px] text-center lg:text-right">AI Agents</h3>
+        <h3 class="text-xs font-bold uppercase tracking-widest text-base-content/60 mb-1 w-full max-w-[260px] text-center lg:text-right">{{ $t('home.topology.aiAgents') }}</h3>
 
         <!-- Single big clients box. Audit F10: "Connected" is now the same fact
              /sessions shows — a live MCP session — instead of a flag the
@@ -231,7 +231,7 @@
             <div v-if="liveClients.length > 0" class="mb-1">
               <div class="flex items-center gap-2 mb-1">
                 <div class="w-2.5 h-2.5 rounded-full bg-success shrink-0"></div>
-                <span class="text-xs font-bold uppercase tracking-wide text-base-content/60">Connected</span>
+                <span class="text-xs font-bold uppercase tracking-wide text-base-content/60">{{ $t('home.topology.connected') }}</span>
               </div>
               <router-link
                 v-for="client in liveClients"
@@ -246,11 +246,11 @@
             </div>
             <div v-if="availableClientNames.length > 0">
               <div class="text-xs text-base-content/60 mt-1" data-test="dashboard-available-clients">
-                Available: {{ availableClientNames.join(', ') }}
+                {{ $t('home.topology.available', { names: availableClientNames.join(', ') }) }}
               </div>
             </div>
             <div v-if="liveClients.length === 0 && availableClientNames.length === 0" class="text-sm text-base-content/60 text-center py-2">
-              No clients detected
+              {{ $t('home.topology.noClients') }}
             </div>
           </div>
         </div>
@@ -301,10 +301,10 @@
         <div class="relative z-10">
           <div class="w-36 h-36 flex items-center justify-center transition-all duration-500"
             :class="systemStore.isRunning ? 'hub-glow' : ''">
-            <img :src="logoSvg" alt="MCPProxy" class="w-28 h-28" />
+            <img :src="logoSvg" alt="MCPProxy" data-i18n-ignore class="w-28 h-28" />
           </div>
           <div class="text-center mt-1 select-none">
-            <div class="text-xs font-bold uppercase tracking-wider" :class="systemStore.isRunning ? 'text-primary' : 'text-base-content/60'">
+            <div class="text-xs font-bold uppercase tracking-wider" :class="systemStore.isRunning ? 'text-primary' : 'text-base-content/60'" data-i18n-ignore>
               MCPProxy
             </div>
             <!-- Audit F06: hidden until a status has arrived. `isRunning`
@@ -313,7 +313,7 @@
                  Same gate as the Docker/quarantine rows below. -->
             <div v-if="systemStore.status !== null" class="text-xs font-medium" :class="systemStore.isRunning ? 'text-success' : 'text-error'"
                  data-test="overview-proxy-state">
-              {{ systemStore.isRunning ? 'active' : 'stopped' }}
+              {{ systemStore.isRunning ? $t('home.topology.active') : $t('home.topology.stopped') }}
             </div>
             <div v-if="uptime" class="text-xs text-base-content/60">{{ uptime }}</div>
           </div>
@@ -329,8 +329,8 @@
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                     d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
             </svg>
-            <span v-if="dockerStatus.available" class="font-medium">Docker isolation active</span>
-            <span v-else class="font-medium">Docker isolation disabled — enable Docker to protect your system</span>
+            <span v-if="dockerStatus.available" class="font-medium">{{ $t('home.topology.dockerActive') }}</span>
+            <span v-else class="font-medium">{{ $t('home.topology.dockerDisabled') }}</span>
           </div>
 
           <!-- Quarantine (hidden until config fetch completes) -->
@@ -340,8 +340,8 @@
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                     d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
             </svg>
-            <span v-if="quarantineEnabled" class="font-medium">Quarantine protection active</span>
-            <span v-else class="font-medium">Quarantine disabled — enable to prevent prompt injection attacks</span>
+            <span v-if="quarantineEnabled" class="font-medium">{{ $t('home.topology.quarantineActive') }}</span>
+            <span v-else class="font-medium">{{ $t('home.topology.quarantineDisabled') }}</span>
           </div>
 
           <!-- Activity Log link -->
@@ -350,14 +350,14 @@
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
             </svg>
-            <span class="font-medium">Activity Log</span>
+            <span class="font-medium">{{ $t('home.topology.activityLog') }}</span>
           </router-link>
         </div>
       </div>
 
       <!-- Right Column: Upstream Servers -->
       <div class="flex flex-col justify-center items-center lg:items-start space-y-3 py-6 lg:pl-4">
-        <h3 class="text-xs font-bold uppercase tracking-widest text-base-content/60 mb-1 w-full max-w-[240px] text-center lg:text-left">Upstream Servers</h3>
+        <h3 class="text-xs font-bold uppercase tracking-widest text-base-content/60 mb-1 w-full max-w-[240px] text-center lg:text-left">{{ $t('home.topology.upstreamServers') }}</h3>
 
         <!-- Connected servers card -->
         <router-link to="/servers" class="card card-compact bg-base-100 shadow-sm border border-base-300 w-full max-w-[240px] hover:shadow-md transition-shadow">
@@ -369,17 +369,17 @@
                    set in the single applyServerList funnel, which both the
                    fetch and the SSE path go through. -->
               <span class="text-2xl font-bold leading-none" data-test="overview-connected-count">{{ serversStore.loaded ? serversStore.serverCount.connected : '—' }}</span>
-              <span class="text-sm opacity-60">connected</span>
+              <span class="text-sm opacity-60">{{ $t('home.topology.connectedLower') }}</span>
             </div>
             <div class="text-sm mt-1">
               <span class="font-bold" data-test="overview-tool-count">{{ serversStore.loaded ? serversStore.totalTools : '—' }}</span>
-              <span class="opacity-60"> tools available</span>
+              <span class="opacity-60"> {{ $t('home.topology.toolsAvailable') }}</span>
             </div>
             <div
               v-if="disabledCount > 0"
               class="text-xs text-base-content/60 mt-0.5"
             >
-              {{ disabledCount }} disabled
+              {{ $t('home.topology.disabled', { count: disabledCount }) }}
             </div>
           </div>
         </router-link>
@@ -398,7 +398,7 @@
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
               </svg>
               <span class="text-lg font-bold leading-none">{{ serversStore.serverCount.quarantined }}</span>
-              <span class="text-sm">in quarantine</span>
+              <span class="text-sm">{{ $t('home.topology.inQuarantine') }}</span>
             </div>
           </div>
         </router-link>
@@ -418,6 +418,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useServersStore } from '@/stores/servers'
 import { useSystemStore } from '@/stores/system'
@@ -453,6 +454,7 @@ const authStore = useAuthStore()
 const attentionStore = useAttentionStore()
 
 const router = useRouter()
+const { t, locale } = useI18n()
 
 
 // Auto-refresh interval
@@ -577,15 +579,15 @@ const uptime = computed(() => {
     return formatUptime(Math.floor((Date.now() - serverFirstSeen.value) / 1000))
   }
 
-  return 'online'
+  return t('home.topology.uptime.online')
 })
 
 function formatUptime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return 'online'
-  if (seconds < 60) return `${Math.max(seconds, 1)}s uptime`
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m uptime`
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h uptime`
-  return `${Math.floor(seconds / 86400)}d uptime`
+  if (!Number.isFinite(seconds) || seconds < 0) return t('home.topology.uptime.online')
+  if (seconds < 60) return t('home.topology.uptime.seconds', { total: Math.max(seconds, 1) })
+  if (seconds < 3600) return t('home.topology.uptime.minutes', { total: Math.floor(seconds / 60) })
+  if (seconds < 86400) return t('home.topology.uptime.hours', { total: Math.floor(seconds / 3600) })
+  return t('home.topology.uptime.days', { total: Math.floor(seconds / 86400) })
 }
 
 // --- Recent Sessions ---
@@ -630,16 +632,11 @@ const loadTokenSavings = async () => {
 // catalog, not a running total of savings realised so far — which is why it does
 // not move when calls are made. That was invisible: no tooltip, no window, no
 // drill-down. The chip now carries this text and opens the breakdown below.
-const tokensSavedExplainer =
-  'Estimated per-request saving: the tokens it would take to put every ' +
-  'upstream tool definition in your agent\'s context, minus what retrieve_tools ' +
-  'returns for one query. It is a property of your current tool catalog, so it ' +
-  'changes when you add, remove or reconnect servers — not with each call.'
+const tokensSavedExplainer = t('home.tokenSavings.explainer')
 
 // Same wording as Usage.vue and the macOS Home. Kept local because hoisting it
 // into a shared constant touches Usage.vue (follow-up).
-const TOKEN_ESTIMATE_TITLE =
-  'No retrieve_tools call has been observed yet — this is a simulated estimate from the current tool catalog, not a measured average'
+const TOKEN_ESTIMATE_TITLE = t('home.tokenSavings.estimateTitle')
 
 const tokenDetailsOpen = ref(false)
 const tokenSavingsDetails = ref<HTMLElement | null>(null)
@@ -692,6 +689,10 @@ const showOverview = computed(
 // Usable tools: tools on servers whose health says they are usable (moved from
 // the header, spec 134 FR-011).
 const usableTools = computed(() => usableToolCount(serversStore.servers))
+// The tool noun lives in a separate span from the bold count (kept for the
+// existing hooks), so the plural form is picked with CLDR rather than a
+// vue-i18n pipe message that would have to repeat the number.
+const usableToolsLabel = computed(() => t(`home.fleet.usableToolsLabel.${new Intl.PluralRules(locale.value).select(usableTools.value)}`))
 const modeMeta = computed(() => routingModeMeta(systemStore.routingMode))
 const pendingModeLabel = computed(() => routingModeMeta(systemStore.pendingRoutingMode).label)
 
@@ -777,25 +778,25 @@ const dashboardHints = computed<Hint[]>(() => {
 
   hints.push({
     icon: 'lightbulb',
-    title: 'CLI Commands for Managing MCPProxy',
-    description: 'Useful commands for working with MCPProxy',
+    title: t('home.hints.cli.title'),
+    description: t('home.hints.cli.description'),
     sections: [
       {
-        title: 'View all servers',
+        title: t('home.hints.cli.viewAllServers'),
         codeBlock: {
           language: 'bash',
           code: `# List all upstream servers\nmcpproxy upstream list`,
         },
       },
       {
-        title: 'Search for tools',
+        title: t('home.hints.cli.searchTools'),
         codeBlock: {
           language: 'bash',
           code: `# Search across all server tools\nmcpproxy tools search "your query"\n\n# List tools from specific server\nmcpproxy tools list --server=server-name`,
         },
       },
       {
-        title: 'Connect to AI clients',
+        title: t('home.hints.cli.connectClients'),
         codeBlock: {
           language: 'bash',
           code: `# Register MCPProxy in Claude Desktop\nmcpproxy connect claude-desktop\n\n# List all detected clients\nmcpproxy connect --list`,
@@ -806,21 +807,21 @@ const dashboardHints = computed<Hint[]>(() => {
 
   hints.push({
     icon: 'bot',
-    title: 'Use MCPProxy with LLM Agents',
-    description: 'Connect Claude or other LLM agents to MCPProxy',
+    title: t('home.hints.agents.title'),
+    description: t('home.hints.agents.description'),
     sections: [
       {
-        title: 'Example LLM prompts',
+        title: t('home.hints.agents.promptsTitle'),
         list: [
-          'Search for tools related to GitHub issues across all my MCP servers',
-          'List all available MCP servers and their connection status',
-          'Add a new MCP server from npm package @modelcontextprotocol/server-filesystem',
-          'Show me statistics about which tools are being used most frequently',
+          t('home.hints.agents.prompt1'),
+          t('home.hints.agents.prompt2'),
+          t('home.hints.agents.prompt3'),
+          t('home.hints.agents.prompt4'),
         ],
       },
       {
-        title: 'Configure Claude Desktop',
-        text: 'Add MCPProxy to your Claude Desktop config:',
+        title: t('home.hints.agents.claudeTitle'),
+        text: t('home.hints.agents.claudeText'),
         codeBlock: {
           language: 'json',
           code: `{

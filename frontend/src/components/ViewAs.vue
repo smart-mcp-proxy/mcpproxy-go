@@ -15,20 +15,20 @@
       >
         <UiIcon name="eye" class="w-4 h-4 shrink-0" />
         <span class="truncate" data-test="viewing-filter-text">
-          View as:
+          {{ t('misc.viewAs.viewAs') }}
           <template v-if="hasValue">
-            <span v-if="profileValue" :class="!profileApplies && 'opacity-50'" :title="!profileApplies ? NOT_APPLIED : undefined" data-test="viewing-profile">{{ profileLabel }}</span>
+            <span v-if="profileValue" :class="!profileApplies && 'opacity-50'" :title="!profileApplies ? notAppliedLabel : undefined" data-test="viewing-profile">{{ profileLabel }}</span>
             <template v-if="profileValue && clientValue"> &middot; </template>
-            <span v-if="clientValue" :class="!clientApplies && 'opacity-50'" :title="!clientApplies ? NOT_APPLIED : undefined" data-test="viewing-client">{{ clientLabel }}</span>
+            <span v-if="clientValue" :class="!clientApplies && 'opacity-50'" :title="!clientApplies ? notAppliedLabel : undefined" data-test="viewing-client">{{ clientLabel }}</span>
           </template>
-          <template v-else>everyone</template>
+          <template v-else>{{ t('misc.viewAs.everyone') }}</template>
         </span>
       </button>
       <button
         v-if="hasValue"
         type="button"
         class="btn btn-sm btn-ghost btn-square min-h-11 min-w-11 md:min-h-8 md:min-w-8"
-        aria-label="Clear view filter"
+        :aria-label="t('misc.viewAs.clearFilter')"
         data-test="viewing-filter-clear"
         @click="clear"
       ><UiIcon name="x" class="w-4 h-4" /></button>
@@ -36,34 +36,34 @@
     <!-- Spec 134 FR-016: a narrowed page cannot be mistaken for the full one.
          The removable "Viewing as <name>" chip is the page's scope chip row. -->
     <p v-if="narrowing && visible" class="text-xs text-base-content/70" data-test="view-as-note">
-      Viewing as {{ viewingNames }}: this page shows only what it can reach. Header counts stay fleet-wide.
+      {{ t('misc.viewAs.note', { names: viewingNames }) }}
     </p>
 
     <div
       v-if="open"
       role="dialog"
-      aria-label="View as"
+      :aria-label="t('misc.viewAs.viewAs')"
       class="absolute left-0 top-full mt-2 p-3 shadow-lg bg-base-100 rounded-box w-80 max-w-[calc(100vw-1.5rem)] border border-base-300 z-[var(--z-dropdown)] space-y-3"
       data-test="viewing-filter-popover"
     >
       <p class="text-xs opacity-70" data-test="viewing-filter-help">{{ help }}</p>
       <div class="form-control">
-        <label class="label py-1" for="viewing-profile"><span class="label-text font-medium">Profile</span></label>
+        <label class="label py-1" for="viewing-profile"><span class="label-text font-medium">{{ t('misc.viewAs.profile') }}</span></label>
         <select id="viewing-profile" class="select select-bordered select-sm w-full" :disabled="profiles.loading" :value="profileValue" data-test="viewing-profile-select" @change="setParam('profile', ($event.target as HTMLSelectElement).value)">
-          <option value="">All</option>
+          <option value="">{{ t('misc.viewAs.all') }}</option>
           <option v-for="profile in profiles.profiles" :key="profile.name" :value="profile.name">{{ profile.title || profile.name }}</option>
           <option v-if="profileValue && !profiles.byName.has(profileValue)" :value="profileValue">{{ profileValue }}</option>
         </select>
       </div>
       <div class="form-control">
-        <label class="label py-1" for="viewing-client"><span class="label-text font-medium">Client</span></label>
+        <label class="label py-1" for="viewing-client"><span class="label-text font-medium">{{ t('misc.viewAs.client') }}</span></label>
         <select id="viewing-client" class="select select-bordered select-sm w-full" :value="clientValue" data-test="viewing-client-select" @change="setParam('client', ($event.target as HTMLSelectElement).value)">
-          <option value="">All</option>
+          <option value="">{{ t('misc.viewAs.all') }}</option>
           <option v-for="client in credentialedClients" :key="client.id" :value="client.id">{{ client.display_name }}</option>
           <option v-if="clientValue && !credentialedClients.some(client => client.id === clientValue)" :value="clientValue">{{ clientValue }}</option>
         </select>
       </div>
-      <div class="flex justify-end"><button type="button" class="btn btn-ghost btn-xs min-h-11 md:min-h-0" :disabled="!hasValue" @click="clear">Clear</button></div>
+      <div class="flex justify-end"><button type="button" class="btn btn-ghost btn-xs min-h-11 md:min-h-0" :disabled="!hasValue" @click="clear">{{ t('misc.viewAs.clear') }}</button></div>
     </div>
     <div v-if="open" class="fixed inset-0 z-[calc(var(--z-dropdown)-1)]" @click="open = false" />
   </div>
@@ -72,6 +72,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import UiIcon from '@/components/UiIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useClientsStore } from '@/stores/clients'
@@ -88,9 +89,10 @@ import { isScopeParamAvailable, pageIdForRouteName, scopeParamAppliesToPage, use
 // Activity page with a session timeline open). The values stay, dimmed, so
 // they can be cleared; the note must not claim a narrowing.
 const props = defineProps<{ conflict?: boolean; notApplied?: boolean }>()
-const TOOLTIP = 'Filters what this page shows. It does not change what any client or agent can access.'
-const NOT_APPLIED = 'Not applied on this page'
-const NOT_APPLIED_HELP = 'Not applied to what this page shows now. It does not change what any client or agent can access.'
+const { t } = useI18n()
+const tooltip = computed(() => t('misc.viewAs.tooltip'))
+const notAppliedLabel = computed(() => t('misc.viewAs.notApplied'))
+const notAppliedHelp = computed(() => t('misc.viewAs.notAppliedHelp'))
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -118,8 +120,8 @@ const hasValue = computed(() => Boolean(profileValue.value || clientValue.value)
 const profileApplies = computed(() => !props.notApplied && scopeParamAppliesToPage('profile', page.value))
 const clientApplies = computed(() => !props.notApplied && scopeParamAppliesToPage('client', page.value))
 
-const profileLabel = computed(() => (profileValue.value === '-' ? 'unattributed' : profiles.titleFor(profileValue.value)))
-const clientLabel = computed(() => (clientValue.value === '-' ? 'unattributed' : clients.clients.find(client => client.id === clientValue.value)?.display_name ?? clientValue.value))
+const profileLabel = computed(() => (profileValue.value === '-' ? t('misc.viewAs.unattributed') : profiles.titleFor(profileValue.value)))
+const clientLabel = computed(() => (clientValue.value === '-' ? t('misc.viewAs.unattributed') : clients.clients.find(client => client.id === clientValue.value)?.display_name ?? clientValue.value))
 
 // Hidden: before the server lists the filters, for a tenant, and while there is
 // nothing to filter by (no profile and no client with a credential). A value
@@ -130,11 +132,15 @@ const visible = computed(() => {
 })
 
 /** What the control says about itself: on a page it does not narrow, not that it filters it. */
-const help = computed(() => (props.notApplied ? NOT_APPLIED_HELP : TOOLTIP))
+const help = computed(() => (props.notApplied ? notAppliedHelp.value : tooltip.value))
 const ariaLabel = computed(() => {
-  if (!hasValue.value) return props.notApplied ? `View as: everyone. ${NOT_APPLIED}` : 'View as: everyone. Filters what this page shows'
+  if (!hasValue.value) return props.notApplied
+    ? t('misc.viewAs.ariaEveryoneNotApplied', { notApplied: notAppliedLabel.value })
+    : t('misc.viewAs.ariaEveryone')
   const raw = [profileValue.value ? profileLabel.value : '', clientValue.value ? clientLabel.value : ''].filter(Boolean).join(' · ')
-  return props.notApplied ? `View as: ${raw}. ${NOT_APPLIED}` : `View as: ${raw}. Filters what this page shows`
+  return props.notApplied
+    ? t('misc.viewAs.ariaScopeNotApplied', { scope: raw, notApplied: notAppliedLabel.value })
+    : t('misc.viewAs.ariaScope', { scope: raw })
 })
 // Only the filters this page actually applies count as narrowing ("-" is the
 // unattributed marker, not a view-as subject).

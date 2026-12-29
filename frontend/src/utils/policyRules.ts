@@ -5,6 +5,7 @@
 // rewrites a rule the operator did not touch.
 
 import type { PolicyDocument, PolicyIssue, PolicyMatcher, PolicyProfile, PolicyRule, PolicyScalar } from '@/types/policy'
+import { i18n } from '@/i18n'
 
 export const RULE_EFFECTS = ['allow', 'deny', 'require', 'ask', 'limit'] as const
 export type RuleEffect = (typeof RULE_EFFECTS)[number]
@@ -269,11 +270,11 @@ function parseScalar(text: string, type: ScalarType, label: string, problems: Fo
   switch (type) {
     case 'null': return null
     case 'boolean':
-      if (text !== 'true' && text !== 'false') problems.push({ field, message: `${label}: choose true or false` })
+      if (text !== 'true' && text !== 'false') problems.push({ field, message: i18n.global.t('policy.validation.chooseTrueFalse', { label }) })
       return text === 'true'
     case 'number': {
       const n = Number(text)
-      if (text.trim() === '' || !Number.isFinite(n)) problems.push({ field, message: `${label}: enter a number` })
+      if (text.trim() === '' || !Number.isFinite(n)) problems.push({ field, message: i18n.global.t('policy.validation.enterNumber', { label }) })
       return n
     }
     default: return text
@@ -309,7 +310,8 @@ export function rowToMatcher(row: MatcherRow, problems: FormProblem[] = [], fiel
     case 'integer': {
       const n = Number(row.value)
       if (row.value.trim() === '' || !Number.isFinite(n) || (matcherShape(row.kind) === 'integer' && !Number.isInteger(n))) {
-        problems.push({ field, message: `${label}: enter ${matcherShape(row.kind) === 'integer' ? 'a whole number' : 'a number'}` })
+        const noun = matcherShape(row.kind) === 'integer' ? i18n.global.t('policy.validation.wholeNumber') : i18n.global.t('policy.validation.number')
+        problems.push({ field, message: i18n.global.t('policy.validation.enterValue', { label, noun }) })
       }
       m[row.kind] = n
       break
@@ -335,8 +337,8 @@ export function formToRule(form: RuleForm, problems: FormProblem[] = []): Policy
     form.args.forEach((row, i) => {
       const path = row.path.trim()
       const field = `args.${i}`
-      if (!path) problems.push({ field, message: 'Enter the argument path' })
-      else if (path in args) problems.push({ field, message: `Argument ${path} has two matchers; a rule has one matcher per argument` })
+      if (!path) problems.push({ field, message: i18n.global.t('policy.validation.enterArgumentPath') })
+      else if (path in args) problems.push({ field, message: i18n.global.t('policy.validation.twoMatchers', { path }) })
       args[path] = rowToMatcher(row, problems, field)
     })
     rule.args = args
@@ -344,7 +346,7 @@ export function formToRule(form: RuleForm, problems: FormProblem[] = []): Policy
   if (form.when.trim()) rule.when = form.when
   if (form.effect === 'limit') {
     const n = Number(form.limitValue)
-    if (form.limitValue.trim() === '' || !Number.isInteger(n)) problems.push({ field: 'limit', message: 'Enter a whole number of calls' })
+    if (form.limitValue.trim() === '' || !Number.isInteger(n)) problems.push({ field: 'limit', message: i18n.global.t('policy.validation.enterWholeNumberCalls') })
     rule.limit = { [form.limitWindow]: n }
   }
   return rule
@@ -604,7 +606,7 @@ export function profileFromDraft(base: PolicyProfile, baseFields: ProfileFields,
     else if (fields.response_limit_mode === 'custom') {
       const n = Number(fields.response_limit)
       v = Number.isInteger(n) && n >= 1 ? n : -1
-      if (v === -1) problems.push({ field: 'tool_response_limit', message: 'Enter a whole number of characters, 1 or more' })
+      if (v === -1) problems.push({ field: 'tool_response_limit', message: i18n.global.t('policy.validation.enterWholeNumberChars') })
     }
     setOrDelete(o, 'tool_response_limit', v)
   }

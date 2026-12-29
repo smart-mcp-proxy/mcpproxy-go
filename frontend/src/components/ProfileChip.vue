@@ -13,18 +13,18 @@
         disabled
         :data-test="`client-profile-chip-${client.id}`"
         aria-haspopup="menu"
-      >All servers</button>
+      >{{ t('misc.profileChip.allServers') }}</button>
       <div class="flex items-center gap-2">
         <input
           type="checkbox"
           role="switch"
           class="toggle toggle-xs"
           disabled
-          :aria-label="`Lock ${client.display_name} to this profile`"
+          :aria-label="t('misc.profileChip.lockAria', { name: client.display_name })"
           :aria-checked="false"
           :data-test="`client-lock-switch-${client.id}`"
         />
-        <span class="text-xs opacity-70">Locked</span>
+        <span class="text-xs opacity-70">{{ t('misc.profileChip.locked') }}</span>
       </div>
       <button
         v-if="showCredentialCta"
@@ -49,7 +49,7 @@
           @keydown="onChipKeydown"
         >
           <UiIcon v-if="locked" name="lock" class="h-3.5 w-3.5 shrink-0" />
-          <span v-if="locked" class="sr-only">Locked</span>
+          <span v-if="locked" class="sr-only">{{ t('misc.profileChip.locked') }}</span>
           <span class="whitespace-normal break-words">{{ label }}</span>
         </button>
         <button
@@ -58,13 +58,13 @@
           class="btn btn-xs btn-ghost text-error max-sm:min-h-11"
           :data-test="`client-profile-move-${client.id}`"
           @click="openMenu(true)"
-        >Move&hellip;</button>
+        >{{ t('misc.profileChip.move') }}</button>
       </div>
       <div
         v-if="open"
         ref="menuEl"
         role="menu"
-        :aria-label="`Profile for ${client.display_name}`"
+        :aria-label="t('misc.profileChip.profileFor', { name: client.display_name })"
         class="rounded-box border border-base-300 bg-base-100 p-1 space-y-0.5 text-sm"
         :data-test="`client-profile-menu-${client.id}`"
         @keydown="onMenuKeydown"
@@ -85,7 +85,7 @@
           <span v-if="option.slug" class="text-xs opacity-70">{{ option.slug }}</span>
         </button>
       </div>
-      <div class="flex items-center gap-2" :title="client.profile ? '' : 'Choose a profile to lock'">
+      <div class="flex items-center gap-2" :title="client.profile ? '' : t('misc.profileChip.chooseProfile')">
         <input
           ref="lockEl"
           type="checkbox"
@@ -93,7 +93,7 @@
           class="toggle toggle-xs"
           :checked="locked"
           :disabled="!client.profile || busy"
-          :aria-label="`Lock ${client.display_name} to this profile`"
+          :aria-label="t('misc.profileChip.lockAria', { name: client.display_name })"
           :aria-checked="locked ? 'true' : 'false'"
           :data-test="`client-lock-switch-${client.id}`"
           @change="toggleLock(($event.target as HTMLInputElement).checked)"
@@ -109,15 +109,16 @@
         class="link"
         :data-test="`client-blocked-link-${client.id}`"
         :to="scope.linkTo('activity', { client: client.id, status: 'blocked' })"
-      >{{ client.blocked_24h }} blocked (24h)</router-link>
-      <span v-else-if="(client.blocked_24h ?? 0) > 0">{{ client.blocked_24h }} blocked (24h)</span>
-      <span v-if="client.rotation_pending" class="badge badge-sm badge-info h-auto min-h-4" :data-test="`client-rotation-badge-${client.id}`">Rotation pending</span>
+      >{{ t('misc.profileChip.blocked24h', { blocked: client.blocked_24h }) }}</router-link>
+      <span v-else-if="(client.blocked_24h ?? 0) > 0">{{ t('misc.profileChip.blocked24h', { blocked: client.blocked_24h }) }}</span>
+      <span v-if="client.rotation_pending" class="badge badge-sm badge-info h-auto min-h-4" :data-test="`client-rotation-badge-${client.id}`">{{ t('misc.profileChip.rotationPending') }}</span>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import UiIcon from '@/components/UiIcon.vue'
 import { useProfilesStore } from '@/stores/profiles'
 import { useClientBindingsStore } from '@/stores/clientBindings'
@@ -133,6 +134,7 @@ import type { ClientPresence } from '@/types/api'
 // refreshed from the response, and a guard refusal lands in the store for the
 // page to show under the row.
 const props = defineProps<{ client: ClientPresence; autoOpen?: boolean }>()
+const { t } = useI18n()
 const profiles = useProfilesStore()
 const bindings = useClientBindingsStore()
 const scope = useScopeQuery('clients')
@@ -165,18 +167,18 @@ const missing = computed(() => props.client.profile_missing === true)
 
 const label = computed(() => {
   const c = props.client
-  if (!c.profile) return 'All servers'
-  if (missing.value) return `${c.profile} (missing — deny-all)`
+  if (!c.profile) return t('misc.profileChip.allServers')
+  if (missing.value) return t('misc.profileChip.missingProfile', { profile: c.profile })
   const profile = profiles.byName.get(c.profile)
   const parts = [c.profile_title || profile?.title || c.profile]
   const tier = tierPhrase(profile?.max_tier, profile?.tool_counts)
   if (tier) parts.push(tier)
-  parts.push(locked.value ? 'locked by credential' : 'switchable')
+  parts.push(locked.value ? t('misc.profileChip.lockedByCredential') : t('misc.profileChip.switchable'))
   return parts.join(' · ')
 })
 
 const options = computed(() => [
-  { value: '', title: 'All servers', slug: '' },
+  { value: '', title: t('misc.profileChip.allServers'), slug: '' },
   ...profiles.profiles.map(profile => ({ value: profile.name, title: profile.title || profile.name, slug: profile.title ? profile.name : '' })),
 ])
 

@@ -1,11 +1,11 @@
 <template>
   <div data-test="usage-call-histogram">
     <div class="flex items-center justify-between mb-2">
-      <h3 class="font-semibold text-sm">Calls per tool</h3>
-      <span class="text-xs text-base-content/60">{{ charted.length }} tool{{ charted.length === 1 ? '' : 's' }}</span>
+      <h3 class="font-semibold text-sm">{{ t('usage.callHistogram.title') }}</h3>
+      <span class="text-xs text-base-content/60">{{ t('usage.callHistogram.charted', { count: charted.length }, charted.length) }}</span>
     </div>
     <div v-if="charted.length === 0" class="text-sm text-base-content/60 py-8 text-center" data-test="usage-call-histogram-empty">
-      No completed tool calls in this window.
+      {{ t('usage.callHistogram.empty') }}
     </div>
     <div v-else class="relative" :style="{ height: chartHeight }">
       <Bar :data="chartData" :options="chartOptions" />
@@ -26,15 +26,15 @@
       class="text-xs text-base-content/60 mt-2"
       :title="unresolvedLabels"
     >
-      <span class="font-medium">Calls to unknown tools:</span>
-      {{ unresolved.length }} name{{ unresolved.length === 1 ? '' : 's' }} never completed a call
-      and {{ unresolved.length === 1 ? 'is' : 'are' }} excluded from this ranking — see “Errors &amp; latency”.
+      <span class="font-medium">{{ t('usage.callHistogram.unknownTools') }}</span>
+      {{ t('usage.callHistogram.unresolved', { count: unresolved.length }, unresolved.length) }}
     </p>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Bar } from 'vue-chartjs'
 import {
   Chart as ChartJS,
@@ -53,6 +53,7 @@ ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip, Legend)
 
 const props = defineProps<{ tools: UsageToolStat[] }>()
 const colors = useChartColors()
+const { t } = useI18n()
 
 // Spec 109-k (activity-scope-filters), T119: link map "Usage chart bar (tool
 // x bucket)" -> the calls behind the bar. Chart.js bars are canvas-rendered,
@@ -80,7 +81,7 @@ const chartData = computed(() => ({
   labels: charted.value.map(t => toolLabel(t.server, t.tool)),
   datasets: [
     {
-      label: 'Calls',
+      label: t('usage.callHistogram.callsSeries'),
       data: charted.value.map(t => t.calls),
       backgroundColor: colors.value.brand,
       borderWidth: 0,
@@ -107,10 +108,10 @@ const chartOptions = computed<ChartOptions<'bar'>>(() => ({
     tooltip: {
       callbacks: {
         label: (ctx) => {
-          const t = charted.value[ctx.dataIndex]
-          if (!t) return ''
-          const errPart = t.errors > 0 ? ` · ${formatNumber(t.errors)} errors` : ''
-          return `${formatNumber(t.calls)} calls${errPart}`
+          const stat = charted.value[ctx.dataIndex]
+          if (!stat) return ''
+          const errPart = stat.errors > 0 ? t('usage.callHistogram.errorsPart', { total: formatNumber(stat.errors) }) : ''
+          return t('usage.callHistogram.tooltip', { calls: formatNumber(stat.calls), errors: errPart })
         },
       },
     },
@@ -119,7 +120,7 @@ const chartOptions = computed<ChartOptions<'bar'>>(() => ({
     // Say what the bars measure. An unlabelled axis is guesswork (F22, #1046).
     x: {
       beginAtZero: true,
-      title: { display: true, text: 'Calls (cumulative)', color: colors.value.muted },
+      title: { display: true, text: t('usage.callHistogram.xTitle'), color: colors.value.muted },
       // Spec 109 FR-074: a call count is never fractional — force integer
       // ticks rather than letting chart.js round a small max into 0.5/1.5s.
       ...chartTextOptions(colors.value),

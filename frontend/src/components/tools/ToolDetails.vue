@@ -1,63 +1,63 @@
 <template>
   <div class="space-y-4" data-test="tool-details">
     <div v-if="tool.description">
-      <h4 class="text-sm font-semibold mb-1 text-base-content/70">Description</h4>
+      <h4 class="text-sm font-semibold mb-1 text-base-content/70">{{ t('tools.details.description') }}</h4>
       <p class="text-sm whitespace-pre-line break-words" data-test="tool-details-description">{{ tool.description }}</p>
     </div>
 
     <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
       <div>
-        <dt class="text-base-content/60">Tier</dt>
+        <dt class="text-base-content/60">{{ t('tools.details.tier') }}</dt>
         <dd data-test="tool-details-tier">
           <StateTag :tone="tierTone">{{ tierText }}</StateTag>
-          <span v-if="viewAsAdmin && tool.profile_tier && tool.profile_tier !== tool.tier" class="ml-2 text-xs" data-test="tools-profile-tier">as {{ tool.profile_tier }}</span>
+          <span v-if="viewAsAdmin && tool.profile_tier && tool.profile_tier !== tool.tier" class="ml-2 text-xs" data-test="tools-profile-tier">{{ t('tools.details.asTier', { tier: tool.profile_tier }) }}</span>
         </dd>
       </div>
       <div>
-        <dt class="text-base-content/60">State</dt>
+        <dt class="text-base-content/60">{{ t('tools.details.state') }}</dt>
         <dd data-test="tool-details-state">
-          <StateTag v-if="tool.config_denied" tone="error">config-denied</StateTag>
-          <StateTag v-else-if="tool.disabled" tone="off">disabled</StateTag>
-          <StateTag v-else tone="ok">enabled</StateTag>
+          <StateTag v-if="tool.config_denied" tone="error">{{ t('tools.details.configDenied') }}</StateTag>
+          <StateTag v-else-if="tool.disabled" tone="off">{{ t('tools.details.disabled') }}</StateTag>
+          <StateTag v-else tone="ok">{{ t('tools.details.enabled') }}</StateTag>
         </dd>
       </div>
       <div>
-        <dt class="text-base-content/60">Usage (30d)</dt>
+        <dt class="text-base-content/60">{{ t('tools.details.usage30d') }}</dt>
         <dd data-test="tool-details-usage">
-          <router-link v-if="tool.usage && callsLink" :to="callsLink" class="link" data-test="tool-calls-link">{{ tool.usage }} call{{ tool.usage === 1 ? '' : 's' }}</router-link>
-          <span v-else-if="tool.usage">{{ tool.usage }} call{{ tool.usage === 1 ? '' : 's' }}</span>
-          <span v-else>0 calls</span>
+          <router-link v-if="tool.usage && callsLink" :to="callsLink" class="link" data-test="tool-calls-link">{{ t('tools.details.calls', { count: tool.usage }, tool.usage) }}</router-link>
+          <span v-else-if="tool.usage">{{ t('tools.details.calls', { count: tool.usage }, tool.usage) }}</span>
+          <span v-else>{{ t('tools.details.calls', { count: 0 }, 0) }}</span>
         </dd>
       </div>
       <div>
-        <dt class="text-base-content/60">Last used</dt>
+        <dt class="text-base-content/60">{{ t('tools.details.lastUsed') }}</dt>
         <dd data-test="tool-details-last-used">
           <span v-if="tool.last_used">{{ formatRelativeTime(tool.last_used) }}</span>
-          <span v-else>Never used</span>
+          <span v-else>{{ t('tools.details.neverUsed') }}</span>
         </dd>
       </div>
       <div class="sm:col-span-2">
-        <dt class="text-base-content/60">Approval</dt>
+        <dt class="text-base-content/60">{{ t('tools.details.approval') }}</dt>
         <dd v-if="!tool.approval_status" data-test="tool-details-approval">—</dd>
         <dd v-else class="flex flex-wrap items-center gap-2" data-test="tool-details-approval">
           <StateTag :tone="approvalTone" class="whitespace-nowrap">{{ toolApprovalLabel(tool.approval_status) }}</StateTag>
           <template v-if="approvable">
             <span
               class="badge badge-warning badge-outline badge-xs whitespace-nowrap"
-              title="Enabled in configuration, but held: agents cannot call this tool until it is approved"
+              :title="t('tools.details.heldTitle')"
               data-test="tool-held-cue"
-            >Held</span>
+            >{{ t('tools.details.held') }}</span>
             <router-link
               :to="reviewPath(tool.server_name, tool.approval_status as 'pending' | 'changed')"
               class="link link-primary text-xs"
               data-test="tool-review-link"
-            >Review</router-link>
+            >{{ t('tools.details.review') }}</router-link>
           </template>
         </dd>
         <ToolHoldEvidence :tool="tool" expanded />
       </div>
       <div v-if="viewAsAdmin" class="sm:col-span-2" data-test="tool-details-access">
-        <dt class="text-base-content/60">Access</dt>
+        <dt class="text-base-content/60">{{ t('tools.details.access') }}</dt>
         <dd class="flex flex-wrap items-center gap-2">
           <StateTag :tone="accessTone" class="whitespace-nowrap">{{ accessText }}</StateTag>
           <span v-if="!callable" class="text-xs" data-test="tools-access-reason">{{ accessReasonLabel(tool.access?.reason, tool) }}</span>
@@ -65,28 +65,28 @@
             v-if="!callable"
             type="button"
             class="btn btn-outline btn-sm"
-            :aria-label="`Why is ${tool.name} not callable?`"
+            :aria-label="t('tools.details.whyAria', { name: tool.name })"
             data-test="tool-details-why"
             @click="emit('why')"
-          >Why?</button>
+          >{{ t('tools.details.why') }}</button>
         </dd>
       </div>
     </dl>
 
     <div v-if="tool.annotations && Object.keys(tool.annotations).length > 0">
-      <h4 class="text-sm font-semibold mb-1 text-base-content/70">Annotations</h4>
+      <h4 class="text-sm font-semibold mb-1 text-base-content/70">{{ t('tools.details.annotations') }}</h4>
       <div class="flex flex-wrap gap-2" data-test="tool-details-annotations">
-        <StateTag v-if="tool.annotations.readOnlyHint" tone="busy">readOnly</StateTag>
-        <StateTag v-if="tool.annotations.destructiveHint" tone="error">destructive</StateTag>
-        <StateTag v-if="tool.annotations.idempotentHint">idempotent</StateTag>
-        <StateTag v-if="tool.annotations.openWorldHint">openWorld</StateTag>
+        <StateTag v-if="tool.annotations.readOnlyHint" tone="busy" data-i18n-ignore>readOnly</StateTag>
+        <StateTag v-if="tool.annotations.destructiveHint" tone="error" data-i18n-ignore>destructive</StateTag>
+        <StateTag v-if="tool.annotations.idempotentHint" data-i18n-ignore>idempotent</StateTag>
+        <StateTag v-if="tool.annotations.openWorldHint" data-i18n-ignore>openWorld</StateTag>
       </div>
     </div>
 
     <div v-if="schema">
       <h4 class="text-sm font-semibold mb-1 flex items-center gap-2 text-base-content/70">
-        Input Schema
-        <span class="badge badge-sm badge-ghost">JSON</span>
+        {{ t('tools.details.inputSchema') }}
+        <span class="badge badge-sm badge-ghost" data-i18n-ignore>JSON</span>
       </h4>
       <div class="mockup-code max-h-64 overflow-auto">
         <pre class="text-xs"><code>{{ JSON.stringify(schema, null, 2) }}</code></pre>
@@ -97,6 +97,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { RouteLocationRaw } from 'vue-router'
 import StateTag from '@/components/StateTag.vue'
 import type { StatusTone } from '@/utils/healthTone'
@@ -115,6 +116,7 @@ const props = defineProps<{
   callsLink: RouteLocationRaw | null
 }>()
 const emit = defineEmits<{ (e: 'why'): void }>()
+const { t } = useI18n()
 
 const tierText = computed(() => tierLabel(toolTier(props.tool)))
 const tierTone = computed<StatusTone>(() => {

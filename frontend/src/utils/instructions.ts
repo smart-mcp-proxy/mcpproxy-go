@@ -4,6 +4,7 @@
 // renders it as plain text only (v-text / text interpolation, never v-html or
 // Markdown), and `revealHidden` makes characters a reader cannot see visible,
 // so a review never approves something it could not read.
+import { i18n } from '@/i18n'
 import type { AttentionItem, InstructionsResponse, InstructionsScanView, ReviewQueueRow } from '@/types'
 import type { StatusTone } from '@/utils/healthTone'
 import { lineDiff, type LineOp } from '@/utils/skills'
@@ -14,22 +15,27 @@ import {
   InstructionsStatusUnusable, type InstructionsStatus,
 } from '@/types/contracts'
 
-/** Words for each `instructions_status` value (terminology family `instructions_status`). */
-export const INSTRUCTIONS_STATUS_LABELS: Record<InstructionsStatus, string> = {
-  [InstructionsStatusNone]: 'Not captured yet',
-  [InstructionsStatusChecking]: 'Checking',
-  [InstructionsStatusPending]: 'Awaiting review',
-  [InstructionsStatusApproved]: 'Approved',
-  [InstructionsStatusChanged]: 'Changed',
-  [InstructionsStatusUnusable]: 'Unusable',
-  [InstructionsStatusAbsent]: 'No instructions',
-  [InstructionsStatusBlocked]: 'Blocked',
-  [InstructionsStatusOff]: 'Review off',
+// Translated on access, never at module load: the locale can change at runtime.
+const t = (key: string, params?: Record<string, unknown>): string =>
+  params ? i18n.global.t(key, params) : i18n.global.t(key)
+
+/** Message key for each `instructions_status` value (terminology family `instructions_status`). */
+export const INSTRUCTIONS_STATUS_KEYS: Record<InstructionsStatus, string> = {
+  [InstructionsStatusNone]: 'servers.instructions.status.none',
+  [InstructionsStatusChecking]: 'servers.instructions.status.checking',
+  [InstructionsStatusPending]: 'servers.instructions.status.pending',
+  [InstructionsStatusApproved]: 'servers.instructions.status.approved',
+  [InstructionsStatusChanged]: 'servers.instructions.status.changed',
+  [InstructionsStatusUnusable]: 'servers.instructions.status.unusable',
+  [InstructionsStatusAbsent]: 'servers.instructions.status.absent',
+  [InstructionsStatusBlocked]: 'servers.instructions.status.blocked',
+  [InstructionsStatusOff]: 'servers.instructions.status.off',
 }
 
 export function instructionsStatusLabel(status: string | undefined | null): string {
   if (!status) return ''
-  return INSTRUCTIONS_STATUS_LABELS[status as InstructionsStatus] ?? status
+  const key = INSTRUCTIONS_STATUS_KEYS[status as InstructionsStatus]
+  return key ? t(key) : status
 }
 
 export function instructionsStatusTone(status: string | undefined | null): StatusTone {
@@ -108,14 +114,14 @@ export function instructionsNeedReview(v: InstructionsResponse | null | undefine
 
 /** A one-line answer to "what do agents get?". */
 export function instructionsServedText(v: InstructionsResponse): string {
-  if (v.status === InstructionsStatusOff) return 'Review is switched off for this server (upstream_instructions: off): nothing is captured or sent to agents.'
-  if (v.blocked) return 'Blocked: agents receive no instructions from this server until you unblock them.'
-  if (v.served && v.approved) return 'Agents receive the approved text below.'
-  if (v.status === InstructionsStatusAbsent) return 'The latest connection sent no instructions, so agents receive none.'
-  if (v.status === InstructionsStatusUnusable) return 'The latest text cannot be used, so agents receive none.'
-  if (instructionsWithheld(v)) return 'Withheld: the approved text was approved automatically and its latest scan is not clean, so agents receive nothing until you review it.'
-  if (v.approved) return 'Agents receive nothing from this server right now (the server is disabled or quarantined).'
-  return 'Agents receive no instructions from this server: no text has been approved yet.'
+  if (v.status === InstructionsStatusOff) return t('servers.instructions.served.off')
+  if (v.blocked) return t('servers.instructions.served.blocked')
+  if (v.served && v.approved) return t('servers.instructions.served.approved')
+  if (v.status === InstructionsStatusAbsent) return t('servers.instructions.served.absent')
+  if (v.status === InstructionsStatusUnusable) return t('servers.instructions.served.unusable')
+  if (instructionsWithheld(v)) return t('servers.instructions.served.withheld')
+  if (v.approved) return t('servers.instructions.served.quarantinedOrDisabled')
+  return t('servers.instructions.served.notApproved')
 }
 
 export function hashPrefix(hash: string | undefined | null): string {

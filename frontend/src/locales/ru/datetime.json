@@ -1,0 +1,12 @@
+{
+  "relative": {
+    "future": "в будущем",
+    "justNow": "только что",
+    "minutesAgo": "{minutes} мин назад",
+    "hoursAgo": "{hours} ч назад",
+    "daysAgo": "{days} дн назад"
+  },
+  "format": {
+    "hint": "YYYY-MM-DD HH:mm (местное время)"
+  }
+}

@@ -5,6 +5,14 @@
 // control a systematic data-test id.
 import type { InjectionKey, Ref } from 'vue'
 
+import { i18n } from '@/i18n'
+
+// Catalogue metadata is rendered by templates, so it is translated on access
+// (getters below) instead of at module load: the locale can change at runtime
+// without a reload.
+const t = (key: string, params?: Record<string, unknown>): string =>
+  params ? i18n.global.t(key, params) : i18n.global.t(key)
+
 export type ControlType =
   | 'toggle'
   | 'select'
@@ -51,6 +59,10 @@ export interface SettingField {
   key: string // dot-path, e.g. "docker_isolation.enabled"
   label: string
   help?: string
+  // Optional subheading rendered above this row, so related controls form a
+  // named group inside a section without a second Save button (e.g. "Idle
+  // sleep" between Tool call timeout and Log verbosity on the General tab).
+  heading?: string
   control: ControlType
   options?: SelectOption[]
   min?: number
@@ -62,6 +74,10 @@ export interface SettingField {
   docs?: string // doc page path on docs.mcpproxy.app, e.g. "/features/docker-isolation"
   valueKind?: ValueKind // extra format validation for text/secret fields
   optional?: boolean // when true, an empty value is valid (skips kind validation)
+  // For a nullable (*Duration) key: an empty box means "clear the override",
+  // sent as JSON null so the backend keeps its default instead of trying to
+  // parse "" as a Go duration.
+  clearWhenBlank?: boolean
   resetDefault?: string // when set, render an inline "Reset to default" button that emits this value
   // Value an absent/blank key actually resolves to on the Go side. Only needed
   // for `omitempty` fields whose zero value is meaningful (the serialization
@@ -79,6 +95,10 @@ export interface SettingField {
   listKind?: ListKind
   // Short label shown beside the field name (e.g. "Experimental").
   badge?: string
+  // FR-036: short label shown beside the field value indicating the
+  // configuration source (e.g. "default" / "global"). Only rendered when the
+  // field is not dirty; a dirty field shows the unsaved-change badge instead.
+  effectiveLabel?: string
 }
 
 export interface SettingsAccordion {
@@ -90,7 +110,16 @@ export interface SettingsAccordion {
 }
 
 // The label of the per-section save button. The Settings header copy
-// interpolates the same constant, so the instruction and the button cannot drift.
+// interpolates the same source, so the instruction and the button cannot drift.
+// A function, not a module-level constant: `t()` resolves against the active
+// locale on every call, so a runtime locale switch re-renders the label
+// (FR-002). A top-level `const` would freeze the import-time locale.
+export function saveChangesLabel(): string {
+  return t('settings.fields.saveChanges')
+}
+
+// Back-compat name used by the Settings header on origin/main; same value,
+// kept as a module-level const so the non-i18n Settings.vue can import it.
 export const SAVE_CHANGES_LABEL = 'Save changes'
 
 // Provided by Settings.vue: the dotted keys the config file sets.
@@ -106,7 +135,17 @@ export function docsUrl(path?: string): string | undefined {
 
 // Matches Go time.Duration syntax: one or more <number><unit> segments,
 // e.g. "2m", "90s", "1h30m", "500ms". Used to validate duration fields.
-const DURATION_RE = /^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/
+const DURATION_RE = /^(0|(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+)$/
+
+// validateDurationInput is shared by the declarative Settings fields and the
+// per-server idle-sleep editor. An empty optional value means "inherit"; a
+// literal `0` is a valid Go duration (never) alongside `0s`, `2m`, `1h30m`, …
+export function validateDurationInput(value: unknown, optional = true): string | null {
+  const s = String(value ?? '').trim()
+  if (s === '') return optional ? null : t('settings.fields.validation.durationRequired')
+  if (!DURATION_RE.test(s)) return t('settings.fields.validation.durationFormat')
+  return null
+}
 
 // validateHostPort checks a Go-style listen address: "[host]:port" where the
 // host part may be empty (all interfaces), an IPv4/hostname, or a bracketed
@@ -116,21 +155,21 @@ function validateHostPort(s: string): string | null {
   let portStr: string
   if (s.startsWith('[')) {
     const close = s.indexOf(']')
-    if (close === -1) return 'Unclosed “[” in IPv6 address'
+    if (close === -1) return t('settings.fields.validation.ipv6Unclosed')
     host = s.slice(1, close)
     const rest = s.slice(close + 1)
-    if (!rest.startsWith(':')) return 'Expected [ipv6]:port, e.g. [::1]:8080'
+    if (!rest.startsWith(':')) return t('settings.fields.validation.ipv6Expected')
     portStr = rest.slice(1)
   } else {
     const i = s.lastIndexOf(':')
-    if (i === -1) return 'Must include a port, e.g. 127.0.0.1:8080'
+    if (i === -1) return t('settings.fields.validation.portMissing')
     host = s.slice(0, i)
     portStr = s.slice(i + 1)
   }
-  if (!/^\d+$/.test(portStr)) return 'Port must be a number, e.g. 8080'
+  if (!/^\d+$/.test(portStr)) return t('settings.fields.validation.portNumber')
   const port = Number(portStr)
-  if (port < 1 || port > 65535) return 'Port must be between 1 and 65535'
-  if (host && !/^[A-Za-z0-9.\-:]+$/.test(host)) return 'Invalid host in address'
+  if (port < 1 || port > 65535) return t('settings.fields.validation.portRange')
+  if (host && !/^[A-Za-z0-9.\-:]+$/.test(host)) return t('settings.fields.validation.hostInvalid')
   return null
 }
 
@@ -139,38 +178,32 @@ function validateHostPort(s: string): string | null {
 // the error) and the section (to block Save).
 export function validateField(field: SettingField, value: unknown): string | null {
   if (field.control === 'number') {
-    if (value === '' || value == null) return 'Enter a number'
+    if (value === '' || value == null) return t('settings.fields.validation.numberRequired')
     const n = Number(value)
-    if (Number.isNaN(n)) return 'Must be a number'
-    if (field.min != null && n < field.min) return `Must be ≥ ${field.min}`
-    if (field.max != null && n > field.max) return `Must be ≤ ${field.max}`
+    if (Number.isNaN(n)) return t('settings.fields.validation.numberInvalid')
+    if (field.min != null && n < field.min) return t('settings.fields.validation.min', { min: field.min })
+    if (field.max != null && n > field.max) return t('settings.fields.validation.max', { max: field.max })
   }
-  if (field.control === 'duration') {
-    const s = String(value ?? '').trim()
-    // An optional duration left blank means "inherit the default" (tri-state
-    // nil) and is valid; only a required duration must be non-empty.
-    if (s === '') return field.optional ? null : 'Enter a duration, e.g. 2m'
-    if (!DURATION_RE.test(s)) return 'Use a duration like 2m, 90s, or 1h30m'
-  }
+  if (field.control === 'duration') return validateDurationInput(value, field.optional === true)
   if (field.valueKind && (field.control === 'text' || field.control === 'secret')) {
     const s = String(value ?? '').trim()
-    if (s === '') return field.optional ? null : 'This field is required'
+    if (s === '') return field.optional ? null : t('settings.fields.validation.required')
     switch (field.valueKind) {
       case 'hostport':
         return validateHostPort(s)
       case 'bytesize':
         // Docker-style size: 512m, 1g, 256k, 1073741824 (bytes), optional unit
-        return /^\d+(\.\d+)?\s*([bkmgtBKMGT]i?b?)?$/.test(s) ? null : 'Use a size like 512m, 1g, or 256k'
+        return /^\d+(\.\d+)?\s*([bkmgtBKMGT]i?b?)?$/.test(s) ? null : t('settings.fields.validation.bytesize')
       case 'cpu':
-        return /^\d+(\.\d+)?$/.test(s) && Number(s) > 0 ? null : 'Use a positive number of CPUs, e.g. 1.0 or 0.5'
+        return /^\d+(\.\d+)?$/.test(s) && Number(s) > 0 ? null : t('settings.fields.validation.cpu')
       case 'hostname':
-        return /^[A-Za-z0-9.\-]+(:\d+)?(\/[^\s]*)?$/.test(s) ? null : 'Use a registry host like docker.io or ghcr.io'
+        return /^[A-Za-z0-9.\-]+(:\d+)?(\/[^\s]*)?$/.test(s) ? null : t('settings.fields.validation.hostname')
       case 'url':
-        return /^https?:\/\/[^\s]+$/.test(s) ? null : 'Use a URL starting with http:// or https://'
+        return /^https?:\/\/[^\s]+$/.test(s) ? null : t('settings.fields.validation.url')
       case 'secretkey':
         // A non-empty key must be reasonably strong. Empty is handled above
         // (api_key uses optional:true → blank keeps the current key).
-        return s.length >= 16 ? null : 'API key must be at least 16 characters'
+        return s.length >= 16 ? null : t('settings.fields.validation.secretKey')
     }
   }
   return null
@@ -180,38 +213,37 @@ export function validateField(field: SettingField, value: unknown): string | nul
 export const SECURITY_FIELDS: SettingField[] = [
   {
     key: 'api_key',
-    label: 'API key',
-    help: 'Secret that authenticates clients to the REST API and Web UI (sent as the "X-API-Key" header or "?apikey=" in the URL). Leave blank to keep the current key; ↻ generates a new one. Changing it requires a restart and re-connecting clients.',
+    get label() { return t('settings.fields.apiKey.label') },
+    get help() { return t('settings.fields.apiKey.help') },
     control: 'secret',
     valueKind: 'secretkey',
     optional: true,
     restart: true,
-    placeholder: '•••••••• (unchanged — type to replace)',
+    get placeholder() { return t('settings.fields.apiKey.placeholder') },
   },
   {
     key: 'require_mcp_auth',
-    label: 'Require API key for MCP clients',
-    help: 'When on, AI clients connecting to the /mcp endpoint must send the API key above (as an "Authorization: Bearer <key>" header). Use “Connect a client” to configure this automatically. When off, any local client can connect without a key.',
+    get label() { return t('settings.fields.requireMcpAuth.label') },
+    get help() { return t('settings.fields.requireMcpAuth.help') },
     control: 'toggle',
   },
   {
     key: 'mcp_oauth_enabled',
-    badge: 'Experimental',
-    label: 'Browser login for MCP clients',
-    help: 'Lets an MCP client that supports it sign in through your browser: you approve each request on a consent page in this UI, and the approval can be revoked later. Off by default; turning it on or off needs no restart, and existing logins stay listed either way.',
+    get badge() { return t('settings.fields.mcpOauthEnabled.badge') },
+    get label() { return t('settings.fields.mcpOauthEnabled.label') },
+    get help() { return t('settings.fields.mcpOauthEnabled.help') },
     control: 'toggle',
   },
   {
     key: 'quarantine_enabled',
     defaultValue: true, // *bool, nil = on (Config.IsQuarantineEnabled)
     docs: '/features/security-quarantine',
-    label: 'Quarantine new servers & changed tools',
-    help: 'Holds newly added servers and tools whose description/schema changed for your approval before agents can call them — protects against Tool Poisoning Attacks. Recommended ON.',
+    get label() { return t('settings.fields.quarantineEnabled.label') },
+    get help() { return t('settings.fields.quarantineEnabled.help') },
     control: 'toggle',
     danger: {
       confirmValue: false,
-      message:
-        'Disabling quarantine removes Tool Poisoning Attack protection — new servers and changed tools will run without your approval. Continue?',
+      get message() { return t('settings.fields.quarantineEnabled.danger') },
     },
   },
   {
@@ -220,59 +252,57 @@ export const SECURITY_FIELDS: SettingField[] = [
     // deep-compared in DetectConfigChanges), so no restart flag.
     key: 'security.deep_scan.enabled',
     docs: '/features/security-scanner-plugins',
-    label: 'Deep scan (Docker scanners)',
-    help: 'The deterministic offline baseline scan is always on and needs no setup. Turning this on adds the opt-in Docker-based deep scanners (source-level analysis of the server’s published package) on top of it. Requires Docker; a deep-scan failure is informational and never changes the baseline verdict.',
+    get label() { return t('settings.fields.deepScan.label') },
+    get help() { return t('settings.fields.deepScan.help') },
     control: 'toggle',
   },
   {
     key: 'docker_isolation.enabled',
     docs: '/features/docker-isolation',
-    label: 'Run stdio servers in Docker',
-    help: 'Runs command-based (stdio) MCP servers inside isolated Docker containers instead of directly on your machine. Requires Docker to be installed and running.',
+    get label() { return t('settings.fields.dockerIsolation.label') },
+    get help() { return t('settings.fields.dockerIsolation.help') },
     control: 'toggle',
   },
   {
     key: 'enable_code_execution',
     docs: '/features/code-execution',
-    label: 'Enable code execution tool',
-    help: 'Adds a sandboxed JavaScript tool agents can use to orchestrate several tool calls in one request. On by default; the sandbox respects quarantine and server restrictions.',
+    get label() { return t('settings.fields.enableCodeExecution.label') },
+    get help() { return t('settings.fields.enableCodeExecution.help') },
     control: 'toggle',
   },
   {
     key: 'read_only_mode',
-    label: 'Read-only mode',
-    help: 'Blocks every write and destructive tool call across all servers — agents can only read. Useful for safe exploration.',
+    get label() { return t('settings.fields.readOnlyMode.label') },
+    get help() { return t('settings.fields.readOnlyMode.help') },
     control: 'toggle',
   },
   {
     key: 'sensitive_data_detection.enabled',
     docs: '/features/sensitive-data-detection',
-    label: 'Scan for secrets in tool traffic',
-    help: 'Inspects tool arguments and responses for credentials (API keys, tokens, private keys, …) and flags them in the Activity log.',
+    get label() { return t('settings.fields.sensitiveDataDetection.label') },
+    get help() { return t('settings.fields.sensitiveDataDetection.help') },
     control: 'toggle',
   },
   {
     key: 'reveal_secret_headers',
-    label: 'Show secret headers (debug)',
-    help: 'Normally mcpproxy redacts Authorization / API-Key header values in responses and logs. Turning this on shows them in clear text to an authenticated ADMIN only — agent tokens stay masked, and the /events stream and upstream_stats are always masked. Debugging only.',
+    get label() { return t('settings.fields.revealSecretHeaders.label') },
+    get help() { return t('settings.fields.revealSecretHeaders.help') },
     control: 'toggle',
     danger: {
       confirmValue: true,
-      message:
-        'Revealing secret headers will expose credentials in tool responses, logs and the Activity view. Only enable temporarily for debugging. Continue?',
+      get message() { return t('settings.fields.revealSecretHeaders.danger') },
     },
   },
   {
     key: 'listen',
-    label: 'Listen address',
-    help: 'Where the server accepts connections. Keep 127.0.0.1:8080 for local-only use. To reach mcpproxy from other machines use 0.0.0.0:8080 — turn on “Require API key for MCP clients” first. Takes effect after restart.',
+    get label() { return t('settings.fields.listen.label') },
+    get help() { return t('settings.fields.listen.help') },
     control: 'text',
     valueKind: 'hostport',
     restart: true,
-    placeholder: '127.0.0.1:8080',
+    placeholder: '127.0.0.1:8080', // i18n-ignore: example address
     danger: {
-      message:
-        'Binding to a non-loopback address (e.g. 0.0.0.0) exposes mcpproxy to your network. Make sure “Require API key for MCP clients” is enabled. Continue?',
+      get message() { return t('settings.fields.listen.danger') },
     },
   },
   {
@@ -280,8 +310,8 @@ export const SECURITY_FIELDS: SettingField[] = [
     // X-Forwarded-Proto / X-Forwarded-Host / X-Real-IP are honoured only when
     // the direct peer is in this list. Empty = trust nobody.
     key: 'trusted_proxies',
-    label: 'Trusted reverse proxies',
-    help: 'One CIDR or IP address per line (e.g. 10.0.0.0/8). Forwarded headers (X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host, X-Real-IP) are honoured only from these peers; leave empty when mcpproxy is not behind a proxy. Applies without a restart.',
+    get label() { return t('settings.fields.trustedProxies.label') },
+    get help() { return t('settings.fields.trustedProxies.help') },
     control: 'textarea',
     listKind: 'lines',
     optional: true,
@@ -294,13 +324,13 @@ export const GENERAL_FIELDS: SettingField[] = [
   {
     key: 'routing_mode',
     docs: '/features/routing-modes',
-    label: 'How agents find tools',
-    help: 'Retrieve = agents search for tools first (best when you have many servers); Direct = every tool is listed to the agent; Code execution = agents call tools from JavaScript.',
+    get label() { return t('settings.fields.routingMode.label') },
+    get help() { return t('settings.fields.routingMode.help') },
     control: 'select',
     options: [
-      { value: 'retrieve_tools', label: 'Retrieve — search tools first (recommended)' },
-      { value: 'direct', label: 'Direct — list all tools' },
-      { value: 'code_execution', label: 'Code execution' },
+      { value: 'retrieve_tools', get label() { return t('settings.fields.routingMode.options.retrieve') } },
+      { value: 'direct', get label() { return t('settings.fields.routingMode.options.direct') } },
+      { value: 'code_execution', get label() { return t('settings.fields.routingMode.options.codeExecution') } },
     ],
     // /mcp binds its routing mode once at startup and http.ServeMux cannot
     // re-register, so this genuinely needs a restart. Without the flag the
@@ -317,34 +347,35 @@ export const GENERAL_FIELDS: SettingField[] = [
   {
     key: 'tool_response_mode',
     docs: '/features/search-discovery#tool-response-mode',
-    label: 'Detail in tool-search results',
-    help: 'Applies to Retrieve mode. Full = every result carries its complete input schema. Compact = a one-line signature plus a first-sentence description, and the agent fetches a full schema on demand with describe_tool. Saves tokens; never changes which tools are found.',
+    get label() { return t('settings.fields.toolResponseMode.label') },
+    get help() { return t('settings.fields.toolResponseMode.help') },
     control: 'select',
     defaultValue: 'full',
     options: [
-      { value: 'full', label: 'Full — complete schemas (default)' },
-      { value: 'compact', label: 'Compact — signatures, schema on demand' },
+      { value: 'full', get label() { return t('settings.fields.toolResponseMode.options.full') } },
+      { value: 'compact', get label() { return t('settings.fields.toolResponseMode.options.compact') } },
     ],
   },
   {
     key: 'direct_tool_response_mode',
     docs: '/features/schema-deferred-direct-mode',
-    label: 'Detail in Direct-mode listings',
-    help: 'Applies to Direct mode, and to /mcp/all in any mode. Full = every tool is listed with its complete input schema. Deferred = name, description and a compact signature only, with schemas fetched on demand via describe_tool; a call whose arguments do not fit is rejected before it reaches the server, with the schema attached so the agent can correct itself.',
+    get label() { return t('settings.fields.directToolResponseMode.label') },
+    get help() { return t('settings.fields.directToolResponseMode.help') },
     control: 'select',
     defaultValue: 'full',
     options: [
-      { value: 'full', label: 'Full — complete schemas (default)' },
-      { value: 'deferred', label: 'Deferred — signatures, schema on demand' },
+      { value: 'full', get label() { return t('settings.fields.directToolResponseMode.options.full') } },
+      { value: 'deferred', get label() { return t('settings.fields.directToolResponseMode.options.deferred') } },
     ],
   },
-  { key: 'tools_limit', label: 'Search results limit', help: 'How many tools a single tool-search returns to the agent.', control: 'number', min: 1, max: 1000 },
-  { key: 'tool_response_limit', label: 'Max tool response size (characters)', help: 'Responses larger than this are truncated and cached so the agent can page through them. 0 = never truncate.', control: 'number', min: 0 },
-  { key: 'call_tool_timeout', label: 'Tool call timeout', help: 'How long to wait for a single tool call before giving up. e.g. 2m, 90s, 30s.', control: 'duration', placeholder: '2m' },
+  { key: 'tools_limit', get label() { return t('settings.fields.toolsLimit.label') }, get help() { return t('settings.fields.toolsLimit.help') }, control: 'number', min: 1, max: 1000 },
+  { key: 'tool_response_limit', get label() { return t('settings.fields.toolResponseLimit.label') }, get help() { return t('settings.fields.toolResponseLimit.help') }, control: 'number', min: 0 },
+  { key: 'call_tool_timeout', get label() { return t('settings.fields.callToolTimeout.label') }, get help() { return t('settings.fields.callToolTimeout.help') }, control: 'duration', placeholder: '2m' // i18n-ignore: example duration
+  },
   {
     key: 'logging.level',
-    label: 'Log verbosity',
-    help: 'How much detail mcpproxy writes to its logs. Use debug/trace when troubleshooting.',
+    get label() { return t('settings.fields.loggingLevel.label') },
+    get help() { return t('settings.fields.loggingLevel.help') },
     control: 'select',
     options: ['trace', 'debug', 'info', 'warn', 'error'].map((v) => ({ value: v, label: v })),
   },
@@ -352,22 +383,21 @@ export const GENERAL_FIELDS: SettingField[] = [
     key: 'telemetry.enabled',
     defaultValue: true, // *bool, nil = on (Config.IsTelemetryEnabled)
     docs: '/features/telemetry',
-    label: 'Anonymous usage telemetry',
-    help: 'Sends anonymous usage counts (never tool arguments, content, or identities). Opt-out at any time. Disabling sends a single anonymous opt-out signal, then stops all telemetry.',
+    get label() { return t('settings.fields.telemetry.label') },
+    get help() { return t('settings.fields.telemetry.help') },
     control: 'toggle',
     danger: {
       confirmValue: false,
       tone: 'info',
-      message:
-        'Anonymous telemetry is how we see which features matter and catch problems — it never includes your tool arguments, content, or any identifying info. Turning it off removes that signal, and sends a single anonymous opt-out signal before all telemetry stops. Turn it off anyway?',
+      get message() { return t('settings.fields.telemetry.danger') },
     },
   },
-  { key: 'enable_prompts', label: 'Expose MCP prompts to clients', help: 'Advertises mcpproxy’s built-in guided prompts to connected AI clients: “setup-new-mcp-server” (add a server) and “troubleshoot-mcp-server” (diagnose connection issues).', control: 'toggle' },
+  { key: 'enable_prompts', get label() { return t('settings.fields.enablePrompts.label') }, get help() { return t('settings.fields.enablePrompts.help') }, control: 'toggle' },
   {
     key: 'enable_skills',
     docs: '/features/skills',
-    label: 'Skills over MCP',
-    help: 'Reads the skills that upstream servers publish and offers the approved ones to AI clients (retrieve_skills, load_skill, read_skill_file). Whether a new or changed skill waits for your review depends on the server’s trust mode and the quarantine setting; held skills are listed on the server’s Skills tab. Turn it off to stop reading skills and withdraw the skill tools; a server can opt out on its own with expose_skills: false.',
+    get label() { return t('settings.fields.enableSkills.label') },
+    get help() { return t('settings.fields.enableSkills.help') },
     control: 'toggle',
   },
 ]
@@ -379,8 +409,8 @@ export const GENERAL_FIELDS: SettingField[] = [
 // `teams`-keyed configs still populate the form: the backend loader normalizes
 // `teams` -> `server_edition` on load, and Settings.vue aliases it defensively
 // so old configs hydrate the form while edits always save under `server_edition`.
-export const SERVER_EDITION_TAB_LABEL = 'Server Edition'
-export const SERVER_EDITION_SECTION_TITLE = 'Server Edition'
+export const SERVER_EDITION_TAB_LABEL = t('settings.fields.serverEdition.tabLabel')
+export const SERVER_EDITION_SECTION_TITLE = t('settings.fields.serverEdition.sectionTitle')
 //
 // Spec 107 PR-B (T054): this row set is asserted EXACTLY by
 // `tests/unit/settings-server-edition-wording.spec.ts`. The `Settings`
@@ -395,85 +425,85 @@ export const SERVER_EDITION_SECTION_TITLE = 'Server Edition'
 // `oauth.client_secret` and `credential_encryption_key` (secrets; `${env:}` /
 // `MCPPROXY_CRED_KEY`) and `store_idp_tokens` (deprecated no-op).
 export const SERVER_EDITION_FIELDS: SettingField[] = [
-  { key: 'server_edition.enabled', label: 'Enable multi-user mode', control: 'toggle', restart: true },
+  { key: 'server_edition.enabled', get label() { return t('settings.fields.serverEdition.enabled.label') }, control: 'toggle', restart: true },
   {
     key: 'server_edition.oauth.provider',
-    label: 'OAuth provider',
-    help: 'Identity provider family. Choose "oidc" for any OpenID Connect provider (Keycloak, Okta, Entra, Authentik, …) and set the issuer URL below. Client id and secret are set in the config file (use ${env:…} for the secret).',
+    get label() { return t('settings.fields.serverEdition.provider.label') },
+    get help() { return t('settings.fields.serverEdition.provider.help') },
     control: 'select',
-    options: ['', 'google', 'github', 'microsoft', 'oidc'].map((v) => ({ value: v, label: v || '(none)' })),
+    options: ['', 'google', 'github', 'microsoft', 'oidc'].map((v) => ({ value: v, get label() { return v || t('settings.fields.serverEdition.provider.options.none') } })),
     restart: true,
   },
   {
     key: 'server_edition.oauth.display_name',
-    label: 'Login button label',
-    help: 'Shown on the sign-in page as "Sign in with …". Defaults to the provider family name. Up to 64 characters.',
+    get label() { return t('settings.fields.serverEdition.displayName.label') },
+    get help() { return t('settings.fields.serverEdition.displayName.help') },
     control: 'text',
     optional: true,
-    placeholder: 'Acme SSO',
+    placeholder: 'Acme SSO', // i18n-ignore: example name
     restart: true,
   },
   {
     key: 'server_edition.oauth.issuer_url',
-    label: 'OIDC issuer URL',
-    help: 'Required when the provider is "oidc". Must be https (plain http is accepted only for a loopback host with allow_insecure_issuer set in the config file). Discovery runs at <issuer>/.well-known/openid-configuration and the discovered issuer must match byte-for-byte.',
+    get label() { return t('settings.fields.serverEdition.issuerUrl.label') },
+    get help() { return t('settings.fields.serverEdition.issuerUrl.help') },
     control: 'text',
     valueKind: 'url',
     optional: true,
-    placeholder: 'https://login.example.com/realms/acme',
+    placeholder: 'https://login.example.com/realms/acme', // i18n-ignore: example URL
     restart: true,
   },
   {
     key: 'server_edition.oauth.scopes',
-    label: 'OIDC scopes',
-    help: 'Comma-separated scopes requested at login. "openid" is always added. Default: openid, profile, email.',
+    get label() { return t('settings.fields.serverEdition.scopes.label') },
+    get help() { return t('settings.fields.serverEdition.scopes.help') },
     control: 'textarea',
     listKind: 'comma',
     optional: true,
-    placeholder: 'openid, profile, email',
+    placeholder: 'openid, profile, email', // i18n-ignore: example scopes
     restart: true,
   },
   {
     key: 'server_edition.oauth.groups_claim',
-    label: 'Groups claim',
-    help: 'Name of the ID-token / userinfo claim that carries the user’s groups (used by the access map). Default: groups.',
+    get label() { return t('settings.fields.serverEdition.groupsClaim.label') },
+    get help() { return t('settings.fields.serverEdition.groupsClaim.help') },
     control: 'text',
     optional: true,
-    placeholder: 'groups',
+    placeholder: 'groups', // i18n-ignore: claim name
     restart: true,
   },
   {
     key: 'server_edition.oauth.email_verified_policy',
-    label: 'Email verification policy',
-    help: 'refuse_false = reject a login whose ID token says email_verified: false (default); require_true = also reject when the claim is missing; ignore = never check.',
+    get label() { return t('settings.fields.serverEdition.emailPolicy.label') },
+    get help() { return t('settings.fields.serverEdition.emailPolicy.help') },
     control: 'select',
     options: [
-      { value: 'refuse_false', label: 'refuse_false — reject unverified (default)' },
-      { value: 'require_true', label: 'require_true — require the claim to be true' },
-      { value: 'ignore', label: 'ignore — never check' },
+      { value: 'refuse_false', get label() { return t('settings.fields.serverEdition.emailPolicy.options.refuseFalse') } },
+      { value: 'require_true', get label() { return t('settings.fields.serverEdition.emailPolicy.options.requireTrue') } },
+      { value: 'ignore', get label() { return t('settings.fields.serverEdition.emailPolicy.options.ignore') } },
     ],
     restart: true,
   },
   {
     key: 'server_edition.public_url',
-    label: 'Public URL',
-    help: 'The absolute origin users reach mcpproxy at behind a reverse proxy (scheme://host[:port], no path). Used to build the OAuth callback and to decide whether the session cookie is Secure. MCPPROXY_PUBLIC_URL overrides it.',
+    get label() { return t('settings.fields.serverEdition.publicUrl.label') },
+    get help() { return t('settings.fields.serverEdition.publicUrl.help') },
     control: 'text',
     valueKind: 'url',
     optional: true,
-    placeholder: 'https://mcp.example.com',
+    placeholder: 'https://mcp.example.com', // i18n-ignore: example URL
     restart: true,
   },
   {
     key: 'server_edition.session_cookie_secure',
-    label: 'Session cookie Secure attribute',
-    help: 'auto = Secure when the public URL is https or TLS is on (default). "false" cannot be combined with an https public URL or TLS.',
+    get label() { return t('settings.fields.serverEdition.cookieSecure.label') },
+    get help() { return t('settings.fields.serverEdition.cookieSecure.help') },
     control: 'select',
     defaultValue: 'auto',
     options: [
-      { value: 'auto', label: 'auto — follow the public URL / TLS (default)' },
-      { value: 'true', label: 'true — always Secure' },
-      { value: 'false', label: 'false — never Secure (plain-http development only)' },
+      { value: 'auto', get label() { return t('settings.fields.serverEdition.cookieSecure.options.auto') } },
+      { value: 'true', get label() { return t('settings.fields.serverEdition.cookieSecure.options.true') } },
+      { value: 'false', get label() { return t('settings.fields.serverEdition.cookieSecure.options.false') } },
     ],
     restart: true,
   },
@@ -502,160 +532,164 @@ function auditLogStdoutDefault(cfg: any, ctx: DefaultContext): boolean {
 }
 
 export const AUDIT_LOG_FIELDS: SettingField[] = [
-  { key: 'audit_log.enabled', label: 'Enable audit logging', help: 'Writes one JSONL line per authorization decision and tool call. On by default under the server edition; the personal edition defaults to off.', control: 'toggle', restart: true, defaultFor: auditLogEnabledDefault },
-  { key: 'audit_log.stdout', label: 'Write to stdout', help: 'Server edition default when no path is set — not used under the native stdio transport (stdout carries JSON-RPC there); set a path instead.', control: 'toggle', restart: true, defaultFor: auditLogStdoutDefault },
-  { key: 'audit_log.path', label: 'File path', help: 'Where to write the rotating audit log file. Leave blank to use stdout instead.', control: 'text', optional: true, placeholder: '/var/log/mcpproxy/audit.jsonl', restart: true },
-  { key: 'audit_log.max_size_mb', label: 'Rotate after (MB)', control: 'number', min: 1, restart: true },
-  { key: 'audit_log.max_backups', label: 'Rotated files to keep', control: 'number', min: 1, restart: true },
-  { key: 'audit_log.max_age_days', label: 'Delete rotated logs after (days)', control: 'number', min: 1, restart: true },
-  { key: 'audit_log.compress', label: 'Compress rotated files', control: 'toggle', restart: true, defaultValue: true },
+  { key: 'audit_log.enabled', get label() { return t('settings.fields.auditLog.enabled.label') }, get help() { return t('settings.fields.auditLog.enabled.help') }, control: 'toggle', restart: true, defaultFor: auditLogEnabledDefault },
+  { key: 'audit_log.stdout', get label() { return t('settings.fields.auditLog.stdout.label') }, get help() { return t('settings.fields.auditLog.stdout.help') }, control: 'toggle', restart: true, defaultFor: auditLogStdoutDefault },
+  { key: 'audit_log.path', get label() { return t('settings.fields.auditLog.path.label') }, get help() { return t('settings.fields.auditLog.path.help') }, control: 'text', optional: true, placeholder: '/var/log/mcpproxy/audit.jsonl', // i18n-ignore: example path
+    restart: true },
+  { key: 'audit_log.max_size_mb', get label() { return t('settings.fields.auditLog.maxSizeMb.label') }, control: 'number', min: 1, restart: true },
+  { key: 'audit_log.max_backups', get label() { return t('settings.fields.auditLog.maxBackups.label') }, control: 'number', min: 1, restart: true },
+  { key: 'audit_log.max_age_days', get label() { return t('settings.fields.auditLog.maxAgeDays.label') }, control: 'number', min: 1, restart: true },
+  { key: 'audit_log.compress', get label() { return t('settings.fields.auditLog.compress.label') }, control: 'toggle', restart: true, defaultValue: true },
 ]
 
 // ---- Section 3: Advanced (subsystem accordions) ----
 export const ADVANCED_ACCORDIONS: SettingsAccordion[] = [
   {
     id: 'mcp',
-    title: 'MCP server instructions',
-    description:
-      'Text sent to AI clients in the MCP initialize response, guiding how to use the proxy. Power-user, set-once option.',
+    get title() { return t('settings.fields.accordions.mcp.title') },
+    get description() { return t('settings.fields.accordions.mcp.description') },
     fields: [
       {
         key: 'instructions',
-        label: 'Server instructions',
+        get label() { return t('settings.fields.instructions.label') },
         // Empty saves "" — Go maps that back to the built-in default, which is
         // shown here as the placeholder (fetched live so it never drifts from
         // the backend). Applied at startup / on the next client connect; it
         // does not hot-reload into already-connected MCP sessions.
-        help: 'Leave blank to use the built-in default (shown greyed-out below). Applied on the next client connect, not to already-connected sessions.',
+        get help() { return t('settings.fields.instructions.help') },
         control: 'textarea',
         optional: true,
-        placeholder: 'Loading built-in default…',
+        get placeholder() { return t('settings.fields.instructions.placeholder') },
       },
     ],
   },
   {
     id: 'code-execution',
     docs: '/features/code-execution',
-    title: 'Code execution',
-    description: 'Limits for the sandboxed JavaScript tool (enable it in Access and keys).',
+    get title() { return t('settings.fields.accordions.codeExecution.title') },
+    get description() { return t('settings.fields.accordions.codeExecution.description') },
     fields: [
-      { key: 'code_execution_timeout_ms', label: 'Max run time per execution (ms)', control: 'number', min: 1, max: 600000 },
-      { key: 'code_execution_max_tool_calls', label: 'Max tool calls per execution', help: '0 = unlimited.', control: 'number', min: 0 },
+      { key: 'code_execution_timeout_ms', get label() { return t('settings.fields.codeExecution.timeout.label') }, control: 'number', min: 1, max: 600000 },
+      { key: 'code_execution_max_tool_calls', get label() { return t('settings.fields.codeExecution.maxToolCalls.label') }, get help() { return t('settings.fields.codeExecution.maxToolCalls.help') }, control: 'number', min: 0 },
       // UX audit F16: the Go detector forces a restart for this one (the JS
       // runtime pool is sized at server construction and never resized), so it
       // must carry the badge — its siblings above genuinely apply hot.
-      { key: 'code_execution_pool_size', label: 'JavaScript runtime pool size', help: 'How many sandboxes run concurrently.', control: 'number', min: 1, max: 100, restart: true },
-      { key: 'code_execution_max_parallel', label: 'Parallel calls per call_tools() batch', help: 'Default concurrency for batched tool calls; a script can override it per call (1-32).', control: 'number', min: 1, max: 32 },
+      { key: 'code_execution_pool_size', get label() { return t('settings.fields.codeExecution.poolSize.label') }, get help() { return t('settings.fields.codeExecution.poolSize.help') }, control: 'number', min: 1, max: 100, restart: true },
+      { key: 'code_execution_max_parallel', get label() { return t('settings.fields.codeExecution.maxParallel.label') }, get help() { return t('settings.fields.codeExecution.maxParallel.help') }, control: 'number', min: 1, max: 32 },
     ],
   },
   {
     id: 'docker-isolation',
     docs: '/features/docker-isolation',
-    title: 'Docker isolation',
-    description: 'Defaults for containerised stdio servers (turn isolation on in Access and keys). The per-runtime image map and extra docker args are edited in the Edit as JSON section.',
+    get title() { return t('settings.fields.accordions.dockerIsolation.title') },
+    get description() { return t('settings.fields.accordions.dockerIsolation.description') },
     fields: [
-      { key: 'docker_isolation.network_mode', label: 'Container network', help: 'none = no network (most secure), bridge = NAT, host = share host network.', control: 'select', options: ['bridge', 'none', 'host'].map((v) => ({ value: v, label: v })) },
-      { key: 'docker_isolation.memory_limit', label: 'Memory limit per container', control: 'text', placeholder: '512m', valueKind: 'bytesize', optional: true },
-      { key: 'docker_isolation.cpu_limit', label: 'CPU limit per container', control: 'text', placeholder: '1.0', valueKind: 'cpu', optional: true },
-      { key: 'docker_isolation.registry', label: 'Container image registry', control: 'text', placeholder: 'docker.io', valueKind: 'hostname', optional: true },
-      { key: 'docker_isolation.enable_cache_volume', label: 'Share a package cache volume', help: 'Speeds up repeated npm/uvx installs by caching across containers.', control: 'toggle' },
+      { key: 'docker_isolation.network_mode', get label() { return t('settings.fields.dockerIsolation.networkMode.label') }, get help() { return t('settings.fields.dockerIsolation.networkMode.help') }, control: 'select', options: ['bridge', 'none', 'host'].map((v) => ({ value: v, label: v })) },
+      { key: 'docker_isolation.memory_limit', get label() { return t('settings.fields.dockerIsolation.memoryLimit.label') }, control: 'text', placeholder: '512m', // i18n-ignore: example size
+        valueKind: 'bytesize', optional: true },
+      { key: 'docker_isolation.cpu_limit', get label() { return t('settings.fields.dockerIsolation.cpuLimit.label') }, control: 'text', placeholder: '1.0', valueKind: 'cpu', optional: true },
+      { key: 'docker_isolation.registry', get label() { return t('settings.fields.dockerIsolation.registry.label') }, control: 'text', placeholder: 'docker.io', // i18n-ignore: example registry
+        valueKind: 'hostname', optional: true },
+      { key: 'docker_isolation.enable_cache_volume', get label() { return t('settings.fields.dockerIsolation.cacheVolume.label') }, get help() { return t('settings.fields.dockerIsolation.cacheVolume.help') }, control: 'toggle' },
     ],
   },
   {
     id: 'sensitive-data',
     docs: '/features/sensitive-data-detection',
-    title: 'Secret detection',
-    description: 'Tuning for the secret scanner (turn it on in Access and keys). Per-category toggles and custom patterns are edited in the Edit as JSON section.',
+    get title() { return t('settings.fields.accordions.sensitiveData.title') },
+    get description() { return t('settings.fields.accordions.sensitiveData.description') },
     fields: [
-      { key: 'sensitive_data_detection.scan_requests', label: 'Scan tool arguments', control: 'toggle' },
-      { key: 'sensitive_data_detection.scan_responses', label: 'Scan tool responses', control: 'toggle' },
-      { key: 'sensitive_data_detection.max_payload_size_kb', label: 'Max payload scanned (KB)', help: 'Larger payloads are scanned only up to this size.', control: 'number', min: 1 },
-      { key: 'sensitive_data_detection.entropy_threshold', label: 'Randomness threshold', help: 'Higher = fewer false positives when flagging random-looking strings (default 4.5).', control: 'number', min: 0, max: 8, step: 0.1 },
+      { key: 'sensitive_data_detection.scan_requests', get label() { return t('settings.fields.sensitiveData.scanRequests.label') }, control: 'toggle' },
+      { key: 'sensitive_data_detection.scan_responses', get label() { return t('settings.fields.sensitiveData.scanResponses.label') }, control: 'toggle' },
+      { key: 'sensitive_data_detection.max_payload_size_kb', get label() { return t('settings.fields.sensitiveData.maxPayload.label') }, get help() { return t('settings.fields.sensitiveData.maxPayload.help') }, control: 'number', min: 1 },
+      { key: 'sensitive_data_detection.entropy_threshold', get label() { return t('settings.fields.sensitiveData.entropyThreshold.label') }, get help() { return t('settings.fields.sensitiveData.entropyThreshold.help') }, control: 'number', min: 0, max: 8, step: 0.1 },
     ],
   },
   {
     id: 'output-validation',
     docs: '/features/output-schema-validation',
-    title: 'Output-schema validation',
-    description: 'Checks a tool’s structured response against its declared schema before it reaches the agent (Spec 054 Track A).',
+    get title() { return t('settings.fields.accordions.outputValidation.title') },
+    get description() { return t('settings.fields.accordions.outputValidation.description') },
     fields: [
-      { key: 'output_validation.mode', label: 'Validation mode', help: 'off = no checks; warn = log mismatches; strict = block non-conforming responses.', control: 'select', options: ['off', 'warn', 'strict'].map((v) => ({ value: v, label: v })) },
-      { key: 'output_validation.missing_structured_content', label: 'When structured content is missing', help: 'Whether to allow or block a response that declares a schema but returns none.', control: 'select', options: ['allow', 'block'].map((v) => ({ value: v, label: v })) },
+      { key: 'output_validation.mode', get label() { return t('settings.fields.outputValidation.mode.label') }, get help() { return t('settings.fields.outputValidation.mode.help') }, control: 'select', options: ['off', 'warn', 'strict'].map((v) => ({ value: v, label: v })) },
+      { key: 'output_validation.missing_structured_content', get label() { return t('settings.fields.outputValidation.missingStructuredContent.label') }, get help() { return t('settings.fields.outputValidation.missingStructuredContent.help') }, control: 'select', options: ['allow', 'block'].map((v) => ({ value: v, label: v })) },
     ],
   },
   {
     id: 'output-sanitisation',
     docs: '/features/output-sanitisation',
-    title: 'Output sanitisation',
-    description: 'Contains untrusted tool output before it reaches the agent (Spec 054 Track B). All opt-in.',
+    get title() { return t('settings.fields.accordions.outputSanitisation.title') },
+    get description() { return t('settings.fields.accordions.outputSanitisation.description') },
     fields: [
-      { key: 'output_sanitisation.spotlight_untrusted', label: 'Wrap untrusted output in markers', help: 'Surrounds output from open-world tools with «untrusted» delimiters so the agent can tell data from instructions.', control: 'toggle' },
-      { key: 'output_sanitisation.response_action', label: 'On detected secrets', help: 'spotlight = only wrap; redact = mask secrets; block = drop the whole response on a critical detection.', control: 'select', options: ['spotlight', 'redact', 'block'].map((v) => ({ value: v, label: v })) },
-      { key: 'output_sanitisation.strip_control_chars', label: 'Strip control characters', help: 'Remove ANSI/zero-width/bidi sequences that can hide instructions in untrusted text.', control: 'toggle' },
-      { key: 'output_sanitisation.strip_classes', label: 'Which characters to strip', control: 'multiselect', options: ['ansi', 'c0c1', 'bidi', 'zero_width'].map((v) => ({ value: v, label: v })) },
-      { key: 'output_sanitisation.max_redactions', label: 'Max redactions per response', control: 'number', min: 0 },
+      { key: 'output_sanitisation.spotlight_untrusted', get label() { return t('settings.fields.outputSanitisation.spotlightUntrusted.label') }, get help() { return t('settings.fields.outputSanitisation.spotlightUntrusted.help') }, control: 'toggle' },
+      { key: 'output_sanitisation.response_action', get label() { return t('settings.fields.outputSanitisation.responseAction.label') }, get help() { return t('settings.fields.outputSanitisation.responseAction.help') }, control: 'select', options: ['spotlight', 'redact', 'block'].map((v) => ({ value: v, label: v })) },
+      { key: 'output_sanitisation.strip_control_chars', get label() { return t('settings.fields.outputSanitisation.stripControlChars.label') }, get help() { return t('settings.fields.outputSanitisation.stripControlChars.help') }, control: 'toggle' },
+      { key: 'output_sanitisation.strip_classes', get label() { return t('settings.fields.outputSanitisation.stripClasses.label') }, control: 'multiselect', options: ['ansi', 'c0c1', 'bidi', 'zero_width'].map((v) => ({ value: v, label: v })) },
+      { key: 'output_sanitisation.max_redactions', get label() { return t('settings.fields.outputSanitisation.maxRedactions.label') }, control: 'number', min: 0 },
     ],
   },
   {
     id: 'activity',
     docs: '/features/activity-log',
-    title: 'Activity log retention',
-    description: 'How long the audit log of tool calls is kept.',
+    get title() { return t('settings.fields.accordions.activity.title') },
+    get description() { return t('settings.fields.accordions.activity.description') },
     fields: [
-      { key: 'activity_retention_days', label: 'Keep records for (days)', help: '0 = keep until the record cap is hit.', control: 'number', min: 0 },
-      { key: 'activity_max_records', label: 'Maximum records kept', control: 'number', min: 0 },
-      { key: 'session_retention_days', label: 'Keep work sessions whole for (days)', help: 'Sessions inside this window are listed and pruned whole.', control: 'number', min: 1, restart: true },
-      { key: 'activity_cleanup_interval_min', label: 'Cleanup runs every (minutes)', control: 'number', min: 1 },
+      { key: 'activity_retention_days', get label() { return t('settings.fields.activity.retentionDays.label') }, get help() { return t('settings.fields.activity.retentionDays.help') }, control: 'number', min: 0 },
+      { key: 'activity_max_records', get label() { return t('settings.fields.activity.maxRecords.label') }, control: 'number', min: 0 },
+      { key: 'session_retention_days', get label() { return t('settings.fields.activity.sessionRetentionDays.label') }, get help() { return t('settings.fields.activity.sessionRetentionDays.help') }, control: 'number', min: 1, restart: true },
+      { key: 'activity_cleanup_interval_min', get label() { return t('settings.fields.activity.cleanupInterval.label') }, control: 'number', min: 1 },
     ],
   },
   {
     id: 'audit-log',
     docs: '/features/audit-log',
-    title: 'Audit log',
-    description: 'Edition-neutral JSONL record of authorization decisions and tool calls. Changes take effect after a restart (the sink is bound at startup).',
+    get title() { return t('settings.fields.accordions.auditLog.title') },
+    get description() { return t('settings.fields.accordions.auditLog.description') },
     fields: AUDIT_LOG_FIELDS,
   },
   {
     id: 'discovery',
-    title: 'Tool discovery & health checks',
-    description: 'How often mcpproxy probes upstream servers for liveness and re-discovers their tools. Lower these to reduce background traffic to chatty servers.',
+    get title() { return t('settings.fields.accordions.discovery.title') },
+    get description() { return t('settings.fields.accordions.discovery.description') },
     fields: [
-      { key: 'health_check_interval', label: 'Health-check interval', help: 'How often to send a lightweight liveness ping to each connected server. "0s" disables the periodic probe (a dead server is then detected lazily on the next tool call). Range: 5s–1h. Default 30s. Does not apply to Docker-isolated servers — their liveness is monitored at the container level.', control: 'duration', placeholder: '30s', optional: true },
-      { key: 'tool_discovery_interval', label: 'Tool-discovery interval', help: 'How often to re-list every server’s tools to rebuild the search index. "0s" disables the periodic sweep — tool changes are then picked up only at connect time and via tools/list_changed push notifications. Range: 30s–24h. Default 5m.', control: 'duration', placeholder: '5m', optional: true },
+      { key: 'health_check_interval', get label() { return t('settings.fields.discovery.healthCheck.label') }, get help() { return t('settings.fields.discovery.healthCheck.help') }, control: 'duration', placeholder: '30s', // i18n-ignore: example duration
+        optional: true },
+      { key: 'tool_discovery_interval', get label() { return t('settings.fields.discovery.toolDiscovery.label') }, get help() { return t('settings.fields.discovery.toolDiscovery.help') }, control: 'duration', placeholder: '5m', // i18n-ignore: example duration
+        optional: true },
     ],
   },
   {
     id: 'logging',
-    title: 'Logging',
+    get title() { return t('settings.fields.accordions.logging.title') },
     fields: [
-      { key: 'logging.enable_file', label: 'Write logs to a file', control: 'toggle' },
-      { key: 'logging.enable_console', label: 'Write logs to the console', control: 'toggle' },
-      { key: 'logging.json_format', label: 'Structured (JSON) log format', control: 'toggle' },
-      { key: 'logging.max_size', label: 'Rotate log after (MB)', control: 'number', min: 1 },
-      { key: 'logging.max_backups', label: 'Rotated files to keep', control: 'number', min: 0 },
-      { key: 'logging.max_age', label: 'Delete rotated logs after (days)', control: 'number', min: 0 },
+      { key: 'logging.enable_file', get label() { return t('settings.fields.logging.enableFile.label') }, control: 'toggle' },
+      { key: 'logging.enable_console', get label() { return t('settings.fields.logging.enableConsole.label') }, control: 'toggle' },
+      { key: 'logging.json_format', get label() { return t('settings.fields.logging.jsonFormat.label') }, control: 'toggle' },
+      { key: 'logging.max_size', get label() { return t('settings.fields.logging.maxSize.label') }, control: 'number', min: 1 },
+      { key: 'logging.max_backups', get label() { return t('settings.fields.logging.maxBackups.label') }, control: 'number', min: 0 },
+      { key: 'logging.max_age', get label() { return t('settings.fields.logging.maxAge.label') }, control: 'number', min: 0 },
     ],
   },
   {
     id: 'tls',
-    title: 'TLS / HTTPS',
-    description: 'Serve the API and Web UI over HTTPS. Changes take effect after a restart.',
+    get title() { return t('settings.fields.accordions.tls.title') },
+    get description() { return t('settings.fields.accordions.tls.description') },
     fields: [
-      { key: 'tls.enabled', label: 'Serve over HTTPS', control: 'toggle', restart: true },
-      { key: 'tls.require_client_cert', label: 'Require client certificate (mTLS)', control: 'toggle', restart: true },
-      { key: 'tls.hsts', label: 'Send HSTS header', help: 'Tells browsers to always use HTTPS for this host.', control: 'toggle', restart: true },
+      { key: 'tls.enabled', get label() { return t('settings.fields.tls.enabled.label') }, control: 'toggle', restart: true },
+      { key: 'tls.require_client_cert', get label() { return t('settings.fields.tls.requireClientCert.label') }, control: 'toggle', restart: true },
+      { key: 'tls.hsts', get label() { return t('settings.fields.tls.hsts.label') }, get help() { return t('settings.fields.tls.hsts.help') }, control: 'toggle', restart: true },
     ],
   },
   {
     id: 'misc',
-    title: 'Other',
+    get title() { return t('settings.fields.accordions.misc.title') },
     fields: [
-      { key: 'max_result_size_chars', label: 'Max inline response to the client (characters)', help: 'Hard ceiling on a single response sent inline. 0 = no ceiling.', control: 'number', min: 0 },
-      { key: 'oauth_expiry_warning_hours', label: 'Warn before OAuth token expires (hours)', help: 'How early a server is shown as “degraded” before its OAuth token expires.', control: 'number', min: 0, step: 0.5 },
-      { key: 'disable_management', label: 'Block agents from managing servers', help: 'Prevents agents from using the upstream_servers management tool.', control: 'toggle', danger: { confirmValue: true, message: 'This prevents agents from adding or removing servers via the management tool. Continue?' } },
-      { key: 'allow_server_add', label: 'Let agents add servers', control: 'toggle' },
-      { key: 'allow_server_remove', label: 'Let agents remove servers', control: 'toggle' },
-      { key: 'debug_search', label: 'Verbose tool-search debugging', control: 'toggle' },
+      { key: 'max_result_size_chars', get label() { return t('settings.fields.misc.maxResultSize.label') }, get help() { return t('settings.fields.misc.maxResultSize.help') }, control: 'number', min: 0 },
+      { key: 'oauth_expiry_warning_hours', get label() { return t('settings.fields.misc.oauthExpiryWarning.label') }, get help() { return t('settings.fields.misc.oauthExpiryWarning.help') }, control: 'number', min: 0, step: 0.5 },
+      { key: 'disable_management', get label() { return t('settings.fields.misc.disableManagement.label') }, get help() { return t('settings.fields.misc.disableManagement.help') }, control: 'toggle', danger: { confirmValue: true, get message() { return t('settings.fields.misc.disableManagement.danger') } } },
+      { key: 'allow_server_add', get label() { return t('settings.fields.misc.allowServerAdd.label') }, control: 'toggle' },
+      { key: 'allow_server_remove', get label() { return t('settings.fields.misc.allowServerRemove.label') }, control: 'toggle' },
+      { key: 'debug_search', get label() { return t('settings.fields.misc.debugSearch.label') }, control: 'toggle' },
     ],
   },
 ]
@@ -867,7 +901,13 @@ export function buildPartial(source: any, dirtyKeys: string[]): Record<string, a
   for (const key of dirtyKeys) {
     const f = fields.find((x) => x.key === key)
     const val = getPath(source, key)
-    setPath(out, key, f?.listKind ? textToList(f.listKind, val) : val)
+    // A cleared pointer-duration override must be a JSON null (delete), not
+    // "" — Go's Duration.UnmarshalJSON rejects an empty string.
+    if (f?.clearWhenBlank && (val === '' || val == null)) {
+      setPath(out, key, null)
+    } else {
+      setPath(out, key, f?.listKind ? textToList(f.listKind, val) : val)
+    }
   }
   // audit_log is validated as a whole block: a block carrying neither
   // `stdout` nor `path` while enabled is refused (MsgAuditLogNoSink). When the

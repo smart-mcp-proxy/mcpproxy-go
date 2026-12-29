@@ -1,12 +1,12 @@
 <template>
   <div class="space-y-6" data-test="clients-page">
     <div class="flex items-start justify-between gap-4">
-      <div><h1 class="text-3xl font-bold">Clients</h1><p class="text-base-content/70 mt-1">Connect AI clients, check presence, and manage agent tokens.</p></div>
+      <div><h1 class="text-3xl font-bold">{{ t('clients.view.title') }}</h1><p class="text-base-content/70 mt-1">{{ t('clients.view.subtitle') }}</p></div>
       <div v-if="authStore.principalKind !== 'tenant'" class="flex flex-wrap justify-end gap-2" data-test="clients-toolbar">
-        <button v-if="tab === 'clients' && hasAdminKeyWarning" type="button" class="btn btn-outline btn-warning btn-sm max-sm:min-h-11" data-test="clients-upgrade-admin-key" @click="upgradeOpen = true">Upgrade admin-key clients&hellip;</button>
-        <button v-if="tab === 'clients'" type="button" class="btn btn-outline btn-sm max-sm:min-h-11" data-test="clients-bulk-move" @click="bulkOpen = true">Move clients&hellip;</button>
-        <button v-if="tab === 'clients'" type="button" class="btn btn-outline btn-sm max-sm:min-h-11" data-test="clients-add-other" @click="customOpen = true">Add other client&hellip;</button>
-        <button class="btn btn-primary max-sm:min-h-11" data-test="open-client-connect" @click="connectOpen = true; connectReveal = ''">Connect client</button>
+        <button v-if="tab === 'clients' && hasAdminKeyWarning" type="button" class="btn btn-outline btn-warning btn-sm max-sm:min-h-11" data-test="clients-upgrade-admin-key" @click="upgradeOpen = true">{{ t('clients.view.upgradeAdminKey') }}</button>
+        <button v-if="tab === 'clients'" type="button" class="btn btn-outline btn-sm max-sm:min-h-11" data-test="clients-bulk-move" @click="bulkOpen = true">{{ t('clients.view.moveClients') }}</button>
+        <button v-if="tab === 'clients'" type="button" class="btn btn-outline btn-sm max-sm:min-h-11" data-test="clients-add-other" @click="customOpen = true">{{ t('clients.view.addOtherClient') }}</button>
+        <button class="btn btn-primary max-sm:min-h-11" data-test="open-client-connect" @click="connectOpen = true; connectReveal = ''">{{ t('clients.view.connectClient') }}</button>
       </div>
     </div>
     <div role="tablist" class="tabs tabs-boxed w-fit" data-test="clients-tabs">
@@ -26,19 +26,23 @@
         <ClientsTable :clients="shownClients" :focused-id="focusedClient" :errors="rowErrors" :hide-error-for="panelId" test-id="clients-table" @manage="openPanel" @clear-error="bindings.clearRowError" />
         <!-- Spec 134 FR-060: only supported apps that are positively not detected fold. -->
         <details v-if="undetectedClients.length" :open="undetectedOpen" @toggle="undetectedOpen = ($event.target as HTMLDetailsElement).open" class="rounded-box border border-base-300 bg-base-100" data-test="clients-undetected">
-          <summary class="flex min-h-11 cursor-pointer items-center gap-2 px-3 text-sm font-medium" data-test="clients-undetected-summary"><UiIcon name="chevronDown" class="h-4 w-4 transition-transform" :class="!undetectedOpen && '-rotate-90'" />{{ undetectedClients.length }} supported app{{ undetectedClients.length === 1 ? '' : 's' }} not detected</summary>
+          <summary class="flex min-h-11 cursor-pointer items-center gap-2 px-3 text-sm font-medium" data-test="clients-undetected-summary"><UiIcon name="chevronDown" class="h-4 w-4 transition-transform" :class="!undetectedOpen && '-rotate-90'" />{{ t('clients.view.supportedNotDetected', { count: undetectedClients.length }, undetectedClients.length) }}</summary>
           <ClientsTable :clients="undetectedClients" :focused-id="focusedClient" :errors="rowErrors" :hide-error-for="panelId" test-id="clients-undetected-table" @manage="openPanel" @clear-error="bindings.clearRowError" />
         </details>
       </template>
       <div class="rounded-box border border-dashed border-base-300 p-4 text-sm space-y-2" data-test="other-client-snippet">
-        <div><strong>Other client?</strong> Add MCPProxy to its MCP configuration with this endpoint. This example contains no admin key.</div>
+        <div><strong>{{ t('clients.view.otherClientHeading') }}</strong> {{ t('clients.view.otherClientText') }}</div>
         <pre v-if="otherClientSnippet" class="overflow-x-auto rounded bg-base-200 p-3 text-xs"><code>{{ otherClientSnippet }}</code></pre>
-        <p v-else class="opacity-60">The endpoint is loading.</p>
-        <button v-if="otherClientSnippet" type="button" class="btn btn-ghost btn-xs" data-test="copy-other-client-snippet" @click="copyOtherClientSnippet">{{ snippetCopied ? 'Copied' : 'Copy config' }}</button>
-        <p class="text-xs opacity-70">Want this client to have its own credential, bound to a profile? Use <strong>Add other client&hellip;</strong> above.</p>
+        <p v-else class="opacity-60">{{ t('clients.view.endpointLoading') }}</p>
+        <button v-if="otherClientSnippet" type="button" class="btn btn-ghost btn-xs" data-test="copy-other-client-snippet" @click="copyOtherClientSnippet">{{ snippetCopied ? t('clients.common.copied') : t('clients.onceDialog.copyConfig') }}</button>
+        <p class="text-xs opacity-70">
+          <i18n-t keypath="clients.view.wantOwnCredential" scope="parent">
+            <template #action><strong>{{ t('clients.view.addOtherClientAction') }}</strong></template>
+          </i18n-t>
+        </p>
       </div>
     </section>
-    <section v-else-if="tab === 'endpoint'" class="card bg-base-100 border border-base-300"><div class="card-body"><h2 class="card-title">Endpoint &amp; mode</h2><p class="text-sm text-base-content/70">Choose the MCP surface this instance serves. Changes are saved immediately and apply after restart.</p><ModeSwitcher /><dl v-if="store.routing" class="grid gap-1 text-sm" data-test="endpoint-list"><div v-for="(endpoint, name) in store.routing.endpoints" :key="name" class="flex items-start justify-between gap-3 rounded-lg px-2 py-1.5 hover:bg-base-200" :data-test="`endpoint-${name}`"><div class="min-w-0"><dt class="font-medium">{{ name }} <span v-if="name === 'default'" class="badge badge-xs badge-primary">default</span></dt><dd><code>{{ endpoint }}</code></dd><dd class="text-xs text-base-content/60" :data-test="`endpoint-description-${name}`">{{ endpointDescription(name) }}</dd></div><button v-if="systemStore.listenAddr" type="button" class="btn btn-ghost btn-xs shrink-0" :data-test="`copy-endpoint-${name}`" :aria-label="`Copy ${name} endpoint URL`" @click="copyEndpoint(name, endpoint)">{{ copiedEndpoint === name ? 'Copied' : 'Copy URL' }}</button></div></dl><p v-if="store.routing?.restart_required" class="alert alert-warning text-sm">Restart MCPProxy to apply {{ store.routing.pending_routing_mode }} mode.</p></div></section>
+    <section v-else-if="tab === 'endpoint'" class="card bg-base-100 border border-base-300"><div class="card-body"><h2 class="card-title">{{ t('clients.view.endpointHeading') }}</h2><p class="text-sm text-base-content/70">{{ t('clients.view.endpointIntro') }}</p><ModeSwitcher /><dl v-if="store.routing" class="grid gap-1 text-sm" data-test="endpoint-list"><div v-for="(endpoint, name) in store.routing.endpoints" :key="name" class="flex items-start justify-between gap-3 rounded-lg px-2 py-1.5 hover:bg-base-200" :data-test="`endpoint-${name}`"><div class="min-w-0"><dt class="font-medium">{{ name }} <span v-if="name === 'default'" class="badge badge-xs badge-primary" data-i18n-ignore>default</span></dt><dd><code>{{ endpoint }}</code></dd><dd class="text-xs text-base-content/60" :data-test="`endpoint-description-${name}`">{{ endpointDescription(name) }}</dd></div><button v-if="systemStore.listenAddr" type="button" class="btn btn-ghost btn-xs shrink-0" :data-test="`copy-endpoint-${name}`" :aria-label="t('clients.view.copyEndpointAria', { name })" @click="copyEndpoint(name, endpoint)">{{ copiedEndpoint === name ? t('clients.common.copied') : t('clients.view.copyUrl') }}</button></div></dl><p v-if="store.routing?.restart_required" class="alert alert-warning text-sm">{{ t('clients.view.restartToApply', { mode: store.routing.pending_routing_mode }) }}</p></div></section>
     <RemoteSignIn v-else-if="tab === 'remote'" />
     <AgentTokens v-else />
     <ClientManagePanel
@@ -65,6 +69,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import ViewAs from '@/components/ViewAs.vue'
 import ScopeChips from '@/components/scope/ScopeChips.vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -93,8 +98,9 @@ import { isScopeParamAvailable, useScopeQuery } from '@/composables/useScopeQuer
 import { browserMcpEndpoint } from '@/utils/mcpEndpoint'
 
 const route = useRoute(); const router = useRouter(); const store = useClientsStore(); const profilesStore = useProfilesStore(); const bindings = useClientBindingsStore(); const rowErrors = bindings.rowErrors; const authStore = useAuthStore(); const systemStore = useSystemStore()
+const { t } = useI18n()
 // The Remote view's routes exist in the personal edition only (Spec 145).
-const tabs = computed(() => [{ id: 'clients', label: 'Clients' }, { id: 'endpoint', label: 'Endpoint & mode' }, { id: 'tokens', label: 'Agent tokens' }, ...(authStore.isTeamsEdition ? [] : [{ id: 'remote', label: 'Remote' }])])
+const tabs = computed(() => [{ id: 'clients', label: t('clients.view.tabClients') }, { id: 'endpoint', label: t('clients.view.tabEndpoint') }, { id: 'tokens', label: t('clients.view.tabTokens') }, ...(authStore.isTeamsEdition ? [] : [{ id: 'remote', label: t('clients.view.tabRemote') }])])
 const defaultTab = 'clients'
 function validTab(value: unknown): value is string { return typeof value === 'string' && tabs.value.some(item => item.id === value) }
 // Spec 145: the Remote view is addressed as /clients?view=remote.
@@ -119,7 +125,7 @@ const scopeQuery = useScopeQuery('clients')
 // Spec 134 FR-016: every carried view-as value stays visible and removable here.
 // A tenant's list is never narrowed by them; a value the build does not list is
 // marked "Filter unavailable on this server".
-const TENANT_SCOPE_NOTE = 'your account sees its own clients'
+const TENANT_SCOPE_NOTE = t('clients.view.tenantScopeNote')
 const scopeNotApplied = computed<Record<string, string>>(() => {
   const out: Record<string, string> = {}
   if (authStore.principalKind === 'tenant') { out.profile = TENANT_SCOPE_NOTE; out.client = TENANT_SCOPE_NOTE }
@@ -135,11 +141,13 @@ function endpointDescription(name: string | number): string {
   switch (name) {
     case 'default': {
       const mode = store.routing?.routing_mode
-      return `Default endpoint (${mode === 'direct' ? 'direct' : mode === 'code_execution' ? 'code execution' : 'retrieve tools'} mode)`
+      if (mode === 'direct') return t('clients.view.endpointDefaultDirect')
+      if (mode === 'code_execution') return t('clients.view.endpointDefaultCodeExecution')
+      return t('clients.view.endpointDefaultRetrieveTools')
     }
-    case 'retrieve_tools': return 'Retrieve tools + call_tool_read/write/destructive'
-    case 'direct': return 'Direct access to all tools (serverName__toolName)'
-    case 'code_execution': return 'Code execution + retrieve_tools for discovery'
+    case 'retrieve_tools': return t('clients.view.endpointRetrieveTools')
+    case 'direct': return t('clients.view.endpointDirect')
+    case 'code_execution': return t('clients.view.endpointCodeExecution')
     default: return ''
   }
 }
@@ -269,7 +277,7 @@ function refreshClients() { void store.load(restScope()) }
 function refreshSilently() { void store.refreshPresence() }
 function onCustomCreated(result: CustomClientResponse) {
   customOpen.value = false
-  secret.value = { credential: result.credential, snippet: result.snippet, title: `Credential for ${result.client.display_name}` }
+  secret.value = { credential: result.credential, snippet: result.snippet, title: t('clients.view.credentialFor', { name: result.client.display_name }) }
   refreshSilently()
 }
 function showCredential(payload: { credential: string; snippet?: { generic_http: string; header_name: string } | null; title: string }) { secret.value = payload }

@@ -5,54 +5,60 @@
     <!-- No admin key in this browser: nothing is requested until one is pasted. -->
     <div v-if="phase === 'nokey'" class="card bg-base-100 shadow" data-test="authorize-no-key">
       <div class="card-body space-y-3">
-        <p>Open this request from the MCPProxy tray, or paste the API key.</p>
+        <p>{{ t('misc.authorizeRequest.openRequest') }}</p>
         <div class="flex gap-2">
           <input
             v-model="pastedKey"
             type="password"
             autocomplete="off"
             class="input input-bordered flex-1"
-            aria-label="MCPProxy API key"
+            :aria-label="t('misc.authorizeRequest.apiKeyAria')"
             data-test="authorize-key-input"
             @keyup.enter="submitKey"
           />
-          <button type="button" class="btn btn-primary" :disabled="!pastedKey.trim()" data-test="authorize-key-submit" @click="submitKey">Continue</button>
+          <button type="button" class="btn btn-primary" :disabled="!pastedKey.trim()" data-test="authorize-key-submit" @click="submitKey">{{ t('misc.authorizeRequest.continue') }}</button>
         </div>
       </div>
     </div>
 
-    <div v-else-if="phase === 'loading'" class="opacity-70" data-test="authorize-loading">Loading the request…</div>
+    <div v-else-if="phase === 'loading'" class="opacity-70" data-test="authorize-loading">{{ t('misc.authorizeRequest.loading') }}</div>
 
     <div v-else-if="phase === 'gone'" class="alert alert-warning" role="alert" data-test="authorize-gone">
-      This sign-in request has expired or was already handled. Start the sign-in again from the app.
+      {{ t('misc.authorizeRequest.gone') }}
     </div>
 
     <div v-else-if="phase === 'decided'" class="alert alert-info" role="alert" data-test="authorize-decided">
-      This sign-in request was already decided.
+      {{ t('misc.authorizeRequest.decided') }}
     </div>
 
     <div v-else-if="phase === 'error'" class="alert alert-error" role="alert" data-test="authorize-load-error">
       <span>{{ errorText }}</span>
-      <button type="button" class="btn btn-sm" data-test="authorize-load-retry" @click="load()">Try again</button>
+      <button type="button" class="btn btn-sm" data-test="authorize-load-retry" @click="load()">{{ t('misc.authorizeRequest.tryAgain') }}</button>
     </div>
 
     <div v-else-if="view" class="card bg-base-100 shadow">
       <div class="card-body space-y-4">
         <div class="space-y-1">
-          <p data-test="authorize-reported">The app calls itself "<bdi class="font-mono bg-base-200 px-1 rounded">{{ view.reported_name }}</bdi>". MCPProxy cannot verify that.</p>
-          <p class="text-sm opacity-70" data-test="authorize-returns-to">Returns to: <bdi class="font-mono bg-base-200 px-1 rounded">{{ view.redirect_uri }}</bdi></p>
+          <p data-test="authorize-reported">
+            {{ t('misc.authorizeRequest.reportedPrefix') }}<bdi class="font-mono bg-base-200 px-1 rounded">{{ view.reported_name }}</bdi>{{ t('misc.authorizeRequest.cannotVerifySuffix') }}
+          </p>
+          <p class="text-sm opacity-70" data-test="authorize-returns-to">
+            <i18n-t keypath="misc.authorizeRequest.returnsTo" tag="span">
+              <template #uri><bdi class="font-mono bg-base-200 px-1 rounded">{{ view.redirect_uri }}</bdi></template>
+            </i18n-t>
+          </p>
         </div>
 
         <!-- Per-client address: the client is fixed. -->
         <div v-if="fixed" class="space-y-1" data-test="authorize-client-fixed">
-          <span class="font-medium">Client</span>
+          <span class="font-medium">{{ t('misc.authorizeRequest.client') }}</span>
           <span class="ml-2">{{ fixed.display_name }}</span>
-          <span v-if="fixed.has_api_key" class="ml-1 text-sm opacity-70">(already connected with an API key)</span>
+          <span v-if="fixed.has_api_key" class="ml-1 text-sm opacity-70">{{ t('misc.authorizeRequest.alreadyConnected') }}</span>
         </div>
 
         <!-- Generic address: the user chooses. -->
         <div v-else class="space-y-2">
-          <label class="font-medium" for="authorize-client-select">Client</label>
+          <label class="font-medium" for="authorize-client-select">{{ t('misc.authorizeRequest.client') }}</label>
           <select
             id="authorize-client-select"
             v-model="selected"
@@ -61,16 +67,18 @@
             data-test="authorize-client-select"
           >
             <option v-for="c in existingClients" :key="c.id" :value="c.id">{{ c.display_name }} ({{ c.id }})</option>
-            <option value="__new__">New client</option>
+            <option value="__new__">{{ t('misc.authorizeRequest.newClient') }}</option>
           </select>
-          <p v-if="showSuggestion" class="text-sm" data-test="authorize-suggestion-note">Suggested because the app calls itself "<bdi class="font-mono bg-base-200 px-1 rounded">{{ view.reported_name }}</bdi>". MCPProxy cannot verify that.</p>
+          <p v-if="showSuggestion" class="text-sm" data-test="authorize-suggestion-note">
+            {{ t('misc.authorizeRequest.suggestionPrefix') }}<bdi class="font-mono bg-base-200 px-1 rounded">{{ view.reported_name }}</bdi>{{ t('misc.authorizeRequest.cannotVerifySuffix') }}
+          </p>
           <div v-if="selected === '__new__'" class="grid gap-2 sm:grid-cols-2">
             <label class="form-control">
-              <span class="label-text text-sm">Client id</span>
+              <span class="label-text text-sm">{{ t('misc.authorizeRequest.clientId') }}</span>
               <input v-model.lazy="newId" :disabled="busy" class="input input-bordered" maxlength="56" data-test="authorize-new-id" />
             </label>
             <label class="form-control">
-              <span class="label-text text-sm">Display name</span>
+              <span class="label-text text-sm">{{ t('misc.authorizeRequest.displayName') }}</span>
               <input v-model.lazy="newName" :disabled="busy" class="input input-bordered" maxlength="64" data-test="authorize-new-name" />
             </label>
           </div>
@@ -78,11 +86,11 @@
 
         <!-- Profile: shown when the client is bound, asked when it is not. -->
         <div v-if="currentBinding" class="space-y-1" data-test="authorize-binding">
-          <span class="font-medium">Profile</span>
-          <span class="ml-2">{{ currentBinding.profile || 'All servers' }} ({{ currentBinding.mode }})</span>
+          <span class="font-medium">{{ t('misc.authorizeRequest.profile') }}</span>
+          <span class="ml-2">{{ currentBinding.profile || t('misc.authorizeRequest.allServers') }} ({{ currentBinding.mode }})</span>
         </div>
         <div v-else-if="clientChosen" class="space-y-2" data-test="authorize-profile-ask">
-          <label class="font-medium" for="authorize-profile-select">Profile</label>
+          <label class="font-medium" for="authorize-profile-select">{{ t('misc.authorizeRequest.profile') }}</label>
           <select
             id="authorize-profile-select"
             v-model="profileSel"
@@ -90,34 +98,42 @@
             class="select select-bordered w-full"
             data-test="authorize-profile-select"
           >
-            <option v-if="view.profiles.length > 0" :value="UNSET" disabled>Choose a profile…</option>
+            <option v-if="view.profiles.length > 0" :value="UNSET" disabled>{{ t('misc.authorizeRequest.chooseProfile') }}</option>
             <option v-for="p in view.profiles" :key="p.name" :value="p.name">{{ p.name }}</option>
-            <option :value="ALL">All servers</option>
+            <option :value="ALL">{{ t('misc.authorizeRequest.allServers') }}</option>
           </select>
           <label v-if="profileSel !== UNSET && profileSel !== ALL" class="flex items-center gap-2 text-sm">
             <input v-model="lock" :disabled="busy" type="checkbox" class="checkbox checkbox-sm" data-test="authorize-lock" />
-            Lock this client to the profile
+            {{ t('misc.authorizeRequest.lockToProfile') }}
           </label>
         </div>
 
-        <p v-if="current?.access" class="text-sm" data-test="authorize-access"><template v-if="current.access.same_access_as_existing_client">Approving gives this app the same access as <bdi class="font-mono bg-base-200 px-1 rounded">{{ clientDisplayName }}</bdi>.</template><template v-else>Approving gives this app access to <bdi class="font-mono bg-base-200 px-1 rounded">{{ current.access.profile || 'All servers' }}</bdi> as <bdi class="font-mono bg-base-200 px-1 rounded">{{ clientDisplayName }}</bdi>.</template></p>
+        <p v-if="current?.access" class="text-sm" data-test="authorize-access">
+          <i18n-t v-if="current.access.same_access_as_existing_client" keypath="misc.authorizeRequest.accessSame" tag="span">
+            <template #client><bdi class="font-mono bg-base-200 px-1 rounded">{{ clientDisplayName }}</bdi></template>
+          </i18n-t>
+          <i18n-t v-else keypath="misc.authorizeRequest.accessTo" tag="span">
+            <template #profile><bdi class="font-mono bg-base-200 px-1 rounded">{{ current.access.profile || t('misc.authorizeRequest.allServers') }}</bdi></template>
+            <template #client><bdi class="font-mono bg-base-200 px-1 rounded">{{ clientDisplayName }}</bdi></template>
+          </i18n-t>
+        </p>
 
         <label v-if="showReplace" class="flex items-center gap-2 text-sm">
           <input v-model="replace" :disabled="busy" type="checkbox" class="checkbox checkbox-sm" data-test="authorize-replace" />
-          Replace the previous browser login (approved {{ approvedOn }})
+          {{ t('misc.authorizeRequest.replacePrevious', { date: approvedOn }) }}
         </label>
 
         <GuardRefusal v-if="guard" :refusal="guard" />
 
         <div v-if="changedNote" class="alert alert-info text-sm" role="status" data-test="authorize-changed">
-          The client's access changed while this page was open. It was reloaded: review it and approve again.
+          {{ t('misc.authorizeRequest.changedNote') }}
         </div>
         <div v-if="errorText" class="alert alert-error text-sm" role="alert" data-test="authorize-error">{{ errorText }}</div>
-        <button v-if="previewFailed && !busy" type="button" class="btn btn-sm btn-outline self-start" data-test="authorize-retry" @click="checkAgain">Check again</button>
+        <button v-if="previewFailed && !busy" type="button" class="btn btn-sm btn-outline self-start" data-test="authorize-retry" @click="checkAgain">{{ t('misc.authorizeRequest.checkAgain') }}</button>
 
         <div class="card-actions justify-end">
-          <button type="button" class="btn" :disabled="busy" data-test="authorize-deny" @click="deny">Deny</button>
-          <button type="button" class="btn btn-primary" :disabled="approveDisabled" data-test="authorize-approve" @click="approve">Approve</button>
+          <button type="button" class="btn" :disabled="busy" data-test="authorize-deny" @click="deny">{{ t('misc.authorizeRequest.deny') }}</button>
+          <button type="button" class="btn btn-primary" :disabled="approveDisabled" data-test="authorize-approve" @click="approve">{{ t('misc.authorizeRequest.approve') }}</button>
         </div>
       </div>
     </div>
@@ -138,6 +154,7 @@
 //  - one decision per page: after success the buttons stay disabled.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import api, { ApiError } from '@/services/api'
 import { navigateTo } from '@/utils/navigate'
 import GuardRefusal from '@/components/GuardRefusal.vue'
@@ -150,6 +167,7 @@ const NEW = '__new__'
 type Phase = 'nokey' | 'loading' | 'ready' | 'gone' | 'decided' | 'error'
 
 const route = useRoute()
+const { t, locale } = useI18n()
 const requestId = computed(() => (typeof route.query.request === 'string' ? route.query.request : ''))
 
 const phase = ref<Phase>('loading')
@@ -202,7 +220,7 @@ const showReplace = computed(() => !!previousForSelection.value)
 
 const title = computed(() => {
   const name = fixed.value?.display_name
-  return name ? `Sign-in request for ${name}` : 'Sign-in request'
+  return name ? t('misc.authorizeRequest.titleSignInFor', { name }) : t('misc.authorizeRequest.titleSignIn')
 })
 
 const clientDisplayName = computed(() => {
@@ -266,7 +284,8 @@ const approvedOn = computed(() => {
   const at = previousForSelection.value?.approved_at
   if (!at) return ''
   const d = new Date(at)
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+  // Route the short date through the app locale, not the browser one (FR-024).
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(locale.value, { day: 'numeric', month: 'short' })
 })
 
 function resetPage(keepNote = false) {
@@ -341,7 +360,7 @@ async function load(keepNote = false): Promise<boolean> {
     if (gen !== loadGen) return false
     if (e instanceof ApiError && e.status === 404) phase.value = 'gone'
     else {
-      errorText.value = e instanceof Error ? e.message : 'Could not load the request.'
+      errorText.value = e instanceof Error ? e.message : t('misc.authorizeRequest.loadFailed')
       phase.value = 'error'
     }
     return false
@@ -378,11 +397,11 @@ async function runPreview(id: string, key: string) {
       // Reloaded once already: stop here. Deny stays available; Check again is the user's call.
       previewFailed.value = true
       changedNote.value = true
-      errorText.value = "The client's access keeps changing. Check again when it is stable."
+      errorText.value = t('misc.authorizeRequest.keepsChanging')
       return
     }
     previewFailed.value = true
-    errorText.value = e instanceof Error ? e.message : 'Could not check this choice.'
+    errorText.value = e instanceof Error ? e.message : t('misc.authorizeRequest.checkFailed')
   }
 }
 
@@ -451,7 +470,7 @@ function deny() {
 
 async function handleDecisionError(e: unknown) {
   if (!(e instanceof ApiError)) {
-    errorText.value = e instanceof Error ? e.message : 'The request failed.'
+    errorText.value = e instanceof Error ? e.message : t('misc.authorizeRequest.requestFailed')
     return
   }
   if (e.code === 'already_decided') phase.value = 'decided'

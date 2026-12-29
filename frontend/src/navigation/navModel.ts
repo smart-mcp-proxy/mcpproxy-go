@@ -8,8 +8,16 @@
  *
  * Personal edition only. The server-edition menus (`/my/*`, `/admin/*`) keep
  * their own lists in SidebarNav.
+ *
+ * Labels are getters over the `nav` catalog (Spec 147): reading `item.label`
+ * calls `i18n.global.t` at access time, so a locale switch re-renders every
+ * consumer that reads the label during render, and the English output stays
+ * byte-identical to the previous literals.
  */
 import type { RouteLocationRaw } from 'vue-router'
+import { i18n } from '@/i18n'
+
+const t = (key: string): string => i18n.global.t(key)
 
 export type NavIcon =
   | 'home' | 'clients' | 'profiles' | 'servers' | 'services' | 'tools' | 'review'
@@ -42,7 +50,13 @@ export interface NavGroup {
 export const DOCS_URL = 'https://docs.mcpproxy.app'
 
 /** Solo top row, no group label. */
-export const SIDEBAR_HOME: NavItem = { id: 'home', label: 'Home', path: '/', icon: 'home', badge: 'attention' }
+export const SIDEBAR_HOME: NavItem = {
+  id: 'home',
+  get label() { return t('nav.home') },
+  path: '/',
+  icon: 'home',
+  badge: 'attention',
+}
 
 /**
  * Spec 134 FR-010, personal edition, in this order: Home, Servers, Services, Tools,
@@ -54,41 +68,47 @@ export const SIDEBAR_GROUPS: NavGroup[] = [
     id: 'primary',
     label: '',
     items: [
-      { id: 'servers', label: 'Servers', path: '/servers', icon: 'servers', badge: 'servers' },
-      { id: 'services', label: 'Services', path: '/services', icon: 'services', badge: 'services' },
-      { id: 'tools', label: 'Tools', path: '/tools', icon: 'tools', badge: 'tools' },
-      { id: 'clients', label: 'Clients', path: '/clients', icon: 'clients', badge: 'clients' },
-      { id: 'profiles', label: 'Profiles', path: '/profiles', icon: 'profiles', requiresRoutePath: '/profiles' },
+      { id: 'servers', get label() { return t('nav.servers') }, path: '/servers', icon: 'servers', badge: 'servers' },
+      { id: 'services', get label() { return t('nav.services') }, path: '/services', icon: 'services', badge: 'services' },
+      { id: 'tools', get label() { return t('nav.tools') }, path: '/tools', icon: 'tools', badge: 'tools' },
+      { id: 'clients', get label() { return t('nav.clients') }, path: '/clients', icon: 'clients', badge: 'clients' },
+      { id: 'profiles', get label() { return t('nav.profiles') }, path: '/profiles', icon: 'profiles', requiresRoutePath: '/profiles' },
     ],
   },
   {
     id: 'protect',
-    label: 'Protect',
+    get label() { return t('nav.groups.protect') },
     items: [
-      { id: 'review', label: 'Review', path: '/review', icon: 'review', badge: 'review' },
-      { id: 'secrets', label: 'Secrets', path: '/secrets', icon: 'secrets', badge: 'secrets' },
+      { id: 'review', get label() { return t('nav.review') }, path: '/review', icon: 'review', badge: 'review' },
+      { id: 'secrets', get label() { return t('nav.secrets') }, path: '/secrets', icon: 'secrets', badge: 'secrets' },
     ],
   },
   {
     id: 'monitor',
-    label: 'Monitor',
+    get label() { return t('nav.groups.monitor') },
     items: [
-      { id: 'activity', label: 'Activity', path: '/activity', icon: 'activity' },
-      { id: 'usage', label: 'Usage', path: '/usage', icon: 'usage' },
+      { id: 'activity', get label() { return t('nav.activity') }, path: '/activity', icon: 'activity' },
+      { id: 'usage', get label() { return t('nav.usage') }, path: '/usage', icon: 'usage' },
     ],
   },
 ]
 
 /** Last item of the main list, after Monitor (Spec 134 FR-010). */
-export const SIDEBAR_SETTINGS: NavItem = { id: 'settings', label: 'Settings', path: '/settings', icon: 'settings' }
+export const SIDEBAR_SETTINGS: NavItem = {
+  id: 'settings',
+  get label() { return t('nav.settings') },
+  path: '/settings',
+  icon: 'settings',
+}
 
 /** Footer links. Theme is a dropdown, so it is a label only (no path). */
 export const SIDEBAR_FOOTER: NavItem[] = [
-  { id: 'docs', label: 'Docs', path: DOCS_URL, icon: 'docs', external: true },
-  { id: 'feedback', label: 'Feedback', path: '/feedback', icon: 'feedback' },
+  { id: 'docs', get label() { return t('nav.footer.docs') }, path: DOCS_URL, icon: 'docs', external: true },
+  { id: 'feedback', get label() { return t('nav.footer.feedback') }, path: '/feedback', icon: 'feedback' },
 ]
 
-export const THEME_LABEL = 'Theme'
+/** Catalog key for the theme dropdown label (the sidebar resolves it with `t`). */
+export const THEME_LABEL_KEY = 'nav.footer.theme'
 
 export interface AddMenuEntry {
   id: 'server' | 'client' | 'token' | 'profile'
@@ -100,15 +120,15 @@ export interface AddMenuEntry {
 
 /** "+ Add" menu, personal edition. */
 export const ADD_MENU_ITEMS: AddMenuEntry[] = [
-  { id: 'server', label: 'Server', to: '/add-server' },
-  { id: 'client', label: 'Client' },
-  { id: 'token', label: 'Token', to: { path: '/clients', query: { tab: 'tokens', create: '1' } } },
-  { id: 'profile', label: 'Profile', to: { path: '/profiles', query: { create: '1' } }, requiresRoutePath: '/profiles' },
+  { id: 'server', get label() { return t('nav.addMenu.server') }, to: '/add-server' },
+  { id: 'client', get label() { return t('nav.addMenu.client') } },
+  { id: 'token', get label() { return t('nav.addMenu.token') }, to: { path: '/clients', query: { tab: 'tokens', create: '1' } } },
+  { id: 'profile', get label() { return t('nav.addMenu.profile') }, to: { path: '/profiles', query: { create: '1' } }, requiresRoutePath: '/profiles' },
 ]
 
 /** Server-edition admin: "+ Add" has a single entry. */
 export const ADD_MENU_SERVER_EDITION: AddMenuEntry[] = [
-  { id: 'server', label: 'Personal server', to: '/add-server' },
+  { id: 'server', get label() { return t('nav.addMenu.personalServer') }, to: '/add-server' },
 ]
 
 /**
@@ -128,29 +148,29 @@ export interface PaletteAction {
 
 /** Palette "Actions" section. Shares its targets with the Add menu. */
 export const PALETTE_ACTIONS: PaletteAction[] = [
-  { id: 'add-server', label: 'Add server', to: '/add-server' },
-  { id: 'connect-client', label: 'Connect client', opens: 'connect-client' },
-  { id: 'create-token', label: 'Create agent token', to: { path: '/clients', query: { tab: 'tokens', create: '1' } } },
-  { id: 'open-review', label: 'Open review queue', to: '/review' },
-  { id: 'create-profile', label: 'Create profile', to: { path: '/profiles', query: { create: '1' } }, requiresRoutePath: '/profiles' },
+  { id: 'add-server', get label() { return t('nav.palette.addServer') }, to: '/add-server' },
+  { id: 'connect-client', get label() { return t('nav.palette.connectClient') }, opens: 'connect-client' },
+  { id: 'create-token', get label() { return t('nav.palette.createToken') }, to: { path: '/clients', query: { tab: 'tokens', create: '1' } } },
+  { id: 'open-review', get label() { return t('nav.palette.openReview') }, to: '/review' },
+  { id: 'create-profile', get label() { return t('nav.palette.createProfile') }, to: { path: '/profiles', query: { create: '1' } }, requiresRoutePath: '/profiles' },
 ]
 
 /** Server-edition tenant menu (`/my/*`). The palette's Pages source for tenants. */
 export const TEAMS_USER_MENU: Array<{ name: string; path: string }> = [
-  { name: 'My Servers', path: '/my/servers' },
-  { name: 'My Activity', path: '/my/activity' },
-  { name: 'Agent Tokens', path: '/my/tokens' },
-  { name: 'Diagnostics', path: '/my/diagnostics' },
+  { get name() { return t('nav.teams.myServers') }, path: '/my/servers' },
+  { get name() { return t('nav.teams.myActivity') }, path: '/my/activity' },
+  { get name() { return t('nav.teams.agentTokens') }, path: '/my/tokens' },
+  { get name() { return t('nav.teams.diagnostics') }, path: '/my/diagnostics' },
   // Tools is the canonical search surface since /search folded into it (F20).
-  { name: 'Tools', path: '/tools' },
+  { get name() { return t('nav.tools') }, path: '/tools' },
 ]
 
 /** Server-edition admin menu (`/admin/*`). */
 export const TEAMS_ADMIN_MENU: Array<{ name: string; path: string }> = [
-  { name: 'Dashboard', path: '/admin/dashboard' },
-  { name: 'Server Management', path: '/admin/servers' },
-  { name: 'Activity (All)', path: '/activity' },
-  { name: 'Users', path: '/admin/users' },
-  { name: 'Sessions', path: '/sessions' },
-  { name: 'Settings', path: '/settings' },
+  { get name() { return t('nav.teams.dashboard') }, path: '/admin/dashboard' },
+  { get name() { return t('nav.teams.serverManagement') }, path: '/admin/servers' },
+  { get name() { return t('nav.teams.activityAll') }, path: '/activity' },
+  { get name() { return t('nav.teams.users') }, path: '/admin/users' },
+  { get name() { return t('nav.teams.sessions') }, path: '/sessions' },
+  { get name() { return t('nav.settings') }, path: '/settings' },
 ]

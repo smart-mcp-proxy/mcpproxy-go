@@ -26,9 +26,9 @@
         v-if="usageRangeNotApplied"
         class="badge badge-ghost badge-sm gap-1"
         data-test="usage-range-not-applied-chip"
-        title="This time range is not one of the three Usage presets (24h, 7d, all) — showing all time instead"
+        :title="t('usage.view.rangeNotAppliedTitle')"
       >
-        not applied on Usage (24h, 7d or all)
+        {{ t('usage.view.rangeNotApplied') }}
       </span>
 
       <!--
@@ -38,19 +38,19 @@
         no route of its own then; #1044 made it the landing page and brought
         them onto "/", where the committed a11y sweep now reaches them.
       -->
-      <select v-model="status" aria-label="Filter calls by status" class="select select-sm select-bordered" data-test="usage-status-filter" @change="reload">
-        <option value="">All statuses</option>
-        <option value="success">Success</option>
-        <option value="error">Errors</option>
-        <option value="blocked">Blocked</option>
-        <option value="rejected">Rejected</option>
+      <select v-model="status" :aria-label="t('usage.view.filterStatusAria')" class="select select-sm select-bordered" data-test="usage-status-filter" @change="reload">
+        <option value="">{{ t('usage.view.allStatuses') }}</option>
+        <option value="success">{{ t('usage.view.statusSuccess') }}</option>
+        <option value="error">{{ t('usage.view.statusErrors') }}</option>
+        <option value="blocked">{{ t('usage.view.statusBlocked') }}</option>
+        <option value="rejected">{{ t('usage.view.statusRejected') }}</option>
       </select>
 
-      <select v-model="sort" aria-label="Sort tools by" class="select select-sm select-bordered" data-test="usage-sort" @change="reload">
-        <option value="resp_bytes">Sort: response size</option>
-        <option value="calls">Sort: calls</option>
-        <option value="error_rate">Sort: error rate</option>
-        <option value="p95">Sort: p95 latency</option>
+      <select v-model="sort" :aria-label="t('usage.view.sortAria')" class="select select-sm select-bordered" data-test="usage-sort" @change="reload">
+        <option value="resp_bytes">{{ t('usage.view.sortRespBytes') }}</option>
+        <option value="calls">{{ t('usage.view.sortCalls') }}</option>
+        <option value="error_rate">{{ t('usage.view.sortErrorRate') }}</option>
+        <option value="p95">{{ t('usage.view.sortP95') }}</option>
       </select>
 
       <!--
@@ -62,7 +62,7 @@
         committed contrast sweep walks. Same visual intent, measured colour.
       -->
       <span v-if="data" class="text-xs text-base-content/60 ml-auto" data-test="usage-freshness">
-        Updated {{ freshnessLabel }}
+        {{ t('usage.view.updated', { when: freshnessLabel }) }}
       </span>
     </div>
 
@@ -94,13 +94,13 @@
            whole catalogue, so the backend zeroes it for a scoped read. Printing
            that 0 would read as "nothing saved". -->
       <div v-if="scopeApplied" class="stat" data-test="usage-tokens-saved-scoped">
-        <div class="stat-title">Tokens saved</div>
-        <div class="stat-value text-base font-normal text-base-content/70">not computed for a filtered view</div>
-        <div class="stat-desc">Remove the profile, client or token filter to see it.</div>
+        <div class="stat-title">{{ t('usage.view.tokensSaved') }}</div>
+        <div class="stat-value text-base font-normal text-base-content/70">{{ t('usage.view.notComputedFiltered') }}</div>
+        <div class="stat-desc">{{ t('usage.view.removeFilterHint') }}</div>
       </div>
       <div v-else class="stat" data-test="usage-tokens-saved-tile">
         <div class="stat-title flex items-center gap-1">
-          Tokens saved per request
+          {{ t('usage.view.tokensSavedPerRequest') }}
           <span
             class="cursor-help opacity-50"
             aria-hidden="true"
@@ -113,12 +113,12 @@
             v-if="data.tokens_saved_estimated"
             class="badge badge-ghost badge-sm align-middle ml-1"
             data-test="usage-tokens-saved-estimate-badge"
-            title="No retrieve_tools call has been observed yet — this is a simulated estimate from the current tool catalog, not a measured average"
-          >estimate</span>
+            :title="t('usage.view.estimateTitle')"
+          >{{ t('usage.view.estimate') }}</span>
         </div>
         <div class="stat-desc">
-          {{ data.tokens_saved_percentage.toFixed(1) }}% smaller tool context via BM25 discovery ·
-          <span class="text-base-content/60">tracks your catalog, not your call volume</span>
+          {{ t('usage.view.smallerContext', { percent: data.tokens_saved_percentage.toFixed(1) }) }} ·
+          <span class="text-base-content/60">{{ t('usage.view.tracksCatalog') }}</span>
         </div>
       </div>
       <!--
@@ -127,7 +127,7 @@
         summing `tools` here was wrong (F1, #1046).
       -->
       <div class="stat" data-test="usage-calls-tile">
-        <div class="stat-title">Calls</div>
+        <div class="stat-title">{{ t('usage.view.calls') }}</div>
         <div class="stat-value">{{ formatNumber(headline.calls) }}</div>
         <!--
           "Active tools" counts the same population the charts below chart:
@@ -136,22 +136,22 @@
           labelled "3 tools" on the same screen.
         -->
         <div class="stat-desc">
-          {{ activeToolCount }} active tool{{ activeToolCount === 1 ? '' : 's' }}
+          {{ t('usage.view.activeTools', { count: activeToolCount }, activeToolCount) }}
           <!--
             The per-tool list is truncated to top-N server-side, so this count
             is of what is CHARTED, not of everything that ran. Say so rather
             than print a total that quietly excludes the tail.
           -->
-          <span v-if="data.other" :title="`${data.other.tools_folded} further tools are folded into “other”`">
-            (+{{ data.other.tools_folded }} folded)
+          <span v-if="data.other" :title="t('usage.view.foldedTitle', { total: data.other.tools_folded })">
+            {{ t('usage.view.folded', { total: data.other.tools_folded }) }}
           </span>
           ({{ windowLabel }})
         </div>
       </div>
       <div class="stat" data-test="usage-errors-tile">
-        <div class="stat-title">Errors</div>
+        <div class="stat-title">{{ t('usage.view.errors') }}</div>
         <div class="stat-value" :class="headline.errors > 0 ? 'text-error' : ''">{{ formatNumber(headline.errors) }}</div>
-        <div class="stat-desc">{{ headline.errorRate }}% overall error rate</div>
+        <div class="stat-desc">{{ t('usage.view.overallErrorRate', { rate: headline.errorRate }) }}</div>
       </div>
     </div>
 
@@ -163,7 +163,7 @@
     <!-- Error -->
     <div v-else-if="error" class="alert alert-error" data-test="usage-error">
       <span>{{ error }}</span>
-      <button class="btn btn-sm" @click="reload">Retry</button>
+      <button class="btn btn-sm" @click="reload">{{ t('common.actions.retry') }}</button>
     </div>
 
     <!-- Contradictory server/tool (rule 8, zcode F1): no REST request can
@@ -174,13 +174,15 @@
       data-test="usage-conflict-empty-state"
     >
       <div class="card-body items-center text-center py-12">
-        <h3 class="font-semibold text-lg mt-2">Server and tool don't match</h3>
+        <h3 class="font-semibold text-lg mt-2">{{ t('usage.view.conflictHeading') }}</h3>
         <p class="text-sm text-base-content/60 max-w-md">
-          <code>server={{ filterServer }}</code> and <code>tool={{ filterTool }}</code>
-          name different servers, so no request can satisfy both. Remove one to continue.
+          <i18n-t keypath="usage.view.conflictBody" scope="parent">
+            <template #server><code>server={{ filterServer }}</code></template>
+            <template #tool><code>tool={{ filterTool }}</code></template>
+          </i18n-t>
         </p>
         <button class="btn btn-sm btn-primary mt-2" data-test="usage-conflict-clear" @click="clearScopeConflict">
-          Clear filter
+          {{ t('usage.view.clearFilter') }}
         </button>
       </div>
     </div>
@@ -195,16 +197,15 @@
         <svg class="w-12 h-12 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
         </svg>
-        <h3 class="font-semibold text-lg mt-2">{{ scopeSummary ? `No calls for ${scopeSummary} in the ${windowLabel}` : 'No usage data yet' }}</h3>
+        <h3 class="font-semibold text-lg mt-2">{{ scopeSummary ? t('usage.view.noCallsFor', { scope: scopeSummary, window: windowLabel }) : t('usage.view.noDataYet') }}</h3>
         <p v-if="scopeSummary" class="text-sm text-base-content/60 max-w-md" data-test="usage-scoped-empty">
-          Remove a filter chip above or widen the window to see more.
+          {{ t('usage.view.removeChipHint') }}
         </p>
         <p v-else class="text-sm text-base-content/60 max-w-md">
-          Once your agents start calling tools through the proxy, you'll see call volume,
-          token sinks, error rates and a timeline here. Try widening the window or clearing filters.
+          {{ t('usage.view.emptyHint') }}
         </p>
         <button v-if="window !== 'all' || status" class="btn btn-sm btn-primary mt-2" data-test="usage-empty-widen" @click="resetFilters">
-          Show all time
+          {{ t('usage.view.showAllTime') }}
         </button>
       </div>
     </div>
@@ -234,8 +235,7 @@
 
       <!-- "other" fold note when the per-tool list was truncated -->
       <div v-if="data.other" class="lg:col-span-2 text-xs text-base-content/60 text-center" data-test="usage-other-note">
-        + {{ data.other.tools_folded }} more tool{{ data.other.tools_folded === 1 ? '' : 's' }}
-        ({{ formatNumber(data.other.calls) }} calls) folded into “other”.
+        {{ t('usage.view.otherNote', { count: data.other.tools_folded, calls: t('usage.view.callsCount', { count: data.other.calls }, data.other.calls) }, data.other.tools_folded) }}
       </div>
     </div>
   </div>
@@ -243,6 +243,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -261,10 +262,12 @@ import ResponseSizeRanking from '@/components/usage/ResponseSizeRanking.vue'
 import ErrorRateChart from '@/components/usage/ErrorRateChart.vue'
 import Timeline from '@/components/usage/Timeline.vue'
 
+const { t } = useI18n()
+
 const windows: { value: UsageWindow; label: string }[] = [
-  { value: '24h', label: '24h' },
-  { value: '7d', label: '7d' },
-  { value: 'all', label: 'All' },
+  { value: '24h', label: t('usage.view.window24h') },
+  { value: '7d', label: t('usage.view.window7d') },
+  { value: 'all', label: t('usage.view.windowAll') },
 ]
 
 const window = ref<UsageWindow>('24h')
@@ -360,9 +363,9 @@ const usageRangeNotApplied = computed(() => {
 
 const windowLabel = computed(() => {
   switch (window.value) {
-    case '24h': return 'last 24h'
-    case '7d': return 'last 7d'
-    default: return 'all time'
+    case '24h': return t('usage.view.windowLast24h')
+    case '7d': return t('usage.view.windowLast7d')
+    default: return t('usage.view.windowAllTime')
   }
 })
 
@@ -378,11 +381,7 @@ const activeToolCount = computed(
  * on. F23 (#1046): the chip and this tile carried the product's headline claim
  * with no explanation of what window it covered or why it never moved.
  */
-const tokensSavedExplainer =
-  'Estimated per-request saving: the tokens it would take to put every ' +
-  'upstream tool definition in your agent\'s context, minus what retrieve_tools ' +
-  'returns for one query. It is a property of your current tool catalog, so it ' +
-  'changes when you add, remove or reconnect servers — not with each call.'
+const tokensSavedExplainer = t('usage.view.tokensSavedExplainer')
 
 const isEmpty = computed(() => {
   if (!data.value) return false
@@ -391,9 +390,9 @@ const isEmpty = computed(() => {
 
 const freshnessLabel = computed(() => {
   const ms = data.value?.freshness_ms ?? 0
-  if (ms < 1000) return 'just now'
-  if (ms < 60_000) return `${Math.round(ms / 1000)}s ago`
-  return `${Math.round(ms / 60_000)}m ago`
+  if (ms < 1000) return t('usage.view.justNow')
+  if (ms < 60_000) return t('usage.view.secondsAgo', { count: Math.round(ms / 1000) }, Math.round(ms / 1000))
+  return t('usage.view.minutesAgo', { count: Math.round(ms / 60_000) }, Math.round(ms / 60_000))
 })
 
 // Requests can overlap — the 30s auto-refresh, a window switch and a filter
@@ -457,11 +456,11 @@ async function reload() {
     if (resp.success && resp.data) {
       data.value = resp.data
     } else {
-      error.value = resp.error || 'Failed to load usage data'
+      error.value = resp.error || t('usage.view.loadFailed')
     }
   } catch (e) {
     if (seq !== reloadSeq) return
-    error.value = e instanceof Error ? e.message : 'Failed to load usage data'
+    error.value = e instanceof Error ? e.message : t('usage.view.loadFailed')
   } finally {
     // A superseded request must not clear the spinner the newest one owns.
     if (seq === reloadSeq) {

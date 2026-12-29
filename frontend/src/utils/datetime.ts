@@ -11,6 +11,8 @@
  * unambiguous for every reader and sorts the way it reads.
  */
 
+import { i18n } from '@/i18n'
+
 const pad = (n: number, width = 2) => String(n).padStart(width, '0')
 
 /** `2026-08-25`, optionally followed by a time — the ISO shapes the API emits. */
@@ -113,15 +115,16 @@ export function formatRelative(
   const d = toDate(value)
   if (!d) return fallback
   const seconds = Math.round((now.getTime() - d.getTime()) / 1000)
-  if (seconds < 0) return 'in the future'
-  if (seconds < 45) return 'just now'
+  const t = i18n.global.t
+  if (seconds < 0) return t('datetime.relative.future')
+  if (seconds < 45) return t('datetime.relative.justNow')
   const minutes = Math.round(seconds / 60)
-  if (minutes < 60) return `${minutes}m ago`
+  if (minutes < 60) return t('datetime.relative.minutesAgo', { minutes })
   const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
+  if (hours < 24) return t('datetime.relative.hoursAgo', { hours })
   const days = Math.round(hours / 24)
-  return `${days}d ago`
+  return t('datetime.relative.daysAgo', { days })
 }
 
 /** The format hint shown next to native date/time inputs, which render in OS locale. */
-export const DATE_TIME_FORMAT_HINT = 'YYYY-MM-DD HH:mm (local time)'
+export const DATE_TIME_FORMAT_HINT = i18n.global.t('datetime.format.hint')

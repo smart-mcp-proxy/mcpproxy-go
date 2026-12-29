@@ -20,7 +20,7 @@
       aria-haspopup="dialog"
       @click="toggle"
     >
-      <span class="text-xs text-base-content/60">Mode:</span>
+      <span class="text-xs text-base-content/60">{{ t('misc.modeSwitcher.mode') }}</span>
       <span class="font-medium" data-test="mode-switcher-active">{{ activeMeta.label }}</span>
       <!-- A non-default serialization changes what an agent receives as much as
            the routing mode does, so it cannot be invisible from the header. -->
@@ -33,7 +33,7 @@
         v-if="showPendingNotice"
         class="badge badge-warning badge-xs"
         data-test="mode-switcher-pending-badge"
-      >restart</span>
+      >{{ t('misc.modeSwitcher.restart') }}</span>
       <svg
         class="w-3 h-3 opacity-60 transition-transform"
         :class="{ 'rotate-180': open }"
@@ -50,7 +50,7 @@
       class="absolute right-0 top-full mt-2 shadow-lg bg-base-100 rounded-box w-[24rem] max-w-[calc(100vw-1rem)] max-h-[calc(100vh-5rem)] overflow-y-auto border border-base-300 z-50"
       data-test="mode-switcher-menu"
       role="group"
-      aria-label="Tool surface and schema detail"
+      :aria-label="t('misc.modeSwitcher.menuAria')"
     >
       <!-- Pending restart. Shown FIRST because it explains why the selection
            below does not match what the operator just clicked. -->
@@ -65,12 +65,16 @@
         :title="pendingHint"
       >
         <span v-if="unmetPrerequisite(pendingMeta)">
-          <strong class="text-warning">{{ pendingMeta.label }}</strong> after restart —
-          {{ unmetPrerequisite(pendingMeta) }}
+          <i18n-t keypath="misc.modeSwitcher.afterRestartWithPrereq" tag="span">
+            <template #label><strong class="text-warning">{{ pendingMeta.label }}</strong></template>
+            <template #prereq>{{ unmetPrerequisite(pendingMeta) }}</template>
+          </i18n-t>
         </span>
         <span v-else>
-          <strong class="text-warning">{{ pendingMeta.label }}</strong> after restart —
-          <code class="font-mono">{{ pendingMeta.endpoint }}</code> serves it now.
+          <i18n-t keypath="misc.modeSwitcher.afterRestartServes" tag="span">
+            <template #label><strong class="text-warning">{{ pendingMeta.label }}</strong></template>
+            <template #endpoint><code class="font-mono">{{ pendingMeta.endpoint }}</code></template>
+          </i18n-t>
         </span>
         <button
           type="button"
@@ -79,7 +83,7 @@
           :disabled="busy"
           @click="select(activeMeta.mode)"
         >
-          Undo
+          {{ t('misc.modeSwitcher.undo') }}
         </button>
       </div>
 
@@ -107,7 +111,7 @@
           aria-controls="mode-panel-surface"
           @click="tab = 'surface'"
         >
-          <span class="text-xs font-semibold leading-tight">Surface</span>
+          <span class="text-xs font-semibold leading-tight">{{ t('misc.modeSwitcher.surfaceTab') }}</span>
           <span class="text-xs font-normal leading-tight">{{ activeMeta.label }}</span>
         </button>
         <button
@@ -120,21 +124,21 @@
           aria-controls="mode-panel-detail"
           @click="tab = 'detail'"
         >
-          <span class="text-xs font-semibold leading-tight">Schema detail</span>
+          <span class="text-xs font-semibold leading-tight">{{ t('misc.modeSwitcher.schemaDetailTab') }}</span>
           <span class="text-xs font-normal leading-tight">{{ detailTabValue }}</span>
         </button>
       </div>
 
       <div v-show="tab === 'surface'" id="mode-panel-surface" role="tabpanel" data-test="mode-panel-surface">
         <div class="px-3 pt-2 pb-1 flex items-baseline justify-between gap-2">
-          <span class="text-xs font-semibold text-base-content/60">What /mcp serves</span>
+          <span class="text-xs font-semibold text-base-content/60">{{ t('misc.modeSwitcher.whatMcpServes') }}</span>
           <a
             :href="ROUTING_MODES_DOC"
             target="_blank"
             rel="noopener"
             class="text-xs link link-hover text-base-content/50"
             data-test="mode-switcher-surface-doc"
-          >Docs ↗</a>
+          >{{ t('misc.modeSwitcher.docs') }}</a>
         </div>
 
         <div class="px-2 pb-1">
@@ -158,17 +162,17 @@
                   v-if="m.mode === activeMeta.mode"
                   class="badge badge-xs badge-primary"
                   :data-test="`mode-active-badge-${m.mode}`"
-                >serving now</span>
+                >{{ t('misc.modeSwitcher.servingNow') }}</span>
                 <span
                   v-else-if="m.mode === systemStore.pendingRoutingMode"
                   class="badge badge-xs badge-warning"
                   :data-test="`mode-pending-badge-${m.mode}`"
-                >after restart</span>
+                >{{ t('misc.modeSwitcher.afterRestart') }}</span>
                 <span
                   v-else
                   class="badge badge-xs badge-ghost"
                   :data-test="`mode-restart-badge-${m.mode}`"
-                >needs restart</span>
+                >{{ t('misc.modeSwitcher.needsRestart') }}</span>
               </span>
               <span class="block text-xs text-base-content/70 leading-snug">{{ m.summary }}</span>
               <!-- A prerequisite the operator has not met is the one thing that
@@ -186,32 +190,32 @@
 
         <p
           class="px-3 pb-2 text-xs text-base-content/50 leading-snug cursor-help"
-          :title="ROUTING_RESTART_HINT"
+          :title="ROUTING_RESTART_HINT()"
           data-test="mode-switcher-restart-note"
         >
-          {{ ROUTING_RESTART_NOTE }}
+          {{ ROUTING_RESTART_NOTE() }}
         </p>
       </div>
 
       <div v-show="tab === 'detail'" id="mode-panel-detail" role="tabpanel" data-test="mode-panel-detail">
         <div class="px-3 pt-2 pb-1 flex items-baseline justify-between gap-2">
-          <span class="text-xs font-semibold text-base-content/60">Applies instantly</span>
+          <span class="text-xs font-semibold text-base-content/60">{{ t('misc.modeSwitcher.appliesInstantly') }}</span>
           <a
             :href="DIRECT_TOOL_RESPONSE_DOC"
             target="_blank"
             rel="noopener"
             class="text-xs link link-hover text-base-content/50"
             data-test="mode-switcher-detail-doc"
-          >Docs ↗</a>
+          >{{ t('misc.modeSwitcher.docs') }}</a>
         </div>
 
       <SerializationAxis
         axis-id="tool-response"
-        title="Search results"
+        :title="t('misc.modeSwitcher.searchResultsTitle')"
         :surface="toolResponseSurface(systemStore.routingMode)"
         :doc-href="TOOL_RESPONSE_DOC"
         :note="codeExecNote"
-        :note-hint="TOOL_RESPONSE_CODE_EXEC_HINT"
+        :note-hint="TOOL_RESPONSE_CODE_EXEC_HINT()"
         :options="TOOL_RESPONSE_MODES"
         :selected="systemStore.toolResponseMode"
         :busy="busy"
@@ -220,7 +224,7 @@
 
       <SerializationAxis
         axis-id="direct-tool-response"
-        title="Direct listings"
+        :title="t('misc.modeSwitcher.directListingsTitle')"
         :surface="directToolResponseSurface(systemStore.routingMode)"
         :doc-href="DIRECT_TOOL_RESPONSE_DOC"
         :options="DIRECT_TOOL_RESPONSE_MODES"
@@ -237,7 +241,7 @@
           data-test="mode-switcher-settings-link"
           @click="open = false"
         >
-          All settings
+          {{ t('misc.modeSwitcher.allSettings') }}
         </RouterLink>
       </div>
     </div>
@@ -250,6 +254,7 @@
 <script setup lang="ts">
 import { ref, computed, onBeforeUnmount, watch } from 'vue'
 import { RouterLink } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useSystemStore } from '@/stores/system'
 import { useAuthStore } from '@/stores/auth'
 import SerializationAxis from './SerializationAxis.vue'
@@ -273,6 +278,7 @@ import {
 
 const systemStore = useSystemStore()
 const authStore = useAuthStore()
+const { t } = useI18n()
 
 const open = ref(false)
 const busy = ref(false)
@@ -316,9 +322,16 @@ const serializationBadge = computed(() => {
 const pendingHint = computed(() => {
   const prereq = unmetPrerequisite(pendingMeta.value)
   if (prereq) {
-    return `/mcp is still serving ${activeMeta.value.label}. ${pendingMeta.value.label} is saved and applies the next time mcpproxy starts, but that surface can only call tools once code execution is enabled in Settings.`
+    return t('misc.modeSwitcher.pendingHintPrereq', {
+      active: activeMeta.value.label,
+      pending: pendingMeta.value.label,
+    })
   }
-  return `/mcp is still serving ${activeMeta.value.label}. ${pendingMeta.value.label} is saved and applies the next time mcpproxy starts; until then ${pendingMeta.value.endpoint} already serves it.`
+  return t('misc.modeSwitcher.pendingHint', {
+    active: activeMeta.value.label,
+    pending: pendingMeta.value.label,
+    endpoint: pendingMeta.value.endpoint,
+  })
 })
 
 /**
@@ -327,7 +340,7 @@ const pendingHint = computed(() => {
  * (Spec 085 FR-011), so the chip must not repeat the config there.
  */
 const detailTabValue = computed(() => {
-  if (systemStore.routingMode === 'code_execution') return 'Full schemas'
+  if (systemStore.routingMode === 'code_execution') return t('misc.routingMode.fullSchemas')
   const isDirect = systemStore.routingMode === 'direct'
   const value = isDirect ? systemStore.directToolResponseMode : systemStore.toolResponseMode
   return serializationModeMeta(
@@ -338,7 +351,7 @@ const detailTabValue = computed(() => {
 
 /** Code execution pins the retrieve surface to full schemas — say so, there. */
 const codeExecNote = computed(() =>
-  systemStore.routingMode === 'code_execution' ? TOOL_RESPONSE_CODE_EXEC_NOTE : undefined
+  systemStore.routingMode === 'code_execution' ? TOOL_RESPONSE_CODE_EXEC_NOTE() : undefined
 )
 
 /**
@@ -352,9 +365,9 @@ function unmetPrerequisite(meta: RoutingModeMeta): string {
 }
 
 const buttonTitle = computed(() => {
-  const parts = [`${activeMeta.value.label} mode — ${activeMeta.value.detail}`]
+  const parts = [t('misc.modeSwitcher.modeTitle', { mode: activeMeta.value.label, detail: activeMeta.value.detail })]
   if (showPendingNotice.value) {
-    parts.push(`Restart pending: ${pendingMeta.value.label} applies after mcpproxy restarts.`)
+    parts.push(t('misc.modeSwitcher.restartPending', { mode: pendingMeta.value.label }))
   }
   return parts.join(' ')
 })
@@ -390,11 +403,11 @@ async function applyField(field: string, value: string) {
     if (result.requiresRestart) {
       systemStore.addToast({
         type: 'warning',
-        title: 'Saved — restart required',
-        message: result.restartReason || 'Restart mcpproxy for the new surface to serve on /mcp.',
+        title: t('misc.modeSwitcher.savedRestart'),
+        message: result.restartReason || t('misc.modeSwitcher.restartMessage'),
       })
     } else {
-      systemStore.addToast({ type: 'success', title: 'Applied' })
+      systemStore.addToast({ type: 'success', title: t('misc.modeSwitcher.applied') })
     }
   } finally {
     busy.value = false

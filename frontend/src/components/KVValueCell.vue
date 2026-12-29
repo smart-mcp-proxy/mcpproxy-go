@@ -9,22 +9,22 @@
       @keyup.enter="$emit('save', draftValue)"
       @keyup.esc="$emit('cancel-edit')"
     />
-    <button class="btn btn-xs btn-primary" :disabled="busy || !draftValue" @click="$emit('save', draftValue)">Save</button>
-    <button class="btn btn-xs btn-ghost" :disabled="busy" @click="$emit('cancel-edit')">Cancel</button>
+    <button class="btn btn-xs btn-primary" :disabled="busy || !draftValue" @click="$emit('save', draftValue)">{{ t('common.actions.save') }}</button>
+    <button class="btn btn-xs btn-ghost" :disabled="busy" @click="$emit('cancel-edit')">{{ t('common.actions.cancel') }}</button>
   </div>
   <div v-else class="flex gap-2 items-center flex-wrap">
     <!-- Keyring reference: rendered as a chip; no convert affordance. -->
     <template v-if="isKeyringRef">
       <span class="badge badge-info badge-sm gap-1" :title="rawValue">
         <UiIcon name="key" class="w-4 h-4" />
-        <span class="font-mono text-xs">stored in keyring: {{ keyringName }}</span>
+        <span class="font-mono text-xs">{{ t('misc.kvValueCell.storedInKeyring', { name: keyringName }) }}</span>
       </span>
     </template>
     <!-- Env reference (${env:VAR}): also a chip. -->
     <template v-else-if="isEnvRef">
       <span class="badge badge-ghost badge-sm gap-1" :title="rawValue">
         <span aria-hidden="true">$</span>
-        <span class="font-mono text-xs">env var: {{ envRefName }}</span>
+        <span class="font-mono text-xs">{{ t('misc.kvValueCell.envVar', { name: envRefName }) }}</span>
       </span>
     </template>
     <!-- Literal value path. Two cases produce identical visuals:
@@ -43,22 +43,23 @@
       <code class="bg-base-200 px-1.5 py-0.5 rounded text-xs text-base-content/70 font-mono break-all">{{ displayValue }}</code>
       <button
         class="btn btn-ghost btn-xs"
-        title="Move value into the OS keyring and reference it as ${keyring:name}"
+        :title="t('misc.kvValueCell.convertTitle', { ref: '${keyring:name}' })"
         @click="$emit('convert')"
         :disabled="busy"
       >
         <UiIcon name="lock" class="w-4 h-4" />
-        <span class="hidden md:inline ml-1">Convert to secret</span>
+        <span class="hidden md:inline ml-1">{{ t('misc.kvValueCell.convertToSecret') }}</span>
       </button>
     </template>
-    <button class="btn btn-ghost btn-xs" title="Edit" @click="$emit('start-edit')" :disabled="busy">✎</button>
-    <button class="btn btn-ghost btn-xs text-error" title="Delete" @click="$emit('delete')" :disabled="busy">✕</button>
+    <button class="btn btn-ghost btn-xs" :title="t('misc.kvValueCell.edit')" @click="$emit('start-edit')" :disabled="busy">✎</button>
+    <button class="btn btn-ghost btn-xs text-error" :title="t('common.actions.delete')" @click="$emit('delete')" :disabled="busy">✕</button>
   </div>
 </template>
 
 <script setup lang="ts">
 import UiIcon from '@/components/UiIcon.vue'
 import { computed, nextTick, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 // KVValueCell encapsulates the per-row UI for the Headers and Environment
 // Variables cards on ServerDetail. It owns the visual state (edit-in-
@@ -82,6 +83,8 @@ const emit = defineEmits<{
 }>()
 
 void emit
+
+const { t } = useI18n()
 
 const draftValue = ref(props.rawValue)
 const editInput = ref<HTMLInputElement | null>(null)
@@ -122,13 +125,16 @@ const envRefName = computed(() => {
 const MASK_PREFIX = '••••'
 const displayValue = computed(() => {
   const v = props.rawValue ?? ''
-  if (!v) return '(empty)'
+  if (!v) return t('misc.kvValueCell.empty')
+  // The backend's masked-empty marker stays a literal: it is a wire value, not UI copy.
   if (v.startsWith(MASK_PREFIX) || v === '(empty)') return v
   if (v.length <= 4) return MASK_PREFIX
-  return MASK_PREFIX + v.slice(-2) + ` (${v.length} chars)`
+  return MASK_PREFIX + v.slice(-2) + ' ' + t('misc.kvValueCell.chars', { count: v.length })
 })
 
 const placeholder = computed(() =>
-  props.scope === 'header' ? 'value (e.g. Bearer abc...)' : 'value (literal or ${keyring:name})'
+  props.scope === 'header'
+    ? t('misc.kvValueCell.placeholderHeader')
+    : t('misc.kvValueCell.placeholderValue', { ref: '${keyring:name}' })
 )
 </script>

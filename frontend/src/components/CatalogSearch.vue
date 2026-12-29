@@ -4,14 +4,14 @@
       <input
         v-model="query"
         type="text"
-        placeholder="Search the catalog (e.g. 'github', 'filesystem')…"
+        :placeholder="t('misc.catalogSearch.searchPlaceholder')"
         class="input input-bordered flex-1"
         data-test="catalog-search-input"
       />
     </div>
 
     <div v-if="loading" class="flex items-center gap-2 py-4 text-base-content/70" data-test="catalog-loading">
-      <span class="loading loading-spinner loading-sm" /> Searching the catalog…
+      <span class="loading loading-spinner loading-sm" /> {{ t('misc.catalogSearch.searching') }}
     </div>
 
     <div v-else-if="error" class="alert alert-error text-sm" data-test="catalog-error">{{ error }}</div>
@@ -28,7 +28,7 @@
         <!-- Popular first when it has entries (popularity if available), then the
              curated Official list (Spec 109 D35, amends Spec 110 FR-005). -->
         <div v-if="sections.popular.length > 0" data-test="catalog-section-popular">
-          <h4 class="font-semibold text-sm text-base-content/70 mb-2">Popular</h4>
+          <h4 class="font-semibold text-sm text-base-content/70 mb-2">{{ t('misc.catalogSearch.popular') }}</h4>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-6">
             <CatalogResultCard
               v-for="r in sections.popular"
@@ -42,7 +42,7 @@
           </div>
         </div>
         <div v-if="sections.official.length > 0" data-test="catalog-section-official">
-          <h4 class="font-semibold text-sm text-base-content/70 mb-2">Official</h4>
+          <h4 class="font-semibold text-sm text-base-content/70 mb-2">{{ t('misc.catalogSearch.official') }}</h4>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <CatalogResultCard
               v-for="r in sections.official"
@@ -56,13 +56,13 @@
           </div>
         </div>
         <div v-if="sections.official.length === 0 && sections.popular.length === 0" class="text-sm text-base-content/60 py-4">
-          Nothing to browse yet.
+          {{ t('misc.catalogSearch.nothingToBrowse') }}
         </div>
       </template>
 
       <template v-else>
         <p class="text-sm text-base-content/70 mb-3" data-test="catalog-results-count">
-          {{ results.length }} result{{ results.length === 1 ? '' : 's' }}
+          {{ t('misc.catalogSearch.resultsCount', { count: results.length }) }}
         </p>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
           <CatalogResultCard
@@ -82,7 +82,7 @@
     <dialog ref="secretsDialogEl" class="modal" data-test="catalog-secrets-dialog">
       <div class="modal-box">
         <h3 class="font-bold text-lg mb-1">{{ pendingResult?.title }}</h3>
-        <p class="text-sm text-base-content/70 mb-4">This server needs a few values before it can run.</p>
+        <p class="text-sm text-base-content/70 mb-4">{{ t('misc.catalogSearch.needsValues') }}</p>
         <div class="space-y-3">
           <SecretToggle
             v-for="input in pendingResult?.required_inputs || []"
@@ -100,7 +100,7 @@
         <div v-if="addError" class="alert alert-error text-sm mt-3" data-test="catalog-add-error">{{ addError }}</div>
         <div class="modal-action">
           <button type="button" class="btn btn-ghost" data-test="catalog-secrets-cancel" @click="closeSecretsDialog">
-            Cancel
+            {{ t('common.actions.cancel') }}
           </button>
           <button
             type="button"
@@ -109,7 +109,7 @@
             data-test="catalog-secrets-confirm"
             @click="confirmAdd"
           >
-            Add to MCPProxy
+            {{ t('misc.catalogSearch.addToMcpProxy') }}
           </button>
         </div>
       </div>
@@ -120,6 +120,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted, defineComponent, h } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import type { CatalogResult, CatalogSections, CatalogSourceError } from '@/types'
 import SecretToggle from '@/components/SecretToggle.vue'
@@ -130,6 +131,7 @@ import { serverDetailPath } from '@/utils/serverRoute'
 const props = defineProps<{ source?: string }>()
 const emit = defineEmits<{ added: [name: string] }>()
 const router = useRouter()
+const { t } = useI18n()
 
 const query = ref('')
 const loading = ref(false)
@@ -143,8 +145,8 @@ const unavailable = ref<CatalogSourceError[]>([])
 const unavailableLines = computed(() =>
   unavailable.value.map((u) =>
     u.fallback === 'cached_listing'
-      ? `${u.source}: live search unavailable (${u.reason}); showing matches from its cached list`
-      : `${u.source} (${u.reason}) unavailable`
+      ? t('misc.catalogSearch.cachedUnavailable', { source: u.source, reason: u.reason })
+      : t('misc.catalogSearch.unavailable', { source: u.source, reason: u.reason })
   )
 )
 const addingKey = ref<string | null>(null)
@@ -171,7 +173,7 @@ async function runSearch() {
   try {
     const resp = await api.catalogSearch({ q: query.value, source: props.source })
     if (!resp.success || !resp.data) {
-      error.value = resp.error || 'Search failed'
+      error.value = resp.error || t('misc.catalogSearch.searchFailed')
       results.value = []
       sections.value = null
       return
@@ -180,7 +182,7 @@ async function runSearch() {
     sections.value = resp.data.sections
     unavailable.value = resp.data.unavailable || []
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Search failed'
+    error.value = e instanceof Error ? e.message : t('misc.catalogSearch.searchFailed')
   } finally {
     loading.value = false
   }
@@ -275,7 +277,7 @@ async function confirmAdd() {
       await rollbackSecrets(writtenRefs)
     }
   } catch (e) {
-    addError.value = e instanceof Error ? e.message : 'Failed to add server'
+    addError.value = e instanceof Error ? e.message : t('misc.catalogSearch.addServerFailed')
   } finally {
     confirming.value = false
   }
@@ -295,7 +297,7 @@ async function addResult(result: CatalogResult, key: string, env: Record<string,
       emit('added', res.server.name)
       return true
     }
-    addError.value = res.error || 'Failed to add server'
+    addError.value = res.error || t('misc.catalogSearch.addServerFailed')
     return false
   } finally {
     addingKey.value = null
@@ -322,7 +324,7 @@ async function openPreviouslyAdded(result: CatalogResult): Promise<void> {
   }
   const response = await api.getServers()
   if (!response.success || !response.data) {
-    addError.value = response.error || 'Could not resolve the installed server. Refresh and try again.'
+    addError.value = response.error || t('misc.catalogSearch.resolveFailed')
     return
   }
   const target = installTarget(result)
@@ -335,8 +337,8 @@ async function openPreviouslyAdded(result: CatalogResult): Promise<void> {
     return
   }
   addError.value = matches.length === 0
-    ? 'This catalog entry is marked added, but MCPProxy could not identify one visible installed server. Open it from Servers.'
-    : 'More than one installed server matches this catalog entry. Open the intended server from Servers.'
+    ? t('misc.catalogSearch.notIdentified')
+    : t('misc.catalogSearch.multipleMatches')
 }
 
 // formatCount renders a popularity count compactly: 950, 1.2k, 21k, 1.2M.
@@ -353,7 +355,7 @@ function popularityLabel(r: CatalogResult): string {
   const p = r.popularity
   if (!p) return ''
   if (p.stars && p.stars > 0) return `★ ${formatCount(p.stars)}`
-  if (p.installs && p.installs > 0) return `${formatCount(p.installs)} installs`
+  if (p.installs && p.installs > 0) return t('misc.catalogSearch.installs', { count: formatCount(p.installs) })
   return ''
 }
 
@@ -388,7 +390,7 @@ const CatalogResultCard = defineComponent({
                 h('p', { class: 'text-xs text-base-content/60 font-mono truncate' }, r.id),
                 r.publisher || popularityLabel(r)
                   ? h('p', { class: 'text-xs text-base-content/60 mt-0.5 flex gap-2' }, [
-                      r.publisher ? h('span', { class: 'truncate', 'data-test': 'catalog-result-publisher' }, `by ${r.publisher}`) : null,
+                      r.publisher ? h('span', { class: 'truncate', 'data-test': 'catalog-result-publisher' }, t('misc.catalogSearch.byPublisher', { publisher: r.publisher })) : null,
                       popularityLabel(r) ? h('span', { class: 'shrink-0', 'data-test': 'catalog-result-popularity' }, popularityLabel(r)) : null,
                     ])
                   : null,
@@ -398,9 +400,9 @@ const CatalogResultCard = defineComponent({
                 // source is official, so it carried no signal; the Official
                 // section heading says it once. Verified means the publisher
                 // owns the source repository (D37.5).
-                r.verified ? h('span', { class: 'badge badge-sm badge-success' }, 'Verified') : null,
+                r.verified ? h('span', { class: 'badge badge-sm badge-success' }, t('misc.catalogSearch.verified')) : null,
                 r.from_cache
-                  ? h('span', { class: 'badge badge-sm badge-warning badge-outline', title: 'The source\u2019s live search is unavailable; this entry is from its cached list.', 'data-test': `catalog-from-cache-${r.source}-${r.id}` }, 'From cached list')
+                  ? h('span', { class: 'badge badge-sm badge-warning badge-outline', title: t('misc.catalogSearch.fromCacheTitle'), 'data-test': `catalog-from-cache-${r.source}-${r.id}` }, t('misc.catalogSearch.fromCache'))
                   : null,
                 h('span', { class: 'badge badge-sm badge-ghost' }, r.transport),
               ]),
@@ -432,7 +434,7 @@ const CatalogResultCard = defineComponent({
                     void openPreviouslyAdded(r)
                   },
                 },
-                added ? 'Added ✓ · Open' : cardProps.busy ? 'Adding…' : 'Add to MCPProxy'
+                added ? t('misc.catalogSearch.addedOpen') : cardProps.busy ? t('misc.catalogSearch.adding') : t('misc.catalogSearch.addToMcpProxy')
               ),
             ]),
           ]),

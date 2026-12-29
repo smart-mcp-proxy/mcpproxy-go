@@ -1,0 +1,104 @@
+{
+  "signatureDegraded": {
+    "title": "Автоодобрение в режиме сканирования приостановлено",
+    "openReview": "Открыть проверку"
+  },
+  "gettingStarted": {
+    "title": "Начало работы",
+    "description": "В MCPProxy пока нет серверов. Добавьте сервер и подключите AI-клиент, чтобы начать использовать инструменты через прокси.",
+    "addServerStep": "1. Добавьте сервер",
+    "addServer": "Добавить сервер",
+    "connectClientStep": "2. Подключите клиент",
+    "connectClient": "Подключить клиент",
+    "clientConnected": "подключено",
+    "runWizard": "Запустить мастер настройки"
+  },
+  "fleet": {
+    "serversUnavailable": "Серверы недоступны",
+    "loading": "Загрузка серверов…",
+    "usableToolsLabel": {
+      "one": "доступный инструмент",
+      "few": "доступных инструмента",
+      "many": "доступных инструментов",
+      "other": "доступного инструмента"
+    },
+    "routingMode": "Режим маршрутизации:",
+    "restartPending": "Ожидает перезапуска: /mcp будет обслуживать {mode} после следующего запуска"
+  },
+  "shortcuts": {
+    "connectClients": "Подключить клиентов",
+    "importFromConfigs": "Импорт из конфигураций клиентов",
+    "recentSessions": "Недавние сессии",
+    "addServer": "Добавить сервер",
+    "browseCatalog": "Открыть каталог"
+  },
+  "securityScan": {
+    "title": "Проверка безопасности",
+    "runFirstScan": "Запустите первое сканирование",
+    "issues": "{count} проблема | {count} проблемы | {count} проблем | {count} проблемы",
+    "openScan": "Открыть проверку безопасности"
+  },
+  "tokenSavings": {
+    "title": "Экономия токенов",
+    "smallerContext": "меньше контекста инструментов на запрос",
+    "estimate": "оценка",
+    "showDetailsAria": "Показать детали экономии токенов",
+    "detailsTitle": "Детали экономии токенов",
+    "saved": "{amount} сэкономлено",
+    "savedEstimate": "{amount} сэкономлено · оценка",
+    "tokensSavedPerRequest": "Токенов сэкономлено / запрос",
+    "reduction": "сокращение на {percent}%",
+    "fullToolList": "Полный список инструментов",
+    "allServers": "Все серверы",
+    "typicalQuery": "Типичный запрос",
+    "bm25Result": "Результат BM25",
+    "explainer": "Оценка экономии на запрос: сколько токенов заняло бы размещение всех определений upstream-инструментов в контексте агента минус то, что retrieve_tools возвращает на один запрос. Это свойство текущего каталога инструментов, поэтому оно меняется при добавлении, удалении или переподключении серверов, а не с каждым вызовом.",
+    "estimateTitle": "Вызов retrieve_tools ещё не наблюдался — это смоделированная оценка по текущему каталогу инструментов, а не измеренное среднее"
+  },
+  "topology": {
+    "toggle": "Топология: клиенты, прокси и серверы",
+    "aiAgents": "AI-агенты",
+    "connected": "Подключено",
+    "available": "Доступны: {names}",
+    "noClients": "Клиенты не обнаружены",
+    "active": "активен",
+    "stopped": "остановлен",
+    "dockerActive": "Изоляция Docker активна",
+    "dockerDisabled": "Изоляция Docker отключена — включите Docker, чтобы защитить систему",
+    "quarantineActive": "Защита карантином активна",
+    "quarantineDisabled": "Карантин отключён — включите его для защиты от атак с внедрением промптов",
+    "activityLog": "Журнал активности",
+    "upstreamServers": "Upstream-серверы",
+    "connectedLower": "подключено",
+    "toolsAvailable": "инструментов доступно",
+    "disabled": "{count} отключён | {count} отключено | {count} отключено | {count} отключено",
+    "inQuarantine": "в карантине",
+    "uptime": {
+      "online": "онлайн",
+      "seconds": "{total} с работы",
+      "minutes": "{total} мин работы",
+      "hours": "{total} ч работы",
+      "days": "{total} дн. работы"
+    }
+  },
+  "hints": {
+    "cli": {
+      "title": "CLI-команды для управления MCPProxy",
+      "description": "Полезные команды для работы с MCPProxy",
+      "viewAllServers": "Просмотр всех серверов",
+      "searchTools": "Поиск инструментов",
+      "connectClients": "Подключение к AI-клиентам"
+    },
+    "agents": {
+      "title": "Использование MCPProxy с LLM-агентами",
+      "description": "Подключите Claude или других LLM-агентов к MCPProxy",
+      "promptsTitle": "Примеры промптов для LLM",
+      "prompt1": "Найди инструменты для работы с GitHub issues на всех моих MCP-серверах",
+      "prompt2": "Перечисли все доступные MCP-серверы и их состояние подключения",
+      "prompt3": "Добавь новый MCP-сервер из npm-пакета {'@'}modelcontextprotocol/server-filesystem",
+      "prompt4": "Покажи статистику по самым часто используемым инструментам",
+      "claudeTitle": "Настройка Claude Desktop",
+      "claudeText": "Добавьте MCPProxy в конфигурацию Claude Desktop:"
+    }
+  }
+}

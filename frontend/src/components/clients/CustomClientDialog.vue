@@ -1,61 +1,65 @@
 <template>
-  <BaseDialog :open="open" title="Add other client" test-id="custom-client-dialog" @close="emit('close')">
+  <BaseDialog :open="open" :title="t('clients.customDialog.title')" test-id="custom-client-dialog" @close="emit('close')">
     <p class="text-sm opacity-70">
-      For a client MCPProxy cannot configure itself. It gets its own credential, bound to a profile, that you paste into the client's MCP configuration.
-      The credential never carries the admin API key.
+      {{ t('clients.customDialog.intro') }}
     </p>
     <form class="space-y-3" @submit.prevent="submit">
       <div class="form-control">
-        <label class="label" for="custom-client-id"><span class="label-text font-medium">Client id</span></label>
+        <label class="label" for="custom-client-id"><span class="label-text font-medium">{{ t('clients.customDialog.clientId') }}</span></label>
         <input
           id="custom-client-id"
           v-model.trim="form.id"
           class="input input-bordered input-sm w-full"
           :class="fieldError('id') && 'input-error'"
           placeholder="dev-laptop"
+          data-i18n-ignore
           maxlength="56"
           autocomplete="off"
           data-test="custom-client-id"
         />
         <span v-if="fieldError('id')" class="text-error text-xs mt-1" data-test="custom-client-id-error">{{ fieldError('id') }}</span>
-        <span v-else class="text-xs opacity-70 mt-1">Lower-case letters, digits, '-' or '_'; start with a letter or digit; at most 56 characters.</span>
+        <span v-else class="text-xs opacity-70 mt-1">{{ t('clients.customDialog.idHint') }}</span>
       </div>
       <div class="form-control">
-        <label class="label" for="custom-client-name"><span class="label-text font-medium">Display name (optional)</span></label>
+        <label class="label" for="custom-client-name"><span class="label-text font-medium">{{ t('clients.customDialog.displayName') }}</span></label>
         <input id="custom-client-name" v-model="form.display_name" class="input input-bordered input-sm w-full" data-test="custom-client-name" />
       </div>
       <div class="form-control">
-        <label class="label" for="custom-client-profile"><span class="label-text font-medium">Profile</span></label>
+        <label class="label" for="custom-client-profile"><span class="label-text font-medium">{{ t('clients.customDialog.profile') }}</span></label>
         <select id="custom-client-profile" v-model="form.profile" class="select select-bordered select-sm w-full" data-test="custom-client-profile" @change="onProfileChange">
-          <option value="">All servers</option>
+          <option value="">{{ t('clients.customDialog.allServers') }}</option>
           <option v-for="profile in profiles.profiles" :key="profile.name" :value="profile.name">{{ profile.title || profile.name }}{{ profile.title ? ` (${profile.name})` : '' }}</option>
         </select>
       </div>
       <fieldset class="form-control">
-        <legend class="label-text font-medium mb-1">Mode</legend>
-        <label class="label cursor-pointer justify-start gap-2"><input v-model="form.mode" type="radio" class="radio radio-sm" value="locked" :disabled="!form.profile" data-test="custom-client-mode-locked" /><span class="label-text">Locked &mdash; the client cannot switch profile</span></label>
-        <label class="label cursor-pointer justify-start gap-2"><input v-model="form.mode" type="radio" class="radio radio-sm" value="switchable" data-test="custom-client-mode-switchable" /><span class="label-text">Switchable</span></label>
+        <legend class="label-text font-medium mb-1">{{ t('clients.customDialog.mode') }}</legend>
+        <label class="label cursor-pointer justify-start gap-2"><input v-model="form.mode" type="radio" class="radio radio-sm" value="locked" :disabled="!form.profile" data-test="custom-client-mode-locked" /><span class="label-text">{{ t('clients.customDialog.modeLocked') }}</span></label>
+        <label class="label cursor-pointer justify-start gap-2"><input v-model="form.mode" type="radio" class="radio radio-sm" value="switchable" data-test="custom-client-mode-switchable" /><span class="label-text">{{ t('clients.customDialog.switchable') }}</span></label>
       </fieldset>
       <div class="form-control">
-        <label class="label" for="custom-client-expiry"><span class="label-text font-medium">Expires in</span></label>
+        <label class="label" for="custom-client-expiry"><span class="label-text font-medium">{{ t('clients.customDialog.expiresIn') }}</span></label>
         <select id="custom-client-expiry" v-model="form.expires_in" class="select select-bordered select-sm w-full" data-test="custom-client-expiry">
-          <option value="30d">30 days</option>
-          <option value="90d">90 days</option>
-          <option value="180d">180 days</option>
-          <option value="365d">365 days</option>
+          <option value="30d">{{ t('clients.customDialog.days', { count: 30 }, 30) }}</option>
+          <option value="90d">{{ t('clients.customDialog.days', { count: 90 }, 90) }}</option>
+          <option value="180d">{{ t('clients.customDialog.days', { count: 180 }, 180) }}</option>
+          <option value="365d">{{ t('clients.customDialog.days', { count: 365 }, 365) }}</option>
         </select>
       </div>
       <GuardRefusal v-if="guard" :refusal="guard" @navigate="emit('close')" />
       <div v-else-if="conflict" role="alert" class="alert alert-error text-sm flex-col items-start" data-test="custom-client-conflict">
         <span>{{ conflict.message }}</span>
-        <span class="text-xs">Revoke or delete token <code>{{ conflict.conflicting_token }}</code>, then add the client again.</span>
+        <span class="text-xs">
+          <i18n-t keypath="clients.customDialog.conflict" scope="parent">
+            <template #token><code>{{ conflict.conflicting_token }}</code></template>
+          </i18n-t>
+        </span>
       </div>
       <div v-else-if="generalError" role="alert" class="alert alert-error text-sm" data-test="custom-client-error">{{ generalError }}</div>
       <div class="modal-action">
-        <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">Cancel</button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">{{ t('common.actions.cancel') }}</button>
         <button type="submit" class="btn btn-primary btn-sm" :disabled="busy || !form.id" data-test="custom-client-submit">
           <span v-if="busy" class="loading loading-spinner loading-xs" />
-          Add client
+          {{ t('clients.customDialog.addClient') }}
         </button>
       </div>
     </form>
@@ -64,6 +68,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/BaseDialog.vue'
 import GuardRefusal from '@/components/GuardRefusal.vue'
 import api from '@/services/api'
@@ -78,6 +83,7 @@ import type { ApiError } from '@/services/api'
 const props = defineProps<{ open: boolean; initialProfile?: string }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'created', result: CustomClientResponse): void }>()
 const profiles = useProfilesStore()
+const { t } = useI18n()
 const busy = ref(false)
 const error = ref<ApiError | null>(null)
 const form = reactive({ id: '', display_name: '', profile: '', mode: 'switchable' as 'locked' | 'switchable', expires_in: '365d' })

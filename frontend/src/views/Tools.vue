@@ -3,17 +3,17 @@
     <!-- Page Header -->
     <div class="flex flex-wrap justify-between items-start gap-4">
       <div>
-        <h1 class="text-3xl font-bold">Tools</h1>
-        <p class="text-base-content/70 mt-1">Monitor and edit all individual tools</p>
+        <h1 class="text-3xl font-bold">{{ t('tools.view.title') }}</h1>
+        <p class="text-base-content/70 mt-1">{{ t('tools.view.subtitle') }}</p>
       </div>
       <div class="flex items-center gap-3">
         <div v-if="stats" class="badge badge-outline badge-lg">
-          {{ stats.total }} tools
+          {{ t('tools.view.toolsBadge', { count: stats.total }, stats.total) }}
         </div>
         <!-- Spec 134 FR-055: grouped by server (default) or today's flat table.
              Two real buttons, so Tab and Enter or Space switch it; the choice is
              stored in the browser. -->
-        <div class="join" role="group" aria-label="Layout" data-test="tools-layout">
+        <div class="join" role="group" :aria-label="t('tools.view.layoutAria')" data-test="tools-layout">
           <button
             v-for="option in LAYOUT_OPTIONS"
             :key="option.value"
@@ -24,7 +24,7 @@
             @click="setLayout(option.value)"
           >{{ option.label }}</button>
         </div>
-        <button @click="loadTools" class="btn btn-sm btn-outline min-h-11 sm:min-h-8" :disabled="loading" aria-label="Refresh tools" title="Refresh tools" data-test="tools-refresh">
+        <button @click="loadTools" class="btn btn-sm btn-outline min-h-11 sm:min-h-8" :disabled="loading" :aria-label="t('tools.view.refresh')" :title="t('tools.view.refresh')" data-test="tools-refresh">
           <svg class="w-4 h-4" :class="{ 'animate-spin': loading }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
           </svg>
@@ -41,7 +41,7 @@
         data-test="stat-total"
         @click="selectStatCard('total')"
       >
-        <div class="stat-title">Total</div>
+        <div class="stat-title">{{ t('tools.view.statTotal') }}</div>
         <div class="stat-value text-2xl">{{ stats.total }}</div>
       </button>
       <button
@@ -50,7 +50,7 @@
         data-test="stat-enabled"
         @click="selectStatCard('enabled')"
       >
-        <div class="stat-title">Enabled</div>
+        <div class="stat-title">{{ t('tools.view.statEnabled') }}</div>
         <div class="stat-value text-2xl text-success">{{ stats.enabled }}</div>
       </button>
       <button
@@ -59,7 +59,7 @@
         data-test="stat-disabled"
         @click="selectStatCard('disabled')"
       >
-        <div class="stat-title">Disabled</div>
+        <div class="stat-title">{{ t('tools.view.statDisabled') }}</div>
         <div class="stat-value text-2xl text-warning">{{ stats.disabled }}</div>
       </button>
       <!-- Spec 109 FR-027: this card is a link to the review queue, not an
@@ -70,7 +70,7 @@
         class="stat text-left transition-colors hover:bg-base-200/60"
         data-test="stat-pending"
       >
-        <div class="stat-title">Needs review</div>
+        <div class="stat-title">{{ t('tools.view.statNeedsReview') }}</div>
         <div class="stat-value text-2xl" :class="stats.pending_approval > 0 ? 'text-error' : ''">
           {{ stats.pending_approval }}
         </div>
@@ -83,8 +83,8 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
       </svg>
       <div>
-        <div class="font-medium">Partial results — some servers could not be read</div>
-        <div class="text-sm">Failed servers: {{ failedServers.join(', ') }}</div>
+        <div class="font-medium">{{ t('tools.view.partialResults') }}</div>
+        <div class="text-sm">{{ t('tools.view.failedServers', { servers: failedServers.join(', ') }) }}</div>
       </div>
     </div>
 
@@ -99,7 +99,7 @@
                because GET /tools takes one subject at a time. -->
           <div v-if="viewAsAvailable" class="form-control min-w-[160px]">
             <label class="label py-1" for="tools-view-as">
-              <span class="label-text text-xs">View as</span>
+              <span class="label-text text-xs">{{ t('tools.view.viewAs') }}</span>
             </label>
             <select
               id="tools-view-as"
@@ -108,11 +108,11 @@
               data-test="tools-view-as-select"
               @change="pickViewAs(($event.target as HTMLSelectElement).value)"
             >
-              <option value="">Nobody (all tools)</option>
-              <optgroup v-if="!isTenant && clientOptions.length > 0" label="Clients">
+              <option value="">{{ t('tools.view.nobody') }}</option>
+              <optgroup v-if="!isTenant && clientOptions.length > 0" :label="t('tools.view.clientsGroup')">
                 <option v-for="client in clientOptions" :key="client.id" :value="`client:${client.id}`">{{ client.display_name }}</option>
               </optgroup>
-              <optgroup v-if="profilesStore.profiles.length > 0" label="Profiles">
+              <optgroup v-if="profilesStore.profiles.length > 0" :label="t('tools.view.profilesGroup')">
                 <option v-for="profile in profilesStore.profiles" :key="profile.name" :value="`profile:${profile.name}`">{{ profile.title || profile.name }}</option>
               </optgroup>
               <option v-if="viewAsSelectOrphan" :value="viewAsSelectValue">{{ viewAsSelectOrphan }}</option>
@@ -122,13 +122,13 @@
           <!-- Search -->
           <div class="form-control flex-1 min-w-[200px]">
             <label class="label py-1">
-              <span class="label-text text-xs">Search</span>
+              <span class="label-text text-xs">{{ t('tools.view.search') }}</span>
             </label>
             <div class="relative">
               <input
                 v-model="searchQuery"
                 type="text"
-                placeholder="Search by name, description, or server..."
+                :placeholder="t('tools.view.searchPlaceholder')"
                 class="input input-bordered input-sm w-full pl-8"
                 data-test="tools-search"
               />
@@ -141,10 +141,10 @@
           <!-- Server filter -->
           <div class="form-control min-w-[140px]">
             <label class="label py-1">
-              <span class="label-text text-xs">Server</span>
+              <span class="label-text text-xs">{{ t('tools.view.server') }}</span>
             </label>
-            <select v-model="filterServer" class="select select-bordered select-sm" aria-label="Filter by server" data-test="filter-server">
-              <option value="">All Servers</option>
+            <select v-model="filterServer" class="select select-bordered select-sm" :aria-label="t('tools.view.filterByServer')" data-test="filter-server">
+              <option value="">{{ t('tools.view.allServers') }}</option>
               <option v-for="srv in availableServers" :key="srv" :value="srv">{{ srv }}</option>
             </select>
           </div>
@@ -152,7 +152,7 @@
           <!-- Spec 134 FR-056: shortcut for every row that carries a label. -->
           <label class="label cursor-pointer gap-2 py-1 min-h-11 sm:min-h-0 self-end">
             <input v-model="onlyExceptions" type="checkbox" class="checkbox checkbox-sm" data-test="tools-only-exceptions" />
-            <span class="label-text text-sm">Only exceptions</span>
+            <span class="label-text text-sm">{{ t('tools.view.onlyExceptions') }}</span>
           </label>
 
           <button
@@ -162,11 +162,11 @@
             aria-controls="tools-more-filters"
             data-test="tools-more-filters-toggle"
             @click="moreFiltersOpen = !moreFiltersOpen"
-          >More filters<span v-if="advancedFilterCount > 0" class="badge badge-sm ml-1">{{ advancedFilterCount }}</span></button>
+          >{{ t('tools.view.moreFilters') }}<span v-if="advancedFilterCount > 0" class="badge badge-sm ml-1">{{ advancedFilterCount }}</span></button>
 
           <!-- Clear Filters -->
           <button v-if="hasActiveFilters" @click="clearFilters" class="btn btn-sm btn-outline min-h-11 sm:min-h-8">
-            Clear Filters
+            {{ t('tools.view.clearFilters') }}
           </button>
         </div>
 
@@ -178,13 +178,13 @@
           <!-- Status filter -->
           <div class="form-control min-w-[130px]">
             <label class="label py-1">
-              <span class="label-text text-xs">Status</span>
+              <span class="label-text text-xs">{{ t('tools.view.status') }}</span>
             </label>
-            <select v-model="filterStatus" class="select select-bordered select-sm" aria-label="Filter by status" data-test="filter-status">
-              <option value="">All</option>
-              <option value="enabled">Enabled</option>
-              <option value="disabled">Disabled</option>
-              <option value="config_denied">Config Denied</option>
+            <select v-model="filterStatus" class="select select-bordered select-sm" :aria-label="t('tools.view.filterByStatus')" data-test="filter-status">
+              <option value="">{{ t('tools.view.all') }}</option>
+              <option value="enabled">{{ t('tools.details.enabled') }}</option>
+              <option value="disabled">{{ t('tools.details.disabled') }}</option>
+              <option value="config_denied">{{ t('tools.view.configDenied') }}</option>
             </select>
           </div>
 
@@ -194,38 +194,38 @@
                alias for `?tier=` for old bookmarks/links. -->
           <div class="form-control min-w-[120px]">
             <label class="label py-1">
-              <span class="label-text text-xs">Tier</span>
+              <span class="label-text text-xs">{{ t('tools.details.tier') }}</span>
             </label>
-            <select v-model="filterTier" class="select select-bordered select-sm" aria-label="Filter by tier" data-test="filter-tier">
-              <option value="">All</option>
-              <option value="read">Read</option>
-              <option value="write">Write</option>
-              <option value="destructive">Destructive</option>
-              <option value="unannotated">Unannotated</option>
+            <select v-model="filterTier" class="select select-bordered select-sm" :aria-label="t('tools.view.filterByTier')" data-test="filter-tier">
+              <option value="">{{ t('tools.view.all') }}</option>
+              <option value="read">{{ t('tools.view.tierRead') }}</option>
+              <option value="write">{{ t('tools.view.tierWrite') }}</option>
+              <option value="destructive">{{ t('tools.view.tierDestructive') }}</option>
+              <option value="unannotated">{{ t('tools.view.tierUnannotated') }}</option>
             </select>
           </div>
 
           <!-- Approval filter -->
           <div class="form-control min-w-[120px]">
             <label class="label py-1">
-              <span class="label-text text-xs">Approval</span>
+              <span class="label-text text-xs">{{ t('tools.details.approval') }}</span>
             </label>
             <!-- Spec 109 FR-027: one review-state vocabulary everywhere
                  (Web/macOS/CLI/review payload) — no "awaiting" (it duplicated
                  pending+changed with a different name). -->
-            <select v-model="filterApproval" class="select select-bordered select-sm" aria-label="Filter by approval state" data-test="filter-approval">
-              <option value="">All</option>
-              <option value="approved">Approved</option>
-              <option value="pending">New, needs review</option>
-              <option value="changed">Changed, needs review</option>
+            <select v-model="filterApproval" class="select select-bordered select-sm" :aria-label="t('tools.view.filterByApproval')" data-test="filter-approval">
+              <option value="">{{ t('tools.view.all') }}</option>
+              <option value="approved">{{ t('tools.view.approvalApproved') }}</option>
+              <option value="pending">{{ t('tools.view.approvalPending') }}</option>
+              <option value="changed">{{ t('tools.view.approvalChanged') }}</option>
             </select>
           </div>
 
           <!-- Callable filter (administrator View as only; page-local, no URL
                parameter): it narrows the rows already loaded. -->
           <div v-if="viewAsAdmin" class="form-control" data-test="tools-show-filter-wrap">
-            <span class="label py-1"><span class="label-text text-xs">Show</span></span>
-            <div class="join" role="group" aria-label="Show tools" data-test="tools-show-filter">
+            <span class="label py-1"><span class="label-text text-xs">{{ t('tools.view.show') }}</span></span>
+            <div class="join" role="group" :aria-label="t('tools.view.showTools')" data-test="tools-show-filter">
               <button
                 v-for="option in SHOW_OPTIONS"
                 :key="option.value"
@@ -254,14 +254,14 @@
 
         <!-- Active filter chips -->
         <div v-if="hasActiveFilters" class="flex flex-wrap gap-2 mt-2 pt-2 border-t border-base-300">
-          <span class="text-xs text-base-content/60">Active filters:</span>
-          <span v-if="searchQuery" class="badge badge-sm badge-outline">Search: {{ searchQuery }}</span>
-          <span v-if="filterServer" class="badge badge-sm badge-outline">Server: {{ filterServer }}</span>
-          <span v-if="filterStatus" class="badge badge-sm badge-outline">Status: {{ filterStatus }}</span>
-          <span v-if="filterTier" class="badge badge-sm badge-outline">Tier: {{ filterTier }}</span>
-          <span v-if="filterApproval" class="badge badge-sm badge-outline">Approval: {{ toolApprovalLabel(filterApproval) }}</span>
-          <span v-if="onlyExceptions" class="badge badge-sm badge-outline">Only exceptions</span>
-          <span v-if="viewAsAdmin && showFilter !== 'all'" class="badge badge-sm badge-outline">Show: {{ showFilter === 'callable' ? 'Callable' : 'Not callable' }}</span>
+          <span class="text-xs text-base-content/60">{{ t('tools.view.activeFilters') }}</span>
+          <span v-if="searchQuery" class="badge badge-sm badge-outline">{{ t('tools.view.chipSearch', { value: searchQuery }) }}</span>
+          <span v-if="filterServer" class="badge badge-sm badge-outline">{{ t('tools.view.chipServer', { value: filterServer }) }}</span>
+          <span v-if="filterStatus" class="badge badge-sm badge-outline">{{ t('tools.view.chipStatus', { value: filterStatus }) }}</span>
+          <span v-if="filterTier" class="badge badge-sm badge-outline">{{ t('tools.view.chipTier', { value: filterTier }) }}</span>
+          <span v-if="filterApproval" class="badge badge-sm badge-outline">{{ t('tools.view.chipApproval', { value: toolApprovalLabel(filterApproval) }) }}</span>
+          <span v-if="onlyExceptions" class="badge badge-sm badge-outline">{{ t('tools.view.onlyExceptions') }}</span>
+          <span v-if="viewAsAdmin && showFilter !== 'all'" class="badge badge-sm badge-outline">{{ t('tools.view.chipShow', { value: showFilter === 'callable' ? t('tools.view.callable') : t('tools.view.notCallable') }) }}</span>
         </div>
       </div>
     </div>
@@ -274,9 +274,9 @@
         <div class="font-medium" data-test="tools-view-as-summary">{{ viewAsBannerText }}</div>
         <div v-if="disabledServerNote" class="text-sm" data-test="tools-view-as-disabled-note">
           {{ disabledServerNote }}
-          <router-link v-if="disabledServersLink" :to="disabledServersLink" class="link link-primary">See them</router-link>
+          <router-link v-if="disabledServersLink" :to="disabledServersLink" class="link link-primary">{{ t('tools.view.seeThem') }}</router-link>
         </div>
-        <div class="text-xs opacity-80">This is a view of {{ viewAsSubjectLabel }}'s access. Nothing here changes it.</div>
+        <div class="text-xs opacity-80">{{ t('tools.view.viewAsNote', { subject: viewAsSubjectLabel }) }}</div>
       </div>
     </div>
 
@@ -284,7 +284,7 @@
     <!-- Sticky: a selection made far down a long grouped list keeps its bar in view. -->
     <div v-if="selectedKeys.size > 0" class="alert shadow-md sticky top-2 z-20" data-test="tools-batch-bar">
       <div class="flex items-center gap-3 w-full flex-wrap">
-        <span class="font-medium" data-test="tools-selected-count">{{ selectedKeys.size }} tool{{ selectedKeys.size === 1 ? '' : 's' }} selected on {{ selectedServerCount }} server{{ selectedServerCount === 1 ? '' : 's' }}<template v-if="hiddenSelectedCount > 0"> ({{ hiddenSelectedCount }} on other pages)</template></span>
+        <span class="font-medium" data-test="tools-selected-count">{{ t('tools.view.selectedTools', { count: selectedKeys.size, servers: t('tools.view.serversCount', { count: selectedServerCount }, selectedServerCount) }, selectedKeys.size) }}<template v-if="hiddenSelectedCount > 0">{{ ' ' + t('tools.view.otherPages', { total: hiddenSelectedCount }) }}</template></span>
         <button
           @click="batchEnable(true)"
           :disabled="batchLoading || viewAsActive"
@@ -293,7 +293,7 @@
           data-test="batch-enable"
         >
           <span v-if="batchLoading" class="loading loading-spinner loading-xs"></span>
-          Enable selected
+          {{ t('tools.view.enableSelected') }}
         </button>
         <button
           @click="batchEnable(false)"
@@ -303,7 +303,7 @@
           data-test="batch-disable"
         >
           <span v-if="batchLoading" class="loading loading-spinner loading-xs"></span>
-          Disable selected
+          {{ t('tools.view.disableSelected') }}
         </button>
         <button
           @click="batchApproval('approve')"
@@ -313,7 +313,7 @@
           data-test="batch-approve"
         >
           <span v-if="batchLoading" class="loading loading-spinner loading-xs"></span>
-          Approve
+          {{ t('tools.view.approve') }}
         </button>
         <button
           @click="batchApproval('reject')"
@@ -323,10 +323,10 @@
           data-test="batch-reject"
         >
           <span v-if="batchLoading" class="loading loading-spinner loading-xs"></span>
-          Reject
+          {{ t('tools.view.reject') }}
         </button>
         <button @click="selectedKeys.clear()" class="btn btn-sm btn-outline min-h-11 sm:min-h-8 ml-auto" data-test="batch-clear">
-          Clear selection
+          {{ t('tools.view.clearSelection') }}
         </button>
       </div>
     </div>
@@ -337,12 +337,12 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
       </svg>
       <div class="flex-1">
-        <div class="font-medium">Batch action complete: {{ batchResult.succeeded }} succeeded, {{ batchResult.failed }} failed</div>
+        <div class="font-medium">{{ t('tools.view.batchComplete', { succeeded: batchResult.succeeded, failed: batchResult.failed }) }}</div>
         <div v-if="batchResult.failedTools.length > 0" class="text-sm mt-1">
-          Failed: {{ batchResult.failedTools.join(', ') }}
+          {{ t('tools.view.batchFailed', { tools: batchResult.failedTools.join(', ') }) }}
         </div>
       </div>
-      <button @click="batchResult = null" class="btn btn-sm btn-ghost">Dismiss</button>
+      <button @click="batchResult = null" class="btn btn-sm btn-ghost">{{ t('tools.view.dismiss') }}</button>
     </div>
 
     <!-- Table card -->
@@ -351,11 +351,11 @@
         <!-- Spec 108-j J18 (rule 8): GET /tools takes one subject at a time, so
              both applied means no request at all, never one silently dropped. -->
         <div v-if="scopeConflict" class="text-center py-12 px-4 space-y-3" data-test="tools-view-as-conflict">
-          <h2 class="text-lg font-semibold">Tools can view as a client or a profile, not both</h2>
-          <p class="text-sm text-base-content/70">The address names both. Pick the one to keep.</p>
+          <h2 class="text-lg font-semibold">{{ t('tools.view.conflictHeading') }}</h2>
+          <p class="text-sm text-base-content/70">{{ t('tools.view.conflictIntro') }}</p>
           <div class="flex flex-wrap justify-center gap-2">
-            <button type="button" class="btn btn-sm btn-primary" data-test="tools-view-as-keep-client" @click="resolveConflict('client')">View as {{ conflictClientLabel }}</button>
-            <button type="button" class="btn btn-sm btn-primary" data-test="tools-view-as-keep-profile" @click="resolveConflict('profile')">View as {{ conflictProfileLabel }}</button>
+            <button type="button" class="btn btn-sm btn-primary" data-test="tools-view-as-keep-client" @click="resolveConflict('client')">{{ t('tools.view.viewAsLabel', { label: conflictClientLabel }) }}</button>
+            <button type="button" class="btn btn-sm btn-primary" data-test="tools-view-as-keep-profile" @click="resolveConflict('profile')">{{ t('tools.view.viewAsLabel', { label: conflictProfileLabel }) }}</button>
           </div>
         </div>
 
@@ -367,7 +367,7 @@
         <!-- Spec 108-j J19: a refused view-as never blanks the page. -->
         <div v-else-if="scopeError" role="alert" class="alert alert-warning m-4" data-test="tools-scope-error">
           <span>{{ scopeError }}</span>
-          <button type="button" class="btn btn-sm btn-ghost" data-test="tools-scope-error-clear" @click="clearViewAs">Clear filter</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-test="tools-scope-error-clear" @click="clearViewAs">{{ t('tools.view.clearFilter') }}</button>
         </div>
 
         <!-- Error -->
@@ -376,7 +376,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
           <span>{{ error }}</span>
-          <button @click="loadTools" class="btn btn-sm btn-ghost">Retry</button>
+          <button @click="loadTools" class="btn btn-sm btn-ghost">{{ t('common.actions.retry') }}</button>
         </div>
 
         <!-- Empty state -->
@@ -389,7 +389,7 @@
                When a search ran, name the query, the scope it actually covered,
                and a next step. -->
           <div v-if="searchQuery" data-test="tools-empty-search">
-            <p class="text-lg">No tools match "{{ searchQuery }}"</p>
+            <p class="text-lg">{{ t('tools.view.noMatch', { query: searchQuery }) }}</p>
             <!-- Zero scope has TWO causes and they need opposite advice.
                  "Clear your filters" is itself a false claim when there was
                  nothing to filter: with every server quarantined or none
@@ -403,40 +403,38 @@
                  not "there are none". That case gets its own clause instead of a
                  wrong cause. -->
             <p v-if="allTools.length === 0" class="text-sm mt-1">
-              There are no tools in this list to search.<template v-if="partial"> Some servers
-              could not be read, so their tools are missing from it — see the warning above.</template>
+              {{ t('tools.view.noToolsToSearch') }}<template v-if="partial"> {{ t('tools.view.partialNote') }}</template>
             </p>
             <p v-else-if="searchScope.length === 0" class="text-sm mt-1">
-              Nothing was in scope to search — the other active filters excluded every
-              tool before the query ran. Clear them to search the full list.
+              {{ t('tools.view.nothingInScope') }}
             </p>
             <p v-else class="text-sm mt-1">
-              Searched {{ searchScope.length }} tool{{ searchScope.length === 1 ? '' : 's' }}
-              across {{ searchScopeServerCount }} server{{ searchScopeServerCount === 1 ? '' : 's' }}<template v-if="!filterStatus">, disabled tools included</template>.
-              Every word has to match — try fewer words.
+              {{ t('tools.view.searched', { count: searchScope.length, servers: t('tools.view.serversCount', { count: searchScopeServerCount }, searchScopeServerCount) }, searchScope.length) }}<template v-if="!filterStatus">{{ t('tools.view.disabledIncluded') }}</template>.
+              {{ t('tools.view.everyWord') }}
             </p>
             <p v-if="quarantinedServerCount > 0" class="text-sm mt-1">
-              {{ quarantinedServerCount }} quarantined server{{ quarantinedServerCount === 1 ? '' : 's' }}
-              {{ quarantinedServerCount === 1 ? 'is' : 'are' }} not listed here —
-              <router-link to="/review" class="link">review in the Review queue</router-link>.
+              <i18n-t keypath="tools.view.quarantined" :plural="quarantinedServerCount" scope="parent">
+                <template #count>{{ quarantinedServerCount }}</template>
+                <template #link><router-link to="/review" class="link">{{ t('tools.view.reviewQueueLink') }}</router-link></template>
+              </i18n-t>
             </p>
           </div>
           <template v-else-if="viewAsActive && allTools.length === 0">
             <p class="text-lg" data-test="tools-view-as-empty">{{ viewAsEmptyText }}</p>
-            <p class="text-sm mt-1">Clear the filter to see every tool.</p>
+            <p class="text-sm mt-1">{{ t('tools.view.clearFilterHint') }}</p>
           </template>
           <template v-else>
             <p class="text-lg">
-              {{ hasActiveFilters ? 'No matching tools' : 'No tools available' }}
+              {{ hasActiveFilters ? t('tools.view.noMatching') : t('tools.view.noTools') }}
             </p>
             <p class="text-sm mt-1">
-              {{ hasActiveFilters ? 'Try adjusting your filters' : 'Connect MCP servers to see their tools here.' }}
+              {{ hasActiveFilters ? t('tools.view.tryAdjusting') : t('tools.view.connectServers') }}
             </p>
           </template>
           <div class="mt-4 space-x-2">
-            <button v-if="viewAsActive && allTools.length === 0" type="button" class="btn btn-outline btn-sm" @click="clearViewAs">Clear filter</button>
-            <button v-else-if="hasActiveFilters" @click="clearFilters" class="btn btn-outline btn-sm">Clear Filters</button>
-            <router-link v-else to="/servers" class="btn btn-primary btn-sm">Manage Servers</router-link>
+            <button v-if="viewAsActive && allTools.length === 0" type="button" class="btn btn-outline btn-sm" @click="clearViewAs">{{ t('tools.view.clearFilter') }}</button>
+            <button v-else-if="hasActiveFilters" @click="clearFilters" class="btn btn-outline btn-sm">{{ t('tools.view.clearFilters') }}</button>
+            <router-link v-else to="/servers" class="btn btn-primary btn-sm">{{ t('tools.view.manageServers') }}</router-link>
           </div>
         </div>
 
@@ -448,7 +446,7 @@
               <input
                 type="checkbox"
                 class="checkbox checkbox-sm"
-                aria-label="Select all tools on this page"
+                :aria-label="t('tools.view.selectAllAria')"
                 :checked="allPageSelected"
                 :indeterminate="somePageSelected && !allPageSelected"
                 :disabled="viewAsActive"
@@ -456,7 +454,7 @@
                 data-test="tools-select-all"
                 @change="toggleSelectAll"
               />
-              <span>Select all tools on this page<span class="text-base-content/60"> (including collapsed sections)</span></span>
+              <span>{{ t('tools.view.selectAllAria') }}<span class="text-base-content/60">{{ t('tools.view.includingCollapsed') }}</span></span>
             </label>
           </div>
           <ToolGroupSection
@@ -485,7 +483,7 @@
                   <input
                     type="checkbox"
                     class="checkbox checkbox-sm"
-                    aria-label="Select all tools on this page"
+                    :aria-label="t('tools.view.selectAllAria')"
                     :checked="allPageSelected"
                     :indeterminate="somePageSelected && !allPageSelected"
                     :disabled="viewAsActive"
@@ -495,27 +493,27 @@
                   />
                 </th>
                 <th class="cursor-pointer hover:bg-base-200 select-none" tabindex="0" :aria-sort="ariaSort('name')" @click="sortBy('name')" @keydown.enter.prevent="sortBy('name')" @keydown.space.prevent="sortBy('name')">
-                  Tool {{ getSortIndicator('name') }}
+                  {{ t('tools.view.colTool') }} {{ getSortIndicator('name') }}
                 </th>
                 <th class="cursor-pointer hover:bg-base-200 select-none" tabindex="0" :aria-sort="ariaSort('server_name')" @click="sortBy('server_name')" @keydown.enter.prevent="sortBy('server_name')" @keydown.space.prevent="sortBy('server_name')">
-                  Server {{ getSortIndicator('server_name') }}
+                  {{ t('tools.view.colServer') }} {{ getSortIndicator('server_name') }}
                 </th>
-                <th v-if="viewAsAdmin">Access</th>
-                <th :class="viewAsAdmin ? 'hidden lg:table-cell' : ''">Description</th>
+                <th v-if="viewAsAdmin">{{ t('tools.details.access') }}</th>
+                <th :class="viewAsAdmin ? 'hidden lg:table-cell' : ''">{{ t('tools.details.description') }}</th>
                 <th :class="viewAsAdmin ? 'hidden lg:table-cell' : ''" class="cursor-pointer hover:bg-base-200 select-none" tabindex="0" :aria-sort="ariaSort('tier')" @click="sortBy('tier')" @keydown.enter.prevent="sortBy('tier')" @keydown.space.prevent="sortBy('tier')">
-                  Tier {{ getSortIndicator('tier') }}
+                  {{ t('tools.details.tier') }} {{ getSortIndicator('tier') }}
                 </th>
                 <th class="cursor-pointer hover:bg-base-200 select-none" tabindex="0" :aria-sort="ariaSort('approval_status')" @click="sortBy('approval_status')" @keydown.enter.prevent="sortBy('approval_status')" @keydown.space.prevent="sortBy('approval_status')">
-                  Approval {{ getSortIndicator('approval_status') }}
+                  {{ t('tools.details.approval') }} {{ getSortIndicator('approval_status') }}
                 </th>
                 <th class="cursor-pointer hover:bg-base-200 select-none" tabindex="0" :aria-sort="ariaSort('enabled')" @click="sortBy('enabled')" @keydown.enter.prevent="sortBy('enabled')" @keydown.space.prevent="sortBy('enabled')">
-                  Enabled {{ getSortIndicator('enabled') }}
+                  {{ t('tools.view.colEnabled') }} {{ getSortIndicator('enabled') }}
                 </th>
                 <th class="cursor-pointer hover:bg-base-200 select-none" tabindex="0" :aria-sort="ariaSort('usage')" @click="sortBy('usage')" @keydown.enter.prevent="sortBy('usage')" @keydown.space.prevent="sortBy('usage')">
-                  Usage {{ getSortIndicator('usage') }}
+                  {{ t('tools.view.colUsage') }} {{ getSortIndicator('usage') }}
                 </th>
                 <th class="cursor-pointer hover:bg-base-200 select-none" :class="viewAsAdmin ? 'hidden lg:table-cell' : ''" tabindex="0" :aria-sort="ariaSort('last_used')" @click="sortBy('last_used')" @keydown.enter.prevent="sortBy('last_used')" @keydown.space.prevent="sortBy('last_used')">
-                  Last Used {{ getSortIndicator('last_used') }}
+                  {{ t('tools.view.colLastUsed') }} {{ getSortIndicator('last_used') }}
                 </th>
               </tr>
             </thead>
@@ -527,7 +525,7 @@
                 :class="{ 'bg-primary/5': selectedKeys.has(toolKey(tool)), 'bg-base-200/70': viewAsAdmin && !isCallable(tool) }"
                 :data-not-callable="viewAsAdmin && !isCallable(tool) ? 'true' : undefined"
                 tabindex="0"
-                :aria-label="`Details for ${tool.name}`"
+                :aria-label="t('tools.group.detailsAria', { name: tool.name })"
                 @click="openDetail(tool, $event.currentTarget as HTMLElement)"
                 @keydown.enter.self.prevent="openDetail(tool, $event.currentTarget as HTMLElement)"
                 @keydown.space.self.prevent="openDetail(tool, $event.currentTarget as HTMLElement)"
@@ -537,7 +535,7 @@
                   <input
                     type="checkbox"
                     class="checkbox checkbox-sm"
-                    :aria-label="`Select tool ${tool.name}`"
+                    :aria-label="t('tools.group.selectAria', { name: tool.name })"
                     :checked="selectedKeys.has(toolKey(tool))"
                     :disabled="viewAsActive"
                     @change="toggleSelect(tool)"
@@ -567,10 +565,10 @@
                       v-if="!isCallable(tool)"
                       type="button"
                       class="btn btn-ghost btn-xs min-h-6 min-w-6"
-                      :aria-label="`Why is ${tool.name} not callable?`"
+                      :aria-label="t('tools.details.whyAria', { name: tool.name })"
                       :data-test="`tools-why-${rowId(tool)}`"
                       @click.stop="openWhy(tool)"
-                    >Why?</button>
+                    >{{ t('tools.details.why') }}</button>
                   </div>
                 </td>
                 <td :class="viewAsAdmin ? 'hidden lg:table-cell' : ''">
@@ -589,7 +587,7 @@
                   <span class="badge badge-sm" :class="getTierBadgeClass(tool)">
                     {{ getTierLabel(tool) }}
                   </span>
-                  <span v-if="viewAsAdmin && tool.profile_tier && tool.profile_tier !== tool.tier" class="block text-xs mt-0.5" data-test="tools-profile-tier">as {{ tool.profile_tier }}</span>
+                  <span v-if="viewAsAdmin && tool.profile_tier && tool.profile_tier !== tool.tier" class="block text-xs mt-0.5" data-test="tools-profile-tier">{{ t('tools.details.asTier', { tier: tool.profile_tier }) }}</span>
                 </td>
                 <td>
                   <span v-if="tool.approval_status" class="badge badge-sm whitespace-nowrap" :class="getApprovalBadgeClass(tool.approval_status)">
@@ -604,23 +602,23 @@
                   <span
                     v-if="isApprovable(tool)"
                     class="badge badge-warning badge-outline badge-xs ml-1 whitespace-nowrap"
-                    title="Enabled in configuration, but held: agents cannot call this tool until it is approved"
+                    :title="t('tools.details.heldTitle')"
                     data-test="tool-held-cue"
-                  >Held</span>
+                  >{{ t('tools.details.held') }}</span>
                   <router-link
                     v-if="isApprovable(tool)"
                     :to="reviewPath(tool.server_name, tool.approval_status as 'pending' | 'changed')"
                     class="link link-primary text-xs ml-1"
                     data-test="tool-review-link"
                     @click.stop
-                  >Review</router-link>
+                  >{{ t('tools.details.review') }}</router-link>
                   <!-- Compact hold evidence: reason icon + TPA ids + overflow. -->
                   <ToolHoldEvidence :tool="tool" />
                 </td>
                 <td>
-                  <span v-if="tool.config_denied" class="badge badge-sm badge-error">config-denied</span>
-                  <span v-else-if="tool.disabled" class="badge badge-sm badge-warning">disabled</span>
-                  <span v-else class="badge badge-sm badge-success">enabled</span>
+                  <span v-if="tool.config_denied" class="badge badge-sm badge-error">{{ t('tools.details.configDenied') }}</span>
+                  <span v-else-if="tool.disabled" class="badge badge-sm badge-warning">{{ t('tools.details.disabled') }}</span>
+                  <span v-else class="badge badge-sm badge-success">{{ t('tools.details.enabled') }}</span>
                 </td>
                 <td class="text-sm text-right">
                   <router-link
@@ -636,7 +634,7 @@
                 </td>
                 <td class="text-sm text-base-content/60" :class="viewAsAdmin ? 'hidden lg:table-cell' : ''">
                   <span v-if="tool.last_used">{{ formatRelativeTime(tool.last_used) }}</span>
-                  <span v-else class="text-base-content/30">never</span>
+                  <span v-else class="text-base-content/30">{{ t('tools.group.never') }}</span>
                 </td>
               </tr>
             </tbody>
@@ -646,7 +644,7 @@
           <!-- Pagination -->
           <div v-if="totalPages > 1 && showResults" class="flex flex-wrap justify-between items-center gap-2 px-4 py-3 border-t border-base-300" data-test="tools-pager">
             <div class="text-sm text-base-content/60">
-              Showing {{ (currentPage - 1) * pageSize + 1 }}–{{ Math.min(currentPage * pageSize, orderedTools.length) }} of {{ orderedTools.length }}
+              {{ t('tools.view.showing', { from: (currentPage - 1) * pageSize + 1, to: Math.min(currentPage * pageSize, orderedTools.length), total: orderedTools.length }) }}
             </div>
             <div class="join">
               <button @click="currentPage = 1" :disabled="currentPage === 1" class="join-item btn btn-sm">«</button>
@@ -656,10 +654,10 @@
               <button @click="currentPage = totalPages" :disabled="currentPage === totalPages" class="join-item btn btn-sm">»</button>
             </div>
             <div class="form-control">
-              <select v-model.number="pageSize" class="select select-bordered select-sm" aria-label="Rows per page">
-                <option :value="25">25 / page</option>
-                <option :value="50">50 / page</option>
-                <option :value="100">100 / page</option>
+              <select v-model.number="pageSize" class="select select-bordered select-sm" :aria-label="t('tools.view.rowsPerPageAria')">
+                <option :value="25">{{ t('tools.view.perPage', { total: 25 }) }}</option>
+                <option :value="50">{{ t('tools.view.perPage', { total: 50 }) }}</option>
+                <option :value="100">{{ t('tools.view.perPage', { total: 100 }) }}</option>
               </select>
             </div>
           </div>
@@ -682,7 +680,7 @@
         />
       </template>
       <template #actions>
-        <button type="button" class="btn btn-sm btn-outline min-h-11 sm:min-h-8" data-test="tool-details-close" @click="closeDetail">Close</button>
+        <button type="button" class="btn btn-sm btn-outline min-h-11 sm:min-h-8" data-test="tool-details-close" @click="closeDetail">{{ t('common.actions.close') }}</button>
       </template>
     </BaseDialog>
 
@@ -709,6 +707,7 @@ import { serverDetailPath, reviewPath } from '@/utils/serverRoute'
 import { tierLabel, toolApprovalLabel } from '@/utils/toolQuarantine'
 import { formatRelativeTime, groupToolsByServer, hasToolException, type SectionServerInfo } from '@/utils/toolsGrouping'
 import { ref, computed, nextTick, onMounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { isScopeParamAvailable, useScopeQuery } from '@/composables/useScopeQuery'
 import CollapsibleHintsPanel from '@/components/CollapsibleHintsPanel.vue'
@@ -733,6 +732,7 @@ const serversStore = useServersStore()
 const authStore = useAuthStore()
 const clientsStore = useClientsStore()
 const profilesStore = useProfilesStore()
+const { t } = useI18n()
 
 // Quarantined servers contribute no tools to GET /api/v1/tools (#1064), so they
 // are silently outside every search on this page. App.vue already fetches the
@@ -776,9 +776,9 @@ const selectedTool = ref<GlobalTool | null>(null)
 // disabled chip that is never sent (rule 5). The chips come from
 // useScopeQuery, which already hides a parameter the build does not advertise
 // (rule 7); the REST names come from its toRest() through pickScopeParams.
-const LEAVE_VIEW_AS = 'Leave view-as to change tools'
-const UNATTRIBUTED_NOTE = 'Unattributed applies to Activity and Usage only'
-const TENANT_CLIENT_NOTE = 'Viewing as a client requires an administrator'
+const LEAVE_VIEW_AS = t('tools.view.leaveViewAs')
+const UNATTRIBUTED_NOTE = t('tools.view.unattributedNote')
+const TENANT_CLIENT_NOTE = t('tools.view.tenantClientNote')
 
 const isTenant = computed(() => authStore.principalKind === 'tenant')
 const chipValue = (name: string): string => scopeQuery?.chips.value.find(chip => chip.name === name)?.value ?? ''
@@ -867,7 +867,7 @@ function profilePhrase(name: string): string {
 
 const viewAsSubjectLabel = computed(() => {
   const { client, profile } = requestScope.value
-  return client ? clientLabelFor(client) : `profile ${profileLabelFor(profile ?? '')}`
+  return client ? clientLabelFor(client) : t('tools.view.profileSubject', { name: profileLabelFor(profile ?? '') })
 })
 
 // Spec 108-j J6: the numbers are computed from the rows the administrator got.
@@ -889,24 +889,26 @@ const viewAsBannerText = computed(() => {
   const { client, profile } = requestScope.value
   if (isTenant.value) {
     const hidden = viewAsCounts.value?.hidden ?? 0
-    return `${hidden} tool${hidden === 1 ? '' : 's'} hidden by this profile`
+    return t('tools.view.hiddenByProfile', { count: hidden }, hidden)
   }
   const counts = viewAsCountsFromRows.value
   const pending = loading.value && allTools.value.length === 0
   let who: string
   if (client) {
     const profileName = clientsStore.clients.find(row => row.id === client)?.profile
-    who = `Viewing as ${clientLabelFor(client)}${profileName ? ` (${profilePhrase(profileName)})` : ''}`
+    who = profileName
+      ? t('tools.view.viewingAsWithProfile', { name: clientLabelFor(client), profile: profilePhrase(profileName) })
+      : t('tools.view.viewingAs', { name: clientLabelFor(client) })
   } else {
-    who = `Viewing as profile ${profilePhrase(profile ?? '')}`
+    who = t('tools.view.viewingAsProfile', { profile: profilePhrase(profile ?? '') })
   }
-  if (pending) return `${who}: loading…`
-  return `${who}: ${counts.visible} visible · ${counts.callable} callable · ${counts.hidden} hidden`
+  if (pending) return t('tools.view.bannerLoading', { who })
+  return t('tools.view.bannerCounts', { who, visible: counts.visible, callable: counts.callable, hidden: counts.hidden })
 })
 
 const viewAsEmptyText = computed(() => {
-  if (isTenant.value) return 'No tools visible under this profile'
-  return `${viewAsSubjectLabel.value[0].toUpperCase()}${viewAsSubjectLabel.value.slice(1)} can see no tools`
+  if (isTenant.value) return t('tools.view.noToolsVisible')
+  return t('tools.view.canSeeNoTools', { subject: `${viewAsSubjectLabel.value[0].toUpperCase()}${viewAsSubjectLabel.value.slice(1)}` })
 })
 
 // J14 (#1437 item 2): a disabled server's tools may or may not be in the listing
@@ -915,14 +917,14 @@ const viewAsEmptyText = computed(() => {
 const disabledServerNote = computed(() => {
   const count = serversStore.serverCount.disabled
   if (!viewAsActive.value || count === 0) return ''
-  return `${count} disabled server${count === 1 ? '' : 's'}: ${count === 1 ? 'its' : 'their'} tools may not be listed.`
+  return t('tools.view.disabledServerNote', { count }, count)
 })
 const disabledServersLink = computed(() => (scopeQuery ? scopeQuery.linkTo('servers', { status: 'disabled' }) : null))
 
 const SHOW_OPTIONS = [
-  { value: 'all', label: 'All' },
-  { value: 'callable', label: 'Callable' },
-  { value: 'not_callable', label: 'Not callable' },
+  { value: 'all', label: t('tools.view.all') },
+  { value: 'callable', label: t('tools.view.callable') },
+  { value: 'not_callable', label: t('tools.view.notCallable') },
 ] as const
 // Page-local, never in the URL: it only narrows the rows already loaded.
 const showFilter = ref<'all' | 'callable' | 'not_callable'>('all')
@@ -1066,7 +1068,7 @@ async function batchEnable(enabled: boolean) {
         tool.disabled = !enabled
       } else {
         failed++
-        failedTools.push(`${tool.server_name}:${tool.name} (${resp.error || 'failed'})`)
+        failedTools.push(`${tool.server_name}:${tool.name} (${resp.error || t('tools.view.failedShort')})`)
       }
     } catch (err) {
       failed++
@@ -1126,27 +1128,29 @@ async function batchApproval(action: 'approve' | 'reject') {
           ? await api.approveTools(server, names, ...bound)
           : await api.blockTools(server, names, ...bound)
         if (!resp.success) {
-          failedServers.push(`${server} (${resp.error || 'failed'})`)
+          failedServers.push(`${server} (${resp.error || t('tools.view.failedShort')})`)
         }
       } catch (err) {
-        failedServers.push(`${server} (${err instanceof Error ? err.message : 'failed'})`)
+        failedServers.push(`${server} (${err instanceof Error ? err.message : t('tools.view.failedShort')})`)
       }
     })
   )
 
-  const verb = action === 'approve' ? 'Approved' : 'Rejected'
   const okServers = byServer.size - failedServers.length
+  const servers = t('tools.view.serversCount', { count: byServer.size }, byServer.size)
   if (failedServers.length === 0) {
     systemStore.addToast({
       type: 'success',
-      title: `${verb} tools`,
-      message: `${verb} ${toolCount} tool${toolCount === 1 ? '' : 's'} across ${byServer.size} server${byServer.size === 1 ? '' : 's'}`,
+      title: action === 'approve' ? t('tools.view.toastApprovedTitle') : t('tools.view.toastRejectedTitle'),
+      message: action === 'approve'
+        ? t('tools.view.toastApproved', { count: toolCount, servers }, toolCount)
+        : t('tools.view.toastRejected', { count: toolCount, servers }, toolCount),
     })
   } else {
     systemStore.addToast({
       type: 'error',
-      title: `${verb} with errors`,
-      message: `${okServers} of ${byServer.size} server${byServer.size === 1 ? '' : 's'} succeeded. Failed: ${failedServers.join(', ')}`,
+      title: action === 'approve' ? t('tools.view.toastApprovedErrors') : t('tools.view.toastRejectedErrors'),
+      message: t('tools.view.toastErrors', { ok: okServers, count: byServer.size, failed: failedServers.join(', ') }, byServer.size),
     })
   }
 
@@ -1374,8 +1378,8 @@ const paginatedTools = computed(() => {
 // read health for gets no pill.
 type LayoutMode = 'grouped' | 'flat'
 const LAYOUT_OPTIONS: { value: LayoutMode; label: string }[] = [
-  { value: 'grouped', label: 'Grouped' },
-  { value: 'flat', label: 'Flat list' },
+  { value: 'grouped', label: t('tools.view.layoutGrouped') },
+  { value: 'flat', label: t('tools.view.layoutFlat') },
 ]
 const LAYOUT_STORAGE_KEY = 'mcpproxy.tools.layout'
 function readLayout(): LayoutMode {
@@ -1488,7 +1492,7 @@ async function loadTools() {
       failedServers.value = resp.data.failed_servers || []
       viewAsCounts.value = resp.data.counts ?? null
     } else {
-      error.value = resp.error || 'Failed to load tools'
+      error.value = resp.error || t('tools.view.loadFailed')
     }
   } catch (err) {
     if (seq !== loadSeq) return
@@ -1501,10 +1505,10 @@ async function loadTools() {
       stats.value = null
       viewAsCounts.value = null
       scopeError.value = status === 403
-        ? 'Requires an administrator'
-        : scope.client ? 'Client not found' : 'Profile not found'
+        ? t('tools.view.requiresAdmin')
+        : scope.client ? t('tools.view.clientNotFound') : t('tools.view.profileNotFound')
     } else {
-      error.value = err instanceof Error ? err.message : 'Unknown error'
+      error.value = err instanceof Error ? err.message : t('tools.view.unknownError')
     }
   } finally {
     if (seq === loadSeq) loading.value = false
@@ -1584,20 +1588,20 @@ watch(pageSize, () => { currentPage.value = 1 })
 const toolsHints = computed<Hint[]>(() => [
   {
     icon: 'search',
-    title: 'Global Tools Overview',
-    description: 'See every tool across all configured MCP servers in one place',
+    title: t('tools.view.hints.overviewTitle'),
+    description: t('tools.view.hints.overviewDescription'),
     sections: [
       {
-        title: 'Audit and cleanup',
+        title: t('tools.view.hints.auditTitle'),
         list: [
-          'Search by tool name, description, or server',
-          'Filter by status, tier, or approval state',
-          'Sort any column to find stale or unused tools',
-          'Select multiple tools for batch enable/disable, or batch approve/reject across servers',
+          t('tools.view.hints.searchBy'),
+          t('tools.view.hints.filterBy'),
+          t('tools.view.hints.sort'),
+          t('tools.view.hints.select'),
         ],
       },
       {
-        title: 'List all tools via CLI',
+        title: t('tools.view.hints.cliTitle'),
         codeBlock: {
           language: 'bash',
           code: '# List all tools across all servers\nmcpproxy tools list\n\n# Filter by status\nmcpproxy tools list --status disabled\n\n# Disable tools in bulk\nmcpproxy tools disable server1:tool_a server2:tool_b',

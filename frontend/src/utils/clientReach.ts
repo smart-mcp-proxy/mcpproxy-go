@@ -1,4 +1,5 @@
 import type { ClientPresence } from '@/types/api'
+import { i18n } from '@/i18n'
 import { credentialLabel, tierPhrase } from '@/utils/profiles'
 
 // Spec 134 FR-060: what the Clients table says about a client's reach, from the
@@ -27,16 +28,17 @@ export function clientHasNoRecord(c: Pick<ClientPresence, 'kind' | 'credential_s
 }
 
 export function clientReach(c: ClientPresence, profileFor: (name: string) => ProfileLike | undefined): ClientReach {
+  const t = i18n.global.t
   if (clientHasNoRecord(c)) return { kind: 'unknown', text: '—', note: '' }
-  if (c.credential_state !== 'client') return { kind: 'all', text: 'All servers', note: credentialLabel(c.credential_state) }
+  if (c.credential_state !== 'client') return { kind: 'all', text: t('misc.profileChip.allServers'), note: credentialLabel(c.credential_state) }
   const locked = c.profile_mode === 'locked' || c.profile_source === 'pin'
-  if (!c.profile) return { kind: 'all', text: 'All servers', note: credentialLabel(c.credential_state) }
-  if (c.profile_missing) return { kind: 'missing', text: `${c.profile} (missing — deny-all)`, note: credentialLabel(c.credential_state) }
+  if (!c.profile) return { kind: 'all', text: t('misc.profileChip.allServers'), note: credentialLabel(c.credential_state) }
+  if (c.profile_missing) return { kind: 'missing', text: t('misc.profileChip.missingProfile', { profile: c.profile }), note: credentialLabel(c.credential_state) }
   const profile = profileFor(c.profile)
   const parts = [c.profile_title || profile?.title || c.profile]
   const tier = tierPhrase(profile?.max_tier, profile?.tool_counts)
   if (tier) parts.push(tier)
-  parts.push(locked ? 'locked by credential' : 'switchable')
+  parts.push(locked ? t('misc.profileChip.lockedByCredential') : t('misc.profileChip.switchable'))
   return { kind: 'profile', text: parts.join(' · '), note: credentialLabel(c.credential_state) }
 }
 

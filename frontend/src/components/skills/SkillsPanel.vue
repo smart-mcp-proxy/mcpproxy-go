@@ -4,25 +4,27 @@
 
     <div v-else-if="error && !listing" class="alert alert-error" data-test="skills-error">
       <span v-text="error"></span>
-      <button class="btn btn-sm" data-test="skills-retry" @click="load">Retry</button>
+      <button class="btn btn-sm" data-test="skills-retry" @click="load">{{ t('common.actions.retry') }}</button>
     </div>
 
     <p v-else-if="listing && !listing.enabled" class="text-base-content/70" data-test="skills-empty-disabled">
-      Skills over MCP is turned off. Set <code>enable_skills</code> to true in the configuration to read and review skills from upstream servers.
+      <i18n-t keypath="misc.skillsPanel.notEnabled" tag="span">
+        <template #code><code>enable_skills</code></template>
+      </i18n-t>
     </p>
 
     <template v-else-if="listing">
       <div class="flex flex-wrap items-center gap-3 text-sm" data-test="skills-header">
         <button class="btn btn-sm min-h-11 lg:min-h-0" data-test="skills-refresh" :disabled="refreshing || !listing.supported" @click="refresh">
           <span v-if="refreshing" class="loading loading-spinner loading-xs"></span>
-          Refresh
+          {{ t('common.actions.refresh') }}
         </button>
         <span class="text-base-content/60">
-          <template v-if="listing.last_refresh">Last refresh {{ formatDateTime(listing.last_refresh) }}</template>
-          <template v-else>Not refreshed yet</template>
+          <template v-if="listing.last_refresh">{{ t('misc.skillsPanel.lastRefresh', { date: formatDateTime(listing.last_refresh) }) }}</template>
+          <template v-else>{{ t('misc.skillsPanel.notRefreshed') }}</template>
         </span>
-        <span v-if="listing.expose_skills === false" class="badge badge-ghost badge-sm" data-test="skills-excluded">Excluded from agents (expose_skills: false)</span>
-        <span v-if="listing.truncated" class="badge badge-warning badge-sm" data-test="skills-truncated">List truncated</span>
+        <span v-if="listing.expose_skills === false" class="badge badge-ghost badge-sm" data-test="skills-excluded">{{ t('misc.skillsPanel.excluded') }}</span>
+        <span v-if="listing.truncated" class="badge badge-warning badge-sm" data-test="skills-truncated">{{ t('misc.skillsPanel.truncated') }}</span>
       </div>
       <p v-if="listing.error" class="text-sm text-error" data-test="skills-last-error" v-text="listing.error"></p>
       <!-- A reload that failed while a listing is on screen: the listing stays, the error is shown. -->
@@ -31,51 +33,51 @@
 
     <div v-if="notice" class="alert alert-info text-sm" data-test="skills-notice" role="status">
       <span v-text="notice"></span>
-      <button class="btn btn-xs btn-ghost" @click="notice = ''">Dismiss</button>
+      <button class="btn btn-xs btn-ghost" @click="notice = ''">{{ t('misc.skillsPanel.dismiss') }}</button>
     </div>
 
     <template v-if="listing && listing.enabled">
       <p v-if="!listing.supported && listing.skills.length === 0" class="text-base-content/70" data-test="skills-empty-unsupported">
-        This server does not announce the skills extension.
+        {{ t('misc.skillsPanel.unsupported') }}
       </p>
       <div v-else class="grid items-start gap-4" :class="{ 'lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]': review }">
         <div class="min-w-0 space-y-3" :class="{ 'hidden lg:block': review }">
-          <div class="join" role="group" aria-label="Filter skills">
-            <button ref="allFilter" type="button" class="btn btn-sm join-item min-h-11 lg:min-h-0" :class="{ 'btn-active': !needsReview }" :aria-pressed="!needsReview" data-test="skills-filter-all" @click="emit('filter', false)">All skills</button>
-            <button ref="reviewFilter" type="button" class="btn btn-sm join-item min-h-11 lg:min-h-0" :class="{ 'btn-active': needsReview }" :aria-pressed="needsReview" data-test="skills-filter-needs-review" @click="emit('filter', true)">Needs review ({{ heldSkills.length }})</button>
+          <div class="join" role="group" :aria-label="t('misc.skillsPanel.filterSkillsAria')">
+            <button ref="allFilter" type="button" class="btn btn-sm join-item min-h-11 lg:min-h-0" :class="{ 'btn-active': !needsReview }" :aria-pressed="!needsReview" data-test="skills-filter-all" @click="emit('filter', false)">{{ t('misc.skillsPanel.allSkills') }}</button>
+            <button ref="reviewFilter" type="button" class="btn btn-sm join-item min-h-11 lg:min-h-0" :class="{ 'btn-active': needsReview }" :aria-pressed="needsReview" data-test="skills-filter-needs-review" @click="emit('filter', true)">{{ t('misc.skillsPanel.needsReview', { total: heldSkills.length }) }}</button>
           </div>
           <p v-if="needsReview && visibleSkills.length === 0" class="text-base-content/70" data-test="skills-empty-review" role="status">
-            No skills need review.
+            {{ t('misc.skillsPanel.noReview') }}
           </p>
           <p v-else-if="visibleSkills.length === 0" class="text-base-content/70" data-test="skills-empty-none">
-            This server lists no skills.
+            {{ t('misc.skillsPanel.noSkills') }}
           </p>
           <!-- Spec 134 FR-036: a table; below md each row stacks and the headers move into the cells. -->
           <div v-else ref="skillList" class="border border-base-300 rounded-lg lg:max-h-[65vh] lg:overflow-y-auto" data-test="skills-list">
-            <table class="table w-full text-sm" :class="'max-md:block'" aria-label="Skills">
+            <table class="table w-full text-sm" :class="'max-md:block'" :aria-label="t('misc.skillsPanel.tableAria')">
               <thead class="hidden md:table-header-group">
-                <tr><th scope="col">Skill</th><th scope="col" :class="wideCls">Description</th><th scope="col">State</th><th scope="col" :class="wideCls">Scan result</th><th scope="col" :class="wideCls">Files</th><th scope="col"><span class="sr-only">Action</span></th></tr>
+                <tr><th scope="col">{{ t('misc.skillsPanel.colSkill') }}</th><th scope="col" :class="wideCls">{{ t('misc.skillsPanel.colDescription') }}</th><th scope="col">{{ t('misc.skillsPanel.colState') }}</th><th scope="col" :class="wideCls">{{ t('misc.skillsPanel.colScan') }}</th><th scope="col" :class="wideCls">{{ t('misc.skillsPanel.colFiles') }}</th><th scope="col"><span class="sr-only">{{ t('misc.skillsPanel.colAction') }}</span></th></tr>
               </thead>
               <tbody class="max-md:block">
                 <tr v-for="s in visibleSkills" :key="s.path" class="border-b border-base-200" :class="[rowCls, s.path === selectedPath ? 'bg-base-200' : '']" :data-test="`skill-tr-${s.path}`">
                   <td class="min-w-0" :class="cellCls">
                     <span class="font-medium [overflow-wrap:anywhere]" v-text="s.name || s.path"></span>
-                    <span class="block text-xs text-base-content/70">{{ s.available ? 'Offered to agents' : 'Not offered' }}</span>
+                    <span class="block text-xs text-base-content/70">{{ s.available ? t('misc.skillsPanel.offered') : t('misc.skillsPanel.notOffered') }}</span>
                   </td>
-                  <td class="min-w-0 md:max-w-xs" :class="wideCellCls"><span class="block text-base-content/80 line-clamp-2 [overflow-wrap:anywhere]" v-text="s.description || 'No description'"></span></td>
+                  <td class="min-w-0 md:max-w-xs" :class="wideCellCls"><span class="block text-base-content/80 line-clamp-2 [overflow-wrap:anywhere]" v-text="s.description || t('misc.skillsPanel.noDescription')"></span></td>
                   <td :class="cellCls">
                     <StateTag :tone="skillStateTone(s)" :data-test="`skill-chip-${s.path}`"><span v-text="skillStateChip(s).label"></span></StateTag>
-                    <span v-if="s.unusable_reason" class="block text-xs text-base-content/70 [overflow-wrap:anywhere]" :data-test="`skill-unusable-${s.path}`">Unusable: <span v-text="s.unusable_reason"></span></span>
+                    <span v-if="s.unusable_reason" class="block text-xs text-base-content/70 [overflow-wrap:anywhere]" :data-test="`skill-unusable-${s.path}`">{{ t('misc.skillsPanel.unusable', { reason: s.unusable_reason }) }}</span>
                   </td>
-                  <td class="text-base-content/80" :class="wideCellCls"><span class="md:hidden">Scan: </span><span v-text="s.scan?.verdict || 'not scanned'"></span></td>
-                  <td class="text-base-content/80" :class="wideCellCls">{{ s.files?.length ?? 0 }} file{{ (s.files?.length ?? 0) === 1 ? '' : 's' }}</td>
+                  <td class="text-base-content/80" :class="wideCellCls"><span class="md:hidden">{{ t('misc.skillsPanel.scanLabel') }} </span><span v-text="s.scan?.verdict || t('misc.skillsPanel.notScanned')"></span></td>
+                  <td class="text-base-content/80" :class="wideCellCls">{{ t('misc.skillsPanel.files', { count: s.files?.length ?? 0 }) }}</td>
                   <td :class="[cellCls, 'md:text-right']">
                     <button
                       type="button"
                       class="btn btn-sm min-h-11 lg:min-h-0"
-                      :class="skillRowAction(s) === 'Review' || skillRowAction(s) === 'Review changes' ? 'btn-primary' : 'btn-outline'"
+                      :class="skillRowAction(s) === t('misc.skills.review') || skillRowAction(s) === t('misc.skills.reviewChanges') ? 'btn-primary' : 'btn-outline'"
                       :aria-pressed="s.path === selectedPath"
-                      :aria-label="`${skillRowAction(s)}: ${s.name || s.path}`"
+                      :aria-label="t('misc.skillsPanel.rowActionAria', { action: skillRowAction(s), name: s.name || s.path })"
                       :data-test="`skill-row-${s.path}`"
                       @click="open(s)"
                     >{{ skillRowAction(s) }}</button>
@@ -87,14 +89,14 @@
         </div>
 
         <div v-if="review" ref="detailPane" class="min-w-0 space-y-3">
-          <button ref="backToList" type="button" class="btn btn-sm btn-ghost scroll-mt-4 min-h-11 lg:hidden" data-test="skill-back-to-list" @click="closeSkill()">Back to skills</button>
+          <button ref="backToList" type="button" class="btn btn-sm btn-ghost scroll-mt-4 min-h-11 lg:hidden" data-test="skill-back-to-list" @click="closeSkill()">{{ t('misc.skillsPanel.backToSkills') }}</button>
           <div v-if="review.stale" class="alert alert-warning text-sm" data-test="skill-stale" role="status">
-            <span>This skill changed while you were reviewing it. Approve is off until you open the new version.</span>
-            <button v-if="liveSelected" class="btn btn-xs" data-test="skill-reopen" @click="open(liveSelected)">Open the new version</button>
+            <span>{{ t('misc.skillsPanel.staleNotice') }}</span>
+            <button v-if="liveSelected" class="btn btn-xs" data-test="skill-reopen" @click="open(liveSelected)">{{ t('misc.skillsPanel.openNewVersion') }}</button>
           </div>
           <div v-else-if="awaitingReload" class="alert alert-info text-sm" data-test="skill-checking" role="status">
-            <span>The server's skills changed. Approve is off until the list is reloaded.</span>
-            <button class="btn btn-xs" data-test="skill-checking-reload" :disabled="loading" @click="load">Reload</button>
+            <span>{{ t('misc.skillsPanel.reloadNotice') }}</span>
+            <button class="btn btn-xs" data-test="skill-checking-reload" :disabled="loading" @click="load">{{ t('misc.skillsPanel.reload') }}</button>
           </div>
 
           <!-- Keyed by the review: re-opening resets the viewer and the diff. -->
@@ -118,6 +120,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import type { SkillEntry, SkillsListResponse } from '@/types/api'
 import { formatDateTime } from '@/utils/datetime'
@@ -129,6 +132,7 @@ const props = withDefaults(defineProps<{ serverName: string; needsReview?: boole
   serverReviewable: true,
 })
 const emit = defineEmits<{ filter: [needsReview: boolean] }>()
+const { t } = useI18n()
 
 const listing = ref<SkillsListResponse | null>(null)
 const loading = ref(false)
@@ -255,7 +259,7 @@ async function settle<T>(run: () => Promise<Answer<T>>): Promise<Answer<T>> {
   try {
     return await run()
   } catch (e) {
-    return { success: false, error: e instanceof Error && e.message ? e.message : 'The request failed' }
+    return { success: false, error: e instanceof Error && e.message ? e.message : t('misc.skillsPanel.requestFailed') }
   }
 }
 
@@ -267,7 +271,7 @@ async function load(): Promise<SkillsListResponse | null> {
   if (!isCurrent(server, v, seq)) return null
   loading.value = false
   if (res.success && res.data) { apply(res.data); return res.data }
-  error.value = res.error || 'Could not load skills'
+  error.value = res.error || t('misc.skillsPanel.loadFailed')
   return null
 }
 
@@ -360,7 +364,7 @@ function setBlocked(block: boolean) {
     () => (block
       ? api.blockSkills(props.serverName, [r.path], r.incarnation)
       : api.unblockSkills(props.serverName, [r.path], r.incarnation)),
-    block ? 'Blocked.' : 'Unblocked.',
+    block ? t('misc.skillsPanel.blocked') : t('misc.skillsPanel.unblocked'),
   )
 }
 

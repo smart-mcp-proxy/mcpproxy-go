@@ -13,10 +13,10 @@
     <div
       v-if="annotations?.readOnlyHint"
       :class="badgeClasses('info')"
-      :title="compact ? 'Read-only: Does not modify data' : ''"
+      :title="compact ? t('misc.annotationBadges.readOnlyTitle') : ''"
     >
-      <span v-if="!compact" class="inline-flex items-center gap-1"><UiIcon name="eye" class="w-4 h-4" /> Read-only</span>
-      <UiIcon v-else name="eye" class="w-4 h-4" label="Read-only" />
+      <span v-if="!compact" class="inline-flex items-center gap-1"><UiIcon name="eye" class="w-4 h-4" /> {{ t('misc.annotationBadges.readOnly') }}</span>
+      <UiIcon v-else name="eye" class="w-4 h-4" :label="t('misc.annotationBadges.readOnly')" />
     </div>
 
     <!-- Destructive: destructiveHint is meaningful only when readOnlyHint is
@@ -24,30 +24,30 @@
     <div
       v-if="annotations?.destructiveHint && !annotations?.readOnlyHint"
       :class="badgeClasses('error')"
-      :title="compact ? 'Destructive: May delete or modify data' : ''"
+      :title="compact ? t('misc.annotationBadges.destructiveTitle') : ''"
     >
-      <span v-if="!compact" class="inline-flex items-center gap-1"><UiIcon name="alert" class="w-4 h-4" /> Destructive</span>
-      <UiIcon v-else name="alert" class="w-4 h-4" label="Destructive" />
+      <span v-if="!compact" class="inline-flex items-center gap-1"><UiIcon name="alert" class="w-4 h-4" /> {{ t('misc.annotationBadges.destructive') }}</span>
+      <UiIcon v-else name="alert" class="w-4 h-4" :label="t('misc.annotationBadges.destructive')" />
     </div>
 
     <!-- Idempotent -->
     <div
       v-if="annotations?.idempotentHint"
       :class="badgeClasses('neutral')"
-      :title="compact ? 'Idempotent: Safe to retry' : ''"
+      :title="compact ? t('misc.annotationBadges.idempotentTitle') : ''"
     >
-      <span v-if="!compact" class="inline-flex items-center gap-1"><UiIcon name="refresh" class="w-4 h-4" /> Idempotent</span>
-      <UiIcon v-else name="refresh" class="w-4 h-4" label="Idempotent" />
+      <span v-if="!compact" class="inline-flex items-center gap-1"><UiIcon name="refresh" class="w-4 h-4" /> {{ t('misc.annotationBadges.idempotent') }}</span>
+      <UiIcon v-else name="refresh" class="w-4 h-4" :label="t('misc.annotationBadges.idempotent')" />
     </div>
 
     <!-- Open World -->
     <div
       v-if="annotations?.openWorldHint"
       :class="badgeClasses('secondary')"
-      :title="compact ? 'Open World: May access external resources' : ''"
+      :title="compact ? t('misc.annotationBadges.openWorldTitle') : ''"
     >
-      <span v-if="!compact" class="inline-flex items-center gap-1"><UiIcon name="globe" class="w-4 h-4" /> Open World</span>
-      <UiIcon v-else name="globe" class="w-4 h-4" label="Open World" />
+      <span v-if="!compact" class="inline-flex items-center gap-1"><UiIcon name="globe" class="w-4 h-4" /> {{ t('misc.annotationBadges.openWorld') }}</span>
+      <UiIcon v-else name="globe" class="w-4 h-4" :label="t('misc.annotationBadges.openWorld')" />
     </div>
   </div>
 </template>
@@ -55,7 +55,10 @@
 <script setup lang="ts">
 import UiIcon from '@/components/UiIcon.vue'
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { ToolAnnotation } from '@/types/api'
+
+const { t } = useI18n()
 
 const props = withDefaults(defineProps<{
   annotations?: ToolAnnotation

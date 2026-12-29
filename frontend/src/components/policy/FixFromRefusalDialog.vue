@@ -1,16 +1,16 @@
 <template>
-  <BaseDialog :open="open" title="Fix this refusal" test-id="fix-dialog" wide @close="close">
-    <p v-if="loading" class="flex items-center gap-2 text-sm" aria-busy="true" data-test="fix-loading"><span class="loading loading-spinner loading-sm" /> Finding changes that would let this call pass&hellip;</p>
+  <BaseDialog :open="open" :title="$t('policy.fixDialog.title')" test-id="fix-dialog" wide @close="close">
+    <p v-if="loading" class="flex items-center gap-2 text-sm" aria-busy="true" data-test="fix-loading"><span class="loading loading-spinner loading-sm" /> {{ $t('policy.fixDialog.working') }}</p>
     <p v-else-if="loadError" role="alert" class="alert alert-error text-sm" data-test="fix-error">{{ loadError }}</p>
 
     <template v-else-if="suggestion && !chosen">
-      <p class="text-xs opacity-80">Each change below was checked: with it, the same call would pass every gate. Nothing is changed until you review the diff and save.</p>
-      <p v-if="!suggestion.candidates.length" role="status" class="text-sm" data-test="fix-none">No change to the policy would let this call pass{{ suggestion.note ? `: ${suggestion.note}` : '.' }}</p>
+      <p class="text-xs opacity-80">{{ $t('policy.fixDialog.checked') }}</p>
+      <p v-if="!suggestion.candidates.length" role="status" class="text-sm" data-test="fix-none">{{ $t('policy.fixDialog.noFix') }}{{ suggestion.note ? `: ${suggestion.note}` : '.' }}</p>
       <ul v-else class="space-y-2">
         <li v-for="(c, i) in suggestion.candidates" :key="i" class="flex flex-wrap items-center gap-2 rounded-lg border border-base-300 px-3 py-2 text-sm" :data-test="`fix-candidate-${i}`">
           <span class="badge badge-sm" :class="c.label === 'widening' ? 'badge-warning' : 'badge-ghost'">{{ LABEL_TEXT[c.label] ?? c.label }}</span>
           <span class="flex-1 min-w-0 break-words">{{ c.description }}</span>
-          <button type="button" class="btn btn-xs btn-outline" :data-test="`fix-choose-${i}`" @click="choose(c)">Use this&hellip;</button>
+          <button type="button" class="btn btn-xs btn-outline" :data-test="`fix-choose-${i}`" @click="choose(c)">{{ $t('policy.fixDialog.useThis') }}</button>
         </li>
       </ul>
       <p v-if="suggestion.candidates.length && suggestion.note" class="text-xs opacity-80" data-test="fix-note">{{ suggestion.note }}</p>
@@ -18,7 +18,7 @@
 
     <template v-else-if="chosen">
       <p class="text-sm" data-test="fix-chosen">{{ chosen.description }} <span class="badge badge-sm" :class="chosen.label === 'widening' ? 'badge-warning' : 'badge-ghost'">{{ LABEL_TEXT[chosen.label] ?? chosen.label }}</span></p>
-      <p v-if="edited" class="text-xs text-warning" data-test="fix-edited">You changed the suggested rule, so it is no longer the checked fix. The diff still validates it before anything is saved.</p>
+      <p v-if="edited" class="text-xs text-warning" data-test="fix-edited">{{ $t('policy.fixDialog.changed') }}</p>
       <div v-for="(item, i) in items" :key="i" class="rounded-lg border border-base-300 p-3 space-y-2" :data-test="`fix-op-${i}`">
         <p class="text-xs font-medium">{{ opText(item.op) }}</p>
         <template v-if="item.draft">
@@ -26,8 +26,8 @@
           <RuleForm v-else v-model="item.draft.form" :problems="problemsFor(i)" :disabled="done" :test-prefix="`fix-rule-${i}`" />
         </template>
       </div>
-      <p v-if="unsafePaths.length" role="alert" class="text-xs text-error" data-test="fix-unsafe">This change holds a number the browser cannot keep exactly ({{ unsafePaths.join(', ') }}), so saving it from here would change it. Apply it with <code>mcpproxy policy suggest --from {{ decisionId }} --apply {{ chosenNumber }}</code> instead.</p>
-      <p v-if="formProblems.length" role="alert" class="text-xs text-error" data-test="fix-problems">Fix the marked fields first.</p>
+      <p v-if="unsafePaths.length" role="alert" class="text-xs text-error" data-test="fix-unsafe">{{ $t('policy.fixDialog.unsafe', { paths: unsafePaths.join(', '), decisionId, chosenNumber }) }}</p>
+      <p v-if="formProblems.length" role="alert" class="text-xs text-error" data-test="fix-problems">{{ $t('policy.fixDialog.fixFields') }}</p>
       <p v-if="result" :role="resultKind === 'error' ? 'alert' : 'status'" class="text-sm" :class="resultKind === 'error' ? 'text-error' : resultKind === 'warning' ? 'text-warning' : 'text-success'" data-test="fix-result">{{ result }}</p>
       <ul v-if="resultIssues.length" class="text-xs text-error list-disc list-inside" data-test="fix-result-issues">
         <li v-for="(issue, k) in resultIssues" :key="k"><code>{{ issue.path || '/' }}</code> {{ issue.message }}</li>
@@ -35,10 +35,10 @@
     </template>
 
     <template #actions>
-      <button type="button" class="btn btn-ghost btn-sm" data-test="fix-close" @click="close">{{ done ? 'Close' : 'Cancel' }}</button>
-      <button v-if="chosen && !done" type="button" class="btn btn-ghost btn-sm" data-test="fix-back" @click="back">Other changes</button>
-      <button v-if="conflict" type="button" class="btn btn-sm" data-test="fix-reload" @click="reload">Suggest again</button>
-      <button v-if="chosen && !done && !conflict" type="button" class="btn btn-primary btn-sm" :disabled="unsafePaths.length > 0 || reviewing" data-test="fix-review" @click="review">Review and save&hellip;</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-test="fix-close" @click="close">{{ done ? $t('policy.fixDialog.close') : $t('policy.fixDialog.cancel') }}</button>
+      <button v-if="chosen && !done" type="button" class="btn btn-ghost btn-sm" data-test="fix-back" @click="back">{{ $t('policy.fixDialog.otherChanges') }}</button>
+      <button v-if="conflict" type="button" class="btn btn-sm" data-test="fix-reload" @click="reload">{{ $t('policy.fixDialog.suggestAgain') }}</button>
+      <button v-if="chosen && !done && !conflict" type="button" class="btn btn-primary btn-sm" :disabled="unsafePaths.length > 0 || reviewing" data-test="fix-review" @click="review">{{ $t('policy.fixDialog.reviewSave') }}</button>
     </template>
   </BaseDialog>
 
@@ -50,8 +50,8 @@
     :before="before"
     :after="after"
     :busy="saving"
-    title="Review the fix"
-    diff-heading="The rules before and after"
+    :title="$t('policy.fixDialog.reviewSave')"
+    diff-heading="$t('policy.fixDialog.reviewDiffHeading')"
     @close="diffOpen = false"
     @reload="reloadFromDiff"
     @confirm="save"
@@ -60,6 +60,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import type { ApiError } from '@/services/api'
 import BaseDialog from '@/components/BaseDialog.vue'
@@ -78,6 +79,7 @@ import type { PolicyCandidate, PolicyIssue, PolicyRule, PolicyRuleOp, PolicySugg
 // A widening change from a caller who may only propose becomes a proposal.
 const props = defineProps<{ open: boolean; decisionId: string }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'applied'): void }>()
+const { t } = useI18n()
 
 interface OpItem { op: PolicyRuleOp; draft: RuleDraft | null; start: string }
 
@@ -155,9 +157,9 @@ function problemsFor(i: number): FormProblem[] {
 }
 
 function opText(op: PolicyRuleOp): string {
-  if (op.op === 'remove') return `Remove rule ${op.id} from profile ${op.profile}`
-  if (op.op === 'add') return `Add rule ${op.id} to profile ${op.profile}`
-  return `Change rule ${op.id} in profile ${op.profile}`
+  if (op.op === 'remove') return t('policy.fixDialog.op.remove', { id: op.id, profile: op.profile })
+  if (op.op === 'add') return t('policy.fixDialog.op.add', { id: op.id, profile: op.profile })
+  return t('policy.fixDialog.op.change', { id: op.id, profile: op.profile })
 }
 
 function buildOps(): PolicyRuleOp[] | null {
@@ -170,7 +172,7 @@ function buildOps(): PolicyRuleOp[] | null {
     // An added rule is sent under the id it has in the form; a changed rule
     // keeps the id the server named (the op addresses the rule by it).
     if (it.op.op === 'add') return { ...it.op, id: rule.id, rule }
-    if (rule.id !== it.op.id) problems.push({ field: `ops.${i}.id`, message: `This change edits rule ${it.op.id}; its id cannot be changed here.` })
+    if (rule.id !== it.op.id) problems.push({ field: `ops.${i}.id`, message: t('policy.fixDialog.cannotChangeId', { id: it.op.id }) })
     return { ...it.op, rule }
   })
   formProblems.value = problems

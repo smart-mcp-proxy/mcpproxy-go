@@ -11,7 +11,7 @@
         <!-- The severity is text as well as colour and an icon. -->
         <span class="badge badge-sm" :class="warning.severity === 'warn' ? 'badge-warning' : 'badge-info'">
           <span aria-hidden="true">{{ warning.severity === 'warn' ? '⚠' : 'ℹ' }}</span>
-          {{ warning.severity === 'warn' ? 'Warning' : 'Info' }}
+          {{ warning.severity === 'warn' ? t('common.states.warning') : t('clients.warnings.info') }}
         </span>
         <span class="flex-1 min-w-[12rem]">{{ warning.message }}</span>
         <button v-if="warning.action" type="button" class="btn btn-xs btn-outline" :data-test="`clients-warning-action-${warning.code}`" @click="act(warning)">{{ actionLabel(warning) }}</button>
@@ -19,7 +19,7 @@
       <GuardRefusal
         v-if="warning.code === 'anonymous_denied_by_binding_guard' && (warning.bindings?.length || warning.fixes?.length)"
         plain
-        :refusal="{ error: 'Bindings that would be reachable without authentication', bindings: warning.bindings, fixes: warning.fixes }"
+        :refusal="{ error: t('clients.warnings.bindingsReachable'), bindings: warning.bindings, fixes: warning.fixes }"
       />
     </div>
   </div>
@@ -27,6 +27,7 @@
 
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import GuardRefusal from '@/components/GuardRefusal.vue'
 import { useScopeQuery } from '@/composables/useScopeQuery'
 import { CONNECT_CLIENT_EVENT } from '@/navigation/navModel'
@@ -39,15 +40,16 @@ defineProps<{ warnings: ClientWarning[] }>()
 const emit = defineEmits<{ (e: 'upgrade'): void; (e: 'move', clientId: string): void }>()
 const router = useRouter()
 const scope = useScopeQuery('clients')
+const { t } = useI18n()
 
 function actionLabel(warning: ClientWarning): string {
   switch (warning.action?.kind) {
-    case 'change_setting': return 'Open setting'
-    case 'upgrade_admin_key_holders': return 'Upgrade admin-key clients…'
-    case 'reconnect_client': return 'Reconnect…'
-    case 'move_client': return 'Move…'
-    case 'edit_token': return 'Edit token'
-    default: return 'Fix'
+    case 'change_setting': return t('clients.warnings.openSetting')
+    case 'upgrade_admin_key_holders': return t('clients.warnings.upgradeAdminKey')
+    case 'reconnect_client': return t('clients.warnings.reconnect')
+    case 'move_client': return t('clients.warnings.move')
+    case 'edit_token': return t('clients.warnings.editToken')
+    default: return t('clients.warnings.fix')
   }
 }
 

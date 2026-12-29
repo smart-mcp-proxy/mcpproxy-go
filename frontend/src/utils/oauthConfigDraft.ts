@@ -1,4 +1,5 @@
 import type { ServerOAuthConfig } from '@/types/api'
+import { i18n } from '@/i18n'
 
 // The editable form of a server's `oauth` block. Text fields hold what the
 // user types; scopes are space separated and extra parameters are one
@@ -35,12 +36,14 @@ const TEXT_FIELDS = [
 
 // The endpoint overrides a stored secret is bound to: the core never sends
 // the stored (masked) secret to an endpoint on a new origin.
-const ENDPOINTS = [
-  ['authorization_endpoint', 'Authorization endpoint'],
-  ['token_endpoint', 'Token endpoint'],
-  ['registration_endpoint', 'Registration endpoint'],
-  ['auth_server_metadata_url', 'Authorization server metadata URL'],
-] as const
+type EndpointField = 'authorization_endpoint' | 'token_endpoint' | 'registration_endpoint' | 'auth_server_metadata_url'
+
+const endpoints = (): ReadonlyArray<readonly [EndpointField, string]> => [
+  ['authorization_endpoint', i18n.global.t('misc.serverOAuthCard.authorizationEndpoint')],
+  ['token_endpoint', i18n.global.t('misc.serverOAuthCard.tokenEndpoint')],
+  ['registration_endpoint', i18n.global.t('misc.serverOAuthCard.registrationEndpoint')],
+  ['auth_server_metadata_url', i18n.global.t('misc.serverOAuthCard.metadataUrl')],
+]
 
 function origin(v?: string): string {
   try {
@@ -153,11 +156,11 @@ export function buildOAuthBlock(
       const param = parseParamLine(line)
       if (!param) {
         return {
-          error: `Extra parameter line ${i + 1}: write it as name=value, and a name with = or edge spaces as a JSON string`,
+          error: i18n.global.t('misc.oauthConfigDraft.extraLineInvalid', { line: i + 1 }),
         }
       }
       if (Object.hasOwn(params, param[0])) {
-        return { error: `Extra parameter line ${i + 1}: ${JSON.stringify(param[0])} is already set on an earlier line` }
+        return { error: i18n.global.t('misc.oauthConfigDraft.extraLineDuplicate', { line: i + 1, name: JSON.stringify(param[0]) }) }
       }
       params[param[0]] = param[1]
     }
@@ -180,10 +183,10 @@ export function buildOAuthBlock(
   // as itself), which the core restores only while the endpoints keep their
   // origin.
   const maskKept = !!block.client_secret && d.client_secret === read.client_secret && !block.client_secret.startsWith('${')
-  const moved = ENDPOINTS.find(([f]) => origin(block[f]) !== origin(base?.[f]))
+  const moved = endpoints().find(([f]) => origin(block[f]) !== origin(base?.[f]))
   if (maskKept && moved) {
     return {
-      error: `${moved[1]} now points to a different host, and the stored client secret is never sent to a new host: type the client secret again.`,
+      error: i18n.global.t('misc.oauthConfigDraft.hostChanged', { endpoint: moved[1] }),
     }
   }
   return { block }

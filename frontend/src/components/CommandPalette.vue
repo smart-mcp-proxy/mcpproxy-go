@@ -6,7 +6,7 @@
     ref="dialogEl"
     class="modal items-start"
     data-test="command-palette"
-    aria-label="Command palette"
+    :aria-label="t('misc.commandPalette.ariaLabel')"
   >
     <div class="modal-box p-0 w-full max-w-xl mt-[10vh] overflow-hidden">
       <div class="flex items-center gap-2 px-4 py-3 border-b border-base-300">
@@ -20,19 +20,19 @@
           role="combobox"
           aria-expanded="true"
           aria-autocomplete="list"
-          aria-label="Search servers, tools, profiles, clients, settings"
+          :aria-label="t('misc.commandPalette.searchAria')"
           :aria-controls="listboxId"
           :aria-activedescendant="activeId"
           autocomplete="off"
           spellcheck="false"
           class="grow min-w-0 bg-transparent outline-none text-base"
-          placeholder="Search servers, tools, profiles, clients, settings…"
+          :placeholder="t('misc.commandPalette.searchPlaceholder')"
           data-test="palette-input"
           @keydown="onInputKeydown"
         />
         <kbd class="kbd kbd-sm shrink-0">Esc</kbd>
       </div>
-      <ul :id="listboxId" role="listbox" aria-label="Results" class="max-h-[60vh] overflow-y-auto py-1">
+      <ul :id="listboxId" role="listbox" :aria-label="t('misc.commandPalette.results')" class="max-h-[60vh] overflow-y-auto py-1">
         <template v-for="section in sections" :key="section.id">
           <li
             role="presentation"
@@ -58,17 +58,18 @@
           </li>
         </template>
         <li v-if="!sections.length" role="presentation" class="px-4 py-6 text-sm text-center text-base-content/60">
-          No matches
+          {{ t('misc.commandPalette.noMatches') }}
         </li>
       </ul>
     </div>
-    <form method="dialog" class="modal-backdrop"><button aria-label="Close" tabindex="-1">close</button></form>
+    <form method="dialog" class="modal-backdrop"><button :aria-label="t('common.actions.close')" tabindex="-1">{{ t('misc.commandPalette.close') }}</button></form>
   </dialog>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useServersStore } from '@/stores/servers'
@@ -117,6 +118,7 @@ const SEARCH_DEBOUNCE_MS = 150
 const RESULT_LIMIT = 8
 
 const open = defineModel<boolean>('open', { default: false })
+const { t } = useI18n()
 const router = useRouter()
 const authStore = useAuthStore()
 const serversStore = useServersStore()
@@ -191,7 +193,7 @@ const serverSpecs = computed<RowSpec[]>(() => {
   return serversStore.servers
     .filter((s) => matches(s.name))
     .slice(0, RESULT_LIMIT)
-    .map((s) => ({ key: `server:${s.name}`, label: s.name, hint: 'Server', run: () => go(`/servers/${encodeURIComponent(s.name)}`) }))
+    .map((s) => ({ key: `server:${s.name}`, label: s.name, hint: t('misc.commandPalette.hintServer'), run: () => go(`/servers/${encodeURIComponent(s.name)}`) }))
 })
 
 const serverEditionKeys = new Set(SERVER_EDITION_FIELDS.map((f) => f.key))
@@ -224,7 +226,7 @@ const profileSpecs = computed<RowSpec[]>(() => {
   return profilesStore.profiles
     .filter((p) => matches(p.title || p.name) || matches(p.name))
     .slice(0, RESULT_LIMIT)
-    .map((p) => ({ key: `profile:${p.name}`, label: p.title || p.name, hint: `Profile · ${p.name}`, run: () => go(profileEditorLink(p.name)) }))
+    .map((p) => ({ key: `profile:${p.name}`, label: p.title || p.name, hint: t('misc.commandPalette.hintProfile', { name: p.name }), run: () => go(profileEditorLink(p.name)) }))
 })
 
 const clientSpecs = computed<RowSpec[]>(() => {
@@ -232,7 +234,7 @@ const clientSpecs = computed<RowSpec[]>(() => {
   return clientRows.value
     .filter((c) => matches(c.name) || matches(c.id))
     .slice(0, RESULT_LIMIT)
-    .map((c) => ({ key: `client:${c.id}`, label: c.name, hint: `Client · ${c.id}`, run: () => go(clientLink(c.id)) }))
+    .map((c) => ({ key: `client:${c.id}`, label: c.name, hint: t('misc.commandPalette.hintClient', { id: c.id }), run: () => go(clientLink(c.id)) }))
 })
 
 const tokenSpecs = computed<RowSpec[]>(() => {
@@ -240,22 +242,22 @@ const tokenSpecs = computed<RowSpec[]>(() => {
   return tokenNames.value
     .filter((name) => matches(name))
     .slice(0, RESULT_LIMIT)
-    .map((name) => ({ key: `token:${name}`, label: name, hint: 'Agent token', run: () => go(tokenLink(name)) }))
+    .map((name) => ({ key: `token:${name}`, label: name, hint: t('misc.commandPalette.hintAgentToken'), run: () => go(tokenLink(name)) }))
 })
 
 const sections = computed<Section[]>(() => {
   const defs: Array<[SectionId, string, RowSpec[]]> = [
-    ['search', 'Search', text.value
-      ? [{ key: 'search', label: `Search tools for “${text.value}”`, run: () => go({ path: '/tools', query: { q: text.value } }) }]
+    ['search', t('misc.commandPalette.sectionSearch'), text.value
+      ? [{ key: 'search', label: t('misc.commandPalette.searchTools', { query: text.value }), run: () => go({ path: '/tools', query: { q: text.value } }) }]
       : []],
-    ['pages', 'Pages', pageSpecs.value],
-    ['actions', 'Actions', actionSpecs.value],
-    ['servers', 'Servers', serverSpecs.value],
-    ['tools', 'Tools', toolSpecs.value],
-    ['profiles', 'Profiles', profileSpecs.value],
-    ['clients', 'Clients', clientSpecs.value],
-    ['tokens', 'Agent tokens', tokenSpecs.value],
-    ['settings', 'Settings', settingSpecs.value],
+    ['pages', t('misc.commandPalette.sectionPages'), pageSpecs.value],
+    ['actions', t('misc.commandPalette.sectionActions'), actionSpecs.value],
+    ['servers', t('misc.commandPalette.sectionServers'), serverSpecs.value],
+    ['tools', t('misc.commandPalette.sectionTools'), toolSpecs.value],
+    ['profiles', t('misc.commandPalette.sectionProfiles'), profileSpecs.value],
+    ['clients', t('misc.commandPalette.sectionClients'), clientSpecs.value],
+    ['tokens', t('misc.commandPalette.sectionAgentTokens'), tokenSpecs.value],
+    ['settings', t('misc.commandPalette.sectionSettings'), settingSpecs.value],
   ]
   let index = 0
   return defs

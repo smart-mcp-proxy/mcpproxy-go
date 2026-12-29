@@ -3,11 +3,11 @@
     <div class="card-body">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="card-title text-lg">Recent Activity</h2>
-          <p class="text-sm opacity-60">Activity across all servers</p>
+          <h2 class="card-title text-lg">{{ t('misc.activityWidget.recentActivity') }}</h2>
+          <p class="text-sm opacity-60">{{ t('misc.activityWidget.subtitle') }}</p>
         </div>
         <router-link to="/activity" class="btn btn-sm btn-ghost">
-          View All
+          {{ t('misc.activityWidget.viewAll') }}
         </router-link>
       </div>
 
@@ -15,20 +15,20 @@
       <div v-if="summary" class="stats stats-horizontal bg-base-200 mb-4">
         <!-- Rows in the window; only some of them are calls (F1, #1046). -->
         <div class="stat py-2 px-4">
-          <div class="stat-title text-xs">Events (24h)</div>
+          <div class="stat-title text-xs">{{ t('misc.activityWidget.events24h') }}</div>
           <div class="stat-value text-lg">{{ summary.total_count }}</div>
         </div>
         <div class="stat py-2 px-4">
-          <div class="stat-title text-xs">Calls</div>
+          <div class="stat-title text-xs">{{ t('misc.activityWidget.calls') }}</div>
           <div class="stat-value text-lg">{{ summary.call_count }}</div>
         </div>
         <div class="stat py-2 px-4">
-          <div class="stat-title text-xs">Success</div>
+          <div class="stat-title text-xs">{{ t('misc.activityWidget.success') }}</div>
           <!-- Success is the norm — it gets no colour, so Errors can have it. -->
           <div class="stat-value text-lg text-base-content/70">{{ summary.success_count }}</div>
         </div>
         <div class="stat py-2 px-4">
-          <div class="stat-title text-xs">Errors</div>
+          <div class="stat-title text-xs">{{ t('misc.activityWidget.errors') }}</div>
           <div class="stat-value text-lg text-error">{{ summary.error_count }}</div>
         </div>
       </div>
@@ -45,7 +45,7 @@
 
       <!-- Empty State -->
       <div v-else-if="activities.length === 0" class="text-center py-4 text-base-content/60">
-        <p class="text-sm">No activity yet</p>
+        <p class="text-sm">{{ t('misc.activityWidget.noActivity') }}</p>
       </div>
 
       <!-- Recent Activities List -->
@@ -67,7 +67,7 @@
                   v-if="!activity.server_name && !activity.tool_name && isPreflightActivity(activity)"
                   class="text-base-content/70"
                 >
-                  {{ formatPreflightSummary(activity.metadata) || 'Preflight' }}
+                  {{ formatPreflightSummary(activity.metadata) || t('misc.activityWidget.preflight') }}
                 </span>
               </div>
               <div class="flex items-center gap-2">
@@ -78,9 +78,9 @@
                   v-if="isChildCall(activity)"
                   data-test="widget-child-badge"
                   class="badge badge-xs badge-ghost font-normal text-base-content/60"
-                  title="Sub-call dispatched by a code_execution run"
+                  :title="t('misc.activityWidget.childCallTitle')"
                 >
-                  ↳ via code_execution
+                  {{ t('misc.activityWidget.viaCodeExecution') }}
                 </span>
               </div>
             </div>
@@ -102,6 +102,7 @@
 import UiIcon from '@/components/UiIcon.vue'
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import type { ActivityRecord, ActivitySummaryResponse } from '@/types/api'
 import {
@@ -114,6 +115,7 @@ import {
 } from '@/utils/activity'
 
 const router = useRouter()
+const { t } = useI18n()
 
 // State
 const activities = ref<ActivityRecord[]>([])
@@ -140,7 +142,7 @@ const loadData = async () => {
       summary.value = summaryResponse.data
     }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to load activity'
+    error.value = err instanceof Error ? err.message : t('misc.activityWidget.loadFailed')
   } finally {
     loading.value = false
   }
@@ -157,11 +159,11 @@ const formatRelativeTime = (timestamp: string): string => {
   const time = new Date(timestamp).getTime()
   const diff = now - time
 
-  if (diff < 1000) return 'Just now'
-  if (diff < 60000) return `${Math.floor(diff / 1000)}s ago`
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`
-  return `${Math.floor(diff / 86400000)}d ago`
+  if (diff < 1000) return t('misc.activityWidget.justNow')
+  if (diff < 60000) return t('misc.activityWidget.secondsAgo', { seconds: Math.floor(diff / 1000) })
+  if (diff < 3600000) return t('misc.activityWidget.minutesAgo', { minutes: Math.floor(diff / 60000) })
+  if (diff < 86400000) return t('misc.activityWidget.hoursAgo', { hours: Math.floor(diff / 3600000) })
+  return t('misc.activityWidget.daysAgo', { days: Math.floor(diff / 86400000) })
 }
 
 // Lifecycle

@@ -28,7 +28,7 @@
           :to="reportLink(finding)!"
           class="link link-primary ml-auto"
           data-test="tool-finding-report-link"
-        >Open in scan report</router-link>
+        >{{ $t('tools.description.findingOpenReport') }}</router-link>
       </div>
       <p class="text-sm text-base-content/80 break-words" data-test="tool-finding-message">
         {{ escapeControlRunes(finding.description || finding.title || '') }}
@@ -41,9 +41,9 @@
           class="text-xs"
           data-test="tool-finding-field"
         >
-          <span class="text-base-content/60">Found in</span>
+          <span class="text-base-content/60">{{ $t('tools.description.findingFoundIn') }}</span>
           <code class="ml-1 bg-base-300 px-1 rounded break-all" :title="displayFieldPath(field.path)">{{ readableFieldPath(field.path) }}</code>
-          <span v-if="field.path === 'description'" class="ml-1 text-base-content/60">(marked above)</span>
+          <span v-if="field.path === 'description'" class="ml-1 text-base-content/60">{{ $t('tools.description.findingMarkedAbove') }}</span>
           <!-- The schema field the match is in, with the match marked in place.
                ToolDescription verifies each span against this live value and
                draws credentials as their mask. -->
@@ -55,13 +55,13 @@
             class="ml-1"
           />
           <span v-else class="ml-1 text-base-content/60" data-test="tool-finding-field-unavailable">
-            (this field is not part of the tool list; see the scan report)
+            {{ $t('tools.description.findingUnavailable') }}
           </span>
         </li>
       </ul>
 
       <div v-if="finding.evidence" class="text-xs" data-test="tool-finding-evidence">
-        <span class="text-base-content/60">Matched:</span>
+        <span class="text-base-content/60">{{ $t('tools.description.findingMatched') }}</span>
         <code class="ml-1 bg-base-300 px-1 rounded break-all">{{ finding.evidence }}</code>
       </div>
     </div>
@@ -70,6 +70,7 @@
 
 <script setup lang="ts">
 import ToolDescription from '@/components/ToolDescription.vue'
+import { useI18n } from 'vue-i18n'
 import type { SecurityScanFinding } from '@/types/api'
 import { isSpanUsable, spanTargets } from '@/utils/highlightSpans'
 import {
@@ -95,8 +96,10 @@ const props = defineProps<{
   jobId?: string | null
 }>()
 
+const { t } = useI18n()
+
 function levelLabel(finding: SecurityScanFinding): string {
-  return finding.threat_level === 'dangerous' ? 'Dangerous' : 'Review'
+  return finding.threat_level === 'dangerous' ? t('tools.description.findingDangerous') : t('tools.description.findingReview')
 }
 
 function fieldsOf(finding: SecurityScanFinding): FindingField[] {

@@ -2,7 +2,7 @@
   <div id="app" class="drawer lg:drawer-open">
     <!-- Spec 134 FR-013: first tab stop on an ordinary load. Moves focus to
          <main> (tabindex -1) so the next Tab starts inside the page. -->
-    <a href="#main-content" class="skip-link" data-test="skip-link" :inert="(overlayMode && drawerOpen) || undefined" @click.prevent="skipToContent">Skip to content</a>
+    <a href="#main-content" class="skip-link" data-test="skip-link" :inert="(overlayMode && drawerOpen) || undefined" @click.prevent="skipToContent">{{ t('nav.shell.skipToContent') }}</a>
     <input id="sidebar-drawer" v-model="drawerOpen" type="checkbox" class="drawer-toggle" tabindex="-1" aria-hidden="true" />
 
     <!-- Main content area. The left padding is bound to sidebar collapsed
@@ -59,6 +59,7 @@
 
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, reactive, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { isNavigationFailure, NavigationFailureType, useRouter } from 'vue-router'
 import SidebarNav from '@/components/SidebarNav.vue'
 import TopHeader from '@/components/TopHeader.vue'
@@ -73,6 +74,7 @@ import { useAuthStore } from '@/stores/auth'
 import api, { type APIAuthEvent } from '@/services/api'
 import { useSidebarDrawer } from '@/composables/useSidebarDrawer'
 
+const { t } = useI18n()
 const systemStore = useSystemStore()
 const serversStore = useServersStore()
 const authStore = useAuthStore()

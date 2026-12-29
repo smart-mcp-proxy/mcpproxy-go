@@ -1,38 +1,38 @@
 <template>
   <form data-test="manual-server-form" @submit.prevent="handleSubmit">
     <div class="form-control mb-4">
-      <label class="label" :for="ids.name"><span class="label-text font-semibold">Name</span></label>
+      <label class="label" :for="ids.name"><span class="label-text font-semibold">{{ t('misc.manualServerForm.name') }}</span></label>
       <input :id="ids.name" v-model="name" type="text" class="input input-bordered" required autocomplete="off" data-test="manual-name-input" />
     </div>
 
     <fieldset class="form-control mb-4">
-      <legend class="label"><span class="label-text font-semibold">Server Type</span></legend>
+      <legend class="label"><span class="label-text font-semibold">{{ t('misc.manualServerForm.serverType') }}</span></legend>
       <div class="flex gap-4">
         <label class="flex items-center gap-2 cursor-pointer">
           <input v-model="protocol" type="radio" value="stdio" class="radio radio-primary" data-test="manual-type-stdio" />
-          <span>stdio (Local Command)</span>
+          <span>{{ t('misc.manualServerForm.stdioOption') }}</span>
         </label>
         <label class="flex items-center gap-2 cursor-pointer">
           <input v-model="protocol" type="radio" value="http" class="radio radio-primary" data-test="manual-type-http" />
-          <span>HTTP/HTTPS (Remote)</span>
+          <span>{{ t('misc.manualServerForm.httpOption') }}</span>
         </label>
       </div>
     </fieldset>
 
     <template v-if="protocol === 'http'">
       <div class="form-control mb-4">
-        <label class="label" :for="ids.url"><span class="label-text font-semibold">URL</span></label>
-        <input :id="ids.url" v-model="url" type="url" class="input input-bordered" placeholder="https://api.example.com/mcp" required data-test="manual-url-input" />
+        <label class="label" :for="ids.url"><span class="label-text font-semibold">{{ t('misc.manualServerForm.url') }}</span></label>
+        <input :id="ids.url" v-model="url" type="url" class="input input-bordered" placeholder="https://api.example.com/mcp" data-i18n-ignore required data-test="manual-url-input" />
       </div>
       <div class="mb-4 space-y-2" role="group" :aria-labelledby="ids.headers">
-        <span :id="ids.headers" class="label"><span class="label-text font-semibold">Headers</span></span>
+        <span :id="ids.headers" class="label"><span class="label-text font-semibold">{{ t('misc.manualServerForm.headers') }}</span></span>
         <div v-for="(h, i) in headerRows" :key="h.id" class="flex gap-2 items-start">
-          <input v-model="h.name" type="text" class="input input-bordered input-sm flex-1" placeholder="Header name" :aria-label="`Header name ${i + 1}`" :data-test="`manual-header-name-${i}`" />
+          <input v-model="h.name" type="text" class="input input-bordered input-sm flex-1" :placeholder="t('misc.manualServerForm.headerNamePlaceholder')" :aria-label="t('misc.manualServerForm.headerNameAria', { index: i + 1 })" :data-test="`manual-header-name-${i}`" />
           <SecretToggle
             class="flex-[2]"
             :name="h.name || `header-${i}`"
             kind="header"
-            :input-label="`Header ${i + 1} value`"
+            :input-label="t('misc.manualServerForm.headerValueLabel', { index: i + 1 })"
             :model-value="h.value"
             :mode="h.mode"
             :keyring-available="keyringAvailable"
@@ -40,32 +40,32 @@
             @update:model-value="(v) => (h.value = v)"
             @update:mode="(m) => (h.mode = m)"
           />
-          <button type="button" class="btn btn-ghost btn-sm" :aria-label="`Remove header ${i + 1}`" data-test="manual-header-remove" @click="headerRows.splice(i, 1)">✕</button>
+          <button type="button" class="btn btn-ghost btn-sm" :aria-label="t('misc.manualServerForm.removeHeaderAria', { index: i + 1 })" data-test="manual-header-remove" @click="headerRows.splice(i, 1)">✕</button>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" data-test="manual-header-add" @click="headerRows.push(newRow())">
-          + Add header
+          {{ t('misc.manualServerForm.addHeader') }}
         </button>
       </div>
     </template>
 
     <template v-else>
       <div class="form-control mb-4">
-        <label class="label" :for="ids.command"><span class="label-text font-semibold">Command</span></label>
-        <input :id="ids.command" v-model="command" type="text" class="input input-bordered" placeholder="npx" required data-test="manual-command-input" />
+        <label class="label" :for="ids.command"><span class="label-text font-semibold">{{ t('misc.manualServerForm.command') }}</span></label>
+        <input :id="ids.command" v-model="command" type="text" class="input input-bordered" placeholder="npx" data-i18n-ignore required data-test="manual-command-input" />
       </div>
       <div class="form-control mb-4">
-        <label class="label" :for="ids.args"><span class="label-text font-semibold">Arguments (space-separated)</span></label>
-        <input :id="ids.args" v-model="argsText" type="text" class="input input-bordered" placeholder="-y @modelcontextprotocol/server-filesystem /tmp" data-test="manual-args-input" />
+        <label class="label" :for="ids.args"><span class="label-text font-semibold">{{ t('misc.manualServerForm.args') }}</span></label>
+        <input :id="ids.args" v-model="argsText" type="text" class="input input-bordered" placeholder="-y @modelcontextprotocol/server-filesystem /tmp" data-i18n-ignore data-test="manual-args-input" />
       </div>
       <div class="mb-4 space-y-2" role="group" :aria-labelledby="ids.env">
-        <span :id="ids.env" class="label"><span class="label-text font-semibold">Environment variables</span></span>
+        <span :id="ids.env" class="label"><span class="label-text font-semibold">{{ t('misc.manualServerForm.envVars') }}</span></span>
         <div v-for="(e, i) in envRows" :key="e.id" class="flex gap-2 items-start">
-          <input v-model="e.name" type="text" class="input input-bordered input-sm flex-1" placeholder="VAR_NAME" :aria-label="`Environment variable name ${i + 1}`" :data-test="`manual-env-name-${i}`" />
+          <input v-model="e.name" type="text" class="input input-bordered input-sm flex-1" placeholder="VAR_NAME" data-i18n-ignore :aria-label="t('misc.manualServerForm.envNameAria', { index: i + 1 })" :data-test="`manual-env-name-${i}`" />
           <SecretToggle
             class="flex-[2]"
             :name="e.name || `env-${i}`"
             kind="env"
-            :input-label="`Environment variable ${i + 1} value`"
+            :input-label="t('misc.manualServerForm.envValueLabel', { index: i + 1 })"
             :model-value="e.value"
             :mode="e.mode"
             :keyring-available="keyringAvailable"
@@ -73,18 +73,18 @@
             @update:model-value="(v) => (e.value = v)"
             @update:mode="(m) => (e.mode = m)"
           />
-          <button type="button" class="btn btn-ghost btn-sm" :aria-label="`Remove environment variable ${i + 1}`" data-test="manual-env-remove" @click="envRows.splice(i, 1)">✕</button>
+          <button type="button" class="btn btn-ghost btn-sm" :aria-label="t('misc.manualServerForm.removeEnvAria', { index: i + 1 })" data-test="manual-env-remove" @click="envRows.splice(i, 1)">✕</button>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" data-test="manual-env-add" @click="envRows.push(newRow())">
-          + Add variable
+          {{ t('misc.manualServerForm.addVariable') }}
         </button>
       </div>
     </template>
 
     <div v-if="props.allowTrustModeSelection" class="form-control mb-4 pt-2" role="group" :aria-labelledby="ids.trust" data-test="manual-trust-mode">
       <div class="label">
-        <span :id="ids.trust" class="label-text font-semibold">Trust mode</span>
-        <span class="label-text-alt">Decides quarantine on add and tool-change approval</span>
+        <span :id="ids.trust" class="label-text font-semibold">{{ t('misc.manualServerForm.trustMode') }}</span>
+        <span class="label-text-alt">{{ t('misc.manualServerForm.trustModeHint') }}</span>
       </div>
       <TrustModeSelector
         v-model="trustMode"
@@ -101,7 +101,7 @@
       :disabled="submitting || trustModeConfirmationPending"
       data-test="manual-submit"
     >
-      {{ submitting ? 'Adding…' : 'Add to MCPProxy' }}
+      {{ submitting ? t('misc.manualServerForm.adding') : t('misc.manualServerForm.addToMcpProxy') }}
     </button>
   </form>
 </template>
@@ -109,6 +109,7 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted, nextTick, useId } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import SecretToggle from '@/components/SecretToggle.vue'
 import TrustModeSelector from '@/components/TrustModeSelector.vue'
@@ -125,6 +126,7 @@ const props = withDefaults(defineProps<{
   allowTrustModeSelection: true,
 })
 const emit = defineEmits<{ added: [name: string] }>()
+const { t } = useI18n()
 
 const router = useRouter()
 const serversStore = useServersStore()
@@ -216,7 +218,7 @@ async function handleSubmit() {
     // don't leave an orphaned keyring entry behind, and let a retry reuse
     // the same ref name instead of computing a new -2-suffixed one.
     if (writtenRefs.length > 0) await rollbackSecrets(writtenRefs)
-    error.value = e instanceof Error ? e.message : 'Failed to add server'
+    error.value = e instanceof Error ? e.message : t('misc.manualServerForm.addFailed')
     // Move focus to the failure so keyboard and screen-reader users hear it.
     await nextTick()
     errorEl.value?.focus()

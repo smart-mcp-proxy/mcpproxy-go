@@ -1,22 +1,22 @@
 <template>
-  <BaseDialog :open="open" :title="`Assign ${profiles.titleFor(profileName)} to a client`" test-id="assign-client-dialog" @close="emit('close')">
+  <BaseDialog :open="open" :title="t('profiles.assignClient.title', { profile: profiles.titleFor(profileName) })" test-id="assign-client-dialog" @close="emit('close')">
     <p v-if="!eligible.length" class="text-sm opacity-70" data-test="assign-none">
-      No client has a client credential yet. Connect a client from the Clients page first.
+      {{ t('profiles.assignClient.noCredential') }}
     </p>
     <form v-else class="space-y-3" @submit.prevent="submit">
       <div class="form-control">
-        <label class="label" for="assign-client"><span class="label-text font-medium">Client</span></label>
+        <label class="label" for="assign-client"><span class="label-text font-medium">{{ t('profiles.assignClient.client') }}</span></label>
         <select id="assign-client" v-model="clientId" class="select select-bordered select-sm w-full" data-test="assign-client-select">
-          <option value="" disabled>Choose a client&hellip;</option>
-          <option v-for="client in eligible" :key="client.id" :value="client.id">{{ client.display_name }} &mdash; {{ client.profile ? profiles.titleFor(client.profile) : 'All servers' }}</option>
+          <option value="" disabled>{{ t('profiles.assignClient.chooseClient') }}</option>
+          <option v-for="client in eligible" :key="client.id" :value="client.id">{{ client.display_name }} &mdash; {{ client.profile ? profiles.titleFor(client.profile) : t('profiles.assignClient.allServers') }}</option>
         </select>
       </div>
       <GuardRefusal v-if="refusal && isGuardRefusal(refusal)" :refusal="refusal as any" @navigate="emit('close')" />
       <div v-else-if="refusal" role="alert" class="alert alert-error text-sm">{{ describeError(refusal) }}</div>
       <p v-if="done" role="status" aria-live="polite" class="text-sm text-success" data-test="assign-done">{{ done }}</p>
       <div class="modal-action">
-        <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">Close</button>
-        <button type="submit" class="btn btn-primary btn-sm" :disabled="!clientId || bindings.busy[clientId]" data-test="assign-submit">Assign</button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">{{ t('common.actions.close') }}</button>
+        <button type="submit" class="btn btn-primary btn-sm" :disabled="!clientId || bindings.busy[clientId]" data-test="assign-submit">{{ t('profiles.assignClient.assign') }}</button>
       </div>
     </form>
   </BaseDialog>
@@ -24,6 +24,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/BaseDialog.vue'
 import GuardRefusal from '@/components/GuardRefusal.vue'
 import { useClientsStore } from '@/stores/clients'
@@ -36,6 +37,7 @@ import { describeError, isGuardRefusal } from '@/utils/profiles'
 // the credential's mode). A refusal stays in this dialog.
 const props = defineProps<{ open: boolean; profileName: string }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'assigned'): void }>()
+const { t } = useI18n()
 const profiles = useProfilesStore()
 const clients = useClientsStore()
 const bindings = useClientBindingsStore()
@@ -56,7 +58,7 @@ async function submit() {
   done.value = ''
   const moved = await bindings.setBinding(clientId.value, { profile: props.profileName })
   if (moved) {
-    done.value = `${moved.display_name} now uses ${profiles.titleFor(props.profileName)}.`
+    done.value = t('profiles.assignClient.done', { client: moved.display_name, profile: profiles.titleFor(props.profileName) })
     emit('assigned')
   }
 }

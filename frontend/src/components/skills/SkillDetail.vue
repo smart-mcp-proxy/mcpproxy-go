@@ -5,24 +5,24 @@
         <h3 ref="heading" tabindex="-1" class="font-semibold text-lg break-all scroll-mt-4" data-test="skill-name" v-text="skill.name || skill.path"></h3>
         <StateTag :tone="skillStateTone(skill)" data-test="skill-detail-chip"><span v-text="chip.label"></span></StateTag>
       </div>
-      <p class="text-xs text-base-content/60">from the server, not verified</p>
+      <p class="text-xs text-base-content/60">{{ t('misc.skillsDetail.untrusted') }}</p>
       <!-- v-text: every string below was written by the upstream server. -->
       <p class="whitespace-pre-wrap break-words text-sm" data-test="skill-description" v-text="skill.description"></p>
       <p v-if="skill.unusable_reason" class="text-sm text-warning" data-test="skill-unusable-reason">
-        Unusable: <span v-text="skill.unusable_reason"></span>
+        {{ t('misc.skillsDetail.unusable', { reason: skill.unusable_reason }) }}
       </p>
       <p v-if="skill.approved_at" class="text-xs text-base-content/60">
-        Approved <span v-text="formatDateTime(skill.approved_at)"></span><span v-if="skill.approved_by"> by <span v-text="skill.approved_by"></span></span>
+        {{ t('misc.skillsDetail.approved', { date: formatDateTime(skill.approved_at) }) }}<span v-if="skill.approved_by"> {{ t('misc.skillsDetail.approvedBy', { name: skill.approved_by }) }}</span>
       </p>
     </header>
 
     <div class="space-y-1 text-sm" :class="scanAttentionClass" data-test="skill-scan">
       <p>
         <strong v-text="scanSummary"></strong>
-        <span v-if="scan?.verdict && scan.scanned_at" class="text-xs text-base-content/60"> at {{ formatDateTime(scan.scanned_at) }}</span>
+        <span v-if="scan?.verdict && scan.scanned_at" class="text-xs text-base-content/60"> {{ t('misc.skillsDetail.at', { date: formatDateTime(scan.scanned_at) }) }}</span>
       </p>
       <p v-if="scan?.verdict && !scan.complete && (scan.verdict !== 'clean' || scan.incomplete)">
-        <span v-if="scan.verdict !== 'clean'">Scan incomplete </span><code v-if="scan.incomplete" class="break-all" v-text="scan.incomplete"></code>
+        <span v-if="scan.verdict !== 'clean'">{{ t('misc.skillsDetail.scanIncomplete') }} </span><code v-if="scan.incomplete" class="break-all" v-text="scan.incomplete"></code>
       </p>
       <ul v-if="scan?.findings?.length" class="space-y-1">
         <li v-for="(f, i) in scan.findings" :key="i" data-test="skill-finding" class="border-l-2 border-warning pl-2">
@@ -32,16 +32,16 @@
           <pre class="whitespace-pre-wrap break-words text-xs text-base-content/70" v-text="f.evidence"></pre>
         </li>
       </ul>
-      <p v-if="scan?.findings_truncated" class="text-xs text-base-content/60" data-test="skill-findings-truncated">More findings exist than are listed.</p>
+      <p v-if="scan?.findings_truncated" class="text-xs text-base-content/60" data-test="skill-findings-truncated">{{ t('misc.skillsDetail.findingsTruncated') }}</p>
     </div>
 
     <div class="flex flex-wrap gap-2" data-test="skill-actions">
-      <button v-if="hasCopy(SKILL_FILE, 'current')" type="button" class="btn btn-sm btn-outline" data-test="skill-view-SKILL.md" @click="openFile(SKILL_FILE, 'current', $event)">Read SKILL.md</button>
+      <button v-if="hasCopy(SKILL_FILE, 'current')" type="button" class="btn btn-sm btn-outline" data-test="skill-view-SKILL.md" @click="openFile(SKILL_FILE, 'current', $event)">{{ t('misc.skillsDetail.readSkill') }}</button>
       <button v-if="canApprove" class="btn btn-sm btn-primary" data-test="skill-approve" :disabled="busy || stale" @click="emit('approve')">
-        {{ skill.status === 'changed' ? 'Approve changes' : 'Approve' }}
+        {{ skill.status === 'changed' ? t('misc.skillsDetail.approveChanges') : t('misc.skillsDetail.approve') }}
       </button>
-      <button v-if="!skill.blocked" class="btn btn-sm btn-outline btn-error" data-test="skill-block" :disabled="busy" @click="emit('block')">Block</button>
-      <button v-else class="btn btn-sm btn-outline" data-test="skill-unblock" :disabled="busy" @click="emit('unblock')">Unblock</button>
+      <button v-if="!skill.blocked" class="btn btn-sm btn-outline btn-error" data-test="skill-block" :disabled="busy" @click="emit('block')">{{ t('misc.skillsDetail.block') }}</button>
+      <button v-else class="btn btn-sm btn-outline" data-test="skill-unblock" :disabled="busy" @click="emit('unblock')">{{ t('misc.skillsDetail.unblock') }}</button>
     </div>
 
     <div v-if="viewer" class="space-y-2" data-test="skill-viewer">
@@ -49,30 +49,30 @@
         <h4 ref="viewerHeading" tabindex="-1" class="text-sm break-all scroll-mt-4" data-test="skill-viewer-heading"><code v-text="viewer.file"></code></h4>
         <!-- A copy is offered only when the listing names the file in it as a text file (an added file has no approved copy, a removed one no current copy, and a binary copy cannot be read: 415). -->
         <div v-if="hasCopy(viewer.file, 'current') && hasCopy(viewer.file, 'approved')" class="join">
-          <button class="btn btn-xs join-item" :class="viewer.copy === 'current' ? 'btn-active' : ''" data-test="skill-copy-current" @click="viewFile(viewer.file, 'current')">Current</button>
-          <button class="btn btn-xs join-item" :class="viewer.copy === 'approved' ? 'btn-active' : ''" data-test="skill-copy-approved" @click="viewFile(viewer.file, 'approved')">Approved</button>
+          <button class="btn btn-xs join-item" :class="viewer.copy === 'current' ? 'btn-active' : ''" data-test="skill-copy-current" @click="viewFile(viewer.file, 'current')">{{ t('misc.skillsDetail.current') }}</button>
+          <button class="btn btn-xs join-item" :class="viewer.copy === 'approved' ? 'btn-active' : ''" data-test="skill-copy-approved" @click="viewFile(viewer.file, 'approved')">{{ t('misc.skillsDetail.approvedBtn') }}</button>
         </div>
-        <span v-else class="badge badge-ghost badge-xs" data-test="skill-viewer-copy">{{ viewer.copy === 'approved' ? 'approved copy' : 'current copy' }}</span>
-        <button type="button" class="btn btn-xs btn-ghost" data-test="skill-viewer-close" @click="closeViewer">Close</button>
+        <span v-else class="badge badge-ghost badge-xs" data-test="skill-viewer-copy">{{ viewer.copy === 'approved' ? t('misc.skillsDetail.approvedCopy') : t('misc.skillsDetail.currentCopy') }}</span>
+        <button type="button" class="btn btn-xs btn-ghost" data-test="skill-viewer-close" @click="closeViewer">{{ t('common.actions.close') }}</button>
       </div>
       <pre class="whitespace-pre-wrap break-words text-xs bg-base-200 rounded p-2 max-h-96 overflow-auto" data-test="skill-viewer-text" v-text="viewer.text"></pre>
       <div v-if="viewer.loading" class="loading loading-spinner loading-xs"></div>
       <p v-if="viewer.error" class="text-sm text-error" data-test="skill-viewer-error" v-text="viewer.error"></p>
-      <button v-if="viewer.next !== undefined && !viewer.loading" class="btn btn-xs" data-test="skill-load-more" @click="loadMore">Load more</button>
+      <button v-if="viewer.next !== undefined && !viewer.loading" class="btn btn-xs" data-test="skill-load-more" @click="loadMore">{{ t('misc.skillsDetail.loadMore') }}</button>
     </div>
 
     <div>
-      <h4 class="font-medium text-sm mb-1">Files ({{ skill.files.length }}, {{ formatSkillSize(skill.total_size) }})</h4>
+      <h4 class="font-medium text-sm mb-1">{{ t('misc.skillsDetail.filesHeading', { files: skill.files.length, size: formatSkillSize(skill.total_size) }) }}</h4>
       <ul class="text-sm divide-y divide-base-200">
         <li v-for="f in skill.files" :key="f.path" :data-test="`skill-file-${f.path}`" class="flex flex-wrap items-center gap-2 py-1">
           <code class="break-all" v-text="f.path"></code>
           <span class="text-xs text-base-content/60">{{ formatSkillSize(f.size) }}</span>
-          <span v-if="!f.text" class="badge badge-ghost badge-xs">binary, not shown</span>
-          <button v-else-if="f.path !== SKILL_FILE" type="button" class="btn btn-xs btn-ghost" :data-test="`skill-view-${f.path}`" @click="openFile(f.path, 'current', $event)">View</button>
+          <span v-if="!f.text" class="badge badge-ghost badge-xs">{{ t('misc.skillsDetail.binaryNotShown') }}</span>
+          <button v-else-if="f.path !== SKILL_FILE" type="button" class="btn btn-xs btn-ghost" :data-test="`skill-view-${f.path}`" @click="openFile(f.path, 'current', $event)">{{ t('misc.skillsDetail.view') }}</button>
         </li>
       </ul>
       <details v-if="skill.files.length" :key="contentKey" class="mt-2 text-sm" data-test="skill-file-hashes">
-        <summary class="cursor-pointer font-medium">File hashes</summary>
+        <summary class="cursor-pointer font-medium">{{ t('misc.skillsDetail.fileHashes') }}</summary>
         <dl class="mt-1 space-y-2 text-xs">
           <div v-for="f in skill.files" :key="f.path">
             <dt class="break-all font-medium" v-text="f.path"></dt>
@@ -83,15 +83,15 @@
     </div>
 
     <div v-if="diffRows" class="space-y-2" data-test="skill-diff">
-      <h4 class="font-medium text-sm">Changes since the approved copy</h4>
-      <p v-if="!changedFiles.length" class="text-sm text-base-content/70">No file changes.</p>
+      <h4 class="font-medium text-sm">{{ t('misc.skillsDetail.changesSince') }}</h4>
+      <p v-if="!changedFiles.length" class="text-sm text-base-content/70">{{ t('misc.skillsDetail.noFileChanges') }}</p>
       <ul v-else class="text-sm divide-y divide-base-200">
         <li v-for="r in changedFiles" :key="r.path" :data-test="`skill-diff-${r.path}`" :data-state="r.state" class="flex flex-wrap items-center gap-2 py-1">
           <span class="badge badge-xs" :class="diffBadge[r.state]">{{ r.state }}</span>
           <code class="break-all" v-text="r.path"></code>
-          <button v-if="r.state === 'changed' && r.before?.text && r.after?.text" class="btn btn-xs btn-ghost" :data-test="`skill-line-diff-${r.path}`" @click="showLineDiff(r)">Show line diff</button>
+          <button v-if="r.state === 'changed' && r.before?.text && r.after?.text" class="btn btn-xs btn-ghost" :data-test="`skill-line-diff-${r.path}`" @click="showLineDiff(r)">{{ t('misc.skillsDetail.showLineDiff') }}</button>
           <!-- Whenever the approved copy is text, whatever the current file is (removed, or replaced by a binary file). -->
-          <button v-if="r.before?.text" type="button" class="btn btn-xs btn-ghost" :data-test="`skill-view-approved-${r.path}`" @click="openFile(r.path, 'approved', $event)">View approved</button>
+          <button v-if="r.before?.text" type="button" class="btn btn-xs btn-ghost" :data-test="`skill-view-approved-${r.path}`" @click="openFile(r.path, 'approved', $event)">{{ t('misc.skillsDetail.viewApproved') }}</button>
         </li>
       </ul>
       <div v-if="lineDiffState" class="space-y-1" data-test="skill-line-diff">
@@ -101,7 +101,7 @@
         <pre v-if="lineDiffState.ops" class="text-xs bg-base-200 rounded p-2 max-h-96 overflow-auto"><template v-for="(l, i) in lineDiffState.ops" :key="i"><span data-test="skill-diff-line" :data-op="l.op" class="block whitespace-pre-wrap break-words" :class="lineClass[l.op]" v-text="l.text"></span></template></pre>
       </div>
       <details v-if="unchangedFiles.length" :key="contentKey" class="text-sm" data-test="skill-unchanged-files">
-        <summary class="cursor-pointer font-medium">Unchanged files ({{ unchangedFiles.length }})</summary>
+        <summary class="cursor-pointer font-medium">{{ t('misc.skillsDetail.unchangedFiles', { total: unchangedFiles.length }) }}</summary>
         <ul class="mt-1 space-y-1">
           <li v-for="r in unchangedFiles" :key="r.path" :data-test="`skill-diff-${r.path}`" :data-state="r.state"><code class="break-all" v-text="r.path"></code></li>
         </ul>
@@ -112,6 +112,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '@/services/api'
 import type { SkillCopy, SkillEntry } from '@/types/api'
 import { formatDateTime } from '@/utils/datetime'
@@ -130,6 +131,8 @@ const emit = defineEmits<{
   (e: 'content-changed'): void
 }>()
 
+const { t } = useI18n()
+
 const heading = ref<HTMLHeadingElement | null>(null)
 function focusHeading() {
   heading.value?.focus({ preventScroll: true })
@@ -146,10 +149,10 @@ const scan = computed(() => props.skill.scan as SkillEntry['scan'] | undefined)
 const scanSummary = computed(() => {
   const result = scan.value
   switch (result?.verdict) {
-    case 'clean': return result.complete ? 'Scan clean' : 'Scan incomplete'
-    case 'warnings': return 'Scan warnings'
-    case 'dangerous': return 'Dangerous scan findings'
-    default: return result?.verdict ? `Scan verdict · ${result.verdict}` : 'Not scanned'
+    case 'clean': return result.complete ? t('misc.skillsDetail.scanClean') : t('misc.skillsDetail.scanIncompleteSummary')
+    case 'warnings': return t('misc.skillsDetail.scanWarnings')
+    case 'dangerous': return t('misc.skillsDetail.scanDangerous')
+    default: return result?.verdict ? t('misc.skillsDetail.scanVerdict', { verdict: result.verdict }) : t('misc.skillsDetail.notScanned')
   }
 })
 const scanAttentionClass = computed(() => {
@@ -228,7 +231,7 @@ async function viewFile(file: string, copy: SkillCopy) {
   // reactive() so the identity checks below compare the proxy the template sees.
   const v = reactive<Viewer>({ file, copy, digest: skillFileDigest(props.skill, file, copy) ?? '', text: '', loading: true, error: '' })
   viewer.value = v
-  if (!v.digest) { v.loading = false; v.error = 'This copy of the file is not listed.'; return }
+  if (!v.digest) { v.loading = false; v.error = t('misc.skillsDetail.copyNotListed'); return }
   await loadInto(v, 0)
 }
 
@@ -243,12 +246,12 @@ async function loadInto(v: Viewer, offset: number) {
   const { res, stale } = await fetchPart(v.file, v.copy, offset)
   if (stale || viewer.value !== v) return
   v.loading = false
-  if (!res.success || !res.data) { v.error = res.error || 'Could not read the file'; return }
+  if (!res.success || !res.data) { v.error = res.error || t('misc.skillsDetail.readFailed'); return }
   if (!skillPartMatches(res.data, v.digest, offset)) {
     // Never join parts of two versions, and never show a copy other than the one listed.
     v.text = ''
     v.next = undefined
-    v.error = SKILL_CONTENT_CHANGED_MESSAGE
+    v.error = SKILL_CONTENT_CHANGED_MESSAGE()
     emit('content-changed')
     return
   }
@@ -262,7 +265,7 @@ async function showLineDiff(r: FileDiffRow) {
   lineDiffState.value = state
   if ((r.before?.size ?? 0) > LINE_DIFF_MAX_BYTES || (r.after?.size ?? 0) > LINE_DIFF_MAX_BYTES) {
     state.loading = false
-    state.note = 'This file is too large to compare in the browser. Open the approved and current copies in the viewer instead.'
+    state.note = t('misc.skillsDetail.tooLarge')
     return
   }
   const read = (copy: SkillCopy, digest: string) => readWholeSkillFile(offset =>
@@ -271,7 +274,7 @@ async function showLineDiff(r: FileDiffRow) {
   if (gen !== generation || lineDiffState.value !== state) return
   state.loading = false
   if (!before.success || !after.success) {
-    state.note = (!before.success ? before.error : !after.success ? after.error : '') || 'Could not read the file'
+    state.note = (!before.success ? before.error : !after.success ? after.error : '') || t('misc.skillsDetail.readFailed')
     if ((!before.success && before.errorCode === SKILL_CONTENT_CHANGED) || (!after.success && after.errorCode === SKILL_CONTENT_CHANGED)) emit('content-changed')
     return
   }

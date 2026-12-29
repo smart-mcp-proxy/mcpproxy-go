@@ -2,37 +2,37 @@
   <div class="space-y-2" data-test="rule-ref">
     <p class="text-sm" data-test="rule-ref-reason">{{ refusalReasonText(refusal.reason) }}</p>
     <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-      <dt class="font-semibold">Rule</dt>
+      <dt class="font-semibold">{{ $t('policy.ruleReference.rule') }}</dt>
       <dd class="flex flex-wrap items-center gap-2 min-w-0">
         <code class="text-xs bg-base-200 px-1 rounded break-all" data-test="rule-ref-id">{{ refusal.rule_id }}</code>
         <span class="badge badge-sm badge-outline" data-test="rule-ref-effect">{{ refusal.effect }}</span>
       </dd>
-      <dt class="font-semibold">Revision</dt>
-      <dd data-test="rule-ref-revision">Policy revision {{ refusal.revision }}</dd>
+      <dt class="font-semibold">{{ $t('policy.ruleReference.revision') }}</dt>
+      <dd data-test="rule-ref-revision">{{ $t('policy.ruleReference.policyRevision', { revision: refusal.revision }) }}</dd>
       <template v-if="refusal.arg_path">
-        <dt class="font-semibold">Argument</dt>
+        <dt class="font-semibold">{{ $t('policy.ruleReference.argument') }}</dt>
         <dd data-test="rule-ref-argument"><code class="text-xs">{{ refusal.arg_path }}</code><template v-if="refusal.matcher_kind"> ({{ refusal.matcher_kind }})</template></dd>
       </template>
     </dl>
 
-    <p v-if="loading" class="text-xs" aria-busy="true"><span class="loading loading-spinner loading-xs" /> Loading the rule&hellip;</p>
+    <p v-if="loading" class="text-xs" aria-busy="true"><span class="loading loading-spinner loading-xs" /> {{ $t('policy.ruleReference.loading') }}</p>
     <p v-else-if="missing" class="text-xs opacity-80" role="status" data-test="rule-ref-not-kept">{{ missing }}</p>
     <p v-else-if="loadError" class="text-xs text-error" role="alert" data-test="rule-ref-error">{{ loadError }}</p>
     <template v-else-if="view">
-      <p v-if="!view.current" class="text-xs text-warning" role="status" data-test="rule-ref-differs">The current policy differs: this is the rule as it was in revision {{ view.revision }}, when the call was decided.</p>
+      <p v-if="!view.current" class="text-xs text-warning" role="status" data-test="rule-ref-differs">{{ $t('policy.ruleReference.differs', { revision: view.revision }) }}</p>
       <PolicySource
         :source="view.yaml"
         :first-line="view.lines.start || 1"
-        :caption="`Rule ${refusal.rule_id} — profile ${refusal.profile}, revision ${view.revision}`"
+        :caption="$t('policy.ruleReference.sourceCaption', { ruleId: refusal.rule_id, profile: refusal.profile, revision: view.revision })"
         test-id="rule-ref-source"
         max-height="max-h-48"
       />
     </template>
-    <p v-if="canFix && !refusal.args_complete" class="text-xs opacity-80" data-test="rule-ref-args-incomplete">The stored arguments are not the whole call (masked or cut), so no fix can be computed from them.</p>
+    <p v-if="canFix && !refusal.args_complete" class="text-xs opacity-80" data-test="rule-ref-args-incomplete">{{ $t('policy.ruleReference.argsIncomplete') }}</p>
 
     <div class="flex flex-wrap items-center gap-2">
-      <router-link class="btn btn-xs btn-outline" :to="ruleLinkFor(refusal)" data-test="rule-ref-link">Open the rule in profile {{ refusal.profile }}</router-link>
-      <button v-if="canFix" type="button" class="btn btn-xs btn-primary" data-test="rule-ref-fix" @click="fixOpen = true">Fix this&hellip;</button>
+      <router-link class="btn btn-xs btn-outline" :to="ruleLinkFor(refusal)" data-test="rule-ref-link">{{ $t('policy.ruleReference.openRule', { profile: refusal.profile }) }}</router-link>
+      <button v-if="canFix" type="button" class="btn btn-xs btn-primary" data-test="rule-ref-fix" @click="fixOpen = true">{{ $t('policy.ruleReference.fixThis') }}</button>
     </div>
     <FixFromRefusalDialog v-if="canFix" :open="fixOpen" :decision-id="decisionId" @close="fixOpen = false" @applied="onApplied" />
   </div>

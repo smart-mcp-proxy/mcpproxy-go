@@ -15,11 +15,11 @@
           <h2 :id="titleId" ref="titleEl" tabindex="-1" class="text-xl font-semibold break-words" data-test="client-manage-title">{{ client.display_name }}</h2>
           <p class="mt-1 text-sm text-base-content/70">
             <StateTag :tone="client.state === 'connected_seen' ? 'ok' : client.state === 'connected_never_seen' ? 'review' : client.state === 'installed' ? 'busy' : 'off'">{{ clientStateLabel(client.state) }}</StateTag>
-            <span v-if="client.connection_unverified" class="ml-2">unverified</span>
-            <span class="ml-2" :data-test="`client-manage-last-seen-${client.id}`">Last seen {{ relative(client.last_seen) }}</span>
+            <span v-if="client.connection_unverified" class="ml-2">{{ t('clients.common.unverified') }}</span>
+            <span class="ml-2" :data-test="`client-manage-last-seen-${client.id}`">{{ t('clients.managePanel.lastSeen', { value: relative(client.last_seen) }) }}</span>
           </p>
         </div>
-        <button type="button" class="btn btn-sm btn-ghost btn-square max-sm:h-11 max-sm:w-11 max-sm:min-h-11" data-test="client-manage-close" aria-label="Close" @click="emit('close')"><UiIcon name="x" class="h-5 w-5" /></button>
+        <button type="button" class="btn btn-sm btn-ghost btn-square max-sm:h-11 max-sm:w-11 max-sm:min-h-11" data-test="client-manage-close" :aria-label="t('common.actions.close')" @click="emit('close')"><UiIcon name="x" class="h-5 w-5" /></button>
       </header>
 
       <div class="flex-1 space-y-6 overflow-y-auto p-4">
@@ -27,18 +27,18 @@
         <section class="space-y-2" :data-test="`client-manage-top-${client.id}`">
           <p v-if="client.reload_hint" class="text-sm" data-test="client-reload-hint">{{ client.reload_hint }}</p>
           <div v-if="clientScopeAvailable" class="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-            <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`clients-row-link-activity-${client.id}`" :aria-label="`Activity for ${client.display_name}`" :to="scopeQuery.linkTo('activity', { view: 'calls', client: client.id, token: '' })">Activity</router-link>
-            <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`clients-row-link-sessions-${client.id}`" :aria-label="`Sessions for ${client.display_name}`" :to="scopeQuery.linkTo('activity', { view: 'sessions', client: client.id, token: '' })">Sessions</router-link>
-            <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`clients-row-link-tools-${client.id}`" :aria-label="`Tools it sees for ${client.display_name}`" :to="scopeQuery.linkTo('tools', { client: client.id })">Tools it sees</router-link>
-            <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`clients-row-link-usage-${client.id}`" :aria-label="`Usage for ${client.display_name}`" :to="scopeQuery.linkTo('usage', { client: client.id, token: '' })">Usage</router-link>
+            <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`clients-row-link-activity-${client.id}`" :aria-label="t('clients.managePanel.activityAria', { name: client.display_name })" :to="scopeQuery.linkTo('activity', { view: 'calls', client: client.id, token: '' })">{{ t('clients.managePanel.activity') }}</router-link>
+            <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`clients-row-link-sessions-${client.id}`" :aria-label="t('clients.managePanel.sessionsAria', { name: client.display_name })" :to="scopeQuery.linkTo('activity', { view: 'sessions', client: client.id, token: '' })">{{ t('clients.managePanel.sessions') }}</router-link>
+            <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`clients-row-link-tools-${client.id}`" :aria-label="t('clients.managePanel.toolsAria', { name: client.display_name })" :to="scopeQuery.linkTo('tools', { client: client.id })">{{ t('clients.managePanel.toolsItSees') }}</router-link>
+            <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`clients-row-link-usage-${client.id}`" :aria-label="t('clients.managePanel.usageAria', { name: client.display_name })" :to="scopeQuery.linkTo('usage', { client: client.id, token: '' })">{{ t('clients.managePanel.usage') }}</router-link>
           </div>
-          <p class="text-sm" :data-test="`client-active-sessions-${client.id}`">{{ client.active_sessions ?? 0 }} active session{{ (client.active_sessions ?? 0) === 1 ? '' : 's' }}</p>
+          <p class="text-sm" :data-test="`client-active-sessions-${client.id}`">{{ t('clients.managePanel.activeSessions', { count: client.active_sessions ?? 0 }, client.active_sessions ?? 0) }}</p>
           <!-- The count comes from the presence poll, the list from the detail read, and the core leaves the
                list out when it is empty. So an absent list means "none" only once the detail has been read:
                "No sessions recorded." is said then, and only when the count agrees. The list is labelled. -->
-          <p v-if="client.sessions?.length" class="text-sm text-base-content/70" :data-test="`client-sessions-label-${client.id}`">Recent sessions</p>
-          <p v-else-if="detailLoaded && !(client.active_sessions ?? 0)" class="text-sm text-base-content/70" :data-test="`client-no-sessions-${client.id}`">No sessions recorded.</p>
-          <router-link v-for="session in client.sessions" :key="session.id" :to="`/activity?view=sessions&session=${encodeURIComponent(session.work_session_id || session.id)}`" class="link block text-sm">Session {{ session.work_session_id || session.id }}</router-link>
+          <p v-if="client.sessions?.length" class="text-sm text-base-content/70" :data-test="`client-sessions-label-${client.id}`">{{ t('clients.managePanel.recentSessions') }}</p>
+          <p v-else-if="detailLoaded && !(client.active_sessions ?? 0)" class="text-sm text-base-content/70" :data-test="`client-no-sessions-${client.id}`">{{ t('clients.managePanel.noSessions') }}</p>
+          <router-link v-for="session in client.sessions" :key="session.id" :to="`/activity?view=sessions&session=${encodeURIComponent(session.work_session_id || session.id)}`" class="link block text-sm">{{ t('clients.managePanel.sessionLabel', { id: session.work_session_id || session.id }) }}</router-link>
         </section>
 
         <div v-if="rowError" :data-test="`client-row-error-${client.id}`">
@@ -48,51 +48,51 @@
 
         <!-- 1. What it can use -->
         <section class="space-y-3" :data-test="`client-manage-use-${client.id}`" :aria-labelledby="`${titleId}-use`">
-          <h3 :id="`${titleId}-use`" class="text-base font-semibold">What it can use</h3>
+          <h3 :id="`${titleId}-use`" class="text-base font-semibold">{{ t('clients.managePanel.whatItCanUse') }}</h3>
           <ProfileChip :client="client" :auto-open="moveRequest === client.id" />
           <ClientBindingControls :client="client" section="access" @changed="emit('changed')" />
         </section>
 
         <!-- 2. How it connects -->
         <section class="space-y-3" :data-test="`client-manage-connect-${client.id}`" :aria-labelledby="`${titleId}-connect`">
-          <h3 :id="`${titleId}-connect`" class="text-base font-semibold">How it connects</h3>
+          <h3 :id="`${titleId}-connect`" class="text-base font-semibold">{{ t('clients.managePanel.howItConnects') }}</h3>
           <div v-if="configPath" class="space-y-1" data-test="client-config-path">
-            <div class="text-sm text-base-content/70">Config path</div>
+            <div class="text-sm text-base-content/70">{{ t('clients.managePanel.configPath') }}</div>
             <div class="flex items-start gap-2">
               <code class="min-w-0 flex-1 break-all text-sm" :title="configPath">{{ configPath }}</code>
-              <button type="button" class="btn btn-sm btn-outline shrink-0 max-sm:min-h-11" data-test="client-copy-path" :aria-label="`Copy config path of ${client.display_name}`" @click="copyPath">{{ pathCopied ? 'Copied' : 'Copy' }}</button>
+              <button type="button" class="btn btn-sm btn-outline shrink-0 max-sm:min-h-11" data-test="client-copy-path" :aria-label="t('clients.managePanel.copyConfigPathAria', { name: client.display_name })" @click="copyPath">{{ pathCopied ? t('clients.common.copied') : t('common.actions.copy') }}</button>
             </div>
           </div>
-          <p v-else class="text-sm text-base-content/70">No config path: this client is not configured from a file.</p>
+          <p v-else class="text-sm text-base-content/70">{{ t('clients.managePanel.noConfigPath') }}</p>
           <ClientCredentials :client="client" section="status" @changed="emit('changed')" />
           <div v-if="client.connection_unverified" class="space-y-1">
-            <button type="button" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="check-client-connection" @click="emit('check', client.id)">Check connection</button>
-            <p class="text-sm text-base-content/70">Reads the client's config to confirm it points at this MCPProxy.</p>
+            <button type="button" class="btn btn-sm btn-outline max-sm:min-h-11" data-test="check-client-connection" @click="emit('check', client.id)">{{ t('clients.managePanel.checkConnection') }}</button>
+            <p class="text-sm text-base-content/70">{{ t('clients.managePanel.checkConnectionHelp') }}</p>
           </div>
           <div v-if="client.kind === 'supported'" class="space-y-1">
-            <button type="button" class="btn btn-sm btn-outline max-sm:min-h-11" :data-test="`client-connect-open-${client.id}`" @click="emit('connect', client.id)">Connect or check access&hellip;</button>
-            <p class="text-sm text-base-content/70">Opens the connect list on this client: preview of the exact change before anything is written, check access, verify endpoint, and undo of the last write.</p>
+            <button type="button" class="btn btn-sm btn-outline max-sm:min-h-11" :data-test="`client-connect-open-${client.id}`" @click="emit('connect', client.id)">{{ t('clients.managePanel.connectOrCheck') }}</button>
+            <p class="text-sm text-base-content/70">{{ t('clients.managePanel.connectHelp') }}</p>
           </div>
         </section>
 
         <!-- 3. Key -->
         <section class="space-y-3" :data-test="`client-manage-key-${client.id}`" :aria-labelledby="`${titleId}-key`">
-          <h3 :id="`${titleId}-key`" class="text-base font-semibold">Key</h3>
+          <h3 :id="`${titleId}-key`" class="text-base font-semibold">{{ t('clients.managePanel.key') }}</h3>
           <CredentialLifecycle v-if="client.kind === 'custom' || client.issuer" :id="client.id" kind="client" :profile="client.profile" :mode="client.profile_mode" :issuer="client.issuer" :lease="client.lease" :expires-at="client.expires_at" :revoked="client.credential_state === 'revoked'" :revoked-at="client.revoked_at" :credential-state="client.credential_state" :purpose="client.purpose" :profile-state="client.profile_state" :show-state="true" />
           <ClientBindingControls :client="client" section="key" @changed="emit('changed')" @credential="emit('credential', $event)" @busy="setBusy('key', $event)" />
         </section>
 
         <!-- 4. Disconnect or remove (closed by default) -->
         <details class="rounded-box border border-base-300" :data-test="`client-manage-remove-${client.id}`">
-          <summary class="flex min-h-11 cursor-pointer items-center px-3 text-base font-semibold">Disconnect or remove</summary>
+          <summary class="flex min-h-11 cursor-pointer items-center px-3 text-base font-semibold">{{ t('clients.managePanel.disconnectOrRemove') }}</summary>
           <div class="space-y-4 border-t border-base-300 p-3">
             <div v-if="client.kind === 'supported' && client.connected" class="space-y-1">
-              <button type="button" class="btn btn-sm btn-outline btn-error max-sm:min-h-11" :data-test="`client-disconnect-${client.id}`" @click="emit('connect', client.id)">Disconnect&hellip;</button>
-              <p class="text-sm text-base-content/70">Opens the connect list on this client, where Disconnect asks for a confirmation that names the file; the client's credential is revoked too.</p>
+              <button type="button" class="btn btn-sm btn-outline btn-error max-sm:min-h-11" :data-test="`client-disconnect-${client.id}`" @click="emit('connect', client.id)">{{ t('clients.managePanel.disconnect') }}</button>
+              <p class="text-sm text-base-content/70">{{ t('clients.managePanel.disconnectHelp') }}</p>
             </div>
             <ClientCredentials :client="client" section="revoke" @changed="emit('changed')" @busy="setBusy('revoke', $event)" />
             <ClientBindingControls :client="client" section="remove" @changed="emit('changed')" @forget="emit('forget', $event)" />
-            <p v-if="!removable" class="text-sm text-base-content/70">Nothing to disconnect or revoke for this client.</p>
+            <p v-if="!removable" class="text-sm text-base-content/70">{{ t('clients.managePanel.nothingToRemove') }}</p>
           </div>
         </details>
       </div>
@@ -102,6 +102,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import UiIcon from '@/components/UiIcon.vue'
 import StateTag from '@/components/StateTag.vue'
 import ProfileChip from '@/components/ProfileChip.vue'
@@ -133,6 +134,7 @@ const emit = defineEmits<{
 
 const bindings = useClientBindingsStore()
 const scopeQuery = useScopeQuery('clients')
+const { t } = useI18n()
 const clientScopeAvailable = computed(() => isScopeParamAvailable('client'))
 const panelEl = ref<HTMLElement | null>(null)
 const titleEl = ref<HTMLElement | null>(null)
@@ -200,5 +202,5 @@ function onKeydown(event: KeyboardEvent) {
   else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus() }
 }
 // The house stamp (2026-11-29 15:50:04), as everywhere else in the Web UI.
-function relative(value?: string | null) { return formatDateTime(value, 'Never') }
+function relative(value?: string | null) { return formatDateTime(value, t('clients.common.never')) }
 </script>

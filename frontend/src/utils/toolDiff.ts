@@ -8,6 +8,7 @@
 // approving.
 
 import type { ToolApproval } from '@/types'
+import { i18n } from '@/i18n'
 
 export interface ToolDiffSection {
   /** Stable key for v-for + tests. */
@@ -43,7 +44,7 @@ export function computeToolDiffSections(tool: ToolApproval): ToolDiffSection[] {
   if (prevDesc !== curDesc) {
     sections.push({
       key: 'description',
-      label: 'Description changed',
+      label: i18n.global.t('misc.toolDiff.descriptionChanged'),
       before: prevDesc,
       after: curDesc,
     })
@@ -55,8 +56,8 @@ export function computeToolDiffSections(tool: ToolApproval): ToolDiffSection[] {
   if (prevSchema !== curSchema) {
     sections.push({
       key: 'input_schema',
-      label: 'Input schema changed',
-      hint: 'The arguments this tool accepts changed.',
+      label: i18n.global.t('misc.toolDiff.inputSchemaChanged'),
+      hint: i18n.global.t('misc.toolDiff.inputSchemaHint'),
       before: prevSchema,
       after: curSchema,
     })
@@ -68,8 +69,8 @@ export function computeToolDiffSections(tool: ToolApproval): ToolDiffSection[] {
   if (prevOut !== curOut) {
     sections.push({
       key: 'output_schema',
-      label: 'Output schema changed',
-      hint: 'The shape of this tool’s results changed (e.g. a new enum value or field).',
+      label: i18n.global.t('misc.toolDiff.outputSchemaChanged'),
+      hint: i18n.global.t('misc.toolDiff.outputSchemaHint'),
       before: prevOut,
       after: curOut,
     })

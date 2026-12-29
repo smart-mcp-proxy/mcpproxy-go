@@ -9,6 +9,8 @@
  * signal. A years-stale corpus was indistinguishable from a fresh export.
  */
 
+import { i18n } from '@/i18n'
+
 export interface SignatureBundle {
   source?: string
   path?: string
@@ -134,87 +136,94 @@ export interface SignatureBundleSummary {
   rollback: boolean
 }
 
-const SUSPENDED =
-  'Scan-mode auto-approval is suspended, so tool changes go to review until this clears.'
-
-const DEGRADED_TEXT: Record<string, string> = {
-  unsigned_external_active:
-    'An unsigned signature bundle (dropped in or fetched) is active, and its origin cannot be verified.',
-  embedded_below_watermark:
-    'The built-in signature set is older than a signed bundle this install has already used, so it may be missing newer signatures.',
-  operator_bundle_missing:
-    'The operator-signed bundle that was previously active is missing or no longer valid, and a fallback set is serving.',
-  operator_authority_unbaselined:
-    'An operator-signed bundle is active, but the operator authority has no baseline configured to check it against.',
+const degradedText = (reason: string): string | undefined => {
+  const t = i18n.global.t
+  switch (reason) {
+    case 'unsigned_external_active': return t('misc.signatureBundle.degradedUnsignedExternalActive')
+    case 'embedded_below_watermark': return t('misc.signatureBundle.degradedEmbeddedBelowWatermark')
+    case 'operator_bundle_missing': return t('misc.signatureBundle.degradedOperatorBundleMissing')
+    case 'operator_authority_unbaselined': return t('misc.signatureBundle.degradedOperatorAuthorityUnbaselined')
+    default: return undefined
+  }
 }
 
 /** Plain-language explanation for a degraded_reason; unknown codes stay visible. */
 export function describeDegradedReason(reason: string | undefined): string {
-  const why = reason && DEGRADED_TEXT[reason]
-    ? DEGRADED_TEXT[reason]
-    : reason
-      ? `Signature coverage is degraded (${reason}).`
-      : 'Signature coverage is degraded.'
-  return `${why} ${SUSPENDED}`
-}
-
-const REJECTION_LABELS: Record<string, string> = {
-  tamper: 'Tamper: the signature or the signing-key identity check failed',
-  downgrade: 'Downgrade refused',
-  stale_epoch_replay: 'Stale epoch replay refused',
-  epoch_ahead: 'Bundle epoch is newer than this install trusts (publisher bundle: update mcpproxy; operator bundle: check tpa_operator_epoch)',
-  unsigned_refused_by_ratchet: 'Unsigned bundle refused after a signed one was used',
-  signature_required: 'Signature required but missing',
-  authority_not_active: 'Signed by the non-active authority',
-  rollback_target_mismatch: 'Rollback target digest mismatch',
-  deny_listed: 'Rolled-away release refused',
-  gate_failure: 'Activation self-check failed',
-  ceiling_exceeded: 'Size or rule-count ceiling exceeded',
-  not_regular_file: 'Not a regular file',
-  read_timeout: 'Read timed out',
-  read_error: 'Could not read the bundle',
-  sidecar_invalid: 'Signature sidecar invalid',
-  key_not_trusted: 'Signing key not trusted',
-  invalid_bundle: 'Bundle invalid',
-  state_commit_failed: 'Could not record anti-downgrade state',
+  const t = i18n.global.t
+  const known = reason ? degradedText(reason) : undefined
+  const why = known ?? (reason
+    ? t('misc.signatureBundle.coverageDegradedReason', { reason })
+    : t('misc.signatureBundle.coverageDegraded'))
+  return `${why} ${t('misc.signatureBundle.suspended')}`
 }
 
 function rejectionLabel(reason: string): string {
-  return REJECTION_LABELS[reason] ?? reason.replace(/_/g, ' ')
+  const t = i18n.global.t
+  switch (reason) {
+    case 'tamper': return t('misc.signatureBundle.rejectionTamper')
+    case 'downgrade': return t('misc.signatureBundle.rejectionDowngrade')
+    case 'stale_epoch_replay': return t('misc.signatureBundle.rejectionStaleEpochReplay')
+    case 'epoch_ahead': return t('misc.signatureBundle.rejectionEpochAhead')
+    case 'unsigned_refused_by_ratchet': return t('misc.signatureBundle.rejectionUnsignedRefusedByRatchet')
+    case 'signature_required': return t('misc.signatureBundle.rejectionSignatureRequired')
+    case 'authority_not_active': return t('misc.signatureBundle.rejectionAuthorityNotActive')
+    case 'rollback_target_mismatch': return t('misc.signatureBundle.rejectionRollbackTargetMismatch')
+    case 'deny_listed': return t('misc.signatureBundle.rejectionDenyListed')
+    case 'gate_failure': return t('misc.signatureBundle.rejectionGateFailure')
+    case 'ceiling_exceeded': return t('misc.signatureBundle.rejectionCeilingExceeded')
+    case 'not_regular_file': return t('misc.signatureBundle.rejectionNotRegularFile')
+    case 'read_timeout': return t('misc.signatureBundle.rejectionReadTimeout')
+    case 'read_error': return t('misc.signatureBundle.rejectionReadError')
+    case 'sidecar_invalid': return t('misc.signatureBundle.rejectionSidecarInvalid')
+    case 'key_not_trusted': return t('misc.signatureBundle.rejectionKeyNotTrusted')
+    case 'invalid_bundle': return t('misc.signatureBundle.rejectionInvalidBundle')
+    case 'state_commit_failed': return t('misc.signatureBundle.rejectionStateCommitFailed')
+    default: return reason.replace(/_/g, ' ')
+  }
 }
 
-function plural(n: number, unit: string): string {
-  return `${n} ${unit}${n === 1 ? '' : 's'}`
+function days(n: number): string {
+  return i18n.global.t('misc.signatureBundle.days', { count: n })
 }
 
-const OUTCOME_LABELS: Record<string, string> = {
-  activated: 'Activated a new bundle',
-  // Neutral on purpose: `unchanged` also covers a candidate the pipeline already
-  // refused, and `not_modified` only says the remote resource did not change.
-  // Neither establishes that the serving corpus is current.
-  unchanged: 'No change',
-  not_modified: 'Remote not modified',
-  rejected: 'Candidate refused',
-  fetch_unavailable: 'Fetch unavailable',
-  channel_invalid: 'Channel invalid',
-  superseded: 'Superseded by a settings change',
-  disabled: 'Fetch disabled',
+const outcomeLabel = (outcome: string): string => {
+  const t = i18n.global.t
+  switch (outcome) {
+    case 'activated': return t('misc.signatureBundle.outcomeActivated')
+    // Neutral on purpose: `unchanged` also covers a candidate the pipeline already
+    // refused, and `not_modified` only says the remote resource did not change.
+    // Neither establishes that the serving corpus is current.
+    case 'unchanged': return t('misc.signatureBundle.outcomeUnchanged')
+    case 'not_modified': return t('misc.signatureBundle.outcomeNotModified')
+    case 'rejected': return t('misc.signatureBundle.outcomeRejected')
+    case 'fetch_unavailable': return t('misc.signatureBundle.outcomeFetchUnavailable')
+    case 'channel_invalid': return t('misc.signatureBundle.outcomeChannelInvalid')
+    case 'superseded': return t('misc.signatureBundle.outcomeSuperseded')
+    case 'disabled': return t('misc.signatureBundle.outcomeDisabled')
+    default: return words(outcome)
+  }
 }
 
-const REASON_LABELS: Record<string, string> = {
-  network_error: 'network error',
-  timeout: 'timed out',
-  http_status: 'unexpected HTTP status',
-  rate_limited: 'rate limited',
-  fetch_off: 'fetch is off',
-  no_url: 'no URL configured',
-  invalid_url: 'URL is invalid',
-  no_trusted_signer: 'no trusted signer configured',
-  state_unavailable: 'anti-downgrade state unavailable',
+const fetchReasonLabel = (reason: string): string => {
+  const t = i18n.global.t
+  switch (reason) {
+    case 'network_error': return t('misc.signatureBundle.fetchReasonNetworkError')
+    case 'timeout': return t('misc.signatureBundle.fetchReasonTimeout')
+    case 'http_status': return t('misc.signatureBundle.fetchReasonHttpStatus')
+    case 'rate_limited': return t('misc.signatureBundle.fetchReasonRateLimited')
+    case 'fetch_off': return t('misc.signatureBundle.fetchReasonFetchOff')
+    case 'no_url': return t('misc.signatureBundle.fetchReasonNoUrl')
+    case 'invalid_url': return t('misc.signatureBundle.fetchReasonInvalidUrl')
+    case 'no_trusted_signer': return t('misc.signatureBundle.fetchReasonNoTrustedSigner')
+    case 'state_unavailable': return t('misc.signatureBundle.fetchReasonStateUnavailable')
+    default: return words(reason)
+  }
 }
 
-const REPROTECT_REASON_LABELS: Record<string, string> = {
-  auto_baseline_scan_off: 'the automatic baseline scan is off',
+const reprotectReasonLabel = (reason: string): string => {
+  return reason === 'auto_baseline_scan_off'
+    ? i18n.global.t('misc.signatureBundle.reprotectAutoBaselineScanOff')
+    : words(reason)
 }
 
 function words(code: string): string {
@@ -229,22 +238,23 @@ function formatWhen(iso: string): string {
 }
 
 function refreshRowValue(r: BundleRefresh): string {
+  const t = i18n.global.t
   const outcome = r.last_outcome
-  let text = outcome ? (OUTCOME_LABELS[outcome] ?? words(outcome)) : 'No cycle has run yet'
+  let text = outcome ? outcomeLabel(outcome) : t('misc.signatureBundle.noCycle')
   if (outcome && r.last_reason) {
-    text += ` (${REASON_LABELS[r.last_reason] ?? words(r.last_reason)})`
+    text += ` (${fetchReasonLabel(r.last_reason)})`
   }
-  if (r.next_check_at) text += `, next check ${formatWhen(r.next_check_at)}`
+  if (r.next_check_at) text += t('misc.signatureBundle.nextCheck', { when: formatWhen(r.next_check_at) })
   return text
 }
 
 function reprotectRowValue(r: BundleReprotect): string {
   let text = r.state ?? ''
-  if (r.reason) text += ` (${REPROTECT_REASON_LABELS[r.reason] ?? words(r.reason)})`
+  if (r.reason) text += ` (${reprotectReasonLabel(r.reason)})`
   if (typeof r.servers_scanned === 'number' && r.servers_scanned > 0) {
-    text += `, ${r.servers_with_hits ?? 0} of ${r.servers_scanned} ${r.servers_scanned === 1 ? 'server' : 'servers'} matched`
+    text += `, ${i18n.global.t('misc.signatureBundle.serversMatched', { hits: r.servers_with_hits ?? 0, count: r.servers_scanned })}`
   }
-  if (r.last_completed_at) text += `, last completed ${formatWhen(r.last_completed_at)}`
+  if (r.last_completed_at) text += i18n.global.t('misc.signatureBundle.lastCompleted', { when: formatWhen(r.last_completed_at) })
   return text
 }
 
@@ -259,16 +269,21 @@ const FAILURE_WARN_AT = 3
  * refresh, a refresh stuck on last-known-good, and fetch configured but inactive.
  */
 function refreshProblemsOf(b: SignatureBundle): RefreshProblem[] {
+  const t = i18n.global.t
   const out: RefreshProblem[] = []
   const refresh = b.refresh ?? null
   const fetchOn = refresh?.fetch_enabled === true
 
   if (b.stale === true && (b.source === 'file' || b.source === 'fetch' || fetchOn)) {
-    const age = typeof b.staleness_days === 'number' ? plural(b.staleness_days, 'day') + ' old' : 'past its freshness threshold'
-    const threshold = typeof b.stale_after_days === 'number' ? ` (the threshold is ${plural(b.stale_after_days, 'day')})` : ''
+    const age = typeof b.staleness_days === 'number'
+      ? t('misc.signatureBundle.ageDays', { count: b.staleness_days })
+      : t('misc.signatureBundle.pastThreshold')
+    const threshold = typeof b.stale_after_days === 'number'
+      ? t('misc.signatureBundle.threshold', { age: days(b.stale_after_days) })
+      : ''
     out.push({
       kind: 'stale',
-      explanation: `The signature corpus is ${age}${threshold}, so newer signatures may be missing. Run "mcpproxy security bundle refresh" or check the refresh source.`,
+      explanation: t('misc.signatureBundle.corpusStale', { age, threshold }),
     })
   }
 
@@ -278,11 +293,11 @@ function refreshProblemsOf(b: SignatureBundle): RefreshProblem[] {
     const since = Date.parse(b.last_activated_at ?? b.loaded_at ?? '')
     const at = Date.parse(rej.at ?? '')
     if (!Number.isNaN(at) && (Number.isNaN(since) || at > since)) {
-      stuck = `A newer candidate was refused (${rejectionLabel(rej.reason)}); the previous bundle is still serving as last-known-good.`
+      stuck = t('misc.signatureBundle.candidateRefused', { reason: rejectionLabel(rej.reason) })
     }
   }
   if (!stuck && (refresh?.consecutive_failures ?? 0) >= FAILURE_WARN_AT) {
-    stuck = `The last ${refresh!.consecutive_failures} refresh attempts failed; the previous bundle is still serving as last-known-good.`
+    stuck = t('misc.signatureBundle.failedAttempts', { count: refresh!.consecutive_failures })
   }
   if (stuck) out.push({ kind: 'stuck', explanation: stuck })
 
@@ -294,7 +309,7 @@ function refreshProblemsOf(b: SignatureBundle): RefreshProblem[] {
   ) {
     out.push({
       kind: 'fetch_inactive',
-      explanation: `Fetching is enabled but not running: ${REASON_LABELS[refresh.fetch_reason]}. Check the tpa_fetch_url, tpa_active_root and tpa_operator_signers settings.`,
+      explanation: t('misc.signatureBundle.fetchInactive', { reason: fetchReasonLabel(refresh.fetch_reason) }),
     })
   }
   return out
@@ -310,8 +325,9 @@ export function formatSignatureBundle(
 ): SignatureBundleSummary | null {
   if (!bundle || Object.keys(bundle).length === 0) return null
 
+  const t = i18n.global.t
   const runnable = bundle.runnable_rules ?? 0
-  const source = bundle.source || 'unknown'
+  const source = bundle.source || t('misc.signatureBundle.unknownSource')
   const version = bundle.bundle_version ? ` v${bundle.bundle_version}` : ''
 
   let detail = source === 'file' && bundle.path
@@ -319,11 +335,11 @@ export function formatSignatureBundle(
     : `${source}${version}`
 
   const tooltipParts: string[] = []
-  if (bundle.generated_at) tooltipParts.push(`Generated ${bundle.generated_at}`)
-  if (bundle.fingerprint) tooltipParts.push(`Fingerprint ${bundle.fingerprint}`)
+  if (bundle.generated_at) tooltipParts.push(t('misc.signatureBundle.generated', { when: bundle.generated_at }))
+  if (bundle.fingerprint) tooltipParts.push(t('misc.signatureBundle.fingerprint', { fingerprint: bundle.fingerprint }))
   if (typeof bundle.skipped_rules === 'number' || typeof bundle.declared_skipped === 'number') {
     tooltipParts.push(
-      `${bundle.skipped_rules ?? 0} not runnable offline, ${bundle.declared_skipped ?? 0} declared-skipped`
+      t('misc.signatureBundle.skippedCounts', { notRunnable: bundle.skipped_rules ?? 0, declared: bundle.declared_skipped ?? 0 })
     )
   }
 
@@ -332,7 +348,7 @@ export function formatSignatureBundle(
     // The configured bundle could not be loaded; the previously active corpus
     // is still live. Say so — the counts alone would imply all is well.
     tone = 'text-warning'
-    detail = `${detail} — configured bundle load failed`
+    detail = t('misc.signatureBundle.loadFailed', { detail })
     tooltipParts.push(bundle.load_error)
   }
   // Degraded coverage needs action, so it gets the warning tone (the banner
@@ -344,43 +360,43 @@ export function formatSignatureBundle(
     // matched, so a scan verdict carries no signal at all. This outranks the
     // load-error warning — a plain "0" in the default tone read as healthy.
     tone = 'text-error'
-    detail = `${detail} — no signatures running`
+    detail = t('misc.signatureBundle.noSignaturesRunning', { detail })
   }
 
   const fullDigest = bundle.full_digest || ''
   const shortFingerprint = bundle.fingerprint || fullDigest.slice(0, 12)
 
   const identity: IdentityRow[] = []
-  if (bundle.sequence) identity.push({ label: 'Sequence', value: bundle.sequence })
-  if (bundle.authority) identity.push({ label: 'Authority', value: bundle.authority })
+  if (bundle.sequence) identity.push({ label: t('misc.signatureBundle.labelSequence'), value: bundle.sequence })
+  if (bundle.authority) identity.push({ label: t('misc.signatureBundle.labelAuthority'), value: bundle.authority })
   if (typeof bundle.trust_epoch === 'number') {
-    identity.push({ label: 'Trust epoch', value: String(bundle.trust_epoch) })
+    identity.push({ label: t('misc.signatureBundle.labelTrustEpoch'), value: String(bundle.trust_epoch) })
   }
   identity.push({
-    label: 'Signature',
-    value: bundle.signature_verified ? 'verified' : 'not verified',
+    label: t('misc.signatureBundle.labelSignature'),
+    value: bundle.signature_verified ? t('misc.signatureBundle.verified') : t('misc.signatureBundle.notVerified'),
   })
   if (typeof bundle.staleness_days === 'number') {
-    identity.push({ label: 'Age', value: plural(bundle.staleness_days, 'day') })
+    identity.push({ label: t('misc.signatureBundle.labelAge'), value: days(bundle.staleness_days) })
   }
   // Spec 087 FR-017: when the corpus was last checked and activated, how the
   // last refresh cycle went, and the re-protection sweep. Each row appears only
   // when the daemon reports it, so an older backend renders exactly as before.
   if (bundle.last_checked_at) {
-    identity.push({ label: 'Last checked', value: formatWhen(bundle.last_checked_at) })
+    identity.push({ label: t('misc.signatureBundle.labelLastChecked'), value: formatWhen(bundle.last_checked_at) })
   }
   if (bundle.last_activated_at) {
-    identity.push({ label: 'Last activated', value: formatWhen(bundle.last_activated_at) })
+    identity.push({ label: t('misc.signatureBundle.labelLastActivated'), value: formatWhen(bundle.last_activated_at) })
   }
   const refresh = bundle.refresh ?? null
   if (refresh && (refresh.last_outcome || refresh.next_check_at)) {
-    identity.push({ label: 'Refresh', value: refreshRowValue(refresh) })
+    identity.push({ label: t('misc.signatureBundle.labelRefresh'), value: refreshRowValue(refresh) })
   }
   if (refresh?.fetch_enabled && refresh.fetch_host) {
-    identity.push({ label: 'Fetch host', value: refresh.fetch_host })
+    identity.push({ label: t('misc.signatureBundle.labelFetchHost'), value: refresh.fetch_host })
   }
   if (bundle.reprotect?.state) {
-    identity.push({ label: 'Re-protection', value: reprotectRowValue(bundle.reprotect) })
+    identity.push({ label: t('misc.signatureBundle.labelReprotection'), value: reprotectRowValue(bundle.reprotect) })
   }
 
   const rej = bundle.last_rejection
@@ -391,7 +407,7 @@ export function formatSignatureBundle(
   const refreshProblems = refreshProblemsOf(bundle)
 
   return {
-    title: 'Signatures (runnable)',
+    title: t('misc.signatureBundle.title'),
     value: String(runnable),
     detail,
     tooltip: tooltipParts.join(' · '),

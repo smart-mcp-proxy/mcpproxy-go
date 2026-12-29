@@ -1,0 +1,104 @@
+{
+  "signatureDegraded": {
+    "title": "Scan-mode auto-approval is suspended",
+    "openReview": "Open Review"
+  },
+  "gettingStarted": {
+    "title": "Get started",
+    "description": "MCPProxy has no servers yet. Add one and connect an AI client to start using tools through the proxy.",
+    "addServerStep": "1. Add a server",
+    "addServer": "Add a server",
+    "connectClientStep": "2. Connect a client",
+    "connectClient": "Connect a client",
+    "clientConnected": "connected",
+    "runWizard": "Run setup wizard"
+  },
+  "fleet": {
+    "serversUnavailable": "Servers unavailable",
+    "loading": "Loading servers…",
+    "usableToolsLabel": {
+      "one": "usable tool",
+      "few": "usable tools",
+      "many": "usable tools",
+      "other": "usable tools"
+    },
+    "routingMode": "Routing mode:",
+    "restartPending": "Restart pending: /mcp will serve {mode} after the next start"
+  },
+  "shortcuts": {
+    "connectClients": "Connect clients",
+    "importFromConfigs": "Import from client configs",
+    "recentSessions": "Recent sessions",
+    "addServer": "Add server",
+    "browseCatalog": "Browse catalog"
+  },
+  "securityScan": {
+    "title": "Security scan",
+    "runFirstScan": "Run first scan",
+    "issues": "{count} issue | {count} issues",
+    "openScan": "Open security scan"
+  },
+  "tokenSavings": {
+    "title": "Token savings",
+    "smallerContext": "smaller tool context per request",
+    "estimate": "estimate",
+    "showDetailsAria": "Show token savings details",
+    "detailsTitle": "Token savings details",
+    "saved": "{amount} saved",
+    "savedEstimate": "{amount} saved · estimate",
+    "tokensSavedPerRequest": "Tokens Saved / request",
+    "reduction": "{percent}% reduction",
+    "fullToolList": "Full Tool List",
+    "allServers": "All servers",
+    "typicalQuery": "Typical Query",
+    "bm25Result": "BM25 result",
+    "explainer": "Estimated per-request saving: the tokens it would take to put every upstream tool definition in your agent's context, minus what retrieve_tools returns for one query. It is a property of your current tool catalog, so it changes when you add, remove or reconnect servers — not with each call.",
+    "estimateTitle": "No retrieve_tools call has been observed yet — this is a simulated estimate from the current tool catalog, not a measured average"
+  },
+  "topology": {
+    "toggle": "Topology: clients, proxy and servers",
+    "aiAgents": "AI Agents",
+    "connected": "Connected",
+    "available": "Available: {names}",
+    "noClients": "No clients detected",
+    "active": "active",
+    "stopped": "stopped",
+    "dockerActive": "Docker isolation active",
+    "dockerDisabled": "Docker isolation disabled — enable Docker to protect your system",
+    "quarantineActive": "Quarantine protection active",
+    "quarantineDisabled": "Quarantine disabled — enable to prevent prompt injection attacks",
+    "activityLog": "Activity Log",
+    "upstreamServers": "Upstream Servers",
+    "connectedLower": "connected",
+    "toolsAvailable": "tools available",
+    "disabled": "{count} disabled",
+    "inQuarantine": "in quarantine",
+    "uptime": {
+      "online": "online",
+      "seconds": "{total}s uptime",
+      "minutes": "{total}m uptime",
+      "hours": "{total}h uptime",
+      "days": "{total}d uptime"
+    }
+  },
+  "hints": {
+    "cli": {
+      "title": "CLI Commands for Managing MCPProxy",
+      "description": "Useful commands for working with MCPProxy",
+      "viewAllServers": "View all servers",
+      "searchTools": "Search for tools",
+      "connectClients": "Connect to AI clients"
+    },
+    "agents": {
+      "title": "Use MCPProxy with LLM Agents",
+      "description": "Connect Claude or other LLM agents to MCPProxy",
+      "promptsTitle": "Example LLM prompts",
+      "prompt1": "Search for tools related to GitHub issues across all my MCP servers",
+      "prompt2": "List all available MCP servers and their connection status",
+      "prompt3": "Add a new MCP server from npm package {'@'}modelcontextprotocol/server-filesystem",
+      "prompt4": "Show me statistics about which tools are being used most frequently",
+      "claudeTitle": "Configure Claude Desktop",
+      "claudeText": "Add MCPProxy to your Claude Desktop config:"
+    }
+  }
+}

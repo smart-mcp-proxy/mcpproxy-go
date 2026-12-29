@@ -10,14 +10,14 @@
       <form @submit.prevent="handleSubmit">
         <div class="flex items-start justify-between gap-4 mb-4">
           <h3 id="add-secret-modal-title" class="font-bold text-lg">
-            {{ props.predefinedName ? 'Set Secret Value' : 'Add New Secret' }}
+            {{ props.predefinedName ? t('misc.addSecretModal.setSecretValue') : t('misc.addSecretModal.addNewSecret') }}
           </h3>
           <button
             type="button"
             class="btn btn-sm btn-circle btn-ghost"
             data-modal-close-button
             data-test="add-secret-modal-close"
-            aria-label="Close"
+            :aria-label="t('common.actions.close')"
             @click="handleClose"
           >
             ✕
@@ -27,32 +27,32 @@
         <!-- Secret Name -->
         <div class="form-control mb-4">
           <label class="label">
-            <span class="label-text font-semibold">Secret Name</span>
+            <span class="label-text font-semibold">{{ t('misc.addSecretModal.secretName') }}</span>
           </label>
           <input
             type="text"
             v-model="formData.name"
-            placeholder="e.g., my-api-key"
+            :placeholder="t('misc.addSecretModal.exampleName')"
             class="input input-bordered"
             :class="{ 'input-disabled': !!props.predefinedName }"
             :readonly="!!props.predefinedName"
             required
           />
           <label class="label">
-            <span v-if="!props.predefinedName" class="label-text-alt">Use only letters, numbers, and hyphens</span>
-            <span v-else class="label-text-alt text-info">Name is predefined from config</span>
+            <span v-if="!props.predefinedName" class="label-text-alt">{{ t('misc.addSecretModal.nameHint') }}</span>
+            <span v-else class="label-text-alt text-info">{{ t('misc.addSecretModal.namePredefined') }}</span>
           </label>
         </div>
 
         <!-- Secret Value -->
         <div class="form-control mb-4">
           <label class="label">
-            <span class="label-text font-semibold">Secret Value</span>
+            <span class="label-text font-semibold">{{ t('misc.addSecretModal.secretValue') }}</span>
           </label>
           <input
             type="password"
             v-model="formData.value"
-            placeholder="Enter secret value"
+            :placeholder="t('misc.addSecretModal.enterSecretValue')"
             class="input input-bordered"
             required
           />
@@ -64,7 +64,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
           <div>
-            <div class="font-semibold">Configuration reference:</div>
+            <div class="font-semibold">{{ t('misc.addSecretModal.configReference') }}</div>
             <code>${keyring:{{ formData.name }}}</code>
           </div>
         </div>
@@ -79,22 +79,23 @@
 
         <!-- Actions -->
         <div class="modal-action">
-          <button type="button" @click="handleClose" class="btn btn-ghost">Cancel</button>
+          <button type="button" @click="handleClose" class="btn btn-ghost">{{ t('common.actions.cancel') }}</button>
           <button type="submit" class="btn btn-primary" :disabled="loading || !formData.name || !formData.value">
             <span v-if="loading" class="loading loading-spinner loading-sm"></span>
-            {{ loading ? 'Adding...' : 'Add Secret' }}
+            {{ loading ? t('misc.addSecretModal.adding') : t('misc.addSecretModal.addSecret') }}
           </button>
         </div>
       </form>
     </div>
     <form method="dialog" class="modal-backdrop" @click="handleClose">
-      <button>close</button>
+      <button>{{ t('misc.addSecretModal.backdropClose') }}</button>
     </form>
   </dialog>
 </template>
 
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import apiClient from '@/services/api'
 import { useSystemStore } from '@/stores/system'
 import { useModalA11y } from '@/composables/useModalA11y'
@@ -112,6 +113,7 @@ interface Emits {
 
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
+const { t } = useI18n()
 
 // UX audit F6/F8: Escape closes, focus enters the dialog and is trapped there.
 const { dialogRef } = useModalA11y(() => props.show, () => handleClose())
@@ -145,17 +147,17 @@ async function handleSubmit() {
     if (response.success) {
       systemStore.addToast({
         type: 'success',
-        title: 'Secret Added',
-        message: `${formData.name} has been added successfully. Use in config: ${response.data?.reference}`
+        title: t('misc.addSecretModal.secretAdded'),
+        message: t('misc.addSecretModal.secretAddedMessage', { name: formData.name, reference: response.data?.reference })
       })
 
       emit('added')
       handleClose()
     } else {
-      error.value = response.error || 'Failed to add secret'
+      error.value = response.error || t('misc.addSecretModal.addFailed')
     }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to add secret'
+    error.value = err instanceof Error ? err.message : t('misc.addSecretModal.addFailed')
   } finally {
     loading.value = false
   }

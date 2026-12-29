@@ -1,15 +1,14 @@
 <template>
   <div v-if="notice && !gone" role="status" class="alert alert-info text-sm block" data-test="policy-migration-notice">
-    <p class="font-medium">
-      Your profiles now live in policy.yaml. Access is unchanged.
-      <template v-if="notice.backup"> A backup of the previous configuration is at <code class="break-all">{{ notice.backup }}</code>.</template>
+    <p class="font-medium">{{ $t('policy.migrationNotice.moved') }}
+      <template v-if="notice.backup"> {{ $t('policy.migrationNotice.backup') }} <code class="break-all">{{ notice.backup }}</code>.</template>
     </p>
     <div class="mt-2 flex flex-wrap gap-2">
       <button type="button" class="btn btn-xs btn-outline" :aria-expanded="sourceOpen ? 'true' : 'false'" data-test="policy-migration-view" @click="toggleSource">
-        {{ sourceOpen ? 'Hide policy file' : 'View policy file' }}
+        {{ sourceOpen ? $t('policy.migrationNotice.view') : $t('policy.migrationNotice.viewSource') }}
       </button>
-      <router-link class="btn btn-xs btn-outline" :to="{ path: '/profiles', query: { revision: String(notice.revision) } }" data-test="policy-migration-revision">See the revision</router-link>
-      <button type="button" class="btn btn-xs btn-ghost" :disabled="busy" data-test="policy-migration-dismiss" @click="dismiss">Dismiss</button>
+      <router-link class="btn btn-xs btn-outline" :to="{ path: '/profiles', query: { revision: String(notice.revision) } }" data-test="policy-migration-revision">{{ $t('policy.migrationNotice.revision') }}</router-link>
+      <button type="button" class="btn btn-xs btn-ghost" :disabled="busy" data-test="policy-migration-dismiss" @click="dismiss">{{ $t('policy.migrationNotice.dismiss') }}</button>
     </div>
     <p v-if="error" role="alert" class="mt-2 text-xs text-error" data-test="policy-migration-error">{{ error }}</p>
     <PolicySource v-if="sourceOpen && sourceText" class="mt-2" :source="sourceText" :caption="sourceCaption" test-id="policy-migration-source" max-height="max-h-64" />

@@ -1,40 +1,45 @@
 <template>
   <section class="space-y-3" aria-labelledby="profile-tools-heading" data-test="profile-tool-table">
-    <h2 id="profile-tools-heading" class="font-semibold">Tools under this profile</h2>
-    <p v-if="counts" class="text-sm opacity-70" data-test="profile-tool-counts"><template v-if="unsaved">Saved profile: </template>{{ counts.visible }} allowed by profile &middot; {{ counts.hidden }} hidden<template v-if="isAdmin"> &middot; {{ callableCount }} callable now &middot; {{ heldCount }} held</template></p>
+    <h2 id="profile-tools-heading" class="font-semibold">{{ t('profiles.toolTable.title') }}</h2>
+    <p v-if="counts" class="text-sm opacity-70" data-test="profile-tool-counts"><template v-if="unsaved">{{ t('profiles.toolTable.savedProfile') + ' ' }}</template>{{ isAdmin ? t('profiles.toolTable.countsAdmin', { visible: counts.visible, hidden: counts.hidden, callable: callableCount, held: heldCount }) : t('profiles.toolTable.countsUser', { visible: counts.visible, hidden: counts.hidden }) }}</p>
     <p v-if="counts" class="text-xs opacity-70" data-test="profile-tool-semantics">
-      <strong>Allowed by profile</strong> is this profile's policy only (servers, rules, tier cap).
-      <template v-if="isAdmin"><strong>Callable now</strong> also passes the later gates; a <strong>Held</strong> tool is allowed here but waiting on one (for example tool approval or server state), so an agent cannot call it yet.</template>
-      <template v-else>Later gates, such as tool approval, can still hold an allowed tool.</template>
+      <i18n-t v-if="isAdmin" keypath="profiles.toolTable.semanticsAdmin">
+        <template #allowed><strong>{{ t('profiles.toolTable.allowedByProfile') }}</strong></template>
+        <template #callable><strong>{{ t('profiles.toolTable.callableNow') }}</strong></template>
+        <template #held><strong>{{ t('profiles.toolTable.held') }}</strong></template>
+      </i18n-t>
+      <i18n-t v-else keypath="profiles.toolTable.semanticsUser">
+        <template #allowed><strong>{{ t('profiles.toolTable.allowedByProfile') }}</strong></template>
+      </i18n-t>
     </p>
-    <p v-if="unsaved" class="text-xs text-warning" data-test="profile-tool-unsaved-note">Counts and access show the saved profile. Save to update them, or use Try it below to test your unsaved edits.</p>
+    <p v-if="unsaved" class="text-xs text-warning" data-test="profile-tool-unsaved-note">{{ t('profiles.toolTable.unsavedNote') }}</p>
 
     <div class="flex flex-wrap gap-2" data-test="profile-tool-filters">
-      <label class="sr-only" for="tool-filter-server">Filter by server</label>
+      <label class="sr-only" for="tool-filter-server">{{ t('profiles.toolTable.filterServer') }}</label>
       <select id="tool-filter-server" v-model="serverFilter" class="select select-bordered select-xs" data-test="tool-filter-server">
-        <option value="">All servers</option>
+        <option value="">{{ t('profiles.toolTable.allServers') }}</option>
         <option v-for="name in serverNames" :key="name" :value="name">{{ name }}</option>
       </select>
-      <label class="sr-only" for="tool-filter-reason">Filter by access</label>
+      <label class="sr-only" for="tool-filter-reason">{{ t('profiles.toolTable.filterAccess') }}</label>
       <select id="tool-filter-reason" v-model="reasonFilter" class="select select-bordered select-xs" data-test="tool-filter-reason">
-        <option value="">Any access</option>
-        <option value="visible">Allowed by profile</option>
-        <option v-if="isAdmin || reasonFilter === 'callable'" value="callable">Callable now</option>
-        <option v-if="isAdmin || reasonFilter === 'held'" value="held">Held</option>
+        <option value="">{{ t('profiles.toolTable.anyAccess') }}</option>
+        <option value="visible">{{ t('profiles.toolTable.allowedByProfile') }}</option>
+        <option v-if="isAdmin || reasonFilter === 'callable'" value="callable">{{ t('profiles.toolTable.callableNow') }}</option>
+        <option v-if="isAdmin || reasonFilter === 'held'" value="held">{{ t('profiles.toolTable.held') }}</option>
         <option v-for="reason in REASONS" :key="reason" :value="reason">{{ reasonText(reason) }}</option>
       </select>
-      <label class="sr-only" for="tool-filter-search">Search tools</label>
-      <input id="tool-filter-search" v-model.trim="search" class="input input-bordered input-xs" placeholder="Search tools" data-test="tool-filter-search" />
+      <label class="sr-only" for="tool-filter-search">{{ t('profiles.toolTable.searchTools') }}</label>
+      <input id="tool-filter-search" v-model.trim="search" class="input input-bordered input-xs" :placeholder="t('profiles.toolTable.searchTools')" data-test="tool-filter-search" />
     </div>
 
-    <p v-if="loading" class="flex items-center gap-2 text-sm" aria-busy="true" data-test="profile-tool-loading"><span class="loading loading-spinner loading-sm" /> Loading tools&hellip;</p>
-    <p v-else-if="!serversChosen" class="text-sm opacity-70" data-test="profile-tool-no-servers">Choose servers to see their tools</p>
-    <p v-else-if="!rows.length" class="text-sm opacity-70" data-test="profile-tool-none">No tools indexed for these servers yet</p>
+    <p v-if="loading" class="flex items-center gap-2 text-sm" aria-busy="true" data-test="profile-tool-loading"><span class="loading loading-spinner loading-sm" /> {{ t('profiles.toolTable.loading') }}</p>
+    <p v-else-if="!serversChosen" class="text-sm opacity-70" data-test="profile-tool-no-servers">{{ t('profiles.toolTable.chooseServers') }}</p>
+    <p v-else-if="!rows.length" class="text-sm opacity-70" data-test="profile-tool-none">{{ t('profiles.toolTable.noTools') }}</p>
 
     <ul v-if="orphanStale.length" class="text-sm space-y-1" data-test="profile-stale-orphans">
       <li v-for="key in orphanStale" :key="key" class="flex flex-wrap items-center gap-2">
         <code class="text-xs">{{ key }}</code> <span :data-test="`profile-stale-orphan-note-${key}`">{{ orphanNote(key) }}</span>
-        <button v-if="editable" type="button" class="btn btn-xs btn-outline" @click="emit('remove-classification', key)">Remove classification</button>
+        <button v-if="editable" type="button" class="btn btn-xs btn-outline" @click="emit('remove-classification', key)">{{ t('profiles.toolTable.removeClassification') }}</button>
       </li>
     </ul>
 
@@ -44,10 +49,10 @@
         <thead>
           <!-- daisyUI mutes table headers; full text colour keeps them AA on base-200. -->
           <tr>
-            <th scope="col" class="text-base-content">Tool</th>
-            <th scope="col" class="text-base-content">Tier</th>
-            <th scope="col" class="text-base-content">Access</th>
-            <th scope="col" class="text-base-content">Actions</th>
+            <th scope="col" class="text-base-content">{{ t('profiles.toolTable.columns.tool') }}</th>
+            <th scope="col" class="text-base-content">{{ t('profiles.toolTable.columns.tier') }}</th>
+            <th scope="col" class="text-base-content">{{ t('profiles.toolTable.columns.access') }}</th>
+            <th scope="col" class="text-base-content">{{ t('profiles.toolTable.columns.actions') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -68,11 +73,11 @@
                 v-if="isHeld(row) && profileName"
                 type="button"
                 class="btn btn-ghost btn-xs ml-1 min-h-6"
-                :aria-label="`Explain access to ${key(row)}`"
+                :aria-label="t('profiles.toolTable.explainAccessAria', { key: key(row) })"
                 :data-test="`profile-tool-explain-${toolRowId(row)}`"
                 @click="explainTool = key(row)"
-              >Explain access</button>
-              <p v-if="row.classification_stale" class="mt-1 text-warning" :data-test="`profile-stale-${toolRowId(row)}`">classification ignored &mdash; tool is now annotated</p>
+              >{{ t('profiles.toolTable.explainAccess') }}</button>
+              <p v-if="row.classification_stale" class="mt-1 text-warning" :data-test="`profile-stale-${toolRowId(row)}`">{{ t('profiles.toolTable.classificationIgnoredAnnotated') }}</p>
             </td>
             <td>
               <div v-if="editable" class="flex flex-wrap items-center gap-2">
@@ -81,24 +86,24 @@
                     type="checkbox"
                     class="toggle toggle-xs"
                     :checked="isListed('allow', row)"
-                    :aria-label="`Allow ${key(row)} in ${profileLabel}`"
+                    :aria-label="t('profiles.toolTable.allowAria', { key: key(row), profile: profileLabel })"
                     :data-test="`tool-allow-${toolRowId(row)}`"
                     :ref="el => setToggle(key(row), el as HTMLInputElement | null)"
                     @change="emit('toggle', { list: 'allow', key: key(row) })"
-                  />Allow
+                  />{{ t('profiles.toolTable.allow') }}
                 </label>
                 <label class="flex items-center gap-1 text-xs cursor-pointer">
                   <input
                     type="checkbox"
                     class="toggle toggle-xs"
                     :checked="isListed('deny', row)"
-                    :aria-label="`Deny ${key(row)} in ${profileLabel}`"
+                    :aria-label="t('profiles.toolTable.denyAria', { key: key(row), profile: profileLabel })"
                     :data-test="`tool-deny-${toolRowId(row)}`"
                     @change="emit('toggle', { list: 'deny', key: key(row) })"
-                  />Deny
+                  />{{ t('profiles.toolTable.deny') }}
                 </label>
                 <template v-if="row.intrinsic_tier === 'unannotated'">
-                  <label class="sr-only" :for="`classify-${toolRowId(row)}`">Classify {{ key(row) }}</label>
+                  <label class="sr-only" :for="`classify-${toolRowId(row)}`">{{ t('profiles.toolTable.classifyAria', { key: key(row) }) }}</label>
                   <select
                     :id="`classify-${toolRowId(row)}`"
                     class="select select-bordered select-xs"
@@ -106,26 +111,27 @@
                     :data-test="`tool-classify-${toolRowId(row)}`"
                     @change="emit('classify', { key: key(row), tier: ($event.target as HTMLSelectElement).value })"
                   >
-                    <option value="">Classify&hellip;</option>
-                    <option value="read">Mark as read</option>
-                    <option value="write">Mark as write</option>
-                    <option value="destructive">Mark as destructive</option>
+                    <option value="">{{ t('profiles.toolTable.classify') }}</option>
+                    <option value="read">{{ t('profiles.toolTable.markRead') }}</option>
+                    <option value="write">{{ t('profiles.toolTable.markWrite') }}</option>
+                    <option value="destructive">{{ t('profiles.toolTable.markDestructive') }}</option>
                   </select>
                 </template>
-                <button v-if="row.classification_stale" type="button" class="btn btn-xs btn-outline" :data-test="`tool-remove-classification-${toolRowId(row)}`" @click="emit('remove-classification', key(row))">Remove classification</button>
+                <button v-if="row.classification_stale" type="button" class="btn btn-xs btn-outline" :data-test="`tool-remove-classification-${toolRowId(row)}`" @click="emit('remove-classification', key(row))">{{ t('profiles.toolTable.removeClassification') }}</button>
               </div>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
-    <p v-if="hiddenOnly" class="text-sm opacity-70" data-test="profile-tool-hidden-count">{{ hiddenOnly }} hidden</p>
+    <p v-if="hiddenOnly" class="text-sm opacity-70" data-test="profile-tool-hidden-count">{{ t('profiles.toolTable.hiddenCount', { count: hiddenOnly }) }}</p>
     <AccessExplainer v-if="profileName" :open="explainTool !== ''" :subject="{ kind: 'profile', name: profileName }" :tool="explainTool || undefined" @close="explainTool = ''" />
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { reasonText, toolKey, toolRowId } from '@/utils/profiles'
 import AccessExplainer from '@/components/AccessExplainer.vue'
 import type { EffectiveTool, EffectiveToolsResult, ProfileToolRules } from '@/types/api'
@@ -161,6 +167,7 @@ const emit = defineEmits<{
 }>()
 
 const REASONS = ['server_not_in_profile', 'denied_by_rule', 'unannotated_hidden', 'above_tier_cap']
+const { t } = useI18n()
 const serverFilter = ref('')
 // `callable` is its own filter: a visible tool can still be uncallable
 // (pending approval, disabled server), and the deep link promises the
@@ -183,9 +190,9 @@ const callableCount = computed(() => props.counts?.callable ?? 0)
 const heldCount = computed(() => Math.max(0, (props.counts?.visible ?? 0) - callableCount.value))
 const isHeld = (row: EffectiveTool): boolean => isAdmin.value && row.access.visible && !row.access.callable
 function stateLabel(row: EffectiveTool): string {
-  if (!row.access.visible) return 'Hidden'
-  if (!isAdmin.value) return 'Allowed by profile'
-  return row.access.callable ? 'Callable now' : 'Held'
+  if (!row.access.visible) return t('profiles.toolTable.hidden')
+  if (!isAdmin.value) return t('profiles.toolTable.allowedByProfile')
+  return row.access.callable ? t('profiles.toolTable.callableNow') : t('profiles.toolTable.held')
 }
 function stateClass(row: EffectiveTool): string {
   if (!row.access.visible) return 'badge-ghost'
@@ -209,9 +216,9 @@ const orphanStale = computed(() => (props.stale ?? []).filter(entry => !props.ro
 // is authoritative; an older daemon sends none, so the note stays neutral.
 function orphanNote(entry: string): string {
   const reason = props.staleReasons?.[entry]
-  if (reason === 'annotated') return 'classification ignored \u2014 tool is now annotated'
-  if (reason === 'missing') return 'classification ignored \u2014 tool not found'
-  return 'classification ignored'
+  if (reason === 'annotated') return t('profiles.toolTable.classificationIgnoredAnnotated')
+  if (reason === 'missing') return t('profiles.toolTable.classificationIgnoredMissing')
+  return t('profiles.toolTable.classificationIgnored')
 }
 
 function isListed(list: 'allow' | 'deny', row: EffectiveTool): boolean {

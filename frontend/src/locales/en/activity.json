@@ -1,0 +1,538 @@
+{
+  "page": {
+    "title": "Activity Log",
+    "subtitle": "Monitor and analyze all activity across your MCP servers",
+    "autoRefresh": "Auto-refresh",
+    "live": "Live",
+    "disconnected": "Disconnected"
+  },
+  "sessionsDisabled": {
+    "label": "Not applicable to Sessions:",
+    "title": "This filter does not apply to the Sessions view"
+  },
+  "summary": {
+    "callsTitle": "Calls the user made in the last 24h — the same count the Usage tab shows. The rest of the rows are events: security scans, quarantine changes, system start.",
+    "showAllEventsTitle": "This view lists tool calls. Tool approvals, security scans and system events from the same period are in the All view.",
+    "showAllEvents": "Show all events",
+    "totalTitle": "Every row in the last 24h. The tiles to the right split this number; the sub-count is how many of these rows are calls the user made — the figure the Usage tab reports.",
+    "events": "Events (24h)",
+    "callCount": "{count} call | {count} calls",
+    "blockedCallsTitle": "Blocked call attempts in the last 24 h, including calls a profile or token refused. Click to show only them."
+  },
+  "group": {
+    "titleOn": "Fold consecutive identical calls into one expandable row. A run never mixes outcomes.",
+    "titleOff": "Repeats fold only in time order — sort by Time to use this.",
+    "label": "Group repeats",
+    "foldedTitle": "{count} repeated row folded into runs | {count} repeated rows folded into runs"
+  },
+  "filters": {
+    "toggle": "Filters",
+    "popoverAria": "Activity filters",
+    "type": "Type",
+    "allTypes": "All Types",
+    "selected": "{n} selected",
+    "eventTypes": "Event Types",
+    "clear": "Clear",
+    "server": "Server",
+    "serverAria": "Filter by server",
+    "allServers": "All Servers",
+    "status": "Status",
+    "statusAria": "Filter by status",
+    "all": "All",
+    "otherStatus": "Other / internal",
+    "auth": "Auth",
+    "authAria": "Filter by authentication type",
+    "authAdmin": "Admin",
+    "authAgent": "Agent",
+    "agent": "Agent",
+    "agentAria": "Filter by agent",
+    "allAgents": "All Agents",
+    "sensitiveData": "Sensitive Data",
+    "sensitiveDataAria": "Filter by sensitive data",
+    "detected": "Detected",
+    "clean": "Clean",
+    "severity": "Severity",
+    "severityAria": "Filter by severity",
+    "session": "Session",
+    "sessionAria": "Filter by session",
+    "allSessions": "All Sessions",
+    "from": "From",
+    "fromAria": "Filter activity from date and time",
+    "to": "To",
+    "toAria": "Filter activity to date and time",
+    "clearFilters": "Clear Filters",
+    "label": "Filters:",
+    "remove": "Remove filter {label}",
+    "allActive": "All {count} filter | All {count} filters",
+    "activeAria": "Active filters",
+    "removeShort": "Remove",
+    "clearAll": "Clear all",
+    "noneScope": "No other filters applied",
+    "none": "No filters applied"
+  },
+  "legend": {
+    "intent": "Intent:",
+    "sensitiveData": "Sensitive data:",
+    "sensitiveCount": "— the number is how many detections that row carries."
+  },
+  "status": {
+    "success": "Success",
+    "error": "Error",
+    "blocked": "Blocked",
+    "rejected": "Rejected"
+  },
+  "severity": {
+    "critical": "Critical",
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+    "unknown": "unknown"
+  },
+  "table": {
+    "liveRegion": "Showing {shown} of {total} activity records",
+    "scopeConflict": "Server and tool filters don't match — server={server} and tool={tool} name different servers. Remove one to continue.",
+    "clearFilters": "Clear filters",
+    "emptyFiltered": "No matching activities",
+    "empty": "No activity records found",
+    "emptyFilteredHint": "Try adjusting your filters, or remove a profile, client or token chip above",
+    "emptyHint": "Activity will appear here as tools are called and actions are taken",
+    "blockedOffer": "Refused attempts are policy decisions, which the Type filter leaves out.",
+    "showBlocked": "Show {count} blocked attempt | Show {count} blocked attempts",
+    "caption": "Activity log — one row per proxied call, newest first. Updates automatically.",
+    "time": "Time",
+    "tool": "Tool",
+    "result": "Result",
+    "client": "Client",
+    "duration": "Duration",
+    "type": "Type",
+    "server": "Server",
+    "scope": "Scope",
+    "details": "Details",
+    "sensitive": "Sensitive",
+    "intent": "Intent",
+    "status": "Status",
+    "openDetails": "Open details"
+  },
+  "row": {
+    "subCallTitle": "Sub-call dispatched by a code_execution run",
+    "viaCodeExecution": "↳ via code_execution",
+    "sandboxedTitle": "Sandboxed script run — may have dispatched sub-calls",
+    "sandboxedLabel": "Sandboxed script run",
+    "collapseRun": "Collapse these repeated calls",
+    "expandRun": "{count} consecutive identical call — click to expand | {count} consecutive identical calls — click to expand",
+    "reasonsVaryCalls": "Calls in this run declared different reasons — expand the run and open a call to read them",
+    "reasonsVaryExpand": "Calls in this run declared different reasons — expand to read them",
+    "why": "Why?",
+    "whyAria": "Why was {tool} blocked?",
+    "sensitiveDetected": "{severity}-severity sensitive data detected",
+    "sensitiveDetectedWithTypes": "{severity}-severity sensitive data detected, {n} detection types",
+    "runCalls": "{count} call | {count} calls",
+    "openDetailsAria": "Open details for {type} at {time}"
+  },
+  "pagination": {
+    "showing": "Showing {from}-{to} of {total}",
+    "folded": "({count} row, repeats folded) | ({count} rows, repeats folded)",
+    "rowsPerPage": "Rows per page",
+    "perPage": "{n} / page"
+  },
+  "drawer": {
+    "whyBlockedTitle": "Why is this blocked?",
+    "closeSidebar": "close sidebar",
+    "status": "Status:",
+    "id": "ID:",
+    "type": "Type:",
+    "details": "Details:",
+    "server": "Server:",
+    "openInstructions": "Open instructions",
+    "tool": "Tool:",
+    "duration": "Duration:",
+    "session": "Session:",
+    "filterThisLog": "Filter this log",
+    "openSessions": "Open Sessions",
+    "timeline": "Timeline:",
+    "openInTimeline": "Open in session timeline",
+    "source": "Source:",
+    "requestId": "Request ID:",
+    "parentCall": "Parent call:",
+    "attribution": "Attribution",
+    "profileMissing": "Profile {profile} no longer exists",
+    "viewSubCalls": "↳ View sub-calls ({n})",
+    "viewParentCall": "↰ View parent call",
+    "openIdentity": "Open identity",
+    "openProfile": "Open profile"
+  },
+  "explain": {
+    "note": "Evaluated against the current configuration; the call was blocked on {time}."
+  },
+  "profileAction": {
+    "allow": "Allow in profile…",
+    "open": "Open profile…"
+  },
+  "parentLookup": {
+    "title": "Parent call not found",
+    "message": "No activity record with request id {id} is still available."
+  },
+  "errors": {
+    "loadActivity": "Failed to load activity",
+    "loadActivities": "Failed to load activities",
+    "unknown": "Unknown error"
+  },
+  "relative": {
+    "justNow": "Just now",
+    "secondsAgo": "{n}s ago",
+    "minutesAgo": "{n}m ago",
+    "hoursAgo": "{n}h ago",
+    "daysAgo": "{n}d ago"
+  },
+  "scope": {
+    "timelineNotApplied": "a timeline shows one whole session"
+  },
+  "disabledChips": {
+    "from": "From: {value}",
+    "to": "To: {value}",
+    "server": "Server: {value}",
+    "tool": "Tool: {value}",
+    "status": "Status: {value}",
+    "type": "Type: {value}",
+    "auth": "Auth: {value}"
+  },
+  "sort": {
+    "label": "Sort",
+    "by": "Sort by"
+  },
+  "intent": {
+    "heading": "Intent Declaration",
+    "operation": "Operation:",
+    "sensitivity": "Sensitivity:",
+    "reason": "Reason:"
+  },
+  "bodies": {
+    "requestArguments": "Request Arguments",
+    "maskedTitle": "Detected secrets are masked by the server before this view receives them",
+    "masked": "Masked",
+    "responseBody": "Response Body",
+    "truncated": "Truncated",
+    "errorMessage": "Error Message",
+    "additionalDetails": "Additional Details"
+  },
+  "sensitive": {
+    "heading": "Sensitive Data Detected",
+    "severity": "Severity:",
+    "detectionsOnRow": "Detections on this row:",
+    "detectionTypes": "Detection Types:",
+    "detections": "Detections:",
+    "inLocation": "in {location}",
+    "example": "example",
+    "maskNoteBefore": "Detected values are masked below (e.g.",
+    "maskNoteMiddle": "). Full values are only available from the explicit export:",
+    "maskNoteAfter": "."
+  },
+  "scan": {
+    "heading": "Scan Verdict",
+    "result": "Result:",
+    "failed": "scan failed",
+    "completed": "scan completed",
+    "findingCount": "{count} finding | {count} findings",
+    "foundBeforeFailure": "Found before the failure:",
+    "bySeverity": "By severity:",
+    "incomplete": "The scan did not complete, so this is not the whole picture.",
+    "clean": "No findings — the scanners had nothing to report for this server.",
+    "noSummary": "This record carries no findings summary, which is not the same as a clean result — open the Security page for the current verdict.",
+    "openServer": "Open {server}",
+    "openSecurity": "Security & scan reports"
+  },
+  "preflight": {
+    "heading": "Preflight Verdict",
+    "verdict": "Verdict:",
+    "toolsChecked": "{count} tool(s) checked | {count} tool(s) checked",
+    "reasons": "Reasons:",
+    "tools": "Tools:"
+  },
+  "policy": {
+    "heading": "Policy Decision",
+    "decision": "Decision:",
+    "reason": "Reason:",
+    "policyRule": "Policy Rule:",
+    "blockedByPolicy": "Tool call was blocked by security policy"
+  },
+  "policyChange": {
+    "heading": "Policy rule",
+    "outcome": "Outcome",
+    "door": "Door",
+    "by": "By",
+    "base": "Base",
+    "new": "New",
+    "label": "Label",
+    "proposal": "Proposal",
+    "revisionLabel": "revision {n}",
+    "openDiff": "Open the diff of revision {revision}",
+    "openProposal": "Open proposal {id}"
+  },
+  "sessions": {
+    "emptyFor": "No sessions for {scope}",
+    "empty": "No sessions found",
+    "emptyHintFiltered": "Remove a filter chip above to see more.",
+    "emptyHint": "Sessions will appear here when MCP clients connect",
+    "table": {
+      "sessionId": "Session ID",
+      "client": "Client",
+      "profile": "Profile",
+      "token": "Token",
+      "status": "Status",
+      "capabilities": "Capabilities",
+      "toolCalls": "Tool Calls",
+      "tokens": "Tokens",
+      "started": "Started",
+      "lastActive": "Last Active",
+      "actions": "Actions"
+    },
+    "unknown": "Unknown",
+    "status": {
+      "active": "Active",
+      "closed": "Closed"
+    },
+    "capabilities": {
+      "rootsTitle": "Client supports roots capability",
+      "samplingTitle": "Client supports sampling capability",
+      "experimentalTitle": "Experimental features: {features}",
+      "experimental": "Experimental ({n})",
+      "none": "None"
+    },
+    "totalTokensTitle": "Total tokens used in this session",
+    "toolsItSees": "Tools it sees",
+    "viewActivityTitle": "View activity for this session",
+    "viewActivity": "View Activity",
+    "showing": "Showing {count} most recent connection | Showing {count} most recent connections",
+    "about": {
+      "title": "About MCP Sessions",
+      "intro": "MCP sessions represent individual connections from AI clients (like Claude Code) to MCPProxy. Each session tracks:",
+      "toolCallsLabel": "Tool Calls:",
+      "toolCallsText": "Number of tool invocations made during the session",
+      "tokenUsageLabel": "Token Usage:",
+      "tokenUsageText": "Total tokens consumed across all tool calls",
+      "durationLabel": "Duration:",
+      "durationText": "Time from connection to disconnection",
+      "retention": "Sessions are retained for the 100 most recent connections."
+    }
+  },
+  "sessionsPanel": {
+    "failedOnly": "Failed only",
+    "includeBlockedHint": "A call MCPProxy itself refused (quarantine, a profile, a rate limit) is a policy block. Off: only sessions with another kind of failure.",
+    "includeBlocked": "Include blocked",
+    "sortAria": "Sort sessions",
+    "sort": {
+      "lastActivity": "Last activity",
+      "lastFailure": "Last failure"
+    },
+    "status": {
+      "loading": "Loading sessions",
+      "error": "Could not load the sessions: {error}",
+      "none": "No sessions to show",
+      "showing": "Showing sessions {range}"
+    },
+    "retrying": "Retrying",
+    "table": {
+      "caption": "Work sessions: one row per agent run, with its calls, failures and the last failure.",
+      "agentToken": "Agent token",
+      "agentClient": "Agent · Client",
+      "clientProject": "Client · Project",
+      "startedDuration": "Started · Duration",
+      "calls": "Calls",
+      "failures": "Failures",
+      "lastFailureReason": "Last failure · Reason",
+      "openTimeline": "Open timeline"
+    },
+    "noTokenTitle": "No agent token: the call used the API key or a client credential",
+    "projectLabel": "project:",
+    "statusWord": {
+      "active": "active",
+      "ended": "ended"
+    },
+    "callsLinkAria": "{count} calls: open the Tool calls of session {session}",
+    "callCount": "{count} call | {count} calls",
+    "failureCount": "{count} failure | {count} failures",
+    "blockedCount": "{count} blocked",
+    "firstFailure": "first failure",
+    "startTrimmedTitle": "Rows before {date} are no longer in the timeline of this session: retention dropped them from it",
+    "startTrimmed": "Start trimmed",
+    "noSingleOwner": "No single owner",
+    "rebuiltTitle": "The summary of this session was lost and rebuilt from the rows still in the log: its counts cover those rows only",
+    "rebuilt": "Rebuilt from rows",
+    "durationLabel": "Duration: ",
+    "callsTitle": "Tool calls of this session",
+    "previous": "Previous",
+    "note": {
+      "intro": "A work session is one agent's run of work: one credential, one client, one project, until it has been idle for 30 minutes.",
+      "tenant": "Counts are of the whole session, but only the calls to servers you can use, and are not reduced when retention removes rows.",
+      "all": "Counts cover the whole session and are not reduced when retention removes rows.",
+      "rebuilt": "Three kinds of session count only the rows they still know of: one marked \"Rebuilt from rows\", one that resumed after it had left this list, and one recorded before the upgrade that added this list, which was summarised then from the rows still in the log."
+    },
+    "clientConnections": "Client connections ({n})",
+    "unattributed": {
+      "one": "Not applied to work sessions: {names}. The list below is not narrowed by it.",
+      "many": "Not applied to work sessions: {names}. The list below is not narrowed by them."
+    },
+    "loadFailed": "Failed to load sessions",
+    "range": {
+      "zero": "0 of {total}",
+      "span": "{from}–{to} of {total}"
+    },
+    "empty": {
+      "noFailedForScope": "No failed sessions for {scope}",
+      "hintSwitchOff": "Switch off \"Failed only\" to see every session of these filters, or remove a filter chip above.",
+      "hintBlocked": "Switch on \"Include blocked\" to count policy blocks, switch off \"Failed only\", or remove a filter chip above.",
+      "noFailed": "No failed sessions",
+      "hintNoFailure": "No session in the log has a failure. Switch off \"Failed only\" to see every session.",
+      "hintOnlyBlocks": "No session has a failure other than a policy block. Switch on \"Include blocked\" to count those.",
+      "noneYet": "No work sessions yet",
+      "hintNoneYet": "A session appears here when an agent or a script calls a tool."
+    },
+    "label": {
+      "token": "token {token}",
+      "client": "client {client}",
+      "project": "project {project}",
+      "started": "started {date}"
+    },
+    "openTimelineAria": "Open the timeline of session {session}",
+    "reason": {
+      "blocked": "Blocked by MCPProxy",
+      "failed": "Failed"
+    },
+    "runName": "run: {name}",
+    "timeline": "Timeline"
+  },
+  "timeline": {
+    "back": "Sessions",
+    "heading": "Session timeline",
+    "notFound": {
+      "title": "Session not found",
+      "hint": "It may have been removed by retention, or the link names a session you cannot see.",
+      "back": "Back to sessions"
+    },
+    "openFirstFailure": "Open at the first failure",
+    "loading": "Loading the timeline",
+    "ended": "Ended",
+    "rebuiltTitle": "The summary of this session was rebuilt from the rows still in the log",
+    "truncatedStart": "The start of this session is no longer in this timeline: retention dropped the rows before {date} from it. A row that is still stored is in the Tool calls view until retention removes it there too.",
+    "hadFailures": "This session had {count} failure in all. | This session had {count} failures in all.",
+    "failuresStillStored": "{count} is still in this timeline; retention dropped the rows of the earlier ones from it. | {count} are still in this timeline; retention dropped the rows of the earlier ones from it.",
+    "previousFailure": "Previous failure",
+    "nextFailure": "Next failure",
+    "latestRows": "Latest rows",
+    "loadEarlier": "Load earlier rows",
+    "continueEarliest": "Continue from the earliest row shown",
+    "loadLater": "Load later rows",
+    "continueLatest": "Continue from the latest row shown",
+    "table": {
+      "caption": "Session timeline in time order: tool calls, upstream events and the start and end of the session.",
+      "time": "Time",
+      "whatHappened": "What happened",
+      "result": "Result",
+      "duration": "Duration",
+      "details": "Details"
+    },
+    "sessionStarted": "Session started",
+    "sessionEnded": "Session ended",
+    "upstream": "upstream",
+    "lastAt": "last at {time}",
+    "beforeSession": "before the session started",
+    "hideDetailsAria": "Hide details of {subject} at {time}",
+    "showDetailsAria": "Show details of {subject} at {time}",
+    "theRow": "the row",
+    "answeredBy": "{tool} answered:",
+    "bodies": {
+      "noEventBodies": "An upstream event has no arguments or response.",
+      "loading": "Loading arguments and response…",
+      "removed": "The arguments and the response of this row were removed by retention to keep the row itself.",
+      "ownRemoved": "Retention removed this row's own arguments and response; these are the ones {tool} recorded.",
+      "arguments": "Arguments",
+      "noArguments": "No arguments recorded.",
+      "response": "Response",
+      "truncatedNote": "(truncated: either this stored text was shortened, or the caller received less than it)",
+      "noResponse": "No response recorded.",
+      "variantRemoved": "The arguments and the response {tool} recorded were removed by retention.",
+      "variantResponse": "Response recorded by {tool}",
+      "folded": "This row is now part of its call's row. Refresh to see it.",
+      "gone": "This row is no longer in this timeline.",
+      "loadFailed": "Failed to load the arguments and response"
+    },
+    "cli": {
+      "heading": "The same view from the command line",
+      "copied": "Copied",
+      "notCopied": "Not copied: select the text",
+      "copy": "Copy as CLI command"
+    },
+    "loadFailed": "Failed to load the timeline",
+    "nowShowing": "Now showing {range}",
+    "range": {
+      "zero": "0 of {total} rows",
+      "span": "rows {from}–{to} of {total}"
+    },
+    "connections": {
+      "orMore": "{n} or more connections",
+      "count": "{count} connection | {count} connections"
+    },
+    "facts": {
+      "agentToken": "Agent token",
+      "client": "Client",
+      "project": "Project",
+      "run": "Run",
+      "surface": "Surface",
+      "profile": "Profile",
+      "started": "Started",
+      "ended": "Ended",
+      "lastActivity": "Last activity",
+      "duration": "Duration",
+      "calls": "Calls",
+      "failures": "Failures",
+      "firstFailure": "First failure",
+      "lastFailure": "Last failure"
+    },
+    "scopeNote": "The profile, client and token filters of the page are not applied to this timeline.",
+    "kind": {
+      "builtInWith": "built-in tool · {server}",
+      "builtIn": "built-in tool",
+      "policyDecision": "policy decision",
+      "prompt": "prompt"
+    },
+    "result": {
+      "recovered": "Recovered",
+      "event": "Event",
+      "blocked": "Blocked"
+    },
+    "details": {
+      "time": "Time",
+      "type": "Type",
+      "status": "Status",
+      "errorClass": "Error class",
+      "errorCode": "Error code",
+      "duration": "Duration",
+      "calledThrough": "Called through",
+      "endToEnd": "End to end",
+      "fault": "Fault",
+      "upstreamHttpStatus": "Upstream HTTP status",
+      "blockReason": "Block reason",
+      "event": "Event",
+      "code": "Code",
+      "repeats": "Repeats",
+      "firstAt": "First at",
+      "lastAt": "Last at",
+      "requestId": "Request id",
+      "rowId": "Row id"
+    }
+  },
+  "attribution": {
+    "clientTitle": "Client {id}",
+    "reported": "~{name} (reported)",
+    "reportedTitle": "The client reported this name about itself; it is not a verified identity",
+    "openProfile": "Open profile {profile}",
+    "tokenTitle": "Token {name}",
+    "noClient": "no client",
+    "unattributed": "unattributed"
+  },
+  "export": {
+    "label": "Export",
+    "json": "Export as JSON",
+    "csv": "Export as CSV"
+  }
+}

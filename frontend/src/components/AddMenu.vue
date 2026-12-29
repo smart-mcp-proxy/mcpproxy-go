@@ -11,20 +11,20 @@
       class="btn btn-outline max-sm:h-11 max-sm:w-11 max-sm:min-h-11 max-sm:px-0"
       aria-haspopup="menu"
       :aria-expanded="open ? 'true' : 'false'"
-      aria-label="Add"
+      :aria-label="$t('servers.addMenu.add')"
       data-test="header-add-menu"
       @click="toggle"
     >
       <!-- Spec 134: below 1100px this button is icon-only next to the "+"
            Add server button, so it shows a caret, not a second "+". -->
       <UiIcon name="plus" class="w-4 h-4 hidden min-[1100px]:block" />
-      <span class="hidden min-[1100px]:inline">Add</span>
+      <span class="hidden min-[1100px]:inline">{{ $t('servers.addMenu.add') }}</span>
       <UiIcon name="chevronDown" class="w-4 h-4 min-[1100px]:w-3 min-[1100px]:h-3" />
     </button>
     <ul
       v-if="open"
       role="menu"
-      aria-label="Add"
+      :aria-label="$t('servers.addMenu.add')"
       class="absolute right-0 top-full mt-2 min-w-44 p-1 shadow-lg bg-base-100 rounded-box border border-base-300 z-[var(--z-dropdown)]"
     >
       <li v-for="entry in entries" :key="entry.id" role="none">

@@ -1,0 +1,575 @@
+{
+  "fields": {
+    "saveChanges": "Save changes",
+    "validation": {
+      "durationRequired": "Enter a duration, e.g. 2m",
+      "durationFormat": "Use a duration like 2m, 90s, 1h30m, or 0",
+      "ipv6Unclosed": "Unclosed “[” in IPv6 address",
+      "ipv6Expected": "Expected [ipv6]:port, e.g. [::1]:8080",
+      "portMissing": "Must include a port, e.g. 127.0.0.1:8080",
+      "portNumber": "Port must be a number, e.g. 8080",
+      "portRange": "Port must be between 1 and 65535",
+      "hostInvalid": "Invalid host in address",
+      "numberRequired": "Enter a number",
+      "numberInvalid": "Must be a number",
+      "min": "Must be ≥ {min}",
+      "max": "Must be ≤ {max}",
+      "required": "This field is required",
+      "bytesize": "Use a size like 512m, 1g, or 256k",
+      "cpu": "Use a positive number of CPUs, e.g. 1.0 or 0.5",
+      "hostname": "Use a registry host like docker.io or ghcr.io",
+      "url": "Use a URL starting with http:// or https://",
+      "secretKey": "API key must be at least 16 characters"
+    },
+    "apiKey": {
+      "label": "API key",
+      "help": "Secret that authenticates clients to the REST API and Web UI (sent as the \"X-API-Key\" header or \"?apikey=\" in the URL). Leave blank to keep the current key; ↻ generates a new one. Changing it requires a restart and re-connecting clients.",
+      "placeholder": "•••••••• (unchanged — type to replace)"
+    },
+    "requireMcpAuth": {
+      "label": "Require API key for MCP clients",
+      "help": "When on, AI clients connecting to the /mcp endpoint must send the API key above (as an \"Authorization: Bearer {'<'}key{'>'}\" header). Use “Connect a client” to configure this automatically. When off, any local client can connect without a key."
+    },
+    "mcpOauthEnabled": {
+      "badge": "Experimental",
+      "label": "Browser login for MCP clients",
+      "help": "Lets an MCP client that supports it sign in through your browser: you approve each request on a consent page in this UI, and the approval can be revoked later. Off by default; turning it on or off needs no restart, and existing logins stay listed either way."
+    },
+    "quarantineEnabled": {
+      "label": "Quarantine new servers & changed tools",
+      "help": "Holds newly added servers and tools whose description/schema changed for your approval before agents can call them — protects against Tool Poisoning Attacks. Recommended ON.",
+      "danger": "Disabling quarantine removes Tool Poisoning Attack protection — new servers and changed tools will run without your approval. Continue?"
+    },
+    "deepScan": {
+      "label": "Deep scan (Docker scanners)",
+      "help": "The deterministic offline baseline scan is always on and needs no setup. Turning this on adds the opt-in Docker-based deep scanners (source-level analysis of the server’s published package) on top of it. Requires Docker; a deep-scan failure is informational and never changes the baseline verdict."
+    },
+    "dockerIsolation": {
+      "label": "Run stdio servers in Docker",
+      "help": "Runs command-based (stdio) MCP servers inside isolated Docker containers instead of directly on your machine. Requires Docker to be installed and running.",
+      "networkMode": {
+        "label": "Container network",
+        "help": "none = no network (most secure), bridge = NAT, host = share host network."
+      },
+      "memoryLimit": {
+        "label": "Memory limit per container"
+      },
+      "cpuLimit": {
+        "label": "CPU limit per container"
+      },
+      "registry": {
+        "label": "Container image registry"
+      },
+      "cacheVolume": {
+        "label": "Share a package cache volume",
+        "help": "Speeds up repeated npm/uvx installs by caching across containers."
+      }
+    },
+    "enableCodeExecution": {
+      "label": "Enable code execution tool",
+      "help": "Adds a sandboxed JavaScript tool agents can use to orchestrate several tool calls in one request. On by default; the sandbox respects quarantine and server restrictions."
+    },
+    "readOnlyMode": {
+      "label": "Read-only mode",
+      "help": "Blocks every write and destructive tool call across all servers — agents can only read. Useful for safe exploration."
+    },
+    "sensitiveDataDetection": {
+      "label": "Scan for secrets in tool traffic",
+      "help": "Inspects tool arguments and responses for credentials (API keys, tokens, private keys, …) and flags them in the Activity log."
+    },
+    "revealSecretHeaders": {
+      "label": "Show secret headers (debug)",
+      "help": "Normally mcpproxy redacts Authorization / API-Key header values in responses and logs. Turning this on shows them in clear text to an authenticated ADMIN only — agent tokens stay masked, and the /events stream and upstream_stats are always masked. Debugging only.",
+      "danger": "Revealing secret headers will expose credentials in tool responses, logs and the Activity view. Only enable temporarily for debugging. Continue?"
+    },
+    "listen": {
+      "label": "Listen address",
+      "help": "Where the server accepts connections. Keep 127.0.0.1:8080 for local-only use. To reach mcpproxy from other machines use 0.0.0.0:8080 — turn on “Require API key for MCP clients” first. Takes effect after restart.",
+      "danger": "Binding to a non-loopback address (e.g. 0.0.0.0) exposes mcpproxy to your network. Make sure “Require API key for MCP clients” is enabled. Continue?"
+    },
+    "trustedProxies": {
+      "label": "Trusted reverse proxies",
+      "help": "One CIDR or IP address per line (e.g. 10.0.0.0/8). Forwarded headers (X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host, X-Real-IP) are honoured only from these peers; leave empty when mcpproxy is not behind a proxy. Applies without a restart."
+    },
+    "idleSleep": {
+      "heading": "Idle sleep",
+      "timeout": {
+        "label": "Idle timeout",
+        "help": "Stop an idle server after this long; its tools stay listed and the next call wakes it. Leave blank to inherit the current default. 0 or 0s = never sleep. A timeout set on a server overrides this value and forces fixed mode."
+      },
+      "wakeTimeout": {
+        "label": "Wake timeout",
+        "help": "Default 60s (1s–5m). The first call waits this long while a sleeping server starts, then fails with a wake-specific error. Leave blank or enter 0 to use the default."
+      },
+      "maxLifetime": {
+        "label": "Maximum lifetime",
+        "placeholder": "0 (never)",
+        "help": "Recycle a server after this much uptime even if it is never idle. Independent of the idle timer, and OFF by default. Leave blank to inherit the current default; 0 or 0s = never recycle."
+      },
+      "mode": {
+        "label": "Timing mode",
+        "help": "Fixed uses the configured timeout. Adaptive derives a bounded timeout from short deterministic activity counters (no machine learning), clamped to the bounds below. An explicit per-server timeout always uses fixed behaviour.",
+        "options": {
+          "default": "Use current default",
+          "fixed": "Fixed — configured timeout",
+          "adaptive": "Adaptive — bounded counters (no ML)"
+        }
+      },
+      "min": {
+        "label": "Adaptive minimum",
+        "help": "Lower clamp for adaptive timing. Leave blank to use the current default (15m)."
+      },
+      "max": {
+        "label": "Adaptive maximum",
+        "help": "Upper clamp for adaptive timing. Leave blank to use the current default (2h)."
+      },
+      "hubIdle": {
+        "label": "Hub idle unload",
+        "help": "Unload the whole hub from memory after this long without MCP calls; the next connection starts it again through the socket. Port and interface traffic do not count as activity. Off by default."
+      }
+    },
+    "routingMode": {
+      "label": "How agents find tools",
+      "help": "Retrieve = agents search for tools first (best when you have many servers); Direct = every tool is listed to the agent; Code execution = agents call tools from JavaScript.",
+      "options": {
+        "retrieve": "Retrieve — search tools first (recommended)",
+        "direct": "Direct — list all tools",
+        "codeExecution": "Code execution"
+      }
+    },
+    "toolResponseMode": {
+      "label": "Detail in tool-search results",
+      "help": "Applies to Retrieve mode. Full = every result carries its complete input schema. Compact = a one-line signature plus a first-sentence description, and the agent fetches a full schema on demand with describe_tool. Saves tokens; never changes which tools are found.",
+      "options": {
+        "full": "Full — complete schemas (default)",
+        "compact": "Compact — signatures, schema on demand"
+      }
+    },
+    "directToolResponseMode": {
+      "label": "Detail in Direct-mode listings",
+      "help": "Applies to Direct mode, and to /mcp/all in any mode. Full = every tool is listed with its complete input schema. Deferred = name, description and a compact signature only, with schemas fetched on demand via describe_tool; a call whose arguments do not fit is rejected before it reaches the server, with the schema attached so the agent can correct itself.",
+      "options": {
+        "full": "Full — complete schemas (default)",
+        "deferred": "Deferred — signatures, schema on demand"
+      }
+    },
+    "toolsLimit": {
+      "label": "Search results limit",
+      "help": "How many tools a single tool-search returns to the agent."
+    },
+    "toolResponseLimit": {
+      "label": "Max tool response size (characters)",
+      "help": "Responses larger than this are truncated and cached so the agent can page through them. 0 = never truncate."
+    },
+    "callToolTimeout": {
+      "label": "Tool call timeout",
+      "help": "How long to wait for a single tool call before giving up. e.g. 2m, 90s, 30s."
+    },
+    "loggingLevel": {
+      "label": "Log verbosity",
+      "help": "How much detail mcpproxy writes to its logs. Use debug/trace when troubleshooting."
+    },
+    "telemetry": {
+      "label": "Anonymous usage telemetry",
+      "help": "Sends anonymous usage counts (never tool arguments, content, or identities). Opt-out at any time. Disabling sends a single anonymous opt-out signal, then stops all telemetry.",
+      "envLock": "Off — disabled by {disabled_by} in the environment. Unset it and restart MCPProxy to change this setting.",
+      "danger": "Anonymous telemetry is how we see which features matter and catch problems — it never includes your tool arguments, content, or any identifying info. Turning it off removes that signal, and sends a single anonymous opt-out signal before all telemetry stops. Turn it off anyway?"
+    },
+    "enablePrompts": {
+      "label": "Expose MCP prompts to clients",
+      "help": "Advertises mcpproxy’s built-in guided prompts to connected AI clients: “setup-new-mcp-server” (add a server) and “troubleshoot-mcp-server” (diagnose connection issues)."
+    },
+    "enableSkills": {
+      "label": "Skills over MCP",
+      "help": "Reads the skills that upstream servers publish and offers the approved ones to AI clients (retrieve_skills, load_skill, read_skill_file). Whether a new or changed skill waits for your review depends on the server’s trust mode and the quarantine setting; held skills are listed on the server’s Skills tab. Turn it off to stop reading skills and withdraw the skill tools; a server can opt out on its own with expose_skills: false."
+    },
+    "serverEdition": {
+      "tabLabel": "Server Edition",
+      "sectionTitle": "Server Edition",
+      "enabled": {
+        "label": "Enable multi-user mode"
+      },
+      "provider": {
+        "label": "OAuth provider",
+        "help": "Identity provider family. Choose \"oidc\" for any OpenID Connect provider (Keycloak, Okta, Entra, Authentik, …) and set the issuer URL below. Client id and secret are set in the config file (use {'${env:…}'} for the secret).",
+        "options": {
+          "none": "(none)"
+        }
+      },
+      "displayName": {
+        "label": "Login button label",
+        "help": "Shown on the sign-in page as \"Sign in with …\". Defaults to the provider family name. Up to 64 characters."
+      },
+      "issuerUrl": {
+        "label": "OIDC issuer URL",
+        "help": "Required when the provider is \"oidc\". Must be https (plain http is accepted only for a loopback host with allow_insecure_issuer set in the config file). Discovery runs at {'<'}issuer{'>'}/.well-known/openid-configuration and the discovered issuer must match byte-for-byte."
+      },
+      "scopes": {
+        "label": "OIDC scopes",
+        "help": "Comma-separated scopes requested at login. \"openid\" is always added. Default: openid, profile, email."
+      },
+      "groupsClaim": {
+        "label": "Groups claim",
+        "help": "Name of the ID-token / userinfo claim that carries the user’s groups (used by the access map). Default: groups."
+      },
+      "emailPolicy": {
+        "label": "Email verification policy",
+        "help": "refuse_false = reject a login whose ID token says email_verified: false (default); require_true = also reject when the claim is missing; ignore = never check.",
+        "options": {
+          "refuseFalse": "refuse_false — reject unverified (default)",
+          "requireTrue": "require_true — require the claim to be true",
+          "ignore": "ignore — never check"
+        }
+      },
+      "publicUrl": {
+        "label": "Public URL",
+        "help": "The absolute origin users reach mcpproxy at behind a reverse proxy (scheme://host[:port], no path). Used to build the OAuth callback and to decide whether the session cookie is Secure. MCPPROXY_PUBLIC_URL overrides it."
+      },
+      "cookieSecure": {
+        "label": "Session cookie Secure attribute",
+        "help": "auto = Secure when the public URL is https or TLS is on (default). \"false\" cannot be combined with an https public URL or TLS.",
+        "options": {
+          "auto": "auto — follow the public URL / TLS (default)",
+          "true": "true — always Secure",
+          "false": "false — never Secure (plain-http development only)"
+        }
+      }
+    },
+    "auditLog": {
+      "enabled": {
+        "label": "Enable audit logging",
+        "help": "Writes one JSONL line per authorization decision and tool call. On by default under the server edition; the personal edition defaults to off."
+      },
+      "stdout": {
+        "label": "Write to stdout",
+        "help": "Server edition default when no path is set — not used under the native stdio transport (stdout carries JSON-RPC there); set a path instead."
+      },
+      "path": {
+        "label": "File path",
+        "help": "Where to write the rotating audit log file. Leave blank to use stdout instead."
+      },
+      "maxSizeMb": {
+        "label": "Rotate after (MB)"
+      },
+      "maxBackups": {
+        "label": "Rotated files to keep"
+      },
+      "maxAgeDays": {
+        "label": "Delete rotated logs after (days)"
+      },
+      "compress": {
+        "label": "Compress rotated files"
+      }
+    },
+    "accordions": {
+      "mcp": {
+        "title": "MCP server instructions",
+        "description": "Text sent to AI clients in the MCP initialize response, guiding how to use the proxy. Power-user, set-once option."
+      },
+      "codeExecution": {
+        "title": "Code execution",
+        "description": "Limits for the sandboxed JavaScript tool (enable it in Access and keys)."
+      },
+      "dockerIsolation": {
+        "title": "Docker isolation",
+        "description": "Defaults for containerised stdio servers (turn isolation on in Access and keys). The per-runtime image map and extra docker args are edited in the Edit as JSON section."
+      },
+      "sensitiveData": {
+        "title": "Secret detection",
+        "description": "Tuning for the secret scanner (turn it on in Access and keys). Per-category toggles and custom patterns are edited in the Edit as JSON section."
+      },
+      "outputValidation": {
+        "title": "Output-schema validation",
+        "description": "Checks a tool’s structured response against its declared schema before it reaches the agent (Spec 054 Track A)."
+      },
+      "outputSanitisation": {
+        "title": "Output sanitisation",
+        "description": "Contains untrusted tool output before it reaches the agent (Spec 054 Track B). All opt-in."
+      },
+      "activity": {
+        "title": "Activity log retention",
+        "description": "How long the audit log of tool calls is kept."
+      },
+      "auditLog": {
+        "title": "Audit log",
+        "description": "Edition-neutral JSONL record of authorization decisions and tool calls. Changes take effect after a restart (the sink is bound at startup)."
+      },
+      "discovery": {
+        "title": "Tool discovery & health checks",
+        "description": "How often mcpproxy probes upstream servers for liveness and re-discovers their tools. Lower these to reduce background traffic to chatty servers."
+      },
+      "logging": {
+        "title": "Logging"
+      },
+      "tls": {
+        "title": "TLS / HTTPS",
+        "description": "Serve the API and Web UI over HTTPS. Changes take effect after a restart."
+      },
+      "misc": {
+        "title": "Other"
+      }
+    },
+    "instructions": {
+      "label": "Server instructions",
+      "help": "Leave blank to use the built-in default (shown greyed-out below). Applied on the next client connect, not to already-connected sessions.",
+      "placeholder": "Loading built-in default…"
+    },
+    "codeExecution": {
+      "timeout": {
+        "label": "Max run time per execution (ms)"
+      },
+      "maxToolCalls": {
+        "label": "Max tool calls per execution",
+        "help": "0 = unlimited."
+      },
+      "poolSize": {
+        "label": "JavaScript runtime pool size",
+        "help": "How many sandboxes run concurrently."
+      },
+      "maxParallel": {
+        "label": "Parallel calls per call_tools() batch",
+        "help": "Default concurrency for batched tool calls; a script can override it per call (1-32)."
+      }
+    },
+    "sensitiveData": {
+      "scanRequests": {
+        "label": "Scan tool arguments"
+      },
+      "scanResponses": {
+        "label": "Scan tool responses"
+      },
+      "maxPayload": {
+        "label": "Max payload scanned (KB)",
+        "help": "Larger payloads are scanned only up to this size."
+      },
+      "entropyThreshold": {
+        "label": "Randomness threshold",
+        "help": "Higher = fewer false positives when flagging random-looking strings (default 4.5)."
+      }
+    },
+    "outputValidation": {
+      "mode": {
+        "label": "Validation mode",
+        "help": "off = no checks; warn = log mismatches; strict = block non-conforming responses."
+      },
+      "missingStructuredContent": {
+        "label": "When structured content is missing",
+        "help": "Whether to allow or block a response that declares a schema but returns none."
+      }
+    },
+    "outputSanitisation": {
+      "spotlightUntrusted": {
+        "label": "Wrap untrusted output in markers",
+        "help": "Surrounds output from open-world tools with «untrusted» delimiters so the agent can tell data from instructions."
+      },
+      "responseAction": {
+        "label": "On detected secrets",
+        "help": "spotlight = only wrap; redact = mask secrets; block = drop the whole response on a critical detection."
+      },
+      "stripControlChars": {
+        "label": "Strip control characters",
+        "help": "Remove ANSI/zero-width/bidi sequences that can hide instructions in untrusted text."
+      },
+      "stripClasses": {
+        "label": "Which characters to strip"
+      },
+      "maxRedactions": {
+        "label": "Max redactions per response"
+      }
+    },
+    "activity": {
+      "retentionDays": {
+        "label": "Keep records for (days)",
+        "help": "0 = keep until the record cap is hit."
+      },
+      "maxRecords": {
+        "label": "Maximum records kept"
+      },
+      "sessionRetentionDays": {
+        "label": "Keep work sessions whole for (days)",
+        "help": "Sessions inside this window are listed and pruned whole."
+      },
+      "cleanupInterval": {
+        "label": "Cleanup runs every (minutes)"
+      }
+    },
+    "discovery": {
+      "healthCheck": {
+        "label": "Health-check interval",
+        "help": "How often to send a lightweight liveness ping to each connected server. \"0s\" disables the periodic probe (a dead server is then detected lazily on the next tool call). Range: 5s–1h. Default 30s. Does not apply to Docker-isolated servers — their liveness is monitored at the container level."
+      },
+      "toolDiscovery": {
+        "label": "Tool-discovery interval",
+        "help": "How often to re-list every server’s tools to rebuild the search index. \"0s\" disables the periodic sweep — tool changes are then picked up only at connect time and via tools/list_changed push notifications. Range: 30s–24h. Default 5m."
+      }
+    },
+    "logging": {
+      "enableFile": {
+        "label": "Write logs to a file"
+      },
+      "enableConsole": {
+        "label": "Write logs to the console"
+      },
+      "jsonFormat": {
+        "label": "Structured (JSON) log format"
+      },
+      "maxSize": {
+        "label": "Rotate log after (MB)"
+      },
+      "maxBackups": {
+        "label": "Rotated files to keep"
+      },
+      "maxAge": {
+        "label": "Delete rotated logs after (days)"
+      }
+    },
+    "tls": {
+      "enabled": {
+        "label": "Serve over HTTPS"
+      },
+      "requireClientCert": {
+        "label": "Require client certificate (mTLS)"
+      },
+      "hsts": {
+        "label": "Send HSTS header",
+        "help": "Tells browsers to always use HTTPS for this host."
+      }
+    },
+    "misc": {
+      "maxResultSize": {
+        "label": "Max inline response to the client (characters)",
+        "help": "Hard ceiling on a single response sent inline. 0 = no ceiling."
+      },
+      "oauthExpiryWarning": {
+        "label": "Warn before OAuth token expires (hours)",
+        "help": "How early a server is shown as “degraded” before its OAuth token expires."
+      },
+      "disableManagement": {
+        "label": "Block agents from managing servers",
+        "help": "Prevents agents from using the upstream_servers management tool.",
+        "danger": "This prevents agents from adding or removing servers via the management tool. Continue?"
+      },
+      "allowServerAdd": {
+        "label": "Let agents add servers"
+      },
+      "allowServerRemove": {
+        "label": "Let agents remove servers"
+      },
+      "debugSearch": {
+        "label": "Verbose tool-search debugging"
+      }
+    },
+    "idleSleepResolution": {
+      "effectiveLabel": "Effective: {value}",
+      "off": "Off",
+      "fromDefault": "from the built-in default",
+      "fromConfig": "from the configuration file"
+    }
+  },
+  "view": {
+    "title": "Settings",
+    "introBefore": "Edit a section, then press",
+    "introAfter": "to apply it. A badge marks fields that need a restart.",
+    "fullReference": "Full configuration reference ↗",
+    "searchPlaceholder": "Search all settings…",
+    "clearSearch": "Clear search",
+    "clear": "Clear",
+    "reload": "Reload",
+    "searchResults": "Search results",
+    "sectionLabel": "Settings section",
+    "accessKeysTitle": "Access and keys",
+    "accessKeysDescription": "The settings that most affect how exposed and protected your instance is.",
+    "connectHelper": "Connecting an AI client (Claude, Cursor, VS Code…)? The helper registers mcpproxy with the right endpoint and API key in the client's config.",
+    "connectClient": "Connect a client",
+    "posture": {
+      "ok": "OK",
+      "review": "Review this",
+      "on": "on",
+      "off": "off",
+      "quarantine": "Quarantine",
+      "mcpAuth": "MCP auth",
+      "dockerIsolation": "Docker isolation",
+      "secretScan": "Secret scan",
+      "codeExec": "Code exec",
+      "readOnly": "Read-only",
+      "revealHeaders": "Reveal headers"
+    },
+    "general": "General",
+    "learnMore": "Learn more ↗",
+    "complexListsA": "Complex lists/maps (image map, custom detection patterns, environment vars, registries) and",
+    "servers": "servers",
+    "complexListsB": "are managed on their own pages or in Edit as JSON.",
+    "editAsJson": "Edit as JSON",
+    "valid": "Valid",
+    "invalid": "Invalid",
+    "rawDescription": "Full configuration editor. Edits here apply the entire document.",
+    "validationErrors": "Validation Errors",
+    "validate": "Validate",
+    "apply": "Apply",
+    "tabs": {
+      "general": "General",
+      "accessKeys": "Access and keys",
+      "catalogSources": "Catalog sources",
+      "advanced": "Advanced",
+      "teams": "Server Edition",
+      "editAsJson": "Edit as JSON"
+    },
+    "toasts": {
+      "appliedRestart": "Applied — restart required",
+      "applied": "Configuration applied"
+    },
+    "errors": {
+      "loadFailed": "Failed to load configuration",
+      "validationFailed": "Validation failed",
+      "invalidJson": "Invalid JSON syntax",
+      "applyFailed": "Failed to apply configuration"
+    },
+    "hints": {
+      "title": "Settings",
+      "description": "Manage configuration from friendly forms or raw JSON",
+      "savingTitle": "Saving",
+      "savingText": "Each section saves only the fields you changed, so secrets like your API key are never overwritten.",
+      "restartTitle": "Requires restart"
+    }
+  },
+  "settingField": {
+    "unsavedChange": "Unsaved change",
+    "modifiedBadge": "modified",
+    "modifiedTitle": "Set in the configuration file. Settings the file leaves out use their default.",
+    "openDocumentation": "Open documentation",
+    "docsLink": "docs ↗",
+    "requiresRestart": "Requires restart",
+    "restartBadge": "restart",
+    "sensitiveChange": "Sensitive change",
+    "sensitiveBadge": "sensitive",
+    "showLess": "Show less",
+    "showFullHelp": "Show full help",
+    "hide": "Hide",
+    "show": "Show",
+    "copied": "Copied!",
+    "copyToClipboard": "Copy to clipboard",
+    "generateNewKey": "Generate a new random key",
+    "regenerateTitle": "Generate a new {label}?",
+    "regenerateBody": "A new random value will replace the current one in the field. Nothing changes until you click {save} — after saving you'll need to update connected clients and restart.",
+    "generate": "Generate",
+    "resetToDefault": "Reset to default",
+    "useDefault": "Use default",
+    "usingBuiltInDefault": "Using the built-in default",
+    "setInGlobalConfiguration": "Set in the global configuration"
+  },
+  "settingsSection": {
+    "noMatches": "No settings match your search.",
+    "savedRestart": "Saved — restart required",
+    "saved": "Saved",
+    "unsavedChanges": "{count} unsaved change | {count} unsaved changes",
+    "discard": "Discard",
+    "confirmInfoTitle": "Are you sure?",
+    "confirmDangerTitle": "Confirm sensitive change",
+    "keepOn": "Keep it on",
+    "turnOffAnyway": "Turn off anyway",
+    "applyAnyway": "Apply anyway",
+    "toastRestart": "Saved — restart required",
+    "toastSaved": "Settings saved",
+    "saveFailed": "Failed to save"
+  }
+}

@@ -5,22 +5,22 @@
         v-if="clientId"
         :to="scopeQuery.linkTo('clients', { client: clientId })"
         class="badge badge-sm badge-outline max-w-full min-w-0 justify-start hover:bg-base-200"
-        :title="`Client ${clientId}`"
+        :title="t('activity.attribution.clientTitle', { id: clientId })"
         data-test="attribution-client"
         @click.stop
       ><span class="truncate min-w-0">{{ clientLabel }}</span></router-link>
       <span
         v-else-if="record.client_name"
         class="badge badge-sm badge-ghost max-w-full min-w-0 justify-start"
-        title="The client reported this name about itself; it is not a verified identity"
+        :title="t('activity.attribution.reportedTitle')"
         data-test="attribution-client-reported"
-      ><span class="truncate min-w-0">~{{ record.client_name }} (reported)</span></span>
+      ><span class="truncate min-w-0">{{ t('activity.attribution.reported', { name: record.client_name }) }}</span></span>
 
       <router-link
         v-if="record.profile && !clientOnly"
         :to="profileEditorLink(record.profile)"
         class="badge badge-sm badge-outline max-w-full min-w-0 justify-start hover:bg-base-200"
-        :title="`Open profile ${record.profile}`"
+        :title="t('activity.attribution.openProfile', { profile: record.profile })"
         data-test="attribution-profile"
         @click.stop
       ><span class="truncate min-w-0">{{ profileLabel }}</span></router-link>
@@ -29,7 +29,7 @@
         v-if="showToken && !clientOnly"
         :to="scopeQuery.linkTo('tokens', { token: record.token_name! })"
         class="badge badge-sm badge-outline max-w-full min-w-0 justify-start hover:bg-base-200"
-        :title="`Token ${record.token_name}`"
+        :title="t('activity.attribution.tokenTitle', { name: record.token_name })"
         data-test="attribution-token"
         @click.stop
       ><span class="truncate min-w-0">{{ record.token_name }}</span></router-link>
@@ -40,6 +40,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useClientsStore } from '@/stores/clients'
 import { useProfilesStore } from '@/stores/profiles'
 import { useScopeQuery } from '@/composables/useScopeQuery'
@@ -77,6 +78,7 @@ const props = defineProps<{
   clientOnly?: boolean
 }>()
 
+const { t } = useI18n()
 const profiles = useProfilesStore()
 const clients = useClientsStore()
 const scopeQuery = useScopeQuery('activity')
@@ -108,7 +110,7 @@ const CALL_TYPES = new Set(['tool_call', 'internal_tool_call', 'policy_decision'
 const emptyLabel = computed(() => {
   if (props.record.type && !CALL_TYPES.has(props.record.type)) return '—'
   // A profile or token with no client is attributed, just not to a client.
-  if (props.clientOnly && (props.record.profile || props.record.token_name)) return 'no client'
-  return 'unattributed'
+  if (props.clientOnly && (props.record.profile || props.record.token_name)) return t('activity.attribution.noClient')
+  return t('activity.attribution.unattributed')
 })
 </script>

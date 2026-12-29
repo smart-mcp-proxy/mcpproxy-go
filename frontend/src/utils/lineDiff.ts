@@ -3,6 +3,8 @@
 // over lines; inputs too large for that show no line diff (the server's change
 // list is still shown).
 
+import { i18n } from '@/i18n'
+
 export interface DiffLine { op: ' ' | '+' | '-'; text: string }
 
 const MAX_CELLS = 4_000_000
@@ -44,11 +46,11 @@ export function withContext(lines: DiffLine[], context = 3): Array<DiffLine | { 
   let skipped = 0
   lines.forEach((l, i) => {
     if (keep[i]) {
-      if (skipped) { out.push({ op: '…', text: `${skipped} unchanged line${skipped === 1 ? '' : 's'}` }); skipped = 0 }
+      if (skipped) { out.push({ op: '…', text: i18n.global.t('policy.lineDiff.unchanged', { count: skipped }) }); skipped = 0 }
       out.push(l)
     } else skipped++
   })
-  if (skipped) out.push({ op: '…', text: `${skipped} unchanged line${skipped === 1 ? '' : 's'}` })
+  if (skipped) out.push({ op: '…', text: i18n.global.t('policy.lineDiff.unchanged', { count: skipped }) })
   return out
 }
 

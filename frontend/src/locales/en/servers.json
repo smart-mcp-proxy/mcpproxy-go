@@ -1,0 +1,821 @@
+{
+  "health": {
+    "status": {
+      "ready": "Online",
+      "connecting": "Connecting",
+      "sign_in_required": "Sign-in required",
+      "needs_review": "Needs review",
+      "needs_secret": "Secret required",
+      "needs_config": "Needs configuration",
+      "error": "Error",
+      "disabled": "Disabled"
+    },
+    "action": {
+      "login": "Sign in",
+      "set_secret": "Add secret",
+      "configure": "Fix config",
+      "edit_url": "Edit URL",
+      "approve": "Review",
+      "restart": "Restart",
+      "view_logs": "View logs",
+      "enable": "Enable"
+    },
+    "unavailable": "Unavailable"
+  },
+  "reason": {
+    "serverExited": "Server exited during startup",
+    "commandNotFound": "Command not found",
+    "commandNotFoundName": "Command not found: {name}",
+    "connectionRefused": "Connection refused",
+    "signInExpired": "Sign-in expired",
+    "missingSecret": "Missing secret",
+    "timedOut": "Timed out",
+    "invalidConfiguration": "Invalid configuration",
+    "connected": "Connected ({count} tool) | Connected ({count} tools)",
+    "connectedLegacy": "Connected",
+    "connecting": "Connecting",
+    "disconnected": "Disconnected"
+  },
+  "instructions": {
+    "title": "Server instructions",
+    "description": "The server sends these instructions when an agent connects. They are written by the server, so they are reviewed like a tool: agents only ever receive an approved copy.",
+    "withheld": "Withheld",
+    "underneathBlock": "Underneath the block the text is: {status}. Approving it below keeps the block; agents receive nothing until you unblock.",
+    "operatorRequired": "This server was quarantined when the text arrived, so only your approval can release it.",
+    "hashLabel": "Hash",
+    "bytes": "{count} bytes",
+    "block": "Block",
+    "unblock": "Unblock",
+    "approveChange": "Approve this change",
+    "approveText": "Approve this text",
+    "approveAnyway": "Approve this text anyway",
+    "currentScanTitle": "Scan of this text",
+    "servedCheckTitle": "Latest check of the approved text",
+    "approvedText": "Approved text",
+    "status": {
+      "none": "Not captured yet",
+      "checking": "Checking",
+      "pending": "Awaiting review",
+      "approved": "Approved",
+      "changed": "Changed",
+      "unusable": "Unusable",
+      "absent": "No instructions",
+      "blocked": "Blocked",
+      "off": "Review off"
+    },
+    "served": {
+      "off": "Review is switched off for this server (upstream_instructions: off): nothing is captured or sent to agents.",
+      "blocked": "Blocked: agents receive no instructions from this server until you unblock them.",
+      "approved": "Agents receive the approved text below.",
+      "absent": "The latest connection sent no instructions, so agents receive none.",
+      "unusable": "The latest text cannot be used, so agents receive none.",
+      "withheld": "Withheld: the approved text was approved automatically and its latest scan is not clean, so agents receive nothing until you review it.",
+      "quarantinedOrDisabled": "Agents receive nothing from this server right now (the server is disabled or quarantined).",
+      "notApproved": "Agents receive no instructions from this server: no text has been approved yet."
+    },
+    "absent": "The latest connection sent no instructions.",
+    "lastAutoChange": "Last automatic change: approved {by}",
+    "history": "Approval history ({total})",
+    "failedToLoad": "Failed to load the server instructions",
+    "heading": {
+      "newScanRunning": "New text, scan still running",
+      "changedWaiting": "Changed text waiting for review",
+      "newWaiting": "New text waiting for review"
+    },
+    "diff": {
+      "approved": "Approved",
+      "new": "New",
+      "approvedLabel": "Approved (what agents receive)",
+      "newLabel": "New (from the latest connection)",
+      "previouslyApproved": "Previously approved",
+      "approvedNow": "Approved now",
+      "tooLarge": "The texts are too different to show a line diff; read both copies below.",
+      "identical": "The two texts are identical."
+    },
+    "text": {
+      "hiddenCharacters": "This text holds characters you cannot normally see; each is shown as ⟦U+…⟧ (a tab as ⟦TAB⟧, trailing spaces as ·).",
+      "trailingNewline": "The text ends with a line break."
+    },
+    "scan": {
+      "title": "Scan",
+      "scannedAt": "at {date}",
+      "reason": "Reason:",
+      "signals": "Signals:",
+      "notScanned": "not scanned yet",
+      "incomplete": "{verdict}, incomplete",
+      "verdict": {
+        "clean": "clean",
+        "warnings": "warnings",
+        "dangerous": "dangerous findings"
+      }
+    },
+    "unusable": {
+      "tooLarge": "too large",
+      "withReason": "The latest text cannot be used ({reason}): {bytes}, hash {hash}. It is not shown or sent.",
+      "withoutReason": "The latest text cannot be used: {bytes}, hash {hash}. It is not shown or sent."
+    },
+    "approvedMeta": {
+      "withDate": "Approved {by} on {date}",
+      "withoutDate": "Approved {by}"
+    },
+    "notice": {
+      "approved": "Approved. This text is now the approved copy.",
+      "approvedAgain": "Approved. Agents receive this text again.",
+      "blocked": "Blocked. Agents receive no instructions from this server.",
+      "unblocked": "Unblocked."
+    }
+  },
+  "addMenu": {
+    "add": "Add"
+  },
+  "facts": {
+    "ariaLabel": "Server facts",
+    "idLabel": "Id",
+    "titleLabel": "Title",
+    "transport": "Transport",
+    "state": "State",
+    "tools": "Tools",
+    "toolsAvailable": "{count} available",
+    "toolsDisabled": "{count} disabled",
+    "trustMode": "Trust mode",
+    "trustInvalid": " (configured value not recognised)",
+    "scan": "Scan",
+    "heldTools": "Held tools",
+    "heldCounts": "{pending} pending, {changed} changed",
+    "none": "none",
+    "dependsOn": "Depends on",
+    "noSuchService": "no such service",
+    "activityLabel": "Activity",
+    "fullDiagnostic": "Full diagnostic",
+    "fullDiagnosticFor": "Full diagnostic for {name}",
+    "noDiagnostic": "This server reports no diagnostic and no error.",
+    "launchLine": "Launch line",
+    "url": "URL",
+    "copied": "Copied",
+    "callsInActivity": "Calls in Activity",
+    "connection": {
+      "disabled": "not running (disabled)",
+      "connected": "connected",
+      "connecting": "connecting",
+      "notConnected": "not connected"
+    },
+    "activity": {
+      "calls": "{count} call | {count} calls",
+      "errors": "{count} error | {count} errors",
+      "blocked": "{count} blocked",
+      "summary": "Last 24 h: {calls}, {errors}",
+      "summaryBlocked": "Last 24 h: {calls}, {errors}, {blocked}"
+    },
+    "stale": " (stale)"
+  },
+  "row": {
+    "sleeping": "Sleeping",
+    "tools": "{count} tools",
+    "lastCallSr": "last call",
+    "lastCallAgo": {
+      "never": "never",
+      "justNow": "just now",
+      "minutes": "{minutes}m ago",
+      "hours": "{hours}h ago",
+      "days": "{days}d ago"
+    },
+    "errors24h": "{count} error (24h) | {count} errors (24h)",
+    "moreActions": "More actions",
+    "trustMode": "Trust mode: {label}",
+    "menu": {
+      "review": "Review",
+      "disable": "Disable",
+      "enable": "Enable",
+      "scan": "Scan",
+      "restart": "Restart",
+      "logs": "Logs",
+      "edit": "Edit",
+      "logout": "Logout",
+      "signIn": "Sign in",
+      "signInAgain": "Sign in again",
+      "delete": "Delete"
+    },
+    "status": {
+      "sleepingTitle": "Sleeping: stopped by the idle timer; tools stay listed and the first call wakes it",
+      "signInRequired": "Sign-in required",
+      "connected": "Connected",
+      "connecting": "Connecting",
+      "disconnected": "Disconnected"
+    },
+    "scanDisabled": {
+      "quarantined": "Enable the server to scan it — approving it from Review enables it too",
+      "notRunning": "Enable the server first — a scan inspects a running server"
+    },
+    "delete": {
+      "ariaLabel": "Delete server",
+      "title": "Delete Server",
+      "confirm": "Are you sure you want to delete the server {name}?",
+      "cannotUndo": "This action cannot be undone. The server will be removed from your configuration.",
+      "confirmButton": "Delete Server"
+    },
+    "toast": {
+      "disabledTitle": "Server Disabled",
+      "disabledMessage": "{name} has been disabled",
+      "enabledTitle": "Server Enabled",
+      "enabledMessage": "{name} has been enabled",
+      "operationFailed": "Operation Failed",
+      "unknownError": "Unknown error",
+      "enableFailed": "Enable Failed",
+      "restartedTitle": "Server Restarted",
+      "restartingMessage": "{name} is restarting",
+      "restartFailed": "Restart Failed",
+      "signInOpened": "Sign-in opened",
+      "openSignInPage": "Open the sign-in page",
+      "finishSignIn": "Finish signing in to {name} in your browser.",
+      "browserBlocked": "Your browser blocked the new tab. Use the link below to continue.",
+      "signInTo": "Sign in to {name}",
+      "oauthFailed": "OAuth Failed",
+      "logoutSuccessTitle": "OAuth Logout Successful",
+      "loggedOutMessage": "{name} has been logged out",
+      "logoutFailed": "Logout Failed",
+      "deletedTitle": "Server Deleted",
+      "deletedMessage": "{name} has been deleted successfully",
+      "deleteFailed": "Delete Failed"
+    }
+  },
+  "addServer": {
+    "title": "Add Server",
+    "description": "Browse the catalog, paste a URL or command, import a config, or fill in the fields yourself.",
+    "methodAria": "Add server method",
+    "tabs": {
+      "catalog": "Catalog",
+      "paste": "Paste",
+      "import": "Import",
+      "manual": "Manual"
+    },
+    "addedTitle": "Server Added",
+    "addedMessage": "{name} has been added successfully",
+    "importedTitle": "Servers Imported",
+    "importedMessage": "{count} server(s) imported"
+  },
+  "list": {
+    "title": "Servers",
+    "subtitle": "Manage upstream MCP servers",
+    "refreshing": "Refreshing...",
+    "scanAll": "Scan All",
+    "scanning": "Scanning...",
+    "filterAria": "Server filter",
+    "moreFilters": "More filters",
+    "searchPlaceholder": "Search servers...",
+    "searchAria": "Search servers",
+    "totals": {
+      "servers": "{count} servers",
+      "enabled": "{count} enabled"
+    },
+    "connectedRatio": "{online} of {enabled} enabled online",
+    "noServersEnabled": "no servers enabled",
+    "toolsAvailable": "{count} tools available",
+    "refreshError": "Couldn't refresh the server list — showing the last known state.",
+    "loading": "Loading servers...",
+    "profileNotFound": "Profile not found",
+    "clear": "Clear",
+    "tryAgain": "Try Again",
+    "failedToLoad": "Failed to load servers",
+    "unattributedNote": "Unattributed applies to Activity and Usage only",
+    "firstRun": {
+      "title": "No servers yet",
+      "description": "Upstream MCP servers are where your tools come from. Add one and MCPProxy indexes its tools, so your AI agent can find them without loading every schema into its context.",
+      "browseCatalog": "Browse catalog",
+      "importFromConfigs": "Import from your AI client configs"
+    },
+    "empty": {
+      "profileTitle": "No servers in this profile",
+      "notFoundTitle": "No servers found",
+      "searchNoMatch": "No servers match your search criteria",
+      "clearSearch": "Clear Search",
+      "showAll": "Show all servers"
+    },
+    "emptyFilter": {
+      "all": "No servers available",
+      "notOnline": "No enabled servers are offline",
+      "online": "No servers are online",
+      "disabled": "No servers are disabled",
+      "connected": "No connected servers available",
+      "enabled": "No enabled servers available",
+      "quarantined": "No quarantined servers available",
+      "needsReview": "No servers need review"
+    },
+    "columns": {
+      "server": "Server",
+      "status": "Status",
+      "reason": "Reason",
+      "tools": "Tools",
+      "lastCall": "Last call",
+      "action": "Action",
+      "more": "More"
+    },
+    "chips": {
+      "notOnline": "Not online",
+      "all": "All",
+      "online": "Online",
+      "disabled": "Disabled"
+    },
+    "legacy": {
+      "connected": "Connected",
+      "enabled": "Enabled",
+      "quarantined": "Quarantined",
+      "needsReview": "Needs review",
+      "needSecurityReview": "Need security review"
+    },
+    "toast": {
+      "batchStartedTitle": "Batch Scan Started",
+      "batchStartedMessage": "Scanning all servers. Check the Security page for progress.",
+      "scanFailedTitle": "Scan Failed",
+      "batchScanStartFailed": "Failed to start batch scan"
+    },
+    "hints": {
+      "addServers": {
+        "title": "Add New MCP Servers",
+        "description": "Multiple ways to add servers to MCPProxy",
+        "httpTitle": "Add HTTP/HTTPS server",
+        "stdioNpxTitle": "Add stdio server (npx)",
+        "stdioUvxTitle": "Add stdio server (uvx)"
+      },
+      "manage": {
+        "title": "Manage Servers via CLI",
+        "description": "Common server management operations",
+        "listTitle": "List all servers",
+        "toggleTitle": "Enable/disable server",
+        "removeTitle": "Remove server"
+      },
+      "agents": {
+        "title": "Use LLM Agents to Manage Servers",
+        "description": "Let AI agents help you configure MCPProxy",
+        "promptsTitle": "Example LLM prompts",
+        "prompt1": "Add the GitHub MCP server from {'@'}modelcontextprotocol/server-github to my configuration",
+        "prompt2": "Show me all quarantined servers and help me review them",
+        "prompt3": "Disable all servers that haven't been used in the last 24 hours",
+        "prompt4": "Find and add MCP servers for working with Slack"
+      }
+    }
+  },
+  "detail": {
+    "loading": "Loading server details...",
+    "loadFailed": "Failed to load server details",
+    "tryAgain": "Try Again",
+    "serverError": "Server Error",
+    "breadcrumbServers": "Servers",
+    "riskScore": "Risk score {score}/100",
+    "notFound": {
+      "title": "Server not found",
+      "body": "The server \"{name}\" was not found.",
+      "script": "Server \"{name}\" not found",
+      "back": "Back to Servers"
+    },
+    "actions": {
+      "label": "Actions",
+      "disable": "Disable",
+      "enable": "Enable",
+      "reconnect": "Reconnect",
+      "restart": "Restart",
+      "signIn": "Sign in",
+      "signInAgain": "Sign in again",
+      "discoverTools": "Discover Tools",
+      "review": "Review",
+      "quarantine": "Quarantine",
+      "rename": "Rename…",
+      "refresh": "Refresh"
+    },
+    "banner": {
+      "viewReport": "View report",
+      "retryScan": "Retry scan",
+      "runScan": "Run scan",
+      "reviewApprove": "Review & approve"
+    },
+    "findings": {
+      "dangerous": "{count} dangerous",
+      "warning": "{count} warning",
+      "info": "{total} info"
+    },
+    "tabs": {
+      "sectionsAria": "Server sections",
+      "tools": "Tools ({total})",
+      "reviewScans": "Review and scans",
+      "skills": "Skills",
+      "instructions": "Instructions",
+      "needsReview": "needs review",
+      "logs": "Logs",
+      "configuration": "Configuration"
+    },
+    "status": {
+      "signInRequired": "Sign-in required",
+      "connected": "Connected",
+      "connecting": "Connecting",
+      "disconnected": "Disconnected"
+    },
+    "adminState": {
+      "quarantined": "Quarantined",
+      "disabled": "Disabled",
+      "sleeping": "Enabled · Sleeping",
+      "enabled": "Enabled",
+      "sleepingDesc": "tools stay listed · first call wakes it",
+      "awaitingReview": "awaiting your review",
+      "setByYou": "set by you"
+    },
+    "healthTile": {
+      "blocked": "Blocked",
+      "off": "Off",
+      "online": "Online",
+      "unknown": "Unknown"
+    },
+    "tools": {
+      "loading": "Loading tools...",
+      "retry": "Retry",
+      "loadFailed": "Failed to load tools",
+      "openReview": "Open Review",
+      "review": "Review",
+      "block": "Block",
+      "emptyHeading": {
+        "withheld": "Tools withheld for review",
+        "none": "No tools available"
+      },
+      "emptyBody": {
+        "noTools": "This server has no tools available.",
+        "mustConnect": "Server must be connected to view tools.",
+        "quarantinedFault": "This server's tools are withheld while it is quarantined, and it last reported a connection error — so approving it may not be enough on its own. The error is shown above; open the Review tab as well.",
+        "quarantined": "This server's tools are withheld while the server is quarantined. Open the Review tab to inspect the pending tools, then approve the server to list them."
+      },
+      "before": "Before (approved)",
+      "after": "After (current)",
+      "available": "Available Tools",
+      "providedBy": "Tools provided by {name}",
+      "enableAll": "Enable All",
+      "disableAll": "Disable All",
+      "searchPlaceholder": "Search tools...",
+      "badgeNew": "new",
+      "badgeChanged": "changed",
+      "enabledState": "Enabled",
+      "disabledState": "Disabled",
+      "viewSchema": "View Schema",
+      "lockedByConfig": "locked by config",
+      "configDeniedTitle": "Tool is denied by mcp_config.json; approval has no effect while the config lock is active",
+      "toggleTitle": "Disabled by mcp_config.json (enabled_tools / disabled_tools)",
+      "unlockTitle": "Remove from disabled_tools or add to enabled_tools in mcp_config.json to unlock"
+    },
+    "quarantine": {
+      "title": "Tool Quarantine",
+      "requireApproval": "{count} tool(s) require approval before they can be used by AI agents.",
+      "hint": "Pending tools come from tool-level quarantine. How this server's tool changes get approved is governed by its trust mode — {settingsLink}. {scan} approves new tools automatically only on a clean security scan and holds changes for review; {auto} trusts them without scanning.",
+      "hintSettingsLink": "set it on the Configuration tab",
+      "hintScan": "Scan",
+      "hintAuto": "Auto",
+      "dismissHint": "Dismiss hint",
+      "runScan": "Run security scan",
+      "reviewAll": "Review all tools",
+      "blockAll": "Block All"
+    },
+    "logs": {
+      "title": "Server Logs",
+      "subtitle": "Recent log entries for {name}",
+      "tailAria": "Number of log lines to load",
+      "lastLines": "Last {total} lines",
+      "loading": "Loading logs...",
+      "retry": "Retry",
+      "loadFailed": "Failed to load logs",
+      "emptyTitle": "No logs available",
+      "emptyBody": "No log entries yet. This file holds only what mcpproxy and the server itself wrote at or above the configured log level — individual tool calls are recorded in Activity.",
+      "entriesAria": "Server log entries"
+    },
+    "config": {
+      "general": "General",
+      "name": "Name",
+      "protocol": "Protocol",
+      "enabled": "Enabled",
+      "quarantined": "Quarantined",
+      "yes": "Yes",
+      "no": "No",
+      "edit": "Edit",
+      "add": "Add",
+      "readFailed": "Failed to read configuration",
+      "noServerList": "Configuration has no server list",
+      "serverMissing": "Server \"{name}\" is not in the configuration",
+      "connection": {
+        "title": "Connection",
+        "url": "URL",
+        "urlAria": "Server URL",
+        "urlHint": "Saving reconnects the server with the new endpoint."
+      },
+      "trustMode": {
+        "title": "Trust mode",
+        "description": "How much autonomy the proxy has when this server's tools change.",
+        "restartRequired": "Trust mode saved. Restart the server (or mcpproxy) for the new mode to take full effect."
+      },
+      "idleSleep": {
+        "title": "Idle sleep",
+        "description": "A sleeping server stays enabled with its tools listed; the first tool or prompt call wakes it. Reconnect on use must be on for a server to be eligible for sleep.",
+        "reconnectLabel": "Reconnect on use",
+        "idleTimeout": "Idle timeout",
+        "wakeTimeout": "Wake timeout",
+        "maxLifetime": "Maximum lifetime",
+        "timingMode": "Timing mode",
+        "adaptiveBounds": "Adaptive bounds",
+        "form": {
+          "reconnectLabel": "Reconnect on use (required for sleep)",
+          "useDefault": "Use current default",
+          "reconnectOn": "On — allow wake on first call",
+          "reconnectOff": "Off — this server will never sleep",
+          "reconnectHint": "A sleeping server can only wake when a call reconnects it. Keep this on to allow sleep.",
+          "modeFixed": "Fixed — configured timeout",
+          "modeAdaptive": "Adaptive — bounded counters (no ML)",
+          "wakeHint": "Default 60s; the first call waits while the sleeping server starts. Blank or 0 uses the default.",
+          "adaptiveMin": "Adaptive minimum",
+          "adaptiveMax": "Adaptive maximum",
+          "hint": "Blank = use the current default. 0 or 0s = never for a sleep timer, but wake timeout then uses its 60s default. An explicit idle timeout forces fixed behaviour; adaptive mode uses deterministic counters with min/max bounds, never a learned model."
+        }
+      },
+      "process": {
+        "title": "Process",
+        "command": "Command",
+        "argsLabel": "Arguments, one per line",
+        "argsNotEditable": "An argument of this server is empty, contains a line break, or starts or ends with a space, so the arguments cannot be edited one per line. Use {cli} to change them.",
+        "hint": "Blank lines and spaces around a line are ignored; for an empty argument or one that starts or ends with a space, use {cli}. Saving restarts the server with the new command line. A value shown masked is a hidden credential: if you change the arguments, type its real value again.",
+        "args": "Args",
+        "workingDir": "Working Dir"
+      },
+      "env": {
+        "title": "Environment Variables",
+        "add": "+ Add variable",
+        "empty": "No environment variables configured."
+      },
+      "kv": {
+        "valuePlaceholder": "value (literal or {'${keyring:name}'})"
+      },
+      "servicesTitle": "Services",
+      "servicesIntro": "Helper processes this server needs. It connects only once they are ready and disconnects when one stops. Manage the services themselves on the {link} page.",
+      "isolation": {
+        "title": "Docker Isolation Overrides",
+        "isolation": "Isolation",
+        "image": "Image",
+        "networkMode": "Network Mode",
+        "extraArgs": "Extra Args",
+        "workingDir": "Container Working Dir",
+        "memoryLimit": "Memory Limit",
+        "cpuLimit": "CPU Limit",
+        "runtime": "Runtime",
+        "defaultValue": "default: {value}"
+      },
+      "status": {
+        "title": "Status",
+        "connected": "Connected",
+        "connectedAt": "Connected At",
+        "reconnectCount": "Reconnect Count",
+        "toolCount": "Tool Count",
+        "toolListTokens": "Tool List Tokens",
+        "lastError": "Last Error"
+      },
+      "health": {
+        "title": "Health",
+        "status": "Status",
+        "adminState": "Admin State",
+        "summary": "Summary",
+        "detail": "Detail",
+        "suggestedAction": "Suggested Action"
+      },
+      "headers": {
+        "title": "Headers",
+        "add": "+ Add header",
+        "description": "Sent with every request to this server. Storing the value as a secret keeps the literal token out of the config file.",
+        "empty": "No headers configured."
+      }
+    },
+    "scans": {
+      "navAria": "Review and scans sections",
+      "partReview": "Review",
+      "partScans": "Scans",
+      "heading": "Scans for {name}",
+      "scanning": "Scanning...",
+      "scanNow": "Scan Now",
+      "riskScore": "Risk Score",
+      "lowerIsSafer": "lower is safer",
+      "riskScoreAria": "Risk score {score} out of 100 — lower is safer",
+      "noFilesScanned": "No Files Scanned",
+      "scanFailed": "Scan Failed",
+      "failed": "Scan failed",
+      "scanningWith": "Scanning with {count} scanner... | Scanning with {count} scanners...",
+      "completeRatio": "{done}/{total} complete",
+      "initializing": "Initializing security scan...",
+      "retry": "Retry",
+      "cancel": "Cancel",
+      "loadReport": "Loading scan report...",
+      "noScan": "No Security Scan",
+      "noScanBody": "This server has not been scanned yet. Click \"Scan Now\" to check for security issues.",
+      "notAvailable": "N/A",
+      "skipped": "{count} optional deep scanner skipped ({names}) — deep scan is off. The offline baseline scan below is complete; enable deep scan in Settings to include them. | {count} optional deep scanners skipped ({names}) — deep scan is off. The offline baseline scan below is complete; enable deep scan in Settings to include them.",
+      "startFailed": "Failed to start scan",
+      "cancelFailed": "Failed to cancel scan",
+      "context": {
+        "localProcess": "Local Process",
+        "localProcessBody": "Running directly on the host, without Docker isolation.",
+        "source": "Source:",
+        "fileCount": "({count} files, {size})",
+        "protocol": "Protocol: {protocol}",
+        "command": "Command: {command}",
+        "dockerIsolated": "Docker Isolated",
+        "sourceFromContainer": "Source extracted from container",
+        "httpServer": "HTTP Server",
+        "toolDefinitionsOnly": "Tool Definitions Only",
+        "urlScanBody": "Tool description scanning only (no filesystem to scan)",
+        "toolDefsBody": "Scanning tool descriptions for poisoning and injection attacks",
+        "url": "URL:",
+        "toolDefsExported": "{count} tool definitions exported for analysis",
+        "noSource": "No Source Available",
+        "noSourceBody": "Could not resolve source files for scanning.",
+        "noSourceHint": "Server may be disconnected or not running in Docker."
+      },
+      "meta": {
+        "scanId": "Scan ID:",
+        "copyTitle": "Copy full scan ID ({id})",
+        "copyAria": "Copy full scan ID {id}",
+        "pass2Running": "Pass 2 running...",
+        "pass2Complete": "Pass 2 complete",
+        "viewFullReport": "View Full Report →",
+        "clipboardDenied": "Clipboard access was denied — the full ID is in the tooltip."
+      },
+      "threats": {
+        "dangerous": "{count} dangerous",
+        "warnings": "{count} warnings",
+        "info": "{total} info",
+        "noFindings": "No findings"
+      },
+      "toast": {
+        "inProgressTitle": "Scan In Progress",
+        "inProgressMessage": "A scan is already running for this server.",
+        "startedTitle": "Security Scan Started",
+        "startedMessage": "Scanning {name} for security issues...",
+        "completeTitle": "Scan Complete",
+        "completeMessage": "Security scan for {name} finished.",
+        "cancelledTitle": "Scan cancelled",
+        "cancelledMessage": "Security scan for {name} was cancelled."
+      },
+      "tooltip": {
+        "dockerUnavailable": "Docker is unavailable — optional deep scanners are skipped; the offline baseline scan still runs",
+        "baselineOnly": "Runs the always-on offline baseline scan (enable deep scan in Settings for Docker-based scanners)"
+      }
+    },
+    "schema": {
+      "title": "{name} - Input Schema"
+    },
+    "convert": {
+      "title": "Convert to secret",
+      "body": "Store the value of {key} in the OS keyring and replace it with a {ref} reference. The server config will then no longer contain the literal value.",
+      "secretName": "Secret name",
+      "referencedAs": "Will be referenced as",
+      "convert": "Convert",
+      "done": "Converted {key} to secret",
+      "failed": "Convert failed"
+    },
+    "serverReplaced": {
+      "title": "Server replaced",
+      "message": "{name} was removed and added again. Its tools are reloading; review them before deciding."
+    },
+    "discover": {
+      "failed": "Failed to discover tools",
+      "failedTitle": "Tool Discovery Failed",
+      "startedTitle": "Tool Discovery Started",
+      "startedMessage": "Discovering tools for {name}...",
+      "updatedTitle": "Tools Updated",
+      "updatedMessage": "Tool cache refreshed for {name}"
+    },
+    "process": {
+      "cannotSave": "The command could not be saved",
+      "argumentLine": "Argument line {line}",
+      "oneValue": "One of the values",
+      "masked": "{where} is a masked credential, not its real value. Type the real value there, then save.",
+      "changedElsewhere": "The configuration of this server was changed somewhere else while you were editing. Cancel and open the editor again.",
+      "enterCommand": "Enter a command",
+      "updateFailed": "Updating the command of {name} failed",
+      "updated": "Updated command"
+    },
+    "kv": {
+      "actionFailed": "{action} failed",
+      "updated": "Updated {key}",
+      "deleted": "Deleted {key}",
+      "deleteHeader": "Delete header \"{key}\"?",
+      "deleteEnv": "Delete env variable \"{key}\"?"
+    },
+    "trust": {
+      "failed": "Trust mode change failed",
+      "set": "Trust mode set to {label}",
+      "restart": "Restart the server for the new mode to take full effect."
+    },
+    "idle": {
+      "useDefault": "Use current default",
+      "never": "Never (0)",
+      "wakeDefault": "Use current default (60s)",
+      "reconnectOn": "On — wake on first call",
+      "reconnectOff": "Off — not eligible for sleep",
+      "modeFixed": "Fixed",
+      "modeAdaptive": "Adaptive (bounded counters, no ML)",
+      "saved": "Idle sleep settings saved",
+      "saveFailed": "Failed to save idle sleep settings",
+      "restartRequired": "Restart required for the new settings to take effect."
+    },
+    "url": {
+      "enter": "Enter a URL",
+      "invalid": "Not a valid URL — include the scheme, e.g. https://example.com/mcp",
+      "scheme": "Only http:// and https:// endpoints are supported",
+      "updated": "Updated URL"
+    },
+    "mask": {
+      "empty": "(empty)",
+      "chars": "({total} chars)"
+    },
+    "relative": {
+      "justNow": "just now",
+      "minutesAgo": "{total}m ago",
+      "hoursAgo": "{total}h ago",
+      "daysAgo": "{total}d ago"
+    },
+    "scanId": {
+      "copiedTitle": "Scan ID copied",
+      "copyFailedTitle": "Copy failed",
+      "copyFailed": "Clipboard access was denied — the full ID is in the tooltip."
+    },
+    "toast": {
+      "unknownError": "Unknown error",
+      "operationFailed": "Operation Failed",
+      "serverDisabledTitle": "Server Disabled",
+      "serverDisabledMessage": "{name} has been disabled",
+      "serverEnabledTitle": "Server Enabled",
+      "serverEnabledMessage": "{name} has been enabled",
+      "serverRestartedTitle": "Server Restarted",
+      "serverRestartingMessage": "{name} is restarting",
+      "restartFailed": "Restart Failed",
+      "signInOpened": "Sign-in opened",
+      "openSignInPage": "Open the sign-in page",
+      "finishSignIn": "Finish signing in to {name} in your browser.",
+      "browserBlocked": "Your browser blocked the new tab. Use the link below to continue.",
+      "signInTo": "Sign in to {name}",
+      "oauthFailed": "OAuth Failed",
+      "serverQuarantinedTitle": "Server Quarantined",
+      "serverQuarantinedMessage": "{name} has been quarantined",
+      "quarantineFailed": "Quarantine Failed",
+      "blockFailed": "Block Failed",
+      "blockToolFailed": "Failed to block tool",
+      "blockToolsFailed": "Failed to block tools",
+      "toolsBlockedTitle": "Tools Blocked",
+      "toolsBlockedMessage": "All quarantined tools for {name} have been blocked",
+      "toolBlockedTitle": "Tool Blocked",
+      "toolBlockedMessage": "{name} has been blocked",
+      "toolEnabledTitle": "Tool Enabled",
+      "toolDisabledTitle": "Tool Disabled",
+      "toolEnabledMessage": "{name} has been enabled",
+      "toolDisabledMessage": "{name} has been disabled",
+      "updateFailed": "Update Failed",
+      "updateToolStateFailed": "Failed to update tool state",
+      "bulkNoChanges": "No tools needed changes.",
+      "bulkEnabled": "{count} tool enabled. | {count} tools enabled.",
+      "bulkDisabled": "{count} tool disabled. | {count} tools disabled.",
+      "bulkLocked": "{count} tool remains locked by config. | {count} tools remain locked by config.",
+      "bulkEnabledTitle": "Tools Enabled",
+      "bulkDisabledTitle": "Tools Disabled",
+      "bulkUpdateFailed": "Bulk Update Failed",
+      "updateToolsFailed": "Failed to update tools",
+      "toolDiscoveryStartedTitle": "Tool Discovery Started",
+      "toolDiscoveryStartedMessage": "Discovering tools for {name}...",
+      "toolDiscoveryFailed": "Tool Discovery Failed",
+      "toolsUpdatedTitle": "Tools Updated",
+      "toolsUpdatedMessage": "Tool cache refreshed for {name}",
+      "trustModeSetTo": "Trust mode set to {label}",
+      "saveFailed": "{action} failed",
+      "saveSucceeded": "{action}",
+      "processUpdateFailed": "Updating the command of {name} failed",
+      "processUpdatedTitle": "Updated command",
+      "convertFailed": "Convert failed",
+      "convertDone": "Converted {key} to secret",
+      "copyFailed": "Copy failed",
+      "trustModeChangeFailed": "Trust mode change failed"
+    },
+    "hints": {
+      "management": {
+        "title": "Server Management",
+        "description": "Control and monitor this MCP server",
+        "toggleTitle": "Enable/Disable server",
+        "logsTitle": "View server logs"
+      },
+      "tools": {
+        "title": "Working with Tools",
+        "description": "Use tools provided by this server",
+        "listTitle": "List all tools",
+        "callTitle": "Call a tool",
+        "callText": "Tools are prefixed with server name:"
+      },
+      "troubleshooting": {
+        "title": "Troubleshooting",
+        "description": "Common issues and solutions",
+        "connectionTitle": "Connection issues",
+        "connection1": "Check if server is enabled in configuration",
+        "connection2": "Review server logs for error messages",
+        "connection3": "Verify network connectivity for remote servers",
+        "connection4": "Check authentication credentials for OAuth servers",
+        "oauthTitle": "OAuth authentication",
+        "oauthText": "If server requires OAuth login:"
+      }
+    }
+  }
+}

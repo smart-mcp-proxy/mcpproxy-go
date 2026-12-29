@@ -1,0 +1,28 @@
+{
+  "actions": {
+    "save": "Сохранить",
+    "cancel": "Отмена",
+    "delete": "Удалить",
+    "close": "Закрыть",
+    "search": "Поиск",
+    "copy": "Копировать",
+    "retry": "Повторить",
+    "refresh": "Обновить",
+    "back": "Назад",
+    "next": "Далее",
+    "done": "Готово"
+  },
+  "states": {
+    "loading": "Загрузка…",
+    "error": "Ошибка",
+    "warning": "Предупреждение"
+  },
+  "units": {
+    "files": "{count} файл | {count} файла | {count} файлов | {count} файла"
+  },
+  "locale": {
+    "label": "Язык",
+    "menuLabel": "Выбрать язык",
+    "auto": "Авто"
+  }
+}

@@ -3,7 +3,7 @@
     <!-- Loading State -->
     <div v-if="loading" class="text-center py-12">
       <span class="loading loading-spinner loading-lg"></span>
-      <p class="mt-4">Loading server details...</p>
+      <p class="mt-4">{{ $t('servers.detail.loading') }}</p>
     </div>
 
     <!-- Error State -->
@@ -12,11 +12,11 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
       </svg>
       <div>
-        <h3 class="font-bold">Failed to load server details</h3>
+        <h3 class="font-bold">{{ $t('servers.detail.loadFailed') }}</h3>
         <div class="text-sm">{{ error }}</div>
       </div>
       <button @click="loadServerDetails" class="btn btn-sm">
-        Try Again
+        {{ $t('servers.detail.tryAgain') }}
       </button>
     </div>
 
@@ -25,12 +25,12 @@
       <svg class="w-16 h-16 mx-auto mb-4 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2" />
       </svg>
-      <h3 class="text-xl font-semibold mb-2">Server not found</h3>
+      <h3 class="text-xl font-semibold mb-2">{{ $t('servers.detail.notFound.title') }}</h3>
       <p class="text-base-content/70 mb-4">
-        The server "{{ serverName }}" was not found.
+        {{ $t('servers.detail.notFound.body', { name: serverName }) }}
       </p>
       <router-link to="/servers" class="btn btn-primary">
-        Back to Servers
+        {{ $t('servers.detail.breadcrumbServers') }}
       </router-link>
     </div>
 
@@ -42,7 +42,7 @@
         <div class="min-w-0">
           <div class="breadcrumbs text-sm mb-2 overflow-y-visible">
             <ul>
-              <li><router-link to="/servers">Servers</router-link></li>
+              <li><router-link to="/servers">{{ $t('servers.detail.breadcrumbServers') }}</router-link></li>
               <li>{{ displayName }}</li>
             </ul>
           </div>
@@ -70,7 +70,7 @@
           </button>
           <div class="dropdown lg:dropdown-end">
             <div tabindex="0" role="button" class="btn btn-outline min-h-11" data-test="server-actions-menu">
-              Actions
+              {{ $t('servers.detail.actions.label') }}
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
               </svg>
@@ -79,42 +79,42 @@
               <li>
                 <button @click="toggleEnabled" :disabled="actionLoading">
                   <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
-                  {{ server.enabled ? 'Disable' : 'Enable' }}
+                  {{ server.enabled ? $t('servers.detail.actions.disable') : $t('servers.detail.actions.enable') }}
                 </button>
               </li>
               <li v-if="server.enabled">
                 <button @click="restartServer" :disabled="actionLoading">
                   <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
-                  {{ isHttpProtocol ? 'Reconnect' : 'Restart' }}
+                  {{ isHttpProtocol ? $t('servers.detail.actions.reconnect') : $t('servers.detail.actions.restart') }}
                 </button>
               </li>
               <li v-if="canSignIn">
                 <button @click="startSignIn" :disabled="actionLoading" data-test="server-detail-menu-login">
                   <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
-                  {{ !server.health?.sign_in_url && (server.authenticated || server.connected) ? 'Sign in again' : 'Sign in' }}
+                  {{ !server.health?.sign_in_url && (server.authenticated || server.connected) ? $t('servers.detail.actions.signInAgain') : $t('servers.detail.actions.signIn') }}
                 </button>
               </li>
               <li v-if="server.enabled && server.connected">
                 <button @click="discoverTools" :disabled="actionLoading">
                   <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
-                  Discover Tools
+                  {{ $t('servers.detail.actions.discoverTools') }}
                 </button>
               </li>
               <li>
                 <button @click="server.quarantined ? handleApproveClick() : quarantineServer()" :disabled="actionLoading">
                   <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
-                  {{ server.quarantined ? 'Review' : 'Quarantine' }}
+                  {{ server.quarantined ? $t('servers.detail.actions.review') : $t('servers.detail.actions.quarantine') }}
                 </button>
               </li>
               <li>
                 <button @click="openRename" :disabled="actionLoading" data-test="server-detail-menu-rename">
-                  Rename…
+                  {{ $t('servers.detail.actions.rename') }}
                 </button>
               </li>
               <li>
                 <button @click="refreshData" :disabled="actionLoading">
                   <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
-                  Refresh
+                  {{ $t('servers.detail.actions.refresh') }}
                 </button>
               </li>
             </ul>
@@ -166,7 +166,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
           <div>
-            <h3 class="font-bold">Server Error</h3>
+            <h3 class="font-bold">{{ $t('servers.detail.serverError') }}</h3>
             <div class="text-sm">{{ server.last_error }}</div>
           </div>
         </div>
@@ -202,11 +202,11 @@
               class="text-sm mt-1 flex flex-wrap items-center gap-x-3 gap-y-1"
             >
               <span class="badge badge-sm badge-outline">{{ server.security_scan.status }}</span>
-              <span>Risk score {{ server.security_scan.risk_score ?? 0 }}/100</span>
+              <span>{{ $t('servers.detail.riskScore', { score: server.security_scan.risk_score ?? 0 }) }}</span>
               <span v-if="server.security_scan.finding_counts">
-                {{ server.security_scan.finding_counts.dangerous ?? 0 }} dangerous &bull;
-                {{ server.security_scan.finding_counts.warning ?? 0 }} warning &bull;
-                {{ server.security_scan.finding_counts.info ?? 0 }} info
+                {{ $t('servers.detail.scans.threats.dangerous', { count: server.security_scan.finding_counts.dangerous ?? 0 }) }} &bull;
+                {{ $t('servers.detail.scans.threats.warnings', { count: server.security_scan.finding_counts.warning ?? 0 }) }} &bull;
+                {{ $t('servers.detail.scans.threats.info', { total: server.security_scan.finding_counts.info ?? 0 }) }}
               </span>
               <span v-if="server.security_scan.last_scan_at" class="opacity-70">
                 {{ formatRelativeTime(server.security_scan.last_scan_at) }}
@@ -219,14 +219,14 @@
               :to="latestScanReportPath"
               data-test="quarantine-action-view-report"
               class="btn btn-sm btn-outline"
-            >View report</router-link>
+            >{{ $t('servers.detail.banner.viewReport') }}</router-link>
             <button
               v-else-if="quarantineBannerHas('view-report')"
               type="button"
               data-test="quarantine-action-view-report"
               class="btn btn-sm btn-outline"
               @click="openSecurityTab"
-            >View report</button>
+            >{{ $t('servers.detail.banner.viewReport') }}</button>
             <button
               v-if="quarantineBannerHas('retry-scan')"
               type="button"
@@ -234,7 +234,7 @@
               class="btn btn-sm btn-outline"
               :disabled="scanLoading"
               @click="runScanFromBanner"
-            >Retry scan</button>
+            >{{ $t('servers.detail.banner.retryScan') }}</button>
             <button
               v-if="quarantineBannerHas('run-scan')"
               type="button"
@@ -242,7 +242,7 @@
               class="btn btn-sm btn-outline"
               :disabled="scanLoading"
               @click="runScanFromBanner"
-            >Run scan</button>
+            >{{ $t('servers.detail.banner.runScan') }}</button>
             <button
               v-if="quarantineBannerHas('approve')"
               type="button"
@@ -252,20 +252,20 @@
               class="btn btn-sm btn-outline"
             >
               <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
-              Review &amp; approve
+              {{ $t('servers.detail.banner.reviewApprove') }}
             </button>
           </div>
         </div>
       </div>
 
       <!-- Tabs (Spec 134 FR-030): Tools, Review and scans, Skills, Logs, Configuration. -->
-      <div class="tabs tabs-border overflow-x-auto" role="tablist" aria-label="Server sections">
+      <div class="tabs tabs-border overflow-x-auto" role="tablist" :aria-label="t('servers.detail.tabs.sectionsAria')">
         <button
           role="tab" :aria-selected="activeTab === 'tools'"
           :class="['tab tab-lg min-h-11', activeTab === 'tools' ? 'tab-active' : '']"
           @click="activeTab = 'tools'"
         >
-          Tools ({{ serverTools.length }})
+          {{ $t('servers.detail.tabs.tools', { total: serverTools.length }) }}
         </button>
         <!-- Spec 088 US4 (FR-016): the deterministic offline baseline scanner always runs, so the scan part is
              always present. Spec 134: Review and the scan part (the former Security tab) share this tab; the
@@ -287,28 +287,28 @@
               class="inline-block w-2.5 h-2.5 rounded-full"
               :class="securityDotClass"
             ></span>
-            Review and scans{{ securityTabSuffix }}
+            {{ $t('servers.detail.tabs.reviewScans') }}{{ securityTabSuffix }}
           </span>
         </button>
         <!-- Spec 125: shown when skills are on and the server supports them (or has records); never for a tenant. -->
-        <button v-if="skillsTabVisible" role="tab" :aria-selected="activeTab === 'skills'" data-test="skills-tab" :class="['tab tab-lg min-h-11', activeTab === 'skills' ? 'tab-active' : '']" @click="activeTab = 'skills'">Skills</button>
+        <button v-if="skillsTabVisible" role="tab" :aria-selected="activeTab === 'skills'" data-test="skills-tab" :class="['tab tab-lg min-h-11', activeTab === 'skills' ? 'tab-active' : '']" @click="activeTab = 'skills'">{{ $t('servers.detail.tabs.skills') }}</button>
         <!-- Spec 146: upstream instructions review; administrators only (the core sends instructions_status to them alone). -->
         <button v-if="instructionsTabShown" role="tab" :aria-selected="activeTab === 'instructions'" data-test="instructions-tab" :class="['tab tab-lg min-h-11', activeTab === 'instructions' ? 'tab-active' : '']" @click="activeTab = 'instructions'">
-          <span class="flex items-center gap-2">Instructions<span v-if="instructionsHeld" class="inline-block w-2.5 h-2.5 rounded-full bg-warning" data-test="instructions-tab-dot" aria-label="needs review"></span></span>
+          <span class="flex items-center gap-2">{{ $t('servers.detail.tabs.instructions') }}<span v-if="instructionsHeld" class="inline-block w-2.5 h-2.5 rounded-full bg-warning" data-test="instructions-tab-dot" :aria-label="t('servers.detail.tabs.needsReview')"></span></span>
         </button>
         <button
           role="tab" :aria-selected="activeTab === 'logs'"
           :class="['tab tab-lg min-h-11', activeTab === 'logs' ? 'tab-active' : '']"
           @click="activeTab = 'logs'"
         >
-          Logs
+          {{ $t('servers.detail.tabs.logs') }}
         </button>
         <button
           role="tab" :aria-selected="activeTab === 'config'"
           :class="['tab tab-lg min-h-11', activeTab === 'config' ? 'tab-active' : '']"
           @click="activeTab = 'config'"
         >
-          Configuration
+          {{ $t('servers.detail.tabs.configuration') }}
         </button>
       </div>
 
@@ -318,7 +318,7 @@
         <div v-if="activeTab === 'tools'">
           <div v-if="toolsLoading" class="text-center py-8">
             <span class="loading loading-spinner loading-lg"></span>
-            <p class="mt-2">Loading tools...</p>
+            <p class="mt-2">{{ $t('servers.detail.tools.loading') }}</p>
           </div>
 
           <div v-else-if="toolsError" class="alert alert-error">
@@ -326,7 +326,7 @@
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
             <span>{{ toolsError }}</span>
-            <button @click="loadTools" class="btn btn-sm">Retry</button>
+            <button @click="loadTools" class="btn btn-sm">{{ $t('servers.detail.tools.retry') }}</button>
           </div>
 
           <!-- UX audit F08: this list is empty for three different reasons and
@@ -349,7 +349,7 @@
               data-test="server-tools-empty-security"
               class="btn btn-sm btn-outline mt-4"
               @click="activeTab = 'review'"
-            >Open Review</button>
+            >{{ $t('servers.detail.tools.openReview') }}</button>
           </div>
 
           <div v-else class="space-y-4">
@@ -369,9 +369,9 @@
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
               </svg>
               <div class="flex-1">
-                <h3 class="font-bold">Tool Quarantine</h3>
+                <h3 class="font-bold">{{ $t('servers.detail.quarantine.title') }}</h3>
                 <div class="text-sm">
-                  {{ quarantinedTools.length }} tool(s) require approval before they can be used by AI agents.
+                  {{ $t('servers.detail.quarantine.requireApproval', { count: quarantinedTools.length }) }}
                 </div>
                 <!-- MCP-2917: subtle, dismissible hint explaining where pending
                      tools come from and how to opt out of tool-level approval.
@@ -383,24 +383,24 @@
                   data-test="quarantine-hint"
                   class="text-xs opacity-70 mt-1 flex items-start gap-1"
                 >
-                  <span>
-                    Pending tools come from tool-level quarantine. How this server's tool changes
-                    get approved is governed by its trust mode —
-                    <button
-                      type="button"
-                      data-test="quarantine-hint-trust-mode"
-                      class="link link-hover font-medium"
-                      @click="activeTab = 'config'"
-                    >set it on the Configuration tab</button>.
-                    <strong>Scan</strong> approves new tools automatically only on a clean security
-                    scan and holds changes for review; <strong>Auto</strong> trusts them without scanning.
-                  </span>
+                  <i18n-t keypath="servers.detail.quarantine.hint" tag="span">
+                    <template #settingsLink>
+                      <button
+                        type="button"
+                        data-test="quarantine-hint-trust-mode"
+                        class="link link-hover font-medium"
+                        @click="activeTab = 'config'"
+                      >{{ $t('servers.detail.quarantine.hintSettingsLink') }}</button>
+                    </template>
+                    <template #scan><strong>{{ $t('servers.detail.quarantine.hintScan') }}</strong></template>
+                    <template #auto><strong>{{ $t('servers.detail.quarantine.hintAuto') }}</strong></template>
+                  </i18n-t>
                   <button
                     type="button"
                     data-test="quarantine-hint-dismiss"
                     @click="quarantineHintDismissed = true"
                     class="btn btn-ghost btn-xs px-1 -mt-0.5"
-                    aria-label="Dismiss hint"
+                    :aria-label="t('servers.detail.quarantine.dismissHint')"
                   >✕</button>
                 </div>
               </div>
@@ -417,7 +417,7 @@
                   :disabled="scanLoading"
                   class="btn btn-sm btn-outline"
                 >
-                  Run security scan
+                  {{ $t('servers.detail.quarantine.runScan') }}
                 </button>
                 <button
                   data-test="quarantine-approve-all"
@@ -426,7 +426,7 @@
                   class="btn btn-sm btn-outline"
                 >
                   <span v-if="approvalLoading" class="loading loading-spinner loading-xs"></span>
-                  Review all tools
+                  {{ $t('servers.detail.quarantine.reviewAll') }}
                 </button>
                 <!-- MCP-2199: reject every quarantined tool (reversible). -->
                 <button
@@ -436,7 +436,7 @@
                   class="btn btn-sm btn-outline btn-error"
                 >
                   <span v-if="approvalLoading" class="loading loading-spinner loading-xs"></span>
-                  Block All
+                  {{ $t('servers.detail.quarantine.blockAll') }}
                 </button>
               </div>
             </div>
@@ -496,7 +496,7 @@
                           <div v-if="section.hint" class="text-xs text-base-content/50 mb-1">{{ section.hint }}</div>
                           <div class="space-y-2">
                             <div>
-                              <div class="text-xs font-semibold uppercase tracking-wide text-base-content/60 mb-1">Before (approved)</div>
+                              <div class="text-xs font-semibold uppercase tracking-wide text-base-content/60 mb-1">{{ $t('servers.detail.tools.before') }}</div>
                               <div class="bg-error/5 border border-error/20 px-2 py-1.5 rounded font-mono leading-relaxed whitespace-pre-wrap">
                                 <template v-for="(part, i) in computeWordDiff(section.before, section.after)" :key="'b'+i">
                                   <span v-if="part.type === 'removed'" class="bg-error/20 text-error font-semibold px-0.5 rounded">{{ part.text }}</span>
@@ -505,7 +505,7 @@
                               </div>
                             </div>
                             <div>
-                              <div class="text-xs font-semibold uppercase tracking-wide text-base-content/60 mb-1">After (current)</div>
+                              <div class="text-xs font-semibold uppercase tracking-wide text-base-content/60 mb-1">{{ $t('servers.detail.tools.after') }}</div>
                               <div class="bg-success/5 border border-success/20 px-2 py-1.5 rounded font-mono leading-relaxed whitespace-pre-wrap">
                                 <template v-for="(part, i) in computeWordDiff(section.before, section.after)" :key="'a'+i">
                                   <span v-if="part.type === 'added'" class="bg-success/20 text-success font-semibold px-0.5 rounded">{{ part.text }}</span>
@@ -520,8 +520,8 @@
                     <template v-if="isToolConfigDenied(tool.tool_name)">
                       <span
                         class="badge badge-neutral badge-sm ml-4 self-center"
-                        title="Tool is denied by mcp_config.json; approval has no effect while the config lock is active"
-                      ><UiIcon name="lock" class="w-3 h-3 inline" /> locked by config</span>
+                        :title="t('servers.detail.tools.configDeniedTitle')"
+                      ><UiIcon name="lock" class="w-3 h-3 inline" /> {{ $t('servers.detail.tools.lockedByConfig') }}</span>
                     </template>
                     <div v-else class="flex items-center gap-2 ml-4 self-center">
                       <button
@@ -530,7 +530,7 @@
                         :disabled="approvalLoading"
                         class="btn btn-sm btn-outline"
                       >
-                        Review
+                        {{ $t('servers.detail.tools.review') }}
                       </button>
                       <!-- MCP-2199: reject this quarantined tool (reversible). -->
                       <button
@@ -539,7 +539,7 @@
                         :disabled="approvalLoading"
                         class="btn btn-sm btn-outline btn-error"
                       >
-                        Block
+                        {{ $t('servers.detail.tools.block') }}
                       </button>
                     </div>
                   </div>
@@ -549,8 +549,8 @@
 
             <div class="flex flex-col lg:flex-row lg:justify-between lg:items-center gap-3">
               <div>
-                <h3 class="text-lg font-semibold">Available Tools</h3>
-                <p class="text-base-content/70">Tools provided by {{ server.name }}</p>
+                <h3 class="text-lg font-semibold">{{ $t('servers.detail.tools.available') }}</h3>
+                <p class="text-base-content/70">{{ $t('servers.detail.tools.providedBy', { name: server.name }) }}</p>
               </div>
               <div class="flex items-center gap-2 flex-wrap">
                 <!--
@@ -568,7 +568,7 @@
                   data-test="tools-enable-all"
                 >
                   <span v-if="bulkToolToggleLoading" class="loading loading-spinner loading-xs"></span>
-                  Enable All
+                  {{ $t('servers.detail.tools.enableAll') }}
                 </button>
                 <button
                   v-if="hasEnabledTool"
@@ -578,13 +578,13 @@
                   data-test="tools-disable-all"
                 >
                   <span v-if="bulkToolToggleLoading" class="loading loading-spinner loading-xs"></span>
-                  Disable All
+                  {{ $t('servers.detail.tools.disableAll') }}
                 </button>
                 <div class="form-control">
                   <input
                     v-model="toolSearch"
                     type="text"
-                    placeholder="Search tools..."
+                    :placeholder="t('servers.detail.tools.searchPlaceholder')"
                     class="input input-bordered input-sm w-64"
                   />
                 </div>
@@ -632,16 +632,16 @@
                       <span
                         v-if="getToolApprovalStatus(tool.name) === 'pending'"
                         class="badge badge-info badge-sm"
-                      >new</span>
+                      >{{ $t('servers.detail.tools.badgeNew') }}</span>
                       <span
                         v-else-if="getToolApprovalStatus(tool.name) === 'changed'"
                         class="badge badge-warning badge-sm"
-                      >changed</span>
+                      >{{ $t('servers.detail.tools.badgeChanged') }}</span>
                       <span
                         v-if="isToolConfigDenied(tool.name)"
                         class="badge badge-neutral badge-sm"
-                        title="Disabled by mcp_config.json (enabled_tools / disabled_tools)"
-                      ><UiIcon name="lock" class="w-3 h-3 inline" /> locked by config</span>
+                        :title="t('servers.detail.tools.toggleTitle')"
+                      ><UiIcon name="lock" class="w-3 h-3 inline" /> {{ $t('servers.detail.tools.lockedByConfig') }}</span>
                       <!-- Scan status. Absent (renders nothing) for every tool
                            the scan did not flag — never a "safe" badge. -->
                       <FindingChip
@@ -660,7 +660,7 @@
                     >
                       <span class="text-xs text-base-content/70">
                         <span v-if="isToolToggleLoading(tool.name)" class="loading loading-spinner loading-xs mr-1"></span>
-                        {{ isToolEnabled(tool.name) ? 'Enabled' : 'Disabled' }}
+                        {{ isToolEnabled(tool.name) ? $t('servers.detail.tools.enabledState') : $t('servers.detail.tools.disabledState') }}
                       </span>
                       <input
                         type="checkbox"
@@ -673,8 +673,8 @@
                     <span
                       v-else-if="isToolConfigDenied(tool.name)"
                       class="text-xs text-base-content/40 shrink-0 italic"
-                      title="Remove from disabled_tools or add to enabled_tools in mcp_config.json to unlock"
-                    ><UiIcon name="lock" class="w-3 h-3 inline" /> locked by config</span>
+                      :title="t('servers.detail.tools.unlockTitle')"
+                    ><UiIcon name="lock" class="w-3 h-3 inline" /> {{ $t('servers.detail.tools.lockedByConfig') }}</span>
                   </div>
                   <div
                     class="transition-opacity"
@@ -707,7 +707,7 @@
                         class="btn btn-sm btn-outline"
                         @click="viewToolSchema(tool)"
                       >
-                        View Schema
+                        {{ $t('servers.detail.tools.viewSchema') }}
                       </button>
                     </div>
                   </div>
@@ -738,26 +738,26 @@
         <div v-if="activeTab === 'logs'">
           <div class="flex justify-between items-center mb-4">
             <div>
-              <h3 class="text-lg font-semibold">Server Logs</h3>
-              <p class="text-base-content/70">Recent log entries for {{ server.name }}</p>
+              <h3 class="text-lg font-semibold">{{ t('servers.detail.logs.title') }}</h3>
+              <p class="text-base-content/70"><i18n-t keypath="servers.detail.logs.subtitle" tag="p"><template #name>{{ server.name }}</template></i18n-t></p>
             </div>
             <div class="flex items-center space-x-2">
-              <select v-model="logTail" class="select select-bordered select-sm" aria-label="Number of log lines to load">
-                <option :value="50">Last 50 lines</option>
-                <option :value="100">Last 100 lines</option>
-                <option :value="200">Last 200 lines</option>
-                <option :value="500">Last 500 lines</option>
+              <select v-model="logTail" class="select select-bordered select-sm" :aria-label="t('servers.detail.logs.tailAria')">
+                <option :value="50">{{ $t('servers.detail.logs.lastLines', { total: 50 }) }}</option>
+                <option :value="100">{{ $t('servers.detail.logs.lastLines', { total: 100 }) }}</option>
+                <option :value="200">{{ $t('servers.detail.logs.lastLines', { total: 200 }) }}</option>
+                <option :value="500">{{ $t('servers.detail.logs.lastLines', { total: 500 }) }}</option>
               </select>
               <button @click="loadLogs" class="btn btn-sm btn-outline" :disabled="logsLoading">
                 <span v-if="logsLoading" class="loading loading-spinner loading-xs"></span>
-                Refresh
+                {{ $t('servers.detail.tools.retry') }}
               </button>
             </div>
           </div>
 
           <div v-if="logsLoading" class="text-center py-8">
             <span class="loading loading-spinner loading-lg"></span>
-            <p class="mt-2">Loading logs...</p>
+            <p class="mt-2">{{ $t('servers.detail.logs.loading') }}</p>
           </div>
 
           <div v-else-if="logsError" class="alert alert-error">
@@ -765,22 +765,21 @@
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
             <span>{{ logsError }}</span>
-            <button @click="loadLogs" class="btn btn-sm">Retry</button>
+            <button @click="loadLogs" class="btn btn-sm">{{ $t('servers.detail.tools.retry') }}</button>
           </div>
 
           <div v-else-if="serverLogs.length === 0" class="text-center py-8">
             <svg class="w-16 h-16 mx-auto mb-4 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
             </svg>
-            <h3 class="text-xl font-semibold mb-2">No logs available</h3>
+            <h3 class="text-xl font-semibold mb-2">{{ $t('servers.detail.logs.emptyTitle') }}</h3>
             <!-- UX audit F12: an absent per-server log file used to arrive here
                  as a red error claiming the server "may not have run yet",
                  seconds after a verified successful tool call. It is now a
                  plain empty state, and the sentence says what this file
                  actually holds so the emptiness is not read as a fault. -->
             <p class="text-base-content/70">
-              No log entries yet. This file holds only what mcpproxy and the server itself wrote at
-              or above the configured log level — individual tool calls are recorded in Activity.
+              {{ $t('servers.detail.logs.emptyBody') }}
             </p>
           </div>
 
@@ -796,7 +795,7 @@
             v-else
             class="max-h-[32rem] overflow-y-auto overflow-x-auto rounded-box border border-base-300 bg-base-200"
             role="log"
-            aria-label="Server log entries"
+            :aria-label="t('servers.detail.logs.entriesAria')"
             tabindex="0"
             data-test="server-logs"
           >
@@ -819,13 +818,13 @@
             <!-- General -->
             <div class="card bg-base-100 shadow-sm">
               <div class="card-body py-4">
-                <h3 class="card-title text-base">General</h3>
+                <h3 class="card-title text-base">{{ $t('servers.detail.config.general') }}</h3>
                 <dl class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm">
-                  <dt class="text-base-content/60">Name</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.name') }}</dt>
                   <dd class="font-medium">{{ server.name }}</dd>
-                  <dt class="text-base-content/60">Protocol</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.protocol') }}</dt>
                   <dd><code class="bg-base-200 px-1.5 py-0.5 rounded text-xs">{{ server.protocol }}</code></dd>
-                  <dt class="text-base-content/60">Enabled</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.enabled') }}</dt>
                   <dd class="flex items-center gap-2">
                     <input
                       type="checkbox"
@@ -834,12 +833,12 @@
                       class="toggle toggle-sm"
                       :disabled="actionLoading"
                     />
-                    <span class="text-base-content/70">{{ server.enabled ? 'Yes' : 'No' }}</span>
+                    <span class="text-base-content/70">{{ server.enabled ? $t('servers.detail.config.yes') : $t('servers.detail.config.no') }}</span>
                   </dd>
-                  <dt class="text-base-content/60">Quarantined</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.quarantined') }}</dt>
                   <dd>
                     <span :class="server.quarantined ? 'badge badge-warning badge-sm' : 'badge badge-ghost badge-sm'">
-                      {{ server.quarantined ? 'Yes' : 'No' }}
+                      {{ server.quarantined ? $t('servers.detail.config.yes') : $t('servers.detail.config.no') }}
                     </span>
                   </dd>
                 </dl>
@@ -854,9 +853,9 @@
                  writes `trust_mode` ONLY — never the legacy flags. -->
             <div class="card bg-base-100 shadow-sm" data-test="trust-mode-card">
               <div class="card-body py-4">
-                <h3 class="card-title text-base">Trust mode</h3>
+                <h3 class="card-title text-base">{{ $t('servers.detail.config.trustMode.title') }}</h3>
                 <p class="text-sm text-base-content/60">
-                  How much autonomy the proxy has when this server's tools change.
+                  {{ $t('servers.detail.config.trustMode.description') }}
                 </p>
                 <TrustModeSelector
                   class="mt-2"
@@ -875,8 +874,7 @@
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                   </svg>
                   <span>
-                    Trust mode saved. Restart the server (or mcpproxy) for the new mode to take
-                    full effect.
+                    {{ $t('servers.detail.config.trustMode.restartRequired') }}
                   </span>
                 </div>
               </div>
@@ -892,9 +890,9 @@
               data-test="server-connection-card"
             >
               <div class="card-body py-4">
-                <h3 class="card-title text-base">Connection</h3>
+                <h3 class="card-title text-base">{{ $t('servers.detail.config.connection.title') }}</h3>
                 <dl class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm">
-                  <dt class="text-base-content/60">URL</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.connection.url') }}</dt>
                   <dd>
                     <div v-if="!editingUrl" class="flex items-center gap-2 flex-wrap">
                       <code class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">{{ server.url }}</code>
@@ -903,7 +901,7 @@
                         class="btn btn-ghost btn-xs"
                         data-test="server-url-edit"
                         @click="startEditUrl"
-                      >Edit</button>
+                      >{{ $t('servers.detail.config.edit') }}</button>
                     </div>
                     <div v-else class="flex items-start gap-2 flex-wrap">
                       <input
@@ -912,7 +910,7 @@
                         type="url"
                         class="input input-bordered input-sm font-mono w-full max-w-xl"
                         :class="urlDraftError ? 'input-error' : ''"
-                        aria-label="Server URL"
+                        :aria-label="t('servers.detail.config.connection.urlAria')"
                         data-test="server-url-input"
                         @keyup.enter="saveUrl"
                         @keyup.escape="cancelEditUrl"
@@ -924,18 +922,18 @@
                           :disabled="actionLoading || !urlDraft.trim()"
                           data-test="server-url-save"
                           @click="saveUrl"
-                        >Save</button>
+                        >{{ $t('common.actions.save') }}</button>
                         <button
                           type="button"
                           class="btn btn-ghost btn-sm"
                           :disabled="actionLoading"
                           data-test="server-url-cancel"
                           @click="cancelEditUrl"
-                        >Cancel</button>
+                        >{{ $t('common.actions.cancel') }}</button>
                       </div>
                       <p v-if="urlDraftError" class="text-error text-xs w-full" data-test="server-url-error">{{ urlDraftError }}</p>
                       <p v-else class="text-base-content/60 text-xs w-full">
-                        Saving reconnects the server with the new endpoint.
+                        {{ $t('servers.detail.config.connection.urlHint') }}
                       </p>
                     </div>
                   </dd>
@@ -958,14 +956,14 @@
             <div v-if="server.command" class="card bg-base-100 shadow-sm" data-test="server-process-card">
               <div class="card-body py-4">
                 <div class="flex items-center justify-between gap-2">
-                  <h3 class="card-title text-base">Process</h3>
+                  <h3 class="card-title text-base">{{ $t('servers.detail.config.process.title') }}</h3>
                   <button
                     v-if="!editingProcess"
                     type="button"
                     class="btn btn-ghost btn-xs"
                     data-test="server-process-edit"
                     @click="startEditProcess"
-                  >Edit</button>
+                  >{{ $t('servers.detail.config.edit') }}</button>
                 </div>
                 <form
                   v-if="editingProcess"
@@ -975,7 +973,7 @@
                   @keyup.escape="cancelEditProcess"
                 >
                   <label class="form-control w-full max-w-xl">
-                    <span class="label-text text-base-content/60 mb-1">Command</span>
+                    <span class="label-text text-base-content/60 mb-1">{{ $t('servers.detail.config.process.command') }}</span>
                     <input
                       ref="commandInputRef"
                       v-model="commandDraft"
@@ -989,7 +987,7 @@
                     />
                   </label>
                   <label class="form-control w-full max-w-xl">
-                    <span class="label-text text-base-content/60 mb-1">Arguments, one per line</span>
+                    <span class="label-text text-base-content/60 mb-1">{{ $t('servers.detail.config.process.argsLabel') }}</span>
                     <textarea
                       v-model="argsDraft"
                       class="textarea textarea-bordered textarea-sm font-mono w-full leading-snug"
@@ -1002,15 +1000,11 @@
                     ></textarea>
                   </label>
                   <p v-if="argsNotLineEditable" class="text-base-content/60 text-xs" data-test="server-args-multiline-note">
-                    An argument of this server is empty, contains a line break, or starts or ends with a space,
-                    so the arguments cannot be edited one per line. Use <code>mcpproxy upstream patch</code> to change them.
+                    {{ $t('servers.detail.config.process.argsNotEditable', { cli: '<code>mcpproxy upstream patch</code>' }) }}
                   </p>
                   <p v-if="processDraftError" class="text-error text-xs" role="alert" data-test="server-process-error">{{ processDraftError }}</p>
                   <p v-else class="text-base-content/60 text-xs" data-test="server-process-hint">
-                    Blank lines and spaces around a line are ignored; for an empty argument or one that starts or
-                    ends with a space, use <code>mcpproxy upstream patch</code>. Saving restarts the server with
-                    the new command line. A value shown masked is a hidden credential: if you change the
-                    arguments, type its real value again.
+                    {{ $t('servers.detail.config.process.hint', { cli: '<code>mcpproxy upstream patch</code>' }) }}
                   </p>
                   <div class="flex gap-2">
                     <button
@@ -1018,25 +1012,25 @@
                       class="btn btn-primary btn-sm"
                       :disabled="processSaving || !commandDraft.trim()"
                       data-test="server-process-save"
-                    >Save</button>
+                    >{{ $t('common.actions.save') }}</button>
                     <button
                       type="button"
                       class="btn btn-ghost btn-sm"
                       :disabled="processSaving"
                       data-test="server-process-cancel"
                       @click="cancelEditProcess"
-                    >Cancel</button>
+                    >{{ $t('common.actions.cancel') }}</button>
                   </div>
                 </form>
                 <dl v-else class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm">
-                  <dt class="text-base-content/60">Command</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.process.command') }}</dt>
                   <dd><code class="bg-base-200 px-1.5 py-0.5 rounded text-xs">{{ server.command }}</code></dd>
                   <template v-if="server.args && server.args.length">
-                    <dt class="text-base-content/60">Args</dt>
+                    <dt class="text-base-content/60">{{ $t('servers.detail.config.process.args') }}</dt>
                     <dd><code class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">{{ server.args.join(' ') }}</code></dd>
                   </template>
                   <template v-if="server.working_dir">
-                    <dt class="text-base-content/60">Working Dir</dt>
+                    <dt class="text-base-content/60">{{ $t('servers.detail.config.process.workingDir') }}</dt>
                     <dd><code class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">{{ server.working_dir }}</code></dd>
                   </template>
                 </dl>
@@ -1051,16 +1045,16 @@
             <div v-if="(server.url || hasHeaders) && server.protocol !== 'stdio'" class="card bg-base-100 shadow-sm">
               <div class="card-body py-4">
                 <div class="flex items-center justify-between">
-                  <h3 class="card-title text-base">Headers</h3>
+                  <h3 class="card-title text-base">{{ $t('servers.detail.config.headers.title') }}</h3>
                   <button
                     v-if="!addingHeader"
                     class="btn btn-xs btn-ghost"
                     @click="startAddingHeader"
                     :disabled="kvPatchInFlight"
-                  >+ Add header</button>
+                  >{{ $t('servers.detail.config.headers.add') }}</button>
                 </div>
                 <p class="text-xs text-base-content/50 mt-1">
-                  Sent with every request to this server. Storing the value as a secret keeps the literal token out of the config file.
+                  {{ $t('servers.detail.config.headers.description') }}
                 </p>
                 <table v-if="hasHeaders || addingHeader" class="table table-sm mt-2">
                   <tbody>
@@ -1087,6 +1081,7 @@
                           v-model="newHeaderKey"
                           class="input input-bordered input-xs w-full font-mono"
                           placeholder="Header-Name"
+                          data-i18n-ignore
                           @keyup.enter="commitNewHeader"
                           ref="newHeaderKeyInput"
                         />
@@ -1098,16 +1093,17 @@
                             type="text"
                             class="input input-bordered input-xs flex-1 font-mono"
                             placeholder="value (literal or ${keyring:name})"
+                            data-i18n-ignore
                             @keyup.enter="commitNewHeader"
                           />
-                          <button class="btn btn-xs btn-primary" @click="commitNewHeader" :disabled="!newHeaderKey || !newHeaderValue || kvPatchInFlight">Add</button>
-                          <button class="btn btn-xs btn-ghost" @click="addingHeader = false" :disabled="kvPatchInFlight">Cancel</button>
+                          <button class="btn btn-xs btn-primary" @click="commitNewHeader" :disabled="!newHeaderKey || !newHeaderValue || kvPatchInFlight">{{ $t('servers.detail.config.add') }}</button>
+                          <button class="btn btn-xs btn-ghost" @click="addingHeader = false" :disabled="kvPatchInFlight">{{ $t('common.actions.cancel') }}</button>
                         </div>
                       </td>
                     </tr>
                   </tbody>
                 </table>
-                <div v-else class="text-xs text-base-content/50 mt-2">No headers configured.</div>
+                <div v-else class="text-xs text-base-content/50 mt-2">{{ $t('servers.detail.config.headers.empty') }}</div>
               </div>
             </div>
 
@@ -1118,13 +1114,13 @@
             <div v-if="hasEnv || server.protocol === 'stdio'" class="card bg-base-100 shadow-sm">
               <div class="card-body py-4">
                 <div class="flex items-center justify-between">
-                  <h3 class="card-title text-base">Environment Variables</h3>
+                  <h3 class="card-title text-base">{{ $t('servers.detail.config.env.title') }}</h3>
                   <button
                     v-if="!addingEnv"
                     class="btn btn-xs btn-ghost"
                     @click="startAddingEnv"
                     :disabled="kvPatchInFlight"
-                  >+ Add variable</button>
+                  >{{ $t('servers.detail.config.env.add') }}</button>
                 </div>
                 <table v-if="hasEnv || addingEnv" class="table table-sm mt-2">
                   <tbody>
@@ -1151,6 +1147,7 @@
                           v-model="newEnvKey"
                           class="input input-bordered input-xs w-full font-mono"
                           placeholder="VAR_NAME"
+                          data-i18n-ignore
                           @keyup.enter="commitNewEnv"
                           ref="newEnvKeyInput"
                         />
@@ -1162,32 +1159,32 @@
                             type="text"
                             class="input input-bordered input-xs flex-1 font-mono"
                             placeholder="value (literal or ${keyring:name})"
+                            data-i18n-ignore
                             @keyup.enter="commitNewEnv"
                           />
-                          <button class="btn btn-xs btn-primary" @click="commitNewEnv" :disabled="!newEnvKey || !newEnvValue || kvPatchInFlight">Add</button>
-                          <button class="btn btn-xs btn-ghost" @click="addingEnv = false" :disabled="kvPatchInFlight">Cancel</button>
+                          <button class="btn btn-xs btn-primary" @click="commitNewEnv" :disabled="!newEnvKey || !newEnvValue || kvPatchInFlight">{{ $t('servers.detail.config.add') }}</button>
+                          <button class="btn btn-xs btn-ghost" @click="addingEnv = false" :disabled="kvPatchInFlight">{{ $t('common.actions.cancel') }}</button>
                         </div>
                       </td>
                     </tr>
                   </tbody>
                 </table>
-                <div v-else class="text-xs text-base-content/50 mt-2">No environment variables configured.</div>
+                <div v-else class="text-xs text-base-content/50 mt-2">{{ $t('servers.detail.config.env.empty') }}</div>
               </div>
             </div>
 
             <!-- Services (config "services") this server waits for: depends_on. -->
             <div v-if="!isTenant && dependsOnChoices.length" class="card bg-base-100 shadow-sm" data-test="server-depends-on">
               <div class="card-body py-4">
-                <h3 class="card-title text-base">Services</h3>
-                <p class="text-xs text-base-content/60">
-                  Helper processes this server needs. It connects only once they are ready and disconnects when one stops.
-                  Manage the services themselves on the <router-link to="/services" class="link">Services</router-link> page.
-                </p>
+                <h3 class="card-title text-base">{{ $t('servers.detail.config.servicesTitle') }}</h3>
+                <i18n-t keypath="servers.detail.config.servicesIntro" tag="p" class="text-xs text-base-content/60">
+                  <template #link><router-link to="/services" class="link">{{ $t('nav.services') }}</router-link></template>
+                </i18n-t>
                 <div class="flex flex-wrap gap-x-4 gap-y-1 mt-1">
                   <label v-for="dep in dependsOnChoices" :key="dep.name" class="label cursor-pointer gap-2 justify-start">
                     <input type="checkbox" class="checkbox checkbox-sm" :checked="dep.checked" :disabled="kvPatchInFlight" :data-test="`server-depends-on-${dep.name}`" @change="toggleDependsOn(dep.name)" />
                     <span class="font-mono text-sm">{{ dep.name }}</span>
-                    <span v-if="servicesStore.loaded && !dep.exists" class="text-xs text-error">no such service</span>
+                    <span v-if="servicesStore.loaded && !dep.exists" class="text-xs text-error">{{ $t('servers.facts.noSuchService') }}</span>
                   </label>
                 </div>
               </div>
@@ -1199,52 +1196,52 @@
                  macOS tray's placeholder behavior. -->
             <div v-if="hasIsolationData" class="card bg-base-100 shadow-sm">
               <div class="card-body py-4">
-                <h3 class="card-title text-base">Docker Isolation Overrides</h3>
+                <h3 class="card-title text-base">{{ $t('servers.detail.config.isolation.title') }}</h3>
                 <dl class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm">
                   <!-- Effective state first: "isolation.enabled" alone cannot
                        say whether a server inherits the global setting or was
                        explicitly opted out (GH #1142). -->
                   <template v-if="isolationState">
-                    <dt class="text-base-content/60">Isolation</dt>
+                    <dt class="text-base-content/60">{{ $t('servers.detail.config.isolation.isolation') }}</dt>
                     <dd>
                       <span :class="['badge badge-sm', isolationState.isolated ? 'badge-success' : 'badge-ghost']">{{ isolationState.label }}</span>
                       <span class="text-base-content/60 text-xs ml-2">{{ isolationState.detail }}</span>
                     </dd>
                   </template>
-                  <dt class="text-base-content/60">Image</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.isolation.image') }}</dt>
                   <dd>
                     <code v-if="server.isolation?.image" class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">{{ server.isolation.image }}</code>
-                    <span v-else-if="server.isolation_defaults?.image" class="text-base-content/40 text-xs italic">default: {{ server.isolation_defaults.image }}</span>
+                    <span v-else-if="server.isolation_defaults?.image" class="text-base-content/40 text-xs italic">{{ $t('servers.detail.config.isolation.defaultValue', { value: server.isolation_defaults.image }) }}</span>
                     <span v-else class="text-base-content/40 text-xs">—</span>
                   </dd>
-                  <dt class="text-base-content/60">Network Mode</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.isolation.networkMode') }}</dt>
                   <dd>
                     <span v-if="server.isolation?.network_mode" class="badge badge-outline badge-sm">{{ server.isolation.network_mode }}</span>
-                    <span v-else-if="server.isolation_defaults?.network_mode" class="text-base-content/40 text-xs italic">default: {{ server.isolation_defaults.network_mode }}</span>
+                    <span v-else-if="server.isolation_defaults?.network_mode" class="text-base-content/40 text-xs italic">{{ $t('servers.detail.config.isolation.defaultValue', { value: server.isolation_defaults.network_mode }) }}</span>
                     <span v-else class="text-base-content/40 text-xs">—</span>
                   </dd>
-                  <dt class="text-base-content/60">Extra Args</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.isolation.extraArgs') }}</dt>
                   <dd>
                     <code v-if="server.isolation?.extra_args && server.isolation.extra_args.length" class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">{{ server.isolation.extra_args.join(' ') }}</code>
-                    <span v-else-if="server.isolation_defaults?.extra_args && server.isolation_defaults.extra_args.length" class="text-base-content/40 text-xs italic">default: {{ server.isolation_defaults.extra_args.join(' ') }}</span>
+                    <span v-else-if="server.isolation_defaults?.extra_args && server.isolation_defaults.extra_args.length" class="text-base-content/40 text-xs italic">{{ $t('servers.detail.config.isolation.defaultValue', { value: server.isolation_defaults.extra_args.join(' ') }) }}</span>
                     <span v-else class="text-base-content/40 text-xs">—</span>
                   </dd>
-                  <dt class="text-base-content/60">Container Working Dir</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.isolation.workingDir') }}</dt>
                   <dd>
                     <code v-if="server.isolation?.working_dir" class="bg-base-200 px-1.5 py-0.5 rounded text-xs">{{ server.isolation.working_dir }}</code>
-                    <span v-else-if="server.isolation_defaults?.working_dir" class="text-base-content/40 text-xs italic">default: {{ server.isolation_defaults.working_dir }}</span>
+                    <span v-else-if="server.isolation_defaults?.working_dir" class="text-base-content/40 text-xs italic">{{ $t('servers.detail.config.isolation.defaultValue', { value: server.isolation_defaults.working_dir }) }}</span>
                     <span v-else class="text-base-content/40 text-xs">—</span>
                   </dd>
                   <template v-if="server.isolation?.memory_limit">
-                    <dt class="text-base-content/60">Memory Limit</dt>
+                    <dt class="text-base-content/60">{{ $t('servers.detail.config.isolation.memoryLimit') }}</dt>
                     <dd>{{ server.isolation.memory_limit }}</dd>
                   </template>
                   <template v-if="server.isolation?.cpu_limit">
-                    <dt class="text-base-content/60">CPU Limit</dt>
+                    <dt class="text-base-content/60">{{ $t('servers.detail.config.isolation.cpuLimit') }}</dt>
                     <dd>{{ server.isolation.cpu_limit }}</dd>
                   </template>
                   <template v-if="server.isolation_defaults?.runtime_type">
-                    <dt class="text-base-content/60">Runtime</dt>
+                    <dt class="text-base-content/60">{{ $t('servers.detail.config.isolation.runtime') }}</dt>
                     <dd><span class="badge badge-ghost badge-sm">{{ server.isolation_defaults.runtime_type }}</span></dd>
                   </template>
                 </dl>
@@ -1254,30 +1251,30 @@
             <!-- Status (live runtime state) -->
             <div class="card bg-base-100 shadow-sm">
               <div class="card-body py-4">
-                <h3 class="card-title text-base">Status</h3>
+                <h3 class="card-title text-base">{{ $t('servers.detail.config.status.title') }}</h3>
                 <dl class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm">
-                  <dt class="text-base-content/60">Connected</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.status.connected') }}</dt>
                   <dd>
                     <span :class="server.connected ? 'badge badge-success badge-sm' : 'badge badge-ghost badge-sm'">
-                      {{ server.connected ? 'Yes' : 'No' }}
+                      {{ server.connected ? $t('servers.detail.config.yes') : $t('servers.detail.config.no') }}
                     </span>
                   </dd>
                   <template v-if="server.connected_at">
-                    <dt class="text-base-content/60">Connected At</dt>
+                    <dt class="text-base-content/60">{{ $t('servers.detail.config.status.connectedAt') }}</dt>
                     <dd>{{ formatConfigTime(server.connected_at) }}</dd>
                   </template>
                   <template v-if="(server.reconnect_count ?? 0) > 0">
-                    <dt class="text-base-content/60">Reconnect Count</dt>
+                    <dt class="text-base-content/60">{{ $t('servers.detail.config.status.reconnectCount') }}</dt>
                     <dd>{{ server.reconnect_count }}</dd>
                   </template>
-                  <dt class="text-base-content/60">Tool Count</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.status.toolCount') }}</dt>
                   <dd>{{ server.tool_count ?? 0 }}</dd>
                   <template v-if="server.tool_list_token_size">
-                    <dt class="text-base-content/60">Tool List Tokens</dt>
+                    <dt class="text-base-content/60">{{ $t('servers.detail.config.status.toolListTokens') }}</dt>
                     <dd>{{ server.tool_list_token_size }}</dd>
                   </template>
                   <template v-if="server.last_error">
-                    <dt class="text-base-content/60">Last Error</dt>
+                    <dt class="text-base-content/60">{{ $t('servers.detail.config.status.lastError') }}</dt>
                     <dd class="text-error/80 break-words whitespace-pre-wrap">{{ server.last_error }}</dd>
                   </template>
                 </dl>
@@ -1290,22 +1287,22 @@
                  drives the badge COLOR only (a severity signal, not the text). -->
             <div v-if="server.health" class="card bg-base-100 shadow-sm">
               <div class="card-body py-4">
-                <h3 class="card-title text-base">Health</h3>
+                <h3 class="card-title text-base">{{ $t('servers.detail.config.health.title') }}</h3>
                 <dl class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm">
-                  <dt class="text-base-content/60">Status</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.health.status') }}</dt>
                   <dd data-test="server-config-health-status">
                     <span :class="healthStatusBadgeClass(server.health)">{{ configHealthStatusLabel(server.health) }}</span>
                   </dd>
-                  <dt class="text-base-content/60">Admin State</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.health.adminState') }}</dt>
                   <dd><span class="badge badge-ghost badge-sm">{{ server.health.admin_state }}</span></dd>
-                  <dt class="text-base-content/60">Summary</dt>
+                  <dt class="text-base-content/60">{{ $t('servers.detail.config.health.summary') }}</dt>
                   <dd>{{ server.health.summary }}</dd>
                   <template v-if="server.health.detail">
-                    <dt class="text-base-content/60">Detail</dt>
+                    <dt class="text-base-content/60">{{ $t('servers.detail.config.health.detail') }}</dt>
                     <dd class="text-base-content/70 break-words whitespace-pre-wrap">{{ server.health.detail }}</dd>
                   </template>
                   <template v-if="configHealthActions(server.health).length">
-                    <dt class="text-base-content/60">Suggested Action</dt>
+                    <dt class="text-base-content/60">{{ $t('servers.detail.config.health.suggestedAction') }}</dt>
                     <dd class="flex flex-wrap gap-1" data-test="server-config-health-actions">
                       <span
                         v-for="a in configHealthActions(server.health)"
@@ -1322,15 +1319,15 @@
 
         <!-- Security Tab (Spec 039) -->
         <div v-if="reviewScansActive" class="space-y-10" data-test="review-and-scans">
-          <nav class="part-nav" aria-label="Review and scans sections" data-test="review-scans-nav">
-            <button type="button" class="part-nav__link" :aria-current="activeTab === 'review' ? 'true' : undefined" data-test="review-part-link" @click="jumpToPart('review')">Review</button>
-            <button type="button" class="part-nav__link" :aria-current="activeTab === 'security' ? 'true' : undefined" data-test="scans-part-link" @click="jumpToPart('security')">Scans</button>
+          <nav class="part-nav" :aria-label="t('servers.detail.scans.navAria')" data-test="review-scans-nav">
+            <button type="button" class="part-nav__link" :aria-current="activeTab === 'review' ? 'true' : undefined" data-test="review-part-link" @click="jumpToPart('review')">{{ $t('servers.detail.scans.partReview') }}</button>
+            <button type="button" class="part-nav__link" :aria-current="activeTab === 'security' ? 'true' : undefined" data-test="scans-part-link" @click="jumpToPart('security')">{{ $t('servers.detail.scans.partScans') }}</button>
           </nav>
-          <section id="review-part" ref="reviewPart" tabindex="-1" class="focus:outline-none" aria-label="Review" data-test="review-part">
+          <section id="review-part" ref="reviewPart" tabindex="-1" class="focus:outline-none" :aria-label="t('servers.detail.scans.partReview')" data-test="review-part">
             <ReviewScreen ref="reviewScreen" :server-name="server.name" @approved="refreshData" />
           </section>
           <section id="scans-part" ref="scansPart" tabindex="-1" class="focus:outline-none" aria-labelledby="scans-heading" data-test="scans-part">
-          <h2 id="scans-heading" class="text-xl font-semibold mb-4">Scans for {{ displayName }}</h2>
+          <h2 id="scans-heading" class="text-xl font-semibold mb-4">{{ $t('servers.detail.scans.heading', { name: displayName }) }}</h2>
           <div class="space-y-6">
             <!-- Header: Scan button + Risk Score -->
             <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
@@ -1349,7 +1346,7 @@
                   <svg v-else class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
                   </svg>
-                  {{ scanLoading ? 'Scanning...' : 'Scan Now' }}
+                  {{ scanLoading ? $t('servers.detail.scans.scanning') : $t('servers.detail.scans.scanNow') }}
                 </button>
               </div>
               <button
@@ -1360,7 +1357,7 @@
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                 </svg>
-                Cancel
+                {{ $t('servers.detail.scans.cancel') }}
               </button>
 
               <!-- Audit F34: this is now the ONLY Risk Score on the tab, and
@@ -1372,11 +1369,11 @@
                 data-test="security-risk-score"
               >
                 <div class="text-right">
-                  <div class="text-sm text-base-content/70">Risk Score</div>
+                  <div class="text-sm text-base-content/70">{{ $t('servers.detail.scans.riskScore') }}</div>
                   <div class="text-2xl font-bold" :class="riskScoreClass">
                     {{ currentRiskScore }}<span class="text-sm font-normal text-base-content/50">/100</span>
                   </div>
-                  <div class="text-xs text-base-content/50">lower is safer</div>
+                  <div class="text-xs text-base-content/50">{{ $t('servers.detail.scans.lowerIsSafer') }}</div>
                 </div>
                 <div
                   class="radial-progress text-sm"
@@ -1396,8 +1393,8 @@
                 <svg class="w-5 h-5 text-error" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
-                <span v-if="scanReport?.empty_scan" class="text-sm text-warning font-medium">No Files Scanned</span>
-                <span v-else class="text-sm text-error font-medium">Scan Failed</span>
+                <span v-if="scanReport?.empty_scan" class="text-sm text-warning font-medium">{{ $t('servers.detail.scans.noFilesScanned') }}</span>
+                <span v-else class="text-sm text-error font-medium">{{ $t('servers.detail.scans.scanFailed') }}</span>
               </div>
             </div>
 
@@ -1405,8 +1402,8 @@
             <div v-if="scanLoading" class="space-y-3" data-test="scan-progress">
               <template v-if="scanProgress && scanProgress.total > 0">
                 <div class="flex items-center justify-between text-sm">
-                  <span class="font-medium">Scanning with {{ scanProgress.total }} scanner{{ scanProgress.total !== 1 ? 's' : '' }}...</span>
-                  <span class="text-base-content/60">{{ scanProgress.completed }}/{{ scanProgress.total }} complete</span>
+                  <span class="font-medium">{{ $t('servers.detail.scans.scanningWith', { count: scanProgress.total }) }}</span>
+                  <span class="text-base-content/60">{{ $t('servers.detail.scans.completeRatio', { done: scanProgress.completed, total: scanProgress.total }) }}</span>
                 </div>
                 <progress
                   class="progress progress-primary w-full"
@@ -1431,7 +1428,7 @@
               <template v-else>
                 <div class="flex items-center gap-3 text-sm">
                   <span class="loading loading-spinner loading-sm text-primary"></span>
-                  <span class="font-medium">Initializing security scan...</span>
+                  <span class="font-medium">{{ $t('servers.detail.scans.initializing') }}</span>
                 </div>
                 <progress class="progress progress-primary w-full"></progress>
               </template>
@@ -1445,15 +1442,15 @@
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
                 </svg>
                 <div class="min-w-0 flex-1">
-                  <h3 class="font-semibold text-sm">Local Process</h3>
-                  <p class="text-sm text-base-content/70">Running directly on the host, without Docker isolation.</p>
+                  <h3 class="font-semibold text-sm">{{ $t('servers.detail.scans.context.localProcess') }}</h3>
+                  <p class="text-sm text-base-content/70">{{ $t('servers.detail.scans.context.localProcessBody') }}</p>
                   <p class="text-sm text-base-content/70">
-                    Source: <code class="bg-base-300 px-1 rounded text-xs">{{ scanContext.source_path }}</code>
-                    <span v-if="scanContext.total_files"> ({{ scanContext.total_files }} files, {{ formatFileSize(scanContext.total_size_bytes) }})</span>
+                    {{ $t('servers.detail.scans.context.source') }} <code class="bg-base-300 px-1 rounded text-xs">{{ scanContext.source_path }}</code>
+                    <span v-if="scanContext.total_files">{{ $t('servers.detail.scans.context.fileCount', { count: scanContext.total_files, size: formatFileSize(scanContext.total_size_bytes) }) }}</span>
                   </p>
                   <p class="text-sm text-base-content/60">
-                    Protocol: {{ scanContext.server_protocol }}
-                    <span v-if="scanContext.server_command"> &bull; Command: {{ scanContext.server_command }}</span>
+                    {{ $t('servers.detail.scans.context.protocol', { protocol: scanContext.server_protocol }) }}
+                    <span v-if="scanContext.server_command">{{ $t('servers.detail.scans.context.command', { command: scanContext.server_command }) }}</span>
                   </p>
                 </div>
               </div>
@@ -1464,17 +1461,17 @@
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2" />
                 </svg>
                 <div class="min-w-0 flex-1">
-                  <h3 class="font-semibold text-sm">Docker Isolated</h3>
+                  <h3 class="font-semibold text-sm">{{ $t('servers.detail.scans.context.dockerIsolated') }}</h3>
                   <p class="text-sm text-base-content/70">
-                    Source extracted from container<span v-if="scanContext.container_id">: <code class="bg-base-300 px-1 rounded text-xs">{{ scanContext.container_id.substring(0, 12) }}...</code></span>
+                    {{ $t('servers.detail.scans.context.sourceFromContainer') }}<span v-if="scanContext.container_id">: <code class="bg-base-300 px-1 rounded text-xs">{{ scanContext.container_id.substring(0, 12) }}...</code></span>
                   </p>
                   <p class="text-sm text-base-content/70">
-                    Source: <code class="bg-base-300 px-1 rounded text-xs">{{ scanContext.source_path }}</code>
-                    <span v-if="scanContext.total_files"> ({{ scanContext.total_files }} files, {{ formatFileSize(scanContext.total_size_bytes) }})</span>
+                    {{ $t('servers.detail.scans.context.source') }} <code class="bg-base-300 px-1 rounded text-xs">{{ scanContext.source_path }}</code>
+                    <span v-if="scanContext.total_files">{{ $t('servers.detail.scans.context.fileCount', { count: scanContext.total_files, size: formatFileSize(scanContext.total_size_bytes) }) }}</span>
                   </p>
                   <p class="text-sm text-base-content/60">
-                    Protocol: {{ scanContext.server_protocol }}
-                    <span v-if="scanContext.server_command"> &bull; Command: {{ scanContext.server_command }}</span>
+                    {{ $t('servers.detail.scans.context.protocol', { protocol: scanContext.server_protocol }) }}
+                    <span v-if="scanContext.server_command">{{ $t('servers.detail.scans.context.command', { command: scanContext.server_command }) }}</span>
                   </p>
                 </div>
               </div>
@@ -1485,13 +1482,13 @@
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
                 </svg>
                 <div class="min-w-0 flex-1">
-                  <h3 class="font-semibold text-sm">{{ isUrlSourceMethod ? 'HTTP Server' : 'Tool Definitions Only' }}</h3>
-                  <p class="text-sm text-base-content/70">{{ isUrlSourceMethod ? 'Tool description scanning only (no filesystem to scan)' : 'Scanning tool descriptions for poisoning and injection attacks' }}</p>
+                  <h3 class="font-semibold text-sm">{{ isUrlSourceMethod ? $t('servers.detail.scans.context.httpServer') : $t('servers.detail.scans.context.toolDefinitionsOnly') }}</h3>
+                  <p class="text-sm text-base-content/70">{{ isUrlSourceMethod ? $t('servers.detail.scans.context.urlScanBody') : $t('servers.detail.scans.context.toolDefsBody') }}</p>
                   <p v-if="isUrlSourceMethod && scanContext.source_path" class="text-sm text-base-content/70">
-                    URL: <code class="bg-base-300 px-1 rounded text-xs">{{ scanContext.source_path }}</code>
+                    {{ $t('servers.detail.scans.context.url') }} <code class="bg-base-300 px-1 rounded text-xs">{{ scanContext.source_path }}</code>
                   </p>
                   <p v-if="scanContext.tools_exported" class="text-sm text-base-content/60">
-                    {{ scanContext.tools_exported }} tool definitions exported for analysis
+                    {{ $t('servers.detail.scans.context.toolDefsExported', { count: scanContext.tools_exported }) }}
                   </p>
                 </div>
               </div>
@@ -1502,9 +1499,9 @@
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
                 <div>
-                  <h3 class="font-bold">No Source Available</h3>
-                  <p class="text-sm">Could not resolve source files for scanning.</p>
-                  <p class="text-sm text-base-content/70">Server may be disconnected or not running in Docker.</p>
+                  <h3 class="font-bold">{{ $t('servers.detail.scans.context.noSource') }}</h3>
+                  <p class="text-sm">{{ $t('servers.detail.scans.context.noSourceBody') }}</p>
+                  <p class="text-sm text-base-content/70">{{ $t('servers.detail.scans.context.noSourceHint') }}</p>
                 </div>
               </div>
             </div>
@@ -1521,11 +1518,7 @@
               <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
-              <span>
-                {{ skippedDeepScanners.length }} optional deep scanner{{ skippedDeepScanners.length === 1 ? '' : 's' }}
-                skipped ({{ skippedDeepScanners.join(', ') }}) — deep scan is off. The offline baseline scan below is complete;
-                enable deep scan in Settings to include them.
-              </span>
+              <span>{{ $t('servers.detail.scans.skipped', { count: skippedDeepScanners.length, names: skippedDeepScanners.join(', ') }) }}</span>
             </div>
 
             <!-- Scan error -->
@@ -1534,13 +1527,13 @@
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
               <span>{{ scanError }}</span>
-              <button @click="scanError = null; startSecurityScan()" class="btn btn-sm btn-ghost">Retry</button>
+              <button @click="scanError = null; startSecurityScan()" class="btn btn-sm btn-ghost">{{ $t('servers.detail.scans.retry') }}</button>
             </div>
 
             <!-- Loading state for report -->
             <div v-if="scanReportLoading && !scanLoading" class="text-center py-8">
               <span class="loading loading-spinner loading-lg"></span>
-              <p class="mt-2">Loading scan report...</p>
+              <p class="mt-2">{{ $t('servers.detail.scans.loadReport') }}</p>
             </div>
 
             <!-- Not scanned yet -->
@@ -1548,9 +1541,9 @@
               <svg class="w-16 h-16 mx-auto mb-4 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
               </svg>
-              <h3 class="text-xl font-semibold mb-2">No Security Scan</h3>
+              <h3 class="text-xl font-semibold mb-2">{{ $t('servers.detail.scans.noScan') }}</h3>
               <p class="text-base-content/70 mb-4">
-                This server has not been scanned yet. Click "Scan Now" to check for security issues.
+                {{ $t('servers.detail.scans.noScanBody') }}
               </p>
             </div>
 
@@ -1565,13 +1558,13 @@
                   <div class="text-3xl font-bold" :class="scanReport.risk_score >= 70 ? 'text-error' : scanReport.risk_score >= 40 ? 'text-warning' : 'text-success'">
                     {{ scanReport.empty_scan ? 'N/A' : scanReport.risk_score + '/100' }}
                   </div>
-                  <div class="text-xs text-base-content/50">Risk Score</div>
+                  <div class="text-xs text-base-content/50">{{ $t('servers.detail.scans.riskScore') }}</div>
                 </div>
                 <div class="flex gap-4 text-sm">
-                  <span v-if="scanThreatCounts.dangerous" class="text-error font-semibold">{{ scanThreatCounts.dangerous }} dangerous</span>
-                  <span v-if="scanThreatCounts.warnings" class="text-warning font-semibold">{{ scanThreatCounts.warnings }} warnings</span>
-                  <span v-if="scanThreatCounts.info" class="text-info">{{ scanThreatCounts.info }} info</span>
-                  <span v-if="scanThreatCounts.total === 0" class="text-success font-semibold">No findings</span>
+                  <span v-if="scanThreatCounts.dangerous" class="text-error font-semibold">{{ $t('servers.detail.scans.threats.dangerous', { count: scanThreatCounts.dangerous }) }}</span>
+                  <span v-if="scanThreatCounts.warnings" class="text-warning font-semibold">{{ $t('servers.detail.scans.threats.warnings', { count: scanThreatCounts.warnings }) }}</span>
+                  <span v-if="scanThreatCounts.info" class="text-info">{{ $t('servers.detail.scans.threats.info', { total: scanThreatCounts.info }) }}</span>
+                  <span v-if="scanThreatCounts.total === 0" class="text-success font-semibold">{{ $t('servers.detail.scans.threats.noFindings') }}</span>
                 </div>
               </div>
 
@@ -1591,13 +1584,13 @@
                 <!-- Audit F34: a truncated id you cannot copy is unusable in a
                      bug report. Full id on hover, one click to copy. -->
                 <span v-if="scanReport.job_id" class="inline-flex items-center gap-1">
-                  Scan ID:
+                  {{ $t('servers.detail.scans.meta.scanId') }}
                   <code class="bg-base-200 px-1 rounded text-xs" :title="scanReport.job_id">{{ scanReport.job_id.substring(0, 8) }}…</code>
                   <button
                     type="button"
                     class="btn btn-ghost btn-xs px-1"
-                    :title="`Copy full scan ID (${scanReport.job_id})`"
-                    :aria-label="`Copy full scan ID ${scanReport.job_id}`"
+                    :title="$t('servers.detail.scans.meta.copyTitle', { id: scanReport.job_id })"
+                    :aria-label="$t('servers.detail.scans.meta.copyAria', { id: scanReport.job_id })"
                     data-test="scan-id-copy"
                     @click="copyScanId(scanReport.job_id)"
                   >
@@ -1607,14 +1600,14 @@
                   </button>
                 </span>
                 <span v-if="scanReport.scanned_at" class="ml-4">{{ formatDateTime(scanReport.scanned_at) }}</span>
-                <span v-if="scanReport.pass2_running" class="ml-4 badge badge-sm badge-info">Pass 2 running...</span>
-                <span v-else-if="scanReport.pass2_complete" class="ml-4 badge badge-sm badge-success">Pass 2 complete</span>
+                <span v-if="scanReport.pass2_running" class="ml-4 badge badge-sm badge-info">{{ $t('servers.detail.scans.meta.pass2Running') }}</span>
+                <span v-else-if="scanReport.pass2_complete" class="ml-4 badge badge-sm badge-success">{{ $t('servers.detail.scans.meta.pass2Complete') }}</span>
               </div>
 
               <!-- Action buttons -->
               <div class="flex gap-3">
                 <router-link v-if="scanReport.job_id" :to="scanReportPath(scanReport.job_id)" class="btn btn-primary btn-sm" data-test="scan-report-link">
-                  View Full Report &rarr;
+                  {{ $t('servers.detail.scans.meta.viewFullReport') }}
                 </router-link>
               </div>
             </template>
@@ -1627,12 +1620,12 @@
     <!-- Tool Schema Modal -->
     <div v-if="selectedToolSchema" class="modal modal-open">
       <div class="modal-box max-w-4xl">
-        <h3 class="font-bold text-lg mb-4">{{ selectedToolSchema.name }} - Input Schema</h3>
+        <h3 class="font-bold text-lg mb-4">{{ $t('servers.detail.schema.title', { name: selectedToolSchema.name }) }}</h3>
         <div class="mockup-code">
           <pre><code>{{ JSON.stringify(selectedToolSchema.input_schema, null, 2) }}</code></pre>
         </div>
         <div class="modal-action">
-          <button class="btn" @click="selectedToolSchema = null">Close</button>
+          <button class="btn" @click="selectedToolSchema = null">{{ $t('common.actions.close') }}</button>
         </div>
       </div>
     </div>
@@ -1642,29 +1635,28 @@
          literal value with `${keyring:NAME}`. -->
     <div v-if="convertModal.open" class="modal modal-open">
       <div class="modal-box max-w-md">
-        <h3 class="font-bold text-lg">Convert to secret</h3>
+        <h3 class="font-bold text-lg">{{ $t('servers.detail.convert.title') }}</h3>
         <p class="text-sm text-base-content/70 mt-2">
-          Store the value of <code class="font-mono">{{ convertModal.key }}</code> in the OS keyring and
-          replace it with a <code class="font-mono">{{ '${keyring:NAME}' }}</code> reference. The
-          server config will then no longer contain the literal value.
+          {{ $t('servers.detail.convert.body', { key: convertModal.key, ref: '${keyring:NAME}' }) }}
         </p>
         <div class="form-control mt-4">
-          <label class="label py-1"><span class="label-text">Secret name</span></label>
+          <label class="label py-1"><span class="label-text">{{ $t('servers.detail.convert.secretName') }}</span></label>
           <input
             v-model="convertModal.secretName"
             class="input input-bordered input-sm font-mono"
             placeholder="my-server-token"
+            data-i18n-ignore
             @keyup.enter="commitConvert"
           />
           <label class="label py-1">
-            <span class="label-text-alt text-base-content/50">Will be referenced as <code>{{ '${keyring:' + (convertModal.secretName || 'NAME') + '}' }}</code></span>
+            <span class="label-text-alt text-base-content/50">{{ $t('servers.detail.convert.referencedAs') }} <code>{{ '${keyring:' + (convertModal.secretName || 'NAME') + '}' }}</code></span>
           </label>
         </div>
         <div class="modal-action">
-          <button class="btn btn-ghost btn-sm" @click="closeConvertModal" :disabled="convertModal.busy">Cancel</button>
+          <button class="btn btn-ghost btn-sm" @click="closeConvertModal" :disabled="convertModal.busy">{{ $t('common.actions.close') }}</button>
           <button class="btn btn-primary btn-sm" @click="commitConvert" :disabled="!convertModal.secretName || convertModal.busy">
             <span v-if="convertModal.busy" class="loading loading-spinner loading-xs"></span>
-            Convert
+            {{ $t('servers.detail.convert.convert') }}
           </button>
         </div>
       </div>
@@ -1689,6 +1681,7 @@
 import UiIcon from '@/components/UiIcon.vue'
 import { ref, computed, nextTick, onMounted, onUnmounted, watch, toRaw } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useServersStore } from '@/stores/servers'
 import { useServicesStore } from '@/stores/services'
 import { useSystemStore } from '@/stores/system'
@@ -2163,6 +2156,8 @@ const toolApprovals = ref<ToolApproval[]>([])
 // same-name replacement arriving over SSE must not make the old rows act on it.
 const toolsIncarnation = ref<number | undefined>()
 const approvalsIncarnation = ref<number | undefined>()
+const { t } = useI18n()
+const $t = t
 
 // displayedIncarnation is the incarnation the rows on screen belong to, or
 // null when they are stale: the two lists disagree, or the live server is
@@ -2185,8 +2180,8 @@ function decisionIncarnation(): [] | [number] | null {
   if (inc === null) {
     systemStore.addToast({
       type: 'warning',
-      title: 'Server replaced',
-      message: `${props.serverName} was removed and added again. Its tools are reloading; review them before deciding.`,
+      title: t('servers.detail.serverReplaced.title'),
+      message: t('servers.detail.serverReplaced.message', { name: props.serverName }),
     })
     void loadToolApprovals()
     void refreshToolsSilently()
@@ -2528,12 +2523,12 @@ const showHeaderRiskScore = computed(() => {
 async function copyScanId(jobID: string) {
   try {
     await navigator.clipboard.writeText(jobID)
-    systemStore.addToast({ type: 'success', title: 'Scan ID copied', message: jobID })
+    systemStore.addToast({ type: 'success', title: t('servers.detail.scanId.copiedTitle'), message: jobID })
   } catch {
     systemStore.addToast({
       type: 'error',
-      title: 'Copy failed',
-      message: 'Clipboard access was denied — the full ID is in the tooltip.',
+      title: t('servers.detail.scanId.copyFailedTitle'),
+      message: t('servers.detail.scanId.copyFailed'),
     })
   }
 }
@@ -3071,8 +3066,8 @@ async function blockTool(toolName: string) {
     if (response.success) {
       systemStore.addToast({
         type: 'success',
-        title: 'Tool Blocked',
-        message: `${toolName} has been blocked`,
+        title: t('servers.detail.toast.toolBlockedTitle'),
+        message: t('servers.detail.toast.toolBlockedMessage', { name: toolName }),
       })
       await loadToolApprovals()
       // Refresh serverTools so the Available Tools row/toggle shows the now-
@@ -3083,15 +3078,15 @@ async function blockTool(toolName: string) {
     } else {
       systemStore.addToast({
         type: 'error',
-        title: 'Block Failed',
-        message: response.error || 'Failed to block tool',
+        title: t('servers.detail.toast.blockFailed'),
+        message: response.error || t('servers.detail.toast.blockToolFailed'),
       })
     }
   } catch (err) {
     systemStore.addToast({
       type: 'error',
-      title: 'Block Failed',
-      message: err instanceof Error ? err.message : 'Failed to block tool',
+      title: t('servers.detail.toast.blockFailed'),
+      message: err instanceof Error ? err.message : t('servers.detail.toast.blockToolFailed'),
     })
   } finally {
     approvalLoading.value = false
@@ -3110,8 +3105,8 @@ async function blockAllTools() {
     if (response.success) {
       systemStore.addToast({
         type: 'success',
-        title: 'Tools Blocked',
-        message: `All quarantined tools for ${server.value.name} have been blocked`,
+        title: t('servers.detail.toast.toolsBlockedTitle'),
+        message: t('servers.detail.toast.toolsBlockedMessage', { name: server.value.name }),
       })
       await loadToolApprovals()
       // Refresh serverTools so the Available Tools rows/toggles show the now-
@@ -3122,15 +3117,15 @@ async function blockAllTools() {
     } else {
       systemStore.addToast({
         type: 'error',
-        title: 'Block Failed',
-        message: response.error || 'Failed to block tools',
+        title: t('servers.detail.toast.blockFailed'),
+        message: response.error || t('servers.detail.toast.blockToolsFailed'),
       })
     }
   } catch (err) {
     systemStore.addToast({
       type: 'error',
-      title: 'Block Failed',
-      message: err instanceof Error ? err.message : 'Failed to block tools',
+      title: t('servers.detail.toast.blockFailed'),
+      message: err instanceof Error ? err.message : t('servers.detail.toast.blockToolsFailed'),
     })
   } finally {
     approvalLoading.value = false
@@ -3184,8 +3179,8 @@ async function toggleToolEnabled(toolName: string, enabled: boolean) {
     if (response.success) {
       systemStore.addToast({
         type: 'success',
-        title: enabled ? 'Tool Enabled' : 'Tool Disabled',
-        message: `${toolName} has been ${enabled ? 'enabled' : 'disabled'}`
+        title: enabled ? t('servers.detail.toast.toolEnabledTitle') : t('servers.detail.toast.toolDisabledTitle'),
+        message: t(`${enabled ? 'servers.detail.toast.toolEnabledMessage' : 'servers.detail.toast.toolDisabledMessage'}`, { name: toolName })
       })
       // Re-fetch so blockedToolCount + serverTools.disabled reflect the new
       // state. The runtime emits servers.changed via SSE, but local server.value
@@ -3196,16 +3191,16 @@ async function toggleToolEnabled(toolName: string, enabled: boolean) {
       rollback()
       systemStore.addToast({
         type: 'error',
-        title: 'Update Failed',
-        message: response.error || 'Failed to update tool state',
+        title: t('servers.detail.toast.updateFailed'),
+        message: response.error || t('servers.detail.toast.updateToolStateFailed'),
       })
     }
   } catch (err) {
     rollback()
     systemStore.addToast({
       type: 'error',
-      title: 'Update Failed',
-      message: err instanceof Error ? err.message : 'Failed to update tool state',
+      title: t('servers.detail.toast.updateFailed'),
+      message: err instanceof Error ? err.message : t('servers.detail.toast.updateToolStateFailed'),
     })
   } finally {
     const next = { ...toolToggleLoading.value }
@@ -3333,7 +3328,7 @@ async function bulkToggleAllTools(enabled: boolean) {
         ? 'No tools needed changes.'
         : `${changed} tool${changed === 1 ? '' : 's'} ${enabled ? 'enabled' : 'disabled'}.`
       const lockedMsg = lockedByConfig > 0
-        ? ` ${lockedByConfig} tool${lockedByConfig === 1 ? '' : 's'} remain locked by config.`
+        ? ` ${lockedByConfig} tool${lockedByConfig === 1 ? '' : 's'} remain {{ $t('servers.detail.tools.lockedByConfig') }}.`
         : ''
       systemStore.addToast({
         type: 'success',
@@ -3347,16 +3342,16 @@ async function bulkToggleAllTools(enabled: boolean) {
       if (stillSameReview()) restoreStoreQuarantine(prevQuarantine)
       systemStore.addToast({
         type: 'error',
-        title: 'Bulk Update Failed',
-        message: response.error || 'Failed to update tools',
+        title: t('servers.detail.toast.bulkUpdateFailed'),
+        message: response.error || t('servers.detail.toast.updateToolsFailed'),
       })
     }
   } catch (err) {
     if (stillSameReview()) restoreStoreQuarantine(prevQuarantine)
     systemStore.addToast({
       type: 'error',
-      title: 'Bulk Update Failed',
-      message: err instanceof Error ? err.message : 'Failed to update tools',
+      title: t('servers.detail.toast.bulkUpdateFailed'),
+      message: err instanceof Error ? err.message : t('servers.detail.toast.updateToolsFailed'),
     })
   } finally {
     bulkToolToggleLoading.value = false
@@ -3409,15 +3404,15 @@ async function toggleEnabled() {
       await serversStore.disableServer(server.value.name)
       systemStore.addToast({
         type: 'success',
-        title: 'Server Disabled',
-        message: `${server.value.name} has been disabled`,
+        title: t('servers.detail.toast.serverDisabledTitle'),
+        message: t('servers.detail.toast.serverDisabledMessage', { name: server.value.name }),
       })
     } else {
       await serversStore.enableServer(server.value.name)
       systemStore.addToast({
         type: 'success',
-        title: 'Server Enabled',
-        message: `${server.value.name} has been enabled`,
+        title: t('servers.detail.toast.serverEnabledTitle'),
+        message: t('servers.detail.toast.serverEnabledMessage', { name: server.value.name }),
       })
     }
     // Update local server reference
@@ -3426,8 +3421,8 @@ async function toggleEnabled() {
   } catch (error) {
     systemStore.addToast({
       type: 'error',
-      title: 'Operation Failed',
-      message: error instanceof Error ? error.message : 'Unknown error',
+      title: t('servers.detail.toast.operationFailed'),
+      message: error instanceof Error ? error.message : t('servers.detail.toast.unknownError'),
     })
   } finally {
     actionLoading.value = false
@@ -3442,8 +3437,8 @@ async function restartServer() {
     await serversStore.restartServer(server.value.name)
     systemStore.addToast({
       type: 'success',
-      title: 'Server Restarted',
-      message: `${server.value.name} is restarting`,
+      title: t('servers.detail.toast.serverRestartedTitle'),
+      message: t('servers.detail.toast.serverRestartingMessage', { name: server.value.name }),
     })
     // Refresh server data after restart
     setTimeout(async () => {
@@ -3453,8 +3448,8 @@ async function restartServer() {
   } catch (error) {
     systemStore.addToast({
       type: 'error',
-      title: 'Restart Failed',
-      message: error instanceof Error ? error.message : 'Unknown error',
+      title: t('servers.detail.toast.restartFailed'),
+      message: error instanceof Error ? error.message : t('servers.detail.toast.unknownError'),
     })
   } finally {
     actionLoading.value = false
@@ -3482,16 +3477,16 @@ async function triggerOAuth(signInUrl?: string) {
     const result = await serversStore.triggerOAuthLogin(server.value.name, signInUrl)
     systemStore.addToast({
       type: result.browser_opened ? 'info' : 'warning',
-      title: result.browser_opened ? 'Sign-in opened' : 'Open the sign-in page',
-      message: result.browser_opened ? `Finish signing in to ${server.value.name} in your browser.` : 'Your browser blocked the new tab. Use the link below to continue.',
-      link: result.auth_url ? { url: result.auth_url, label: `Sign in to ${server.value.name}` } : undefined,
+      title: result.browser_opened ? t('servers.detail.toast.signInOpened') : t('servers.detail.toast.openSignInPage'),
+      message: result.browser_opened ? t('servers.detail.toast.finishSignIn', { name: server.value.name }) : t('servers.detail.toast.browserBlocked'),
+      link: result.auth_url ? { url: result.auth_url, label: t('servers.detail.toast.signInTo', { name: server.value.name }) } : undefined,
       duration: result.browser_opened ? 10000 : 0,
     })
   } catch (error) {
     systemStore.addToast({
       type: 'error',
-      title: 'OAuth Failed',
-      message: error instanceof Error ? error.message : 'Unknown error',
+      title: t('servers.detail.toast.oauthFailed'),
+      message: error instanceof Error ? error.message : t('servers.detail.toast.unknownError'),
     })
   } finally {
     actionLoading.value = false
@@ -3506,8 +3501,8 @@ async function quarantineServer() {
     await serversStore.quarantineServer(server.value.name)
     systemStore.addToast({
       type: 'success',
-      title: 'Server Quarantined',
-      message: `${server.value.name} has been quarantined`,
+      title: t('servers.detail.toast.serverQuarantinedTitle'),
+      message: t('servers.detail.toast.serverQuarantinedMessage', { name: server.value.name }),
     })
     // Update local server reference
     await serversStore.fetchServers()
@@ -3516,8 +3511,8 @@ async function quarantineServer() {
   } catch (error) {
     systemStore.addToast({
       type: 'error',
-      title: 'Quarantine Failed',
-      message: error instanceof Error ? error.message : 'Unknown error',
+      title: t('servers.detail.toast.quarantineFailed'),
+      message: error instanceof Error ? error.message : t('servers.detail.toast.unknownError'),
     })
   } finally {
     actionLoading.value = false
@@ -3690,8 +3685,8 @@ async function discoverTools() {
 
     systemStore.addToast({
       type: 'success',
-      title: 'Tool Discovery Started',
-      message: `Discovering tools for ${server.value.name}...`,
+      title: t('servers.detail.toast.toolDiscoveryStartedTitle'),
+      message: t('servers.detail.toast.toolDiscoveryStartedMessage', { name: server.value.name }),
     })
 
     // Refresh server details after a short delay to show updated tool count
@@ -3699,15 +3694,15 @@ async function discoverTools() {
       await loadServerDetails()
       systemStore.addToast({
         type: 'info',
-        title: 'Tools Updated',
-        message: `Tool cache refreshed for ${server.value?.name}`,
+        title: t('servers.detail.toast.toolsUpdatedTitle'),
+        message: t('servers.detail.toast.toolsUpdatedMessage', { name: server.value?.name }),
       })
     }, 2000)
   } catch (error) {
     systemStore.addToast({
       type: 'error',
-      title: 'Tool Discovery Failed',
-      message: error instanceof Error ? error.message : 'Unknown error',
+      title: t('servers.detail.toast.toolDiscoveryFailed'),
+      message: error instanceof Error ? error.message : t('servers.detail.toast.unknownError'),
     })
   } finally {
     actionLoading.value = false
@@ -3875,14 +3870,14 @@ async function patchServerDiff(patch: Record<string, unknown>, action: string): 
   try {
     const resp = await api.patchServer(server.value.name, patch)
     if (!resp.success) {
-      systemStore.addToast({ type: 'error', title: `${action} failed`, message: resp.error || 'Unknown error' })
+      systemStore.addToast({ type: 'error', title: t('servers.detail.toast.saveFailed', { action }), message: resp.error || t('servers.detail.toast.unknownError') })
       return false
     }
     await serversStore.fetchServers(true)
-    systemStore.addToast({ type: 'success', title: action, message: '' })
+    systemStore.addToast({ type: 'success', title: t('servers.detail.toast.saveSucceeded', { action }), message: '' })
     return true
   } catch (e: any) {
-    systemStore.addToast({ type: 'error', title: `${action} failed`, message: e?.message || String(e) })
+    systemStore.addToast({ type: 'error', title: t('servers.detail.toast.saveFailed', { action }), message: e?.message || String(e) })
     return false
   } finally {
     kvPatchInFlight.value = false
@@ -3980,8 +3975,8 @@ async function saveTrustMode(mode: TrustMode) {
     if (!resp.success) {
       systemStore.addToast({
         type: 'error',
-        title: 'Trust mode change failed',
-        message: resp.error || 'Unknown error',
+        title: $t('servers.detail.toast.trustModeChangeFailed'),
+        message: resp.error || $t('servers.detail.toast.unknownError'),
       })
       return
     }
@@ -3990,7 +3985,7 @@ async function saveTrustMode(mode: TrustMode) {
     )
     systemStore.addToast({
       type: 'success',
-      title: `Trust mode set to ${label}`,
+      title: t('servers.detail.toast.trustModeSetTo', { label }),
       message: trustModeRestartRequired.value
         ? 'Restart the server for the new mode to take full effect.'
         : '',
@@ -4001,8 +3996,8 @@ async function saveTrustMode(mode: TrustMode) {
   } catch (e: any) {
     systemStore.addToast({
       type: 'error',
-      title: 'Trust mode change failed',
-      message: e?.message || String(e),
+      title: $t('servers.detail.toast.trustModeChangeFailed'),
+      message: e?.message || $t('servers.detail.toast.unknownError'),
     })
   } finally {
     trustModeSaving.value = false
@@ -4185,18 +4180,18 @@ async function saveProcess() {
     if (!resp.success) {
       const message = describeProcessSaveError(resp.error, argLines)
       if (mine()) processDraftError.value = message
-      else systemStore.addToast({ type: 'error', title: `Updating the command of ${snapshot.name} failed`, message })
+      else systemStore.addToast({ type: 'error', title: t('servers.detail.toast.processUpdateFailed', { name: snapshot.name }), message })
       return
     }
     await serversStore.fetchServers(true)
-    systemStore.addToast({ type: 'success', title: 'Updated command', message: '' })
+    systemStore.addToast({ type: 'success', title: t('servers.detail.toast.processUpdatedTitle'), message: '' })
     if (!mine()) return
     resetProcessEditor()
     await loadServerDetails()
   } catch (e: any) {
     const message = e?.message || String(e)
     if (processSnapshot === snapshot) processDraftError.value = message
-    else systemStore.addToast({ type: 'error', title: `Updating the command of ${snapshot.name} failed`, message })
+    else systemStore.addToast({ type: 'error', title: $t('servers.detail.toast.processUpdateFailed', { name: snapshot.name }), message })
   } finally {
     processSaving.value = false
   }
@@ -4262,15 +4257,15 @@ async function commitConvert() {
     // failure surface.
     const resp = await api.convertConfigToSecret(server.value.name, m.scope, m.key, m.secretName)
     if (!resp.success) {
-      systemStore.addToast({ type: 'error', title: 'Convert failed', message: resp.error || 'Unknown error' })
+      systemStore.addToast({ type: 'error', title: t('servers.detail.toast.convertFailed'), message: resp.error || t('servers.detail.toast.unknownError') })
       return
     }
     if (m.scope === 'oauth') await onOAuthSaved()
     else await serversStore.fetchServers(true)
-    systemStore.addToast({ type: 'success', title: `Converted ${m.key} to secret`, message: '' })
+    systemStore.addToast({ type: 'success', title: t('servers.detail.toast.convertDone', { key: m.key }), message: '' })
     closeConvertModal()
   } catch (e: any) {
-    systemStore.addToast({ type: 'error', title: 'Convert failed', message: e?.message || String(e) })
+    systemStore.addToast({ type: 'error', title: $t('servers.detail.toast.convertFailed'), message: e?.message || $t('servers.detail.toast.unknownError') })
   } finally {
     convertModal.value.busy = false
   }
@@ -4319,19 +4314,19 @@ const HEALTH_STATUS_TONE: Record<HealthStatusValue, HealthTone> = {
   needs_review: 'warning',
   needs_secret: 'warning',
   needs_config: 'warning',
-  error: 'error',
+  error: 'error', // i18n-ignore
 }
 const TONE_BADGE: Record<HealthTone, string> = {
-  success: 'badge-success',
-  neutral: 'badge-neutral',
-  warning: 'badge-warning',
-  error: 'badge-error',
+  success: 'badge-success', // i18n-ignore
+  neutral: 'badge-neutral', // i18n-ignore
+  warning: 'badge-warning', // i18n-ignore
+  error: 'badge-error', // i18n-ignore
 }
 const TONE_TEXT: Record<HealthTone, string> = {
-  success: 'text-success',
-  neutral: 'text-base-content/50',
-  warning: 'text-warning',
-  error: 'text-error',
+  success: 'text-success', // i18n-ignore
+  neutral: 'text-base-content/50', // i18n-ignore
+  warning: 'text-warning', // i18n-ignore
+  error: 'text-error', // i18n-ignore
 }
 
 /** The tone of a known `health.status`, or undefined for a payload without one. */
@@ -4491,9 +4486,9 @@ async function finalizeScan(data: any, decision: { isError: boolean; isCancelled
   // rendering is left exactly as before (pre-existing behavior, out of scope).
   const toast = finalizeToastKind(decision, wasLoading)
   if (toast === 'success') {
-    systemStore.addToast({ type: 'success', title: 'Scan Complete', message: `Security scan for ${server.value?.name} finished.` })
+    systemStore.addToast({ type: 'success', title: t('servers.detail.scans.toast.completeTitle'), message: t('servers.detail.scans.toast.completeMessage', { name: server.value?.name }) })
   } else if (toast === 'cancelled') {
-    systemStore.addToast({ type: 'info', title: 'Scan cancelled', message: `Security scan for ${server.value?.name} was cancelled.` })
+    systemStore.addToast({ type: 'info', title: t('servers.detail.scans.toast.cancelledTitle'), message: t('servers.detail.scans.toast.cancelledMessage', { name: server.value?.name }) })
   }
 }
 
@@ -4543,7 +4538,7 @@ async function startSecurityScan() {
         // Not an error — just start polling the existing scan
         const match = errMsg.match(/\(job ([\w-]+)\)/)
         activeScanJobId.value = match ? match[1] : null
-        systemStore.addToast({ type: 'info', title: 'Scan In Progress', message: 'A scan is already running for this server.' })
+        systemStore.addToast({ type: 'info', title: t('servers.detail.scans.toast.inProgressTitle'), message: t('servers.detail.scans.toast.inProgressMessage') })
         startScanPolling()
         return
       }
@@ -4557,8 +4552,8 @@ async function startSecurityScan() {
 
     systemStore.addToast({
       type: 'info',
-      title: 'Security Scan Started',
-      message: `Scanning ${server.value.name} for security issues...`,
+      title: t('servers.detail.scans.toast.startedTitle'),
+      message: t('servers.detail.scans.toast.startedMessage', { name: server.value.name }),
     })
 
     startScanPolling()
@@ -4690,18 +4685,18 @@ const serverDetailHints = computed<Hint[]>(() => {
   const hints: Hint[] = [
     {
       icon: 'wrench',
-      title: 'Server Management',
-      description: 'Control and monitor this MCP server',
+      title: $t('servers.detail.hints.management.title'),
+      description: $t('servers.detail.hints.management.description'),
       sections: [
         {
-          title: 'Enable/Disable server',
+          title: $t('servers.detail.hints.management.toggleTitle'),
           codeBlock: {
             language: 'bash',
             code: `# Disable server\nmcpproxy call tool --tool-name=upstream_servers \\\n  --json_args='{"operation":"update","name":"${props.serverName}","enabled":false}'\n\n# Enable server\nmcpproxy call tool --tool-name=upstream_servers \\\n  --json_args='{"operation":"update","name":"${props.serverName}","enabled":true}'`
           }
         },
         {
-          title: 'View server logs',
+          title: $t('servers.detail.hints.management.logsTitle'),
           codeBlock: {
             language: 'bash',
             code: `# Real-time logs for this server\ntail -f ~/.mcpproxy/logs/server-${props.serverName}.log`
@@ -4711,19 +4706,19 @@ const serverDetailHints = computed<Hint[]>(() => {
     },
     {
       icon: 'cog',
-      title: 'Working with Tools',
-      description: 'Use tools provided by this server',
+      title: $t('servers.detail.hints.tools.title'),
+      description: $t('servers.detail.hints.tools.description'),
       sections: [
         {
-          title: 'List all tools',
+          title: $t('servers.detail.hints.tools.listTitle'),
           codeBlock: {
             language: 'bash',
             code: `# List tools from this server\nmcpproxy tools list --server=${props.serverName}`
           }
         },
         {
-          title: 'Call a tool',
-          text: 'Tools are prefixed with server name:',
+          title: $t('servers.detail.hints.tools.callTitle'),
+          text: $t('servers.detail.hints.tools.callText'),
           codeBlock: {
             language: 'bash',
             code: `# Call tool from this server\nmcpproxy call tool --tool-name=${props.serverName}:tool-name \\\n  --json_args='{"arg1":"value1"}'`
@@ -4733,21 +4728,21 @@ const serverDetailHints = computed<Hint[]>(() => {
     },
     {
       icon: 'lightbulb',
-      title: 'Troubleshooting',
-      description: 'Common issues and solutions',
+      title: $t('servers.detail.hints.troubleshooting.title'),
+      description: $t('servers.detail.hints.troubleshooting.description'),
       sections: [
         {
-          title: 'Connection issues',
+          title: $t('servers.detail.hints.troubleshooting.connectionTitle'),
           list: [
-            'Check if server is enabled in configuration',
-            'Review server logs for error messages',
-            'Verify network connectivity for remote servers',
-            'Check authentication credentials for OAuth servers'
+            $t('servers.detail.hints.troubleshooting.connection1'),
+            $t('servers.detail.hints.troubleshooting.connection2'),
+            $t('servers.detail.hints.troubleshooting.connection3'),
+            $t('servers.detail.hints.troubleshooting.connection4')
           ]
         },
         {
-          title: 'OAuth authentication',
-          text: 'If server requires OAuth login:',
+          title: $t('servers.detail.hints.troubleshooting.oauthTitle'),
+          text: $t('servers.detail.hints.troubleshooting.oauthText'),
           codeBlock: {
             language: 'bash',
             code: `# Trigger OAuth login\nmcpproxy auth login --server=${props.serverName}`

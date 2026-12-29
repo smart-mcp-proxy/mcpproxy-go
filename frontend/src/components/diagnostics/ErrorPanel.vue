@@ -4,7 +4,7 @@
     class="soft-panel flex items-start gap-3 rounded px-4 py-3"
     :class="severityAlertClass"
     role="alert"
-    :aria-label="`Diagnostic ${diagnostic.code}`"
+    :aria-label="t('diagnostics.errorPanel.diagnosticLabel', { code: diagnostic.code })"
   >
     <svg class="w-6 h-6 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
       <path
@@ -20,7 +20,7 @@
           <div class="flex items-center gap-2 flex-wrap">
             <h3 class="font-bold soft-panel__title">{{ headerTitle }}</h3>
             <span class="badge badge-sm badge-outline" :class="severityBadgeClass" data-testid="error-panel-severity">
-              {{ reconnecting ? 'temporary' : diagnostic.severity }}
+              {{ reconnecting ? t('diagnostics.errorPanel.temporary') : diagnostic.severity }}
             </span>
             <code class="text-xs font-mono bg-transparent p-0" data-testid="error-panel-code">{{ diagnostic.code }}</code>
           </div>
@@ -31,17 +31,17 @@
             {{ diagnostic.user_message }}
           </p>
           <p v-if="diagnostic.cause" class="text-xs opacity-70 mt-1">
-            <span class="font-semibold">Cause:</span> {{ diagnostic.cause }}
+            <span class="font-semibold">{{ t('diagnostics.errorPanel.cause') }}</span> {{ diagnostic.cause }}
           </p>
         </div>
         <button
           type="button"
           class="btn btn-xs btn-ghost"
           :aria-expanded="expanded ? 'true' : 'false'"
-          :aria-label="expanded ? 'Collapse fix steps' : 'Expand fix steps'"
+          :aria-label="expanded ? t('diagnostics.errorPanel.collapseSteps') : t('diagnostics.errorPanel.expandSteps')"
           @click="expanded = !expanded"
         >
-          {{ expanded ? 'Hide steps' : 'Show fix steps' }}
+          {{ expanded ? t('diagnostics.errorPanel.hideSteps') : t('diagnostics.errorPanel.showSteps') }}
         </button>
       </div>
 
@@ -57,8 +57,8 @@
               <span
                 v-if="step.destructive"
                 class="badge badge-xs badge-warning"
-                aria-label="Destructive action"
-              >destructive</span>
+                :aria-label="t('diagnostics.errorPanel.destructiveAction')"
+              >{{ t('diagnostics.errorPanel.tierDestructive') }}</span>
             </div>
             <!-- link fix step -->
             <a
@@ -81,9 +81,9 @@
               <button
                 type="button"
                 class="btn btn-xs"
-                :aria-label="`Copy command: ${step.label}`"
+                :aria-label="t('diagnostics.errorPanel.copyCommandLabel', { label: step.label })"
                 @click="copyCommand(step.command as string)"
-              >Copy</button>
+              >{{ t('common.actions.copy') }}</button>
             </div>
 
             <!-- button fix step -->
@@ -105,7 +105,7 @@
                   v-if="isFixing(step.fixer_key)"
                   class="loading loading-spinner loading-xs"
                 ></span>
-                Preview (dry-run)
+                {{ t('diagnostics.errorPanel.previewDryRun') }}
               </button>
               <button
                 type="button"
@@ -119,7 +119,7 @@
                   v-if="!step.destructive && isFixing(step.fixer_key)"
                   class="loading loading-spinner loading-xs"
                 ></span>
-                Execute
+                {{ t('diagnostics.errorPanel.execute') }}
               </button>
             </div>
           </li>
@@ -132,7 +132,7 @@
           rel="noopener noreferrer"
           class="link link-hover text-xs mt-2 inline-block"
           data-testid="error-panel-docs-link"
-        >Documentation →</a>
+        >{{ t('diagnostics.errorPanel.documentation') }}</a>
       </div>
     </div>
   </div>
@@ -140,6 +140,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { Diagnostic, DiagnosticFixStep } from '@/types'
 import api from '@/services/api'
 import { useSystemStore } from '@/stores/system'
@@ -160,6 +161,8 @@ const props = defineProps<Props>()
 const emit = defineEmits<{
   (e: 'fixed', payload: { fixerKey: string; mode: 'dry_run' | 'execute' }): void
 }>()
+
+const { t } = useI18n()
 
 const systemStore = useSystemStore()
 
@@ -204,11 +207,11 @@ const severityBadgeClass = computed(() => {
 })
 
 const headerTitle = computed(() => {
-  if (props.reconnecting) return 'Reconnecting automatically'
+  if (props.reconnecting) return t('diagnostics.errorPanel.reconnectingTitle')
   const sev = props.diagnostic?.severity
-  if (sev === 'error') return 'Server Error'
-  if (sev === 'warn') return 'Server Warning'
-  return 'Diagnostic'
+  if (sev === 'error') return t('diagnostics.errorPanel.serverError')
+  if (sev === 'warn') return t('diagnostics.errorPanel.serverWarning')
+  return t('diagnostics.errorPanel.diagnosticTitle')
 })
 
 // MCP-1821 — the generic "Report a bug" / issues/new link is only appropriate
@@ -232,13 +235,13 @@ async function copyCommand(cmd: string) {
     await navigator.clipboard.writeText(cmd)
     systemStore.addToast({
       type: 'success',
-      title: 'Command copied',
+      title: t('diagnostics.errorPanel.commandCopied'),
       message: cmd.length > 60 ? cmd.slice(0, 57) + '...' : cmd,
     })
   } catch (err) {
     systemStore.addToast({
       type: 'error',
-      title: 'Copy failed',
+      title: t('diagnostics.errorPanel.copyFailed'),
       message: err instanceof Error ? err.message : String(err),
     })
   }
@@ -248,7 +251,7 @@ function confirmAndExecute(step: DiagnosticFixStep) {
   if (!step.fixer_key) return
   const ok = typeof window !== 'undefined' && typeof window.confirm === 'function'
     ? window.confirm(
-        `Execute destructive fix "${step.label}" on server "${props.serverName}"?\n\nThis action may mutate configuration or trigger a new login.`,
+        t('diagnostics.errorPanel.confirmDestructive', { label: step.label, server: props.serverName }),
       )
     : true
   if (!ok) return
@@ -268,11 +271,11 @@ async function runFixer(step: DiagnosticFixStep, mode: 'dry_run' | 'execute') {
     })
     if (response.success && response.data) {
       const outcome = response.data.outcome
-      const titleMode = mode === 'dry_run' ? 'Dry-run' : 'Executed'
+      const titleMode = mode === 'dry_run' ? t('diagnostics.errorPanel.dryRun') : t('diagnostics.errorPanel.executed')
       const message =
         response.data.preview ||
         response.data.failure_msg ||
-        `Outcome: ${outcome} (${response.data.duration_ms}ms)`
+        t('diagnostics.errorPanel.outcome', { outcome, duration: response.data.duration_ms })
       // The panel that asked is gone. The one thing that must not be raised
       // now is a long-lived PREVIEW — a successful multi-line payload whose
       // 60s toast would outlive the server view it belongs to, with nothing
@@ -299,7 +302,7 @@ async function runFixer(step: DiagnosticFixStep, mode: 'dry_run' | 'execute') {
       }
       const toastId = systemStore.addToast({
         type: outcome === 'success' ? 'success' : outcome === 'failed' ? 'error' : 'warning',
-        title: `${titleMode}: ${step.label}`,
+        title: t('diagnostics.errorPanel.fixToastTitle', { mode: titleMode, label: step.label }),
         message,
         ...(multiLine ? { duration: 60000 } : {}),
       })
@@ -308,14 +311,14 @@ async function runFixer(step: DiagnosticFixStep, mode: 'dry_run' | 'execute') {
     } else {
       systemStore.addToast({
         type: 'error',
-        title: `Fix failed: ${step.label}`,
-        message: response.error || 'Unknown error',
+        title: t('diagnostics.errorPanel.fixFailed', { label: step.label }),
+        message: response.error || t('diagnostics.errorPanel.unknownError'),
       })
     }
   } catch (err) {
     systemStore.addToast({
       type: 'error',
-      title: `Fix failed: ${step.label}`,
+      title: t('diagnostics.errorPanel.fixFailed', { label: step.label }),
       message: err instanceof Error ? err.message : String(err),
     })
   } finally {

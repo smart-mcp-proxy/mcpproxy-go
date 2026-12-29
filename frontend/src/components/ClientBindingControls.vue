@@ -1,47 +1,51 @@
 <template>
   <div v-if="section !== 'remove' || hasRecord" class="space-y-3" :data-test="`client-binding-controls-${client.id}${section === 'all' ? '' : `-${section}`}`" @click.stop>
     <dl v-if="showKey || profileFact" class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-sm">
-      <div v-if="showKey" class="flex gap-2"><dt class="opacity-70">Credential</dt><dd>{{ credentialLabel(client.credential_state) }}<template v-if="client.token_name"> (<code class="text-xs">{{ client.token_name }}</code>)</template></dd></div>
-      <div v-if="client.expires_at && !lifecycleShown" class="flex gap-2"><dt class="opacity-70">Expires</dt><dd :data-test="`client-expires-${client.id}`">{{ formatDateTimeShort(client.expires_at) }}</dd></div>
-      <div v-if="client.profile && (section === 'all' || profileFact)" class="flex gap-2"><dt class="opacity-70">Profile</dt><dd>{{ profiles.titleFor(client.profile) }} <span class="opacity-70">({{ client.profile_mode === 'locked' ? 'locked' : 'switchable' }})</span></dd></div>
+      <div v-if="showKey" class="flex gap-2"><dt class="opacity-70">{{ t('misc.clientBindingControls.credential') }}</dt><dd>{{ credentialLabel(client.credential_state) }}<template v-if="client.token_name"> (<code class="text-xs">{{ client.token_name }}</code>)</template></dd></div>
+      <div v-if="client.expires_at && !lifecycleShown" class="flex gap-2"><dt class="opacity-70">{{ t('misc.clientBindingControls.expires') }}</dt><dd :data-test="`client-expires-${client.id}`">{{ formatDateTimeShort(client.expires_at) }}</dd></div>
+      <div v-if="client.profile && (section === 'all' || profileFact)" class="flex gap-2"><dt class="opacity-70">{{ t('misc.clientBindingControls.profile') }}</dt><dd>{{ profiles.titleFor(client.profile) }} <span class="opacity-70">({{ client.profile_mode === 'locked' ? t('misc.clientBindingControls.locked') : t('misc.clientBindingControls.switchable') }})</span></dd></div>
     </dl>
 
     <div v-if="showKey && client.rotation_pending" class="alert alert-info text-sm flex flex-wrap items-center gap-2" :data-test="`client-rotation-pending-${client.id}`" role="status">
-      <span class="badge badge-sm badge-info">Rotation pending</span>
-      <span class="flex-1">Both secrets work for 24 h.</span>
-      <button type="button" class="btn btn-sm max-sm:min-h-11" :disabled="bindings.busy[client.id]" :data-test="`client-finalize-${client.id}`" @click="finalize">Finalize now</button>
+      <span class="badge badge-sm badge-info">{{ t('misc.clientBindingControls.rotationPending') }}</span>
+      <span class="flex-1">{{ t('misc.clientBindingControls.bothSecrets') }}</span>
+      <button type="button" class="btn btn-sm max-sm:min-h-11" :disabled="bindings.busy[client.id]" :data-test="`client-finalize-${client.id}`" @click="finalize">{{ t('misc.clientBindingControls.finalizeNow') }}</button>
     </div>
 
     <div class="flex flex-wrap gap-2">
-      <button v-if="showAccess" type="button" class="btn btn-sm btn-outline max-sm:min-h-11" :data-test="`client-explain-${client.id}`" @click="explainOpen = true">Explain access&hellip;</button>
-      <button v-if="showKey && client.credential_state === 'client'" type="button" class="btn btn-sm btn-outline max-sm:min-h-11" :data-test="`client-rotate-${client.id}`" @click="startRotate">Rotate credential&hellip;</button>
+      <button v-if="showAccess" type="button" class="btn btn-sm btn-outline max-sm:min-h-11" :data-test="`client-explain-${client.id}`" @click="explainOpen = true">{{ t('misc.clientBindingControls.explainAccess') }}</button>
+      <button v-if="showKey && client.credential_state === 'client'" type="button" class="btn btn-sm btn-outline max-sm:min-h-11" :data-test="`client-rotate-${client.id}`" @click="startRotate">{{ t('misc.clientBindingControls.rotateCredential') }}</button>
     </div>
     <!-- Spec 134 FR-060: Forget sits in the closed "Disconnect or remove" group
          with one line saying what it does. -->
     <div v-if="showRemove && hasRecord" class="space-y-1">
-      <button type="button" class="btn btn-sm btn-outline btn-error max-sm:min-h-11" :data-test="`client-forget-${client.id}`" @click="emit('forget', client)">Forget client&hellip;</button>
-      <p class="text-sm text-base-content/70">Revokes this client's credential; it can no longer call MCPProxy until connected again.<template v-if="client.kind === 'supported'"> You can also remove its config entry.</template></p>
+      <button type="button" class="btn btn-sm btn-outline btn-error max-sm:min-h-11" :data-test="`client-forget-${client.id}`" @click="emit('forget', client)">{{ t('misc.clientBindingControls.forgetClient') }}</button>
+      <p class="text-sm text-base-content/70">{{ t('misc.clientBindingControls.forgetBody') }}<template v-if="client.kind === 'supported'"> {{ t('misc.clientBindingControls.forgetBodyConfig') }}</template></p>
     </div>
     <p v-if="actionResult" role="status" aria-live="polite" class="text-sm" :data-test="`client-action-result-${client.id}`">{{ actionResult }}</p>
     <p v-if="actionError" role="alert" class="text-sm text-error" :data-test="`client-action-error-${client.id}`">{{ actionError }}</p>
 
     <AccessExplainer v-if="showAccess" :open="explainOpen" :subject="{ kind: 'client', name: client.id }" @close="explainOpen = false" />
 
-    <BaseDialog v-if="showKey" :open="rotateOpen" :title="`Rotate ${client.display_name} credential`" test-id="rotate-client-dialog" @close="closeRotate">
+    <BaseDialog v-if="showKey" :open="rotateOpen" :title="t('misc.clientBindingControls.rotateTitle', { name: client.display_name })" test-id="rotate-client-dialog" @close="closeRotate">
       <template v-if="isCustom">
-        <p class="text-sm">A new credential is issued and shown once. The old one keeps working for 24 hours, or until you finalize the rotation.</p>
+        <p class="text-sm">{{ t('misc.clientBindingControls.rotateCustomBody') }}</p>
       </template>
       <template v-else>
-        <p v-if="rotatePreview" class="text-sm">The client's config is rewritten with a new credential. <code class="text-xs break-all">{{ rotatePreview.display_path || rotatePreview.config_path }}</code></p>
+        <p v-if="rotatePreview" class="text-sm">
+          <i18n-t keypath="misc.clientBindingControls.rotateSupportedBody" tag="span">
+            <template #path><code class="text-xs break-all">{{ rotatePreview.display_path || rotatePreview.config_path }}</code></template>
+          </i18n-t>
+        </p>
         <pre v-if="rotatePreview" class="text-xs font-mono whitespace-pre-wrap break-all rounded bg-base-300/60 border-l-2 border-success px-2 py-1.5" data-test="rotate-preview-entry">{{ rotatePreview.entry_text }}</pre>
         <span v-else-if="!rotateError" class="loading loading-spinner loading-sm" />
       </template>
       <div v-if="rotateError" role="alert" class="alert alert-error text-sm" data-test="rotate-error">{{ rotateError }}</div>
       <template #actions>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="rotateBusy" @click="closeRotate">Cancel</button>
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="rotateBusy" @click="closeRotate">{{ t('common.actions.cancel') }}</button>
         <button type="button" class="btn btn-primary btn-sm" :disabled="rotateBusy || (!isCustom && !rotatePreview)" data-test="rotate-confirm" @click="confirmRotate">
           <span v-if="rotateBusy" class="loading loading-spinner loading-xs" />
-          Rotate
+          {{ t('misc.clientBindingControls.rotate') }}
         </button>
       </template>
     </BaseDialog>
@@ -50,6 +54,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/BaseDialog.vue'
 import AccessExplainer from '@/components/AccessExplainer.vue'
 import api from '@/services/api'
@@ -83,6 +88,7 @@ const emit = defineEmits<{
 }>()
 const profiles = useProfilesStore()
 const bindings = useClientBindingsStore()
+const { t } = useI18n()
 
 const explainOpen = ref(false)
 const rotateOpen = ref(false)
@@ -112,7 +118,7 @@ async function startRotate() {
     const response = await api.getConnectPreview(props.client.id)
     if (mine !== openSeq) return
     if (response.success && response.data) rotatePreview.value = response.data
-    else rotateError.value = response.error || 'Failed to load the preview'
+    else rotateError.value = response.error || t('misc.clientBindingControls.previewFailed')
   } catch (err) {
     if (mine === openSeq) rotateError.value = describeError(err)
   }
@@ -134,11 +140,11 @@ async function confirmRotate() {
     rotateBusy.value = false
     closeRotate()
     if (isCustom.value && result.credential) {
-      emit('credential', { credential: result.credential, snippet: result.snippet ?? null, title: `New credential for ${props.client.display_name}` })
+      emit('credential', { credential: result.credential, snippet: result.snippet ?? null, title: t('misc.clientBindingControls.newCredentialTitle', { name: props.client.display_name }) })
     } else if (result.rotation?.state === 'rolled_back') {
-      actionResult.value = 'Rolled back (the client config was not changed).'
+      actionResult.value = t('misc.clientBindingControls.rolledBack')
     } else {
-      actionResult.value = 'Rotation finalized.'
+      actionResult.value = t('misc.clientBindingControls.rotationFinalized')
     }
     emit('changed')
   } catch (err) {
@@ -152,7 +158,7 @@ async function finalize() {
   actionError.value = ''
   actionResult.value = ''
   if (await bindings.finalizeRotation(props.client.id)) {
-    actionResult.value = 'Rotation finalized.'
+    actionResult.value = t('misc.clientBindingControls.rotationFinalized')
     emit('changed')
   } else {
     actionError.value = describeError(bindings.rowErrors[props.client.id])

@@ -14,6 +14,7 @@ import {
   Legend
 } from 'chart.js'
 import type { ChartOptions } from 'chart.js'
+import { i18n } from '@/i18n'
 
 ChartJS.register(ArcElement, Tooltip, Legend)
 
@@ -53,7 +54,7 @@ const chartOptions = computed<ChartOptions<'pie'>>(() => ({
           const label = context.label || ''
           const value = context.parsed || 0
           const percentage = props.data[context.dataIndex]?.percentage || 0
-          return `${label}: ${value.toLocaleString()} (${percentage.toFixed(1)}%)`
+          return `${label}: ${value.toLocaleString(i18n.global.locale.value)} (${percentage.toFixed(1)}%)`
         }
       }
     }

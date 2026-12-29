@@ -1,5 +1,13 @@
+import { i18n } from '@/i18n'
 import type { ReviewQueueRow } from '@/types'
 import { REVIEW_KIND_INSTRUCTIONS_REVIEW, instructionsReviewLink } from '@/utils/instructions'
+
+// The scope line and row subtitles below render on the Review page, in the
+// sidebar badge tooltip and in ReviewQueueList, so every fragment goes through
+// the review catalog (Spec 147). tests/unit/i18n-catalog.spec.ts keeps
+// copy-looking literals out of these return statements.
+
+const t = (key: string, params?: Record<string, unknown>): string => i18n.global.t(key, params ?? {})
 
 // UX-04: the review queue lists every server that is owed a review, including
 // disabled ones. Only enabled servers hold up a live agent, so those are the
@@ -18,11 +26,11 @@ export function summarizeReviewQueue(rows: ReviewQueueRow[] | undefined): Review
 }
 
 export function reviewQueueScopeText(s: ReviewQueueSummary): string {
-  if (s.total === 0) return 'Nothing is waiting for review.'
-  const noun = s.total === 1 ? 'review' : 'reviews'
-  const blockers = `${s.active} active ${s.active === 1 ? 'blocker' : 'blockers'}`
-  if (s.deferred === 0) return `${s.total} ${noun}: ${blockers}.`
-  return `${s.total} ${noun}: ${blockers}, ${s.deferred} on disabled ${s.deferred === 1 ? 'server' : 'servers'}.`
+  if (s.total === 0) return t('review.queue.nothingWaiting')
+  const blockers = t('review.queue.activeBlockers', { count: s.active })
+  if (s.deferred === 0) return t('review.queue.scopeActive', { count: s.total, blockers })
+  const where = t('review.queue.deferredServers', { count: s.deferred })
+  return t('review.queue.scopeDeferred', { count: s.total, blockers, where })
 }
 
 // Spec 125: held skills. The core sends skills_pending / skills_changed and
@@ -37,20 +45,21 @@ function heldSkillsText(row: ReviewQueueRow): string {
   const total = heldSkillCount(row)
   if (total === 0) return ''
   const changed = row.skills_changed ?? 0
-  const head = `${total} ${total === 1 ? 'skill' : 'skills'} awaiting review`
-  return changed > 0 ? `${head} · ${changed} changed` : head
+  const head = t('review.queue.rowSkills', { count: total })
+  return changed > 0 ? `${head} · ${t('review.queue.rowChanged', { count: changed })}` : head
 }
-
-// Spec 146: held upstream instructions (merged in from the attention list).
-const INSTRUCTIONS_TEXT = 'instructions awaiting review'
 
 // The one-line summary under a queue row's server name.
 export function reviewQueueRowSubtitle(row: ReviewQueueRow): string {
-  const instructions = row.instructions_review ? INSTRUCTIONS_TEXT : ''
-  if (row.kind === REVIEW_KIND_INSTRUCTIONS_REVIEW) return 'Instructions awaiting review'
-  if (row.kind === 'server_review') return instructions ? `Server awaiting review · ${instructions}` : 'Server awaiting review'
+  const instructions = row.instructions_review ? t('review.queue.rowInstructionsShort') : ''
+  if (row.kind === REVIEW_KIND_INSTRUCTIONS_REVIEW) return t('review.queue.rowInstructionsReview')
+  if (row.kind === 'server_review') {
+    return instructions ? `${t('review.queue.rowServerReview')} · ${instructions}` : t('review.queue.rowServerReview')
+  }
   const skills = heldSkillsText(row)
-  const parts = row.kind === REVIEW_KIND_SKILL_REVIEW ? [skills] : [`${row.pending ?? 0} new · ${row.changed ?? 0} changed`, skills]
+  const parts = row.kind === REVIEW_KIND_SKILL_REVIEW
+    ? [skills]
+    : [t('review.queue.rowTools', { count: row.pending ?? 0, changed: t('review.queue.rowChanged', { count: row.changed ?? 0 }) }), skills]
   if (instructions) parts.push(instructions)
   return parts.filter(Boolean).join(' · ')
 }

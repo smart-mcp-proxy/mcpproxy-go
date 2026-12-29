@@ -3,29 +3,29 @@
     <!-- Page Header -->
     <div class="flex justify-between items-center">
       <div>
-        <h1 class="text-2xl font-bold">Users</h1>
-        <p class="text-base-content/70 mt-1">Manage users and their access</p>
+        <h1 class="text-2xl font-bold">{{ t('teams.adminUsers.title') }}</h1>
+        <p class="text-base-content/70 mt-1">{{ t('teams.adminUsers.subtitle') }}</p>
       </div>
       <button @click="loadUsers" class="btn btn-sm btn-ghost" :disabled="loading">
         <svg class="w-4 h-4" :class="{ 'animate-spin': loading }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
         </svg>
-        Refresh
+        {{ t('common.actions.refresh') }}
       </button>
     </div>
 
     <!-- Summary Stats -->
     <div class="stats shadow bg-base-100 w-full">
       <div class="stat">
-        <div class="stat-title">Total Users</div>
+        <div class="stat-title">{{ t('teams.adminUsers.stats.total') }}</div>
         <div class="stat-value">{{ users.length }}</div>
       </div>
       <div class="stat">
-        <div class="stat-title">Active</div>
+        <div class="stat-title">{{ t('teams.adminUsers.stats.active') }}</div>
         <div class="stat-value text-success">{{ activeCount }}</div>
       </div>
       <div class="stat">
-        <div class="stat-title">Disabled</div>
+        <div class="stat-title">{{ t('teams.adminUsers.stats.disabled') }}</div>
         <div class="stat-value text-base-content/40">{{ disabledCount }}</div>
       </div>
     </div>
@@ -41,12 +41,12 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
       </svg>
       <span>{{ error }}</span>
-      <button class="btn btn-sm" @click="loadUsers">Try Again</button>
+      <button class="btn btn-sm" @click="loadUsers">{{ t('teams.common.tryAgain') }}</button>
     </div>
 
     <!-- Empty -->
     <div v-else-if="users.length === 0" class="text-center py-12 text-base-content/60">
-      <p class="text-lg font-medium">No users found</p>
+      <p class="text-lg font-medium">{{ t('teams.adminUsers.empty') }}</p>
     </div>
 
     <!-- Users Table -->
@@ -56,7 +56,7 @@
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="Search by email or name..."
+          :placeholder="t('teams.adminUsers.searchPlaceholder')"
           class="input input-bordered input-sm w-full max-w-xs"
         />
       </div>
@@ -65,12 +65,12 @@
         <table class="table">
           <thead>
             <tr>
-              <th>User</th>
-              <th>Provider</th>
-              <th>Groups</th>
-              <th>Last Login</th>
-              <th>Status</th>
-              <th>Actions</th>
+              <th>{{ t('teams.adminUsers.columns.user') }}</th>
+              <th>{{ t('teams.adminUsers.columns.provider') }}</th>
+              <th>{{ t('teams.adminUsers.columns.groups') }}</th>
+              <th>{{ t('teams.adminUsers.columns.lastLogin') }}</th>
+              <th>{{ t('teams.adminUsers.columns.status') }}</th>
+              <th>{{ t('teams.adminUsers.columns.actions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -90,22 +90,22 @@
                     v-for="group in user.groups"
                     :key="group"
                     class="badge badge-sm badge-ghost"
-                    :title="`Group grant: ${group}`"
+                    :title="t('teams.adminUsers.groupGrant', { group })"
                   >{{ group }}</span>
                 </div>
-                <span v-else class="text-sm text-base-content/40" title="No stored group — the default grant applies">
-                  none
+                <span v-else class="text-sm text-base-content/40" :title="t('teams.adminUsers.noStoredGroup')">
+                  {{ t('teams.adminUsers.none') }}
                 </span>
               </td>
               <td>
                 <span v-if="user.last_login_at" class="text-sm" :title="user.last_login_at">
                   {{ formatRelativeTime(user.last_login_at) }}
                 </span>
-                <span v-else class="text-sm text-base-content/40">Never</span>
+                <span v-else class="text-sm text-base-content/40">{{ t('teams.relativeTime.never') }}</span>
               </td>
               <td>
                 <span class="badge badge-sm" :class="user.disabled ? 'badge-error' : 'badge-success'">
-                  {{ user.disabled ? 'Disabled' : 'Active' }}
+                  {{ t(user.disabled ? 'teams.adminUsers.status.disabled' : 'teams.adminUsers.status.active') }}
                 </span>
               </td>
               <td>
@@ -114,17 +114,17 @@
                     class="btn btn-ghost btn-xs"
                     @click="toggleUserStatus(user)"
                     :disabled="togglingUser === user.id"
-                    :title="user.disabled ? 'Enable user' : 'Disable user'"
+                    :title="t(user.disabled ? 'teams.adminUsers.enableUser' : 'teams.adminUsers.disableUser')"
                   >
                     <span v-if="togglingUser === user.id" class="loading loading-spinner loading-xs"></span>
-                    {{ user.disabled ? 'Enable' : 'Disable' }}
+                    {{ t(user.disabled ? 'teams.adminUsers.enable' : 'teams.adminUsers.disable') }}
                   </button>
                   <router-link
                     :to="{ path: '/activity', query: { user_id: user.id } }"
                     class="btn btn-ghost btn-xs"
-                    title="View user's activity"
+                    :title="t('teams.adminUsers.viewActivity')"
                   >
-                    Activity
+                    {{ t('teams.adminUsers.activity') }}
                   </router-link>
                 </div>
               </td>
@@ -134,20 +134,21 @@
       </div>
 
       <div v-if="filteredUsers.length === 0 && searchQuery" class="p-8 text-center text-base-content/60">
-        No users match "{{ searchQuery }}"
+        {{ t('teams.adminUsers.noMatch', { query: searchQuery }) }}
       </div>
     </div>
 
     <!-- Action Error -->
     <div v-if="actionError" class="alert alert-error">
       <span>{{ actionError }}</span>
-      <button class="btn btn-ghost btn-xs" @click="actionError = ''">Dismiss</button>
+      <button class="btn btn-ghost btn-xs" @click="actionError = ''">{{ t('teams.common.dismiss') }}</button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 interface TeamUser {
   id: string
@@ -162,6 +163,7 @@ interface TeamUser {
   groups: string[]
 }
 
+const { t } = useI18n()
 const loading = ref(false)
 const error = ref('')
 const actionError = ref('')
@@ -185,11 +187,11 @@ function formatRelativeTime(timestamp: string): string {
   const now = Date.now()
   const time = new Date(timestamp).getTime()
   const diff = now - time
-  if (diff < 1000) return 'Just now'
-  if (diff < 60000) return `${Math.floor(diff / 1000)}s ago`
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`
-  return `${Math.floor(diff / 86400000)}d ago`
+  if (diff < 1000) return t('teams.relativeTime.justNow')
+  if (diff < 60000) return t('teams.relativeTime.secondsAgo', { count: Math.floor(diff / 1000) })
+  if (diff < 3600000) return t('teams.relativeTime.minutesAgo', { count: Math.floor(diff / 60000) })
+  if (diff < 86400000) return t('teams.relativeTime.hoursAgo', { count: Math.floor(diff / 3600000) })
+  return t('teams.relativeTime.daysAgo', { count: Math.floor(diff / 86400000) })
 }
 
 async function loadUsers() {
@@ -201,7 +203,7 @@ async function loadUsers() {
     const data = await res.json()
     users.value = Array.isArray(data) ? data : []
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to load users'
+    error.value = err instanceof Error ? err.message : t('teams.adminUsers.loadFailed')
   } finally {
     loading.value = false
   }
@@ -222,7 +224,7 @@ async function toggleUserStatus(user: TeamUser) {
     }
     await loadUsers()
   } catch (err) {
-    actionError.value = err instanceof Error ? err.message : 'Failed to update user'
+    actionError.value = err instanceof Error ? err.message : t('teams.adminUsers.updateFailed')
   } finally {
     togglingUser.value = ''
   }

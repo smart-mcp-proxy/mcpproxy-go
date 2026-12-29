@@ -11,6 +11,8 @@
  * so the two surfaces agree on what a client is called.
  */
 
+import { i18n } from '@/i18n'
+
 /** Known clients, matched case-insensitively as substrings of clientInfo.name. */
 const KNOWN_CLIENTS: Array<[needle: string, display: string]> = [
   ['claude', 'Claude Code'],
@@ -66,7 +68,7 @@ function clockTime(iso?: string): string {
   if (!iso) return ''
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return d.toLocaleTimeString(i18n.global.locale.value, { hour: '2-digit', minute: '2-digit' })
 }
 
 export interface SessionLabelInput {

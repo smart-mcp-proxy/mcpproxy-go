@@ -22,6 +22,8 @@
  * never the legacy fields (FR-004/FR-005).
  */
 
+import { i18n } from '@/i18n'
+
 export type TrustMode = 'auto' | 'scan' | 'manual'
 
 const RECOGNIZED: readonly TrustMode[] = ['auto', 'scan', 'manual'] as const
@@ -82,29 +84,23 @@ export interface TrustModeMeta {
 export const TRUST_MODES: readonly TrustModeMeta[] = [
   {
     mode: 'auto',
-    label: 'Auto',
-    description:
-      'Tool changes from this server are trusted and approved without any security scan — a rug-pull risk if the server is later compromised.',
-    admissionNote:
-      'At add time the server is admitted straight away: no quarantine and no scan.',
+    get label() { return i18n.global.t('misc.trustMode.autoLabel') },
+    get description() { return i18n.global.t('misc.trustMode.autoDescription') },
+    get admissionNote() { return i18n.global.t('misc.trustMode.autoAdmission') },
     warnsOnSelect: true,
   },
   {
     mode: 'scan',
-    label: 'Scan',
-    description:
-      'New tools and changes to approved tools are approved automatically when the offline security scan returns a clean verdict. Anything the scan flags — or cannot cover — is held for your review with the findings attached.',
-    admissionNote:
-      'At add time the server is quarantined and scanned automatically. Chosen explicitly, a clean scan releases it; a scan that is not clean — or cannot complete — keeps it quarantined (fail closed). Left unset (the default), the server stays quarantined until you approve it.',
+    get label() { return i18n.global.t('misc.trustMode.scanLabel') },
+    get description() { return i18n.global.t('misc.trustMode.scanDescription') },
+    get admissionNote() { return i18n.global.t('misc.trustMode.scanAdmission') },
     warnsOnSelect: false,
   },
   {
     mode: 'manual',
-    label: 'Manual',
-    description:
-      'Every tool change is held for your review — nothing is approved automatically.',
-    admissionNote:
-      'At add time the server is quarantined until you approve it.',
+    get label() { return i18n.global.t('misc.trustMode.manualLabel') },
+    get description() { return i18n.global.t('misc.trustMode.manualDescription') },
+    get admissionNote() { return i18n.global.t('misc.trustMode.manualAdmission') },
     warnsOnSelect: false,
   },
-] as const
+]

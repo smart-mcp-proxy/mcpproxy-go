@@ -23,10 +23,10 @@
         <span class="font-medium" data-test="header-status-online">{{ onlineText }}</span>
         <template v-if="awaiting > 0">
           <span class="text-base-content/50"> · </span>
-          <span data-test="header-status-awaiting">{{ awaiting }} awaiting review</span>
+          <span data-test="header-status-awaiting">{{ t('misc.headerStatus.awaitingReview', { count: awaiting }) }}</span>
           <span v-if="offline > 0" class="max-[1279px]:hidden" data-test="header-status-offline-group">
             <span class="text-base-content/50"> · </span>
-            <span data-test="header-status-offline">{{ offline }} offline</span>
+            <span data-test="header-status-offline">{{ t('misc.headerStatus.offline', { offline }) }}</span>
           </span>
         </template>
       </template>
@@ -36,11 +36,13 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useServersStore } from '@/stores/servers'
 import { useSystemStore } from '@/stores/system'
 import { isOnline } from '@/utils/fleetCounts'
 import type { Server } from '@/types'
 
+const { t } = useI18n()
 const serversStore = useServersStore()
 const systemStore = useSystemStore()
 
@@ -69,15 +71,17 @@ const stateKind = computed<'loading' | 'error' | 'ok'>(() => {
   return serversStore.loading.error ? 'error' : 'loading'
 })
 
-const onlineText = computed(() => (awaiting.value > 0 ? `${online.value} online` : `${online.value} of ${total.value} online`))
+const onlineText = computed(() => (awaiting.value > 0
+  ? t('misc.headerStatus.online', { online: online.value })
+  : t('misc.headerStatus.onlineOfTotal', { online: online.value, total: total.value })))
 
 const fullText = computed(() => {
-  if (stateKind.value === 'loading') return 'Loading servers…'
-  if (stateKind.value === 'error') return 'Servers unavailable'
+  if (stateKind.value === 'loading') return t('misc.headerStatus.loadingServers')
+  if (stateKind.value === 'error') return t('misc.headerStatus.serversUnavailable')
   const parts = [onlineText.value]
   if (awaiting.value > 0) {
-    parts.push(`${awaiting.value} awaiting review`)
-    if (offline.value > 0) parts.push(`${offline.value} offline`)
+    parts.push(t('misc.headerStatus.awaitingReview', { count: awaiting.value }))
+    if (offline.value > 0) parts.push(t('misc.headerStatus.offline', { offline: offline.value }))
   }
   return parts.join(' · ')
 })
@@ -99,13 +103,16 @@ const dotClass = computed(() => {
 })
 
 const ariaLabel = computed(() => {
-  if (stateKind.value === 'loading') return 'Loading server status'
-  if (stateKind.value === 'error') return 'Servers unavailable'
-  let label = `${online.value} of ${total.value} ${total.value === 1 ? 'server' : 'servers'} online, `
+  if (stateKind.value === 'loading') return t('misc.headerStatus.loadingServerStatus')
+  if (stateKind.value === 'error') return t('misc.headerStatus.serversUnavailable')
+  const parts = [t('misc.headerStatus.ariaOnline', {
+    online: online.value,
+    servers: t('misc.headerStatus.serverCount', { count: total.value }),
+  })]
   if (awaiting.value > 0) {
-    label += `${awaiting.value} awaiting review, `
-    if (offline.value > 0) label += `${offline.value} offline, `
+    parts.push(t('misc.headerStatus.awaitingReview', { count: awaiting.value }))
+    if (offline.value > 0) parts.push(t('misc.headerStatus.offline', { offline: offline.value }))
   }
-  return label.replace(/, $/, '')
+  return parts.join(', ')
 })
 </script>

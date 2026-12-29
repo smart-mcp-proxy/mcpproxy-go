@@ -1,0 +1,125 @@
+{
+  "home": "Главная",
+  "servers": "Серверы",
+  "services": "Сервисы",
+  "tools": "Инструменты",
+  "clients": "Клиенты",
+  "profiles": "Профили",
+  "review": "Проверка",
+  "secrets": "Секреты",
+  "activity": "Активность",
+  "usage": "Использование",
+  "settings": "Настройки",
+  "groups": {
+    "protect": "Защита",
+    "monitor": "Мониторинг"
+  },
+  "footer": {
+    "docs": "Документация",
+    "feedback": "Обратная связь",
+    "theme": "Тема",
+    "homepage": "Главная страница",
+    "github": "GitHub",
+    "discussions": "Обсуждения",
+    "projectLinks": "Ссылки проекта"
+  },
+  "addMenu": {
+    "server": "Сервер",
+    "client": "Клиент",
+    "token": "Токен",
+    "profile": "Профиль",
+    "personalServer": "Личный сервер"
+  },
+  "palette": {
+    "addServer": "Добавить сервер",
+    "connectClient": "Подключить клиента",
+    "createToken": "Создать токен агента",
+    "openReview": "Открыть очередь проверки",
+    "createProfile": "Создать профиль"
+  },
+  "teams": {
+    "myServers": "Мои серверы",
+    "myActivity": "Моя активность",
+    "agentTokens": "Токены агента",
+    "diagnostics": "Диагностика",
+    "dashboard": "Панель",
+    "serverManagement": "Управление серверами",
+    "activityAll": "Активность (все)",
+    "users": "Пользователи",
+    "sessions": "Сессии"
+  },
+  "shell": {
+    "skipToContent": "Перейти к содержимому"
+  },
+  "header": {
+    "openMenu": "Открыть меню навигации",
+    "home": "Главная MCPProxy",
+    "searchAria": "Поиск серверов, инструментов, настроек",
+    "searchPlaceholder": "Поиск серверов, инструментов, настроек…",
+    "attentionAria": "{count} требует внимания | {count} требуют внимания | {count} требуют внимания | {count} требуют внимания",
+    "needAttention": "{count}требует внимания | {count}требуют внимания | {count}требуют внимания | {count}требуют внимания",
+    "seeAll": "Показать все",
+    "addServer": "Добавить сервер"
+  },
+  "sidebar": {
+    "logoAlt": "Логотип MCPProxy",
+    "serverBadge": "Сервер",
+    "collapse": "Свернуть боковую панель",
+    "expand": "Развернуть боковую панель",
+    "myWorkspace": "Моё рабочее пространство",
+    "administration": "Администрирование",
+    "setup": "Настройка",
+    "setupDone": "Настройка ✓",
+    "setupRemaining": "Настройка (остался {count} шаг) | Настройка (осталось {count} шага) | Настройка (осталось {count} шагов) | Настройка (осталось {count} шага)",
+    "signOut": "Выйти"
+  },
+  "theme": {
+    "menuLabel": "Выбрать тему",
+    "system": "Системная",
+    "dark": "тёмная",
+    "light": "светлая",
+    "moreThemes": "Другие темы"
+  },
+  "updates": {
+    "badge": "обновление",
+    "latestRelease": "Последний релиз: {version}",
+    "available": "Доступно обновление",
+    "viewReleaseAria": "Доступно обновление — открыть релиз",
+    "check": "Проверить обновления",
+    "checking": "Проверка…",
+    "viewRelease": "Открыть релиз",
+    "checkShort": "Проверить",
+    "checkOnGithub": "Проверить обновления на GitHub",
+    "lastChecked": "Последняя проверка: {date}"
+  },
+  "routes": {
+    "login": "Вход",
+    "home": "Главная",
+    "usage": "Аналитика использования",
+    "authorize": "Запрос на вход",
+    "clients": "Клиенты",
+    "profiles": "Профили",
+    "profile": "Профиль",
+    "servers": "Серверы",
+    "serverDetail": "Детали сервера",
+    "addServer": "Добавить сервер",
+    "reviewServer": "Проверка сервера",
+    "review": "Очередь проверки",
+    "settings": "Настройки",
+    "feedback": "Отправить отзыв",
+    "secrets": "Секреты",
+    "tools": "Инструменты",
+    "activity": "Журнал активности",
+    "scanReport": "Отчёт о сканировании",
+    "userServers": "Мои серверы",
+    "userActivity": "Моя активность",
+    "userDiagnostics": "Диагностика",
+    "userTokens": "Токены агента",
+    "adminDashboard": "Панель администратора",
+    "adminUsers": "Пользователи",
+    "adminServers": "Серверы",
+    "services": "Сервисы",
+    "notFound": "Страница не найдена"
+  },
+  "documentTitle": "{page} — Панель управления MCPProxy"
+}

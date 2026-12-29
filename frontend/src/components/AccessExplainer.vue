@@ -1,15 +1,16 @@
 <template>
-  <BaseDialog :open="open" :title="title ?? `Explain access${subjectLabel ? ' — ' + subjectLabel : ''}`" wide test-id="access-explainer" @close="emit('close')">
+  <BaseDialog :open="open" :title="title ?? (subjectLabel ? t('misc.accessExplainer.titleWithSubject', { subject: subjectLabel }) : t('misc.accessExplainer.title'))" wide test-id="access-explainer" @close="emit('close')">
     <p v-if="note" class="text-sm opacity-80" data-test="explain-note">{{ note }}</p>
     <form class="flex flex-wrap items-end gap-2" @submit.prevent="run">
       <div class="form-control flex-1 min-w-[14rem]">
-        <label class="label" for="explain-tool"><span class="label-text font-medium">Tool</span></label>
+        <label class="label" for="explain-tool"><span class="label-text font-medium">{{ t('misc.accessExplainer.tool') }}</span></label>
         <input
           id="explain-tool"
           v-model.trim="toolInput"
           list="explain-tool-options"
           class="input input-bordered input-sm w-full font-mono"
           placeholder="server:tool"
+          data-i18n-ignore
           autocomplete="off"
           data-test="explain-tool-input"
         />
@@ -19,7 +20,7 @@
       </div>
       <button type="submit" class="btn btn-primary btn-sm" :disabled="busy || !toolInput" data-test="explain-run">
         <span v-if="busy" class="loading loading-spinner loading-xs" />
-        Explain
+        {{ t('misc.accessExplainer.explain') }}
       </button>
     </form>
 
@@ -30,7 +31,20 @@
 
     <div v-if="result" class="space-y-3" aria-live="polite" data-test="explain-result">
       <div class="alert text-sm" :class="verdictClass" data-test="explain-verdict">
-        <span><strong>{{ verdictTitle }}</strong> &mdash; <code>{{ result.tool }}</code> for {{ resultSubject }}<template v-if="result.profile?.name"> on profile <strong>{{ profiles.titleFor(result.profile.name) }}</strong> ({{ result.profile.source }})</template>.</span>
+        <span>
+          <i18n-t v-if="result.profile?.name" keypath="misc.accessExplainer.verdictLineProfile" tag="span">
+            <template #verdict><strong>{{ verdictTitle }}</strong></template>
+            <template #tool><code>{{ result.tool }}</code></template>
+            <template #subject>{{ resultSubject }}</template>
+            <template #profile><strong>{{ profiles.titleFor(result.profile?.name) }}</strong></template>
+            <template #source>{{ result.profile?.source }}</template>
+          </i18n-t>
+          <i18n-t v-else keypath="misc.accessExplainer.verdictLine" tag="span">
+            <template #verdict><strong>{{ verdictTitle }}</strong></template>
+            <template #tool><code>{{ result.tool }}</code></template>
+            <template #subject>{{ resultSubject }}</template>
+          </i18n-t>
+        </span>
       </div>
       <ol class="space-y-1" data-test="explain-steps">
         <li v-for="(step, index) in result.steps" :key="step.step + index" class="flex items-start gap-2 text-sm" :data-test="`explain-step-${step.step}`">
@@ -42,7 +56,7 @@
         </li>
       </ol>
       <div v-if="result.fixes?.length" class="space-y-1" data-test="explain-fixes">
-        <p class="text-sm font-medium">What you can do</p>
+        <p class="text-sm font-medium">{{ t('misc.accessExplainer.whatYouCanDo') }}</p>
         <div class="flex flex-wrap gap-2">
           <button
             v-for="(fix, index) in result.fixes"
@@ -56,7 +70,7 @@
       </div>
     </div>
     <template #actions>
-      <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">Close</button>
+      <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">{{ t('common.actions.close') }}</button>
     </template>
   </BaseDialog>
 </template>
@@ -64,6 +78,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/BaseDialog.vue'
 import api from '@/services/api'
 import { useProfilesStore } from '@/stores/profiles'
@@ -87,6 +102,7 @@ const props = defineProps<{
   note?: string
 }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
+const { t } = useI18n()
 const router = useRouter()
 const profiles = useProfilesStore()
 const scope = useScopeQuery('clients')
@@ -97,11 +113,11 @@ const busy = ref(false)
 const error = ref('')
 const result = ref<AccessExplanation | null>(null)
 
-const subjectLabel = computed(() => (props.subject.kind === 'anonymous' ? 'anonymous callers' : props.subject.name ?? ''))
+const subjectLabel = computed(() => (props.subject.kind === 'anonymous' ? t('misc.accessExplainer.anonymousCallers') : props.subject.name ?? ''))
 const resultSubject = computed(() => {
   const s = result.value?.subject
   if (!s) return subjectLabel.value
-  return s.kind === 'anonymous' ? 'anonymous callers' : `${s.kind} ${s.name ?? ''}`.trim()
+  return s.kind === 'anonymous' ? t('misc.accessExplainer.anonymousCallers') : `${s.kind} ${s.name ?? ''}`.trim()
 })
 
 // Every explain takes a ticket and only the latest applies: closing and
@@ -155,15 +171,15 @@ async function run() {
 
 const verdictTitle = computed(() => {
   switch (result.value?.verdict) {
-    case 'allowed': return 'Allowed'
-    case 'blocked': return 'Blocked'
-    default: return 'Hidden'
+    case 'allowed': return t('misc.accessExplainer.verdictAllowed')
+    case 'blocked': return t('misc.accessExplainer.verdictBlocked')
+    default: return t('misc.accessExplainer.verdictHidden')
   }
 })
 const verdictClass = computed(() => (result.value?.verdict === 'allowed' ? 'alert-success' : 'alert-warning'))
 
 function statusIcon(status: string): string { return status === 'pass' ? '✓' : status === 'fail' ? '✗' : '–' }
-function statusText(status: string): string { return status === 'pass' ? 'Pass' : status === 'fail' ? 'Fail' : 'Skipped' }
+function statusText(status: string): string { return status === 'pass' ? t('misc.accessExplainer.statusPass') : status === 'fail' ? t('misc.accessExplainer.statusFail') : t('misc.accessExplainer.statusSkipped') }
 function statusClass(status: string): string { return status === 'pass' ? 'badge-success' : status === 'fail' ? 'badge-error' : 'badge-ghost' }
 function detailText(detail: string): string { return /^[a-z_]+$/.test(detail) ? reasonText(detail) : detail }
 

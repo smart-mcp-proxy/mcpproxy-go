@@ -24,9 +24,9 @@
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
         </svg>
-        Sessions
+        {{ t('activity.timeline.back') }}
       </router-link>
-      <h2 class="text-lg font-semibold min-w-0 break-all outline-none" tabindex="-1" data-test="timeline-heading">Session timeline</h2>
+      <h2 class="text-lg font-semibold min-w-0 break-all outline-none" tabindex="-1" data-test="timeline-heading">{{ t('activity.timeline.heading') }}</h2>
       <code class="text-xs bg-base-200 px-2 py-1 rounded break-all" data-test="timeline-session-id">{{ sessionId }}</code>
     </div>
 
@@ -34,12 +34,12 @@
          the caller's reach: the door answers the same 404 for all three. -->
     <div v-if="notFound" class="card bg-base-100 shadow-sm" role="alert" data-test="timeline-not-found">
       <div class="card-body items-center text-center py-10">
-        <p class="text-lg">Session not found</p>
+        <p class="text-lg">{{ t('activity.timeline.notFound.title') }}</p>
         <p class="text-sm text-base-content/70">
-          It may have been removed by retention, or the link names a session you cannot see.
+          {{ t('activity.timeline.notFound.hint') }}
         </p>
         <router-link :to="listLink" class="btn btn-sm btn-primary mt-2 max-sm:min-h-11" data-test="timeline-back-to-list">
-          Back to sessions
+          {{ t('activity.timeline.notFound.back') }}
         </router-link>
       </div>
     </div>
@@ -54,7 +54,7 @@
           class="btn btn-sm btn-ghost max-sm:min-h-11"
           data-test="timeline-open-first-failure"
           @click="goTo(TIMELINE_AT_DEFAULT)"
-        >Open at the first failure</button>
+        >{{ t('activity.timeline.openFirstFailure') }}</button>
         <button
           type="button"
           class="btn btn-sm btn-ghost gap-2 max-sm:min-h-11"
@@ -64,14 +64,14 @@
           @click="retry()"
         >
           <span v-if="loading" class="loading loading-spinner loading-xs" aria-hidden="true"></span>
-          {{ loading ? 'Retrying' : 'Retry' }}
+          {{ loading ? t('activity.sessionsPanel.retrying') : t('common.actions.retry') }}
         </button>
       </div>
     </div>
 
     <div v-else-if="!page" class="flex justify-center py-12" role="status" data-test="timeline-loading">
       <span class="loading loading-spinner loading-lg" aria-hidden="true"></span>
-      <span class="sr-only">Loading the timeline</span>
+      <span class="sr-only">{{ t('activity.timeline.loading') }}</span>
     </div>
 
     <template v-else>
@@ -90,9 +90,9 @@
           </dl>
 
           <div class="flex flex-wrap items-center gap-2">
-            <StateTag :tone="session.status === 'active' ? 'ok' : 'off'">{{ session.status === 'active' ? 'Active' : 'Ended' }}</StateTag>
-            <StateTag v-if="session.rebuilt" tone="off" title="The summary of this session was rebuilt from the rows still in the log">Rebuilt from rows</StateTag>
-            <StateTag v-if="session.ownerless" tone="off" :title="OWNERLESS_NOTE" data-test="timeline-ownerless">No single owner</StateTag>
+            <StateTag :tone="session.status === 'active' ? 'ok' : 'off'">{{ session.status === 'active' ? t('activity.sessionsPanel.statusWord.active') : t('activity.timeline.ended') }}</StateTag>
+            <StateTag v-if="session.rebuilt" tone="off" :title="t('activity.timeline.rebuiltTitle')">{{ t('activity.sessionsPanel.rebuilt') }}</StateTag>
+            <StateTag v-if="session.ownerless" tone="off" :title="OWNERLESS_NOTE" data-test="timeline-ownerless">{{ t('activity.sessionsPanel.noSingleOwner') }}</StateTag>
             <div class="flex-1"></div>
             <!-- FR-065: the session's rows in the Tool calls view. -->
             <router-link
@@ -100,7 +100,7 @@
               class="btn btn-sm btn-outline max-sm:min-h-11 border-[var(--ds-border)]"
               data-test="timeline-calls-link"
               @click="onCallsClick"
-            >Tool calls of this session</router-link>
+            >{{ t('activity.sessionsPanel.callsTitle') }}</router-link>
           </div>
 
           <!-- The page's "View as" and token chips narrow the list of sessions.
@@ -111,17 +111,15 @@
             class="soft-panel tone-review rounded px-3 py-2 text-sm"
             data-test="timeline-truncated-start"
           >
-            The start of this session is no longer in this timeline: retention dropped the rows before
-            {{ formatDateTimeMillis(session.truncated_start_at) }} from it.
-            A row that is still stored is in the Tool calls view until retention removes it there too.
+            {{ t('activity.timeline.truncatedStart', { date: formatDateTimeMillis(session.truncated_start_at) }) }}
           </div>
           <div
             v-if="page.earlier_failures_not_stored"
             class="soft-panel tone-review rounded px-3 py-2 text-sm"
             data-test="timeline-earlier-failures"
           >
-            This session had {{ page.lifetime_failures }} {{ page.lifetime_failures === 1 ? 'failure' : 'failures' }} in all.
-            {{ page.failure_total }} {{ page.failure_total === 1 ? 'is' : 'are' }} still in this timeline; retention dropped the rows of the earlier ones from it.
+            {{ t('activity.timeline.hadFailures', { count: page.lifetime_failures }, page.lifetime_failures) }}
+            {{ t('activity.timeline.failuresStillStored', { count: page.failure_total }, page.failure_total) }}
           </div>
         </div>
       </div>
@@ -144,7 +142,7 @@
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
                 </svg>
-                Previous failure
+                {{ t('activity.timeline.previousFailure') }}
               </button>
               <button
                 type="button"
@@ -154,7 +152,7 @@
                 :class="{ 'btn-disabled': !navigation.next }"
                 @click="navigation.next && goTo(navigation.next)"
               >
-                Next failure
+                {{ t('activity.timeline.nextFailure') }}
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
                 </svg>
@@ -178,7 +176,7 @@
               @click="refresh()"
             >
               <UiIcon name="refresh" class="w-4 h-4" :class="{ 'animate-spin': loading }" />
-              Refresh
+              {{ t('common.actions.refresh') }}
             </button>
             <button
               type="button"
@@ -187,7 +185,7 @@
               :aria-disabled="at === 'end' ? 'true' : undefined"
               :class="{ 'btn-disabled': at === 'end' }"
               @click="at === 'end' || goTo('end')"
-            >Latest rows</button>
+            >{{ t('activity.timeline.latestRows') }}</button>
           </div>
 
           <div v-if="page.has_before" class="flex justify-center">
@@ -198,22 +196,22 @@
               :aria-disabled="loading ? 'true' : undefined"
               :class="{ 'btn-disabled': loading }"
               @click="loadEarlier"
-            >{{ before >= TIMELINE_CONTEXT_MAX ? 'Continue from the earliest row shown' : 'Load earlier rows' }}</button>
+            >{{ before >= TIMELINE_CONTEXT_MAX ? t('activity.timeline.continueEarliest') : t('activity.timeline.loadEarlier') }}</button>
           </div>
 
           <div class="overflow-x-auto">
             <table class="table table-sm w-full table-fixed max-sm:[&_td]:px-1.5 max-sm:[&_th]:px-1.5" data-test="timeline-table">
               <caption class="sr-only">
-                Session timeline in time order: tool calls, upstream events and the start and end of the session.
+                {{ t('activity.timeline.table.caption') }}
               </caption>
               <thead>
                 <tr>
-                  <th class="w-[5.75rem] sm:w-[6.5rem]">Time</th>
-                  <th>What happened</th>
+                  <th class="w-[5.75rem] sm:w-[6.5rem]">{{ t('activity.timeline.table.time') }}</th>
+                  <th>{{ t('activity.timeline.table.whatHappened') }}</th>
                   <!-- Below sm the result is printed inside "What happened". -->
-                  <th class="hidden sm:table-cell sm:w-28">Result</th>
-                  <th class="hidden sm:table-cell sm:w-24">Duration</th>
-                  <th class="w-12 max-sm:w-14"><span class="sr-only">Details</span></th>
+                  <th class="hidden sm:table-cell sm:w-28">{{ t('activity.timeline.table.result') }}</th>
+                  <th class="hidden sm:table-cell sm:w-28">{{ t('activity.timeline.table.duration') }}</th>
+                  <th class="w-12 max-sm:w-14"><span class="sr-only">{{ t('activity.timeline.table.details') }}</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -233,7 +231,7 @@
 
                     <!-- Start and end of the session: derived rows, nothing stored. -->
                     <td v-if="isBoundary(row)" :colspan="columnCount - 1" class="text-sm text-base-content/70 break-words">
-                      {{ row.kind === 'session_start' ? 'Session started' : 'Session ended' }}
+                      {{ row.kind === 'session_start' ? t('activity.timeline.sessionStarted') : t('activity.timeline.sessionEnded') }}
                       <span class="text-xs">· {{ formatDateTimeMillis(row.at) }}</span>
                     </td>
 
@@ -242,14 +240,14 @@
                         <!-- An upstream event: why a call one row later could not work. -->
                         <div v-if="row.kind === 'upstream_event'" class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                           <UiIcon name="plug" class="w-4 h-4 shrink-0" />
-                          <span class="font-medium break-all">{{ row.activity?.server_name || 'upstream' }}</span>
+                          <span class="font-medium break-all">{{ row.activity?.server_name || t('activity.timeline.upstream') }}</span>
                           <span>{{ upstreamEventLabel(row.activity) }}</span>
                           <!-- Repeats within a minute are one row at the time of the
                                first; the last one may be what a later call ran into. -->
                           <span v-if="eventCount(row) > 1" class="text-xs" data-test="timeline-event-repeats">
-                            ×{{ eventCount(row) }}<template v-if="eventLastAt(row)">, last at {{ eventLastAt(row) }}</template>
+                            ×{{ eventCount(row) }}<template v-if="eventLastAt(row)">, {{ t('activity.timeline.lastAt', { time: eventLastAt(row) }) }}</template>
                           </span>
-                          <StateTag v-if="row.precedes_session" tone="off">before the session started</StateTag>
+                          <StateTag v-if="row.precedes_session" tone="off">{{ t('activity.timeline.beforeSession') }}</StateTag>
                         </div>
                         <div v-else class="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                           <!-- A name wraps after ":" and "_" (the <wbr> hints); a
@@ -298,7 +296,9 @@
                           class="btn btn-xs btn-ghost max-sm:min-h-11 max-sm:min-w-11"
                           :aria-expanded="isExpanded(row)"
                           :aria-controls="`timeline-detail-${row.index}`"
-                          :aria-label="`${isExpanded(row) ? 'Hide' : 'Show'} details of ${toolLabel(row) || kindLabel(row) || 'the row'} at ${formatTimeMillis(row.at)}`"
+                          :aria-label="isExpanded(row)
+                            ? t('activity.timeline.hideDetailsAria', { subject: toolLabel(row) || kindLabel(row) || t('activity.timeline.theRow'), time: formatTimeMillis(row.at) })
+                            : t('activity.timeline.showDetailsAria', { subject: toolLabel(row) || kindLabel(row) || t('activity.timeline.theRow'), time: formatTimeMillis(row.at) })"
                           :data-test="`timeline-expand-${row.index}`"
                           @click="toggle(row)"
                         >
@@ -321,49 +321,49 @@
                       <p v-if="detailMessage(row)" class="text-sm break-words mb-2" :data-test="`timeline-detail-message-${row.index}`">{{ detailMessage(row) }}</p>
                       <!-- The error the built-in call answered the agent with, when it differs. -->
                       <p v-if="variantError(row)" class="text-sm break-words mb-2" :data-test="`timeline-variant-error-${row.index}`">
-                        <span class="text-base-content/70">{{ (bodyState(row)?.callTool ?? row.call_tool)?.tool_name }} answered:</span> {{ variantError(row) }}
+                        <span class="text-base-content/70">{{ t('activity.timeline.answeredBy', { tool: (bodyState(row)?.callTool ?? row.call_tool)?.tool_name }) }}</span> {{ variantError(row) }}
                       </p>
 
                       <div :data-test="`timeline-bodies-${row.index}`">
                         <p v-if="row.kind === 'upstream_event'" class="text-sm text-base-content/70">
-                          An upstream event has no arguments or response.
+                          {{ t('activity.timeline.bodies.noEventBodies') }}
                         </p>
                         <p v-else-if="bodyState(row)?.loading" class="text-sm text-base-content/70">
-                          <span class="loading loading-spinner loading-xs"></span> Loading arguments and response…
+                          <span class="loading loading-spinner loading-xs"></span> {{ t('activity.timeline.bodies.loading') }}
                         </p>
                         <div v-else-if="bodyState(row)?.error" class="text-sm">
                           {{ bodyState(row)?.error }}
-                          <button type="button" class="btn btn-xs btn-ghost max-sm:min-h-11" @click="loadBodies(row)">Retry</button>
+                          <button type="button" class="btn btn-xs btn-ghost max-sm:min-h-11" @click="loadBodies(row)">{{ t('common.actions.retry') }}</button>
                         </div>
                         <!-- Retention removed the bodies, and no built-in call folded
                              into the row has any of its own (a row with one is read
                              first, then told apart below). -->
                         <p v-else-if="(row.bodies_removed && !row.call_tool) || (bodyState(row)?.removed && !hasBody(bodyState(row)?.callTool))" class="text-sm text-base-content/70">
-                          The arguments and the response of this row were removed by retention to keep the row itself.
+                          {{ t('activity.timeline.bodies.removed') }}
                         </p>
                         <template v-else-if="bodyState(row)?.record">
                           <!-- Retention removed this row's bodies; the built-in call
                                folded into it still has its own. -->
                           <p v-if="row.bodies_removed || bodyState(row)?.removed" class="text-sm text-base-content/70 mb-2">
-                            Retention removed this row's own arguments and response; these are the ones {{ bodyState(row)?.callTool?.tool_name }} recorded.
+                            {{ t('activity.timeline.bodies.ownRemoved', { tool: bodyState(row)?.callTool?.tool_name }) }}
                           </p>
-                          <div class="text-xs font-semibold mb-1">Arguments</div>
+                          <div class="text-xs font-semibold mb-1">{{ t('activity.timeline.bodies.arguments') }}</div>
                           <pre v-if="hasArguments(row)" class="bg-base-200 rounded p-2 text-xs overflow-auto max-h-64 whitespace-pre-wrap break-all">{{ argumentsText(row) }}</pre>
-                          <p v-else class="text-sm text-base-content/70">No arguments recorded.</p>
+                          <p v-else class="text-sm text-base-content/70">{{ t('activity.timeline.bodies.noArguments') }}</p>
                           <div class="text-xs font-semibold mt-2 mb-1">
-                            Response
-                            <span v-if="bodyState(row)?.record?.response_truncated" class="font-normal text-base-content/70">(truncated: either this stored text was shortened, or the caller received less than it)</span>
+                            {{ t('activity.timeline.bodies.response') }}
+                            <span v-if="bodyState(row)?.record?.response_truncated" class="font-normal text-base-content/70">{{ t('activity.timeline.bodies.truncatedNote') }}</span>
                           </div>
                           <pre v-if="bodyState(row)?.record?.response" class="bg-base-200 rounded p-2 text-xs overflow-auto max-h-64 whitespace-pre-wrap break-all">{{ bodyState(row)?.record?.response }}</pre>
-                          <p v-else class="text-sm text-base-content/70">No response recorded.</p>
+                          <p v-else class="text-sm text-base-content/70">{{ t('activity.timeline.bodies.noResponse') }}</p>
                           <p v-if="bodyState(row)?.callToolRemoved" class="text-sm text-base-content/70 mt-2" :data-test="`timeline-variant-removed-${row.index}`">
-                            The arguments and the response {{ bodyState(row)?.callTool?.tool_name }} recorded were removed by retention.
+                            {{ t('activity.timeline.bodies.variantRemoved', { tool: bodyState(row)?.callTool?.tool_name }) }}
                           </p>
                           <!-- The call_tool_* row folded into this call can hold more:
                                the upstream result before the reply was shortened. -->
                           <template v-if="variantResponse(row)">
                             <div class="text-xs font-semibold mt-2 mb-1" :data-test="`timeline-variant-response-${row.index}`">
-                              Response recorded by {{ bodyState(row)?.callTool?.tool_name }}
+                              {{ t('activity.timeline.bodies.variantResponse', { tool: bodyState(row)?.callTool?.tool_name }) }}
                             </div>
                             <pre class="bg-base-200 rounded p-2 text-xs overflow-auto max-h-64 whitespace-pre-wrap break-all">{{ variantResponse(row) }}</pre>
                           </template>
@@ -384,7 +384,7 @@
               :aria-disabled="loading ? 'true' : undefined"
               :class="{ 'btn-disabled': loading }"
               @click="loadLater"
-            >{{ after >= TIMELINE_CONTEXT_MAX ? 'Continue from the latest row shown' : 'Load later rows' }}</button>
+            >{{ after >= TIMELINE_CONTEXT_MAX ? t('activity.timeline.continueLatest') : t('activity.timeline.loadLater') }}</button>
           </div>
         </div>
       </div>
@@ -392,7 +392,7 @@
       <!-- FR-064: the same view from the command line. -->
       <div class="card bg-base-100 shadow-sm">
         <div class="card-body py-3 gap-2 max-sm:p-3">
-          <div class="text-xs text-base-content/70">The same view from the command line</div>
+          <div class="text-xs text-base-content/70">{{ t('activity.timeline.cli.heading') }}</div>
           <div class="flex flex-wrap items-center gap-2">
             <code class="flex-1 min-w-0 bg-base-200 rounded px-2 py-1.5 text-xs break-all select-all" data-test="timeline-cli">{{ cliCommand }}</code>
             <button
@@ -402,7 +402,7 @@
               @click="copyCli"
             >
               <UiIcon :name="copied === 'yes' ? 'check' : 'copy'" class="w-4 h-4" />
-              {{ copied === 'yes' ? 'Copied' : copied === 'no' ? 'Not copied: select the text' : 'Copy as CLI command' }}
+              {{ copied === 'yes' ? t('activity.timeline.cli.copied') : copied === 'no' ? t('activity.timeline.cli.notCopied') : t('activity.timeline.cli.copy') }}
             </button>
           </div>
         </div>
@@ -413,6 +413,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, type RouteLocationRaw } from 'vue-router'
 import api from '@/services/api'
 import type {
@@ -460,6 +461,7 @@ function onCallsClick(event: MouseEvent): void {
   if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) emit('open-calls', sessionId.value)
 }
 
+const { t } = useI18n()
 const route = useRoute()
 const scopeQuery = useScopeQuery('activity')
 const profiles = useProfilesStore()
@@ -537,7 +539,7 @@ async function load(): Promise<void> {
     error.value = ''
     notFound.value = false
     if (recovered) void nextTick(() => { if (focusLost()) document.querySelector<HTMLElement>('[data-test="timeline-heading"]')?.focus() })
-    rangeAnnounced.value = announce ? `Now showing ${rangeText.value}` : ''
+    rangeAnnounced.value = announce ? t('activity.timeline.nowShowing', { range: rangeText.value }) : ''
     // Bodies belong to the answer they were read with: the core may have
     // masked a response since. The rows that are open are read again.
     bodiesEpoch++
@@ -557,7 +559,7 @@ async function load(): Promise<void> {
       error.value = ''
     } else {
       notFound.value = false
-      error.value = err instanceof Error && err.message ? err.message : 'Failed to load the timeline'
+      error.value = err instanceof Error && err.message ? err.message : t('activity.timeline.loadFailed')
     }
   } finally {
     if (seq === loadSeq) loading.value = false
@@ -702,8 +704,12 @@ const navigation = computed(() =>
 
 const rangeText = computed(() => {
   const rows = page.value?.rows ?? []
-  if (rows.length === 0) return `0 of ${page.value?.total_rows ?? 0} rows`
-  return `rows ${rows[0].index + 1}–${rows[rows.length - 1].index + 1} of ${page.value!.total_rows}`
+  if (rows.length === 0) return t('activity.timeline.range.zero', { total: page.value?.total_rows ?? 0 })
+  return t('activity.timeline.range.span', {
+    from: rows[0].index + 1,
+    to: rows[rows.length - 1].index + 1,
+    total: page.value!.total_rows,
+  })
 })
 
 // ---- session facts ---------------------------------------------------------
@@ -713,8 +719,8 @@ interface Fact { label: string; value: string; note?: string; to?: RouteLocation
 /** The summary tells this many connections apart and stops counting there. */
 function connectionsText(count: number | undefined): string | undefined {
   if (!count) return undefined
-  if (count >= WORK_SESSION_CONNECTIONS_COUNTED) return `${WORK_SESSION_CONNECTIONS_COUNTED} or more connections`
-  return `${count} ${count === 1 ? 'connection' : 'connections'}`
+  if (count >= WORK_SESSION_CONNECTIONS_COUNTED) return t('activity.timeline.connections.orMore', { n: WORK_SESSION_CONNECTIONS_COUNTED })
+  return t('activity.timeline.connections.count', { count }, count)
 }
 
 const facts = computed<Fact[]>(() => {
@@ -726,51 +732,51 @@ const facts = computed<Fact[]>(() => {
   // apply to a timeline and must not narrow the page it leads to.
   const isTenant = authStore.principalKind === 'tenant'
   out.push(token
-    ? { label: 'Agent token', value: token, to: isTenant ? { path: '/my/tokens' } : scopeQuery.linkTo('tokens', { token, profile: '', client: '' }) }
-    : { label: 'Agent token', value: '—' })
+    ? { label: t('activity.timeline.facts.agentToken'), value: token, to: isTenant ? { path: '/my/tokens' } : scopeQuery.linkTo('tokens', { token, profile: '', client: '' }) }
+    : { label: t('activity.timeline.facts.agentToken'), value: '—' })
   if (s.client_id) {
     out.push({
-      label: 'Client',
+      label: t('activity.timeline.facts.client'),
       value: valueLabel('client', s.client_id),
-      note: s.client_name ? `~${s.client_name} (reported)` : undefined,
+      note: s.client_name ? t('activity.attribution.reported', { name: s.client_name }) : undefined,
       to: isTenant ? undefined : scopeQuery.linkTo('clients', { client: s.client_id, profile: '', token: '' }),
     })
   } else {
     // No client: the surface below says how the calls came in, once. A name
     // alone is what the caller said about itself, marked as in the Calls view.
-    out.push({ label: 'Client', value: s.client_name ? `~${s.client_name} (reported)` : '—' })
+    out.push({ label: t('activity.timeline.facts.client'), value: s.client_name ? t('activity.attribution.reported', { name: s.client_name }) : '—' })
   }
-  out.push({ label: 'Project', value: s.project_name || '—' })
-  if (s.run_name) out.push({ label: 'Run', value: s.run_name })
-  if (s.surface) out.push({ label: 'Surface', value: s.surface })
+  out.push({ label: t('activity.timeline.facts.project'), value: s.project_name || '—' })
+  if (s.run_name) out.push({ label: t('activity.timeline.facts.run'), value: s.run_name })
+  if (s.surface) out.push({ label: t('activity.timeline.facts.surface'), value: s.surface })
   // Administrators only: absent for a scoped caller.
   if (s.profile) {
     const source = profileSourceLabel(s.profile_source)
-    out.push({ label: 'Profile', value: profiles.titleFor(s.profile), note: source || undefined, to: profileEditorLink(s.profile) })
+    out.push({ label: t('activity.timeline.facts.profile'), value: profiles.titleFor(s.profile), note: source || undefined, to: profileEditorLink(s.profile) })
   }
-  out.push({ label: 'Started', value: formatDateTimeMillis(s.started_at) })
+  out.push({ label: t('activity.timeline.facts.started'), value: formatDateTimeMillis(s.started_at) })
   out.push(s.ended_at
-    ? { label: 'Ended', value: formatDateTimeMillis(s.ended_at) }
-    : { label: 'Last activity', value: formatDateTimeMillis(s.last_activity_at) })
+    ? { label: t('activity.timeline.facts.ended'), value: formatDateTimeMillis(s.ended_at) }
+    : { label: t('activity.timeline.facts.lastActivity'), value: formatDateTimeMillis(s.last_activity_at) })
   out.push({
-    label: 'Duration',
+    label: t('activity.timeline.facts.duration'),
     value: formatSessionDuration(s.duration_ms),
     note: connectionsText(s.connection_count),
   })
-  out.push({ label: 'Calls', value: String(s.attempts) })
+  out.push({ label: t('activity.timeline.facts.calls'), value: String(s.attempts) })
   out.push({
-    label: 'Failures',
+    label: t('activity.timeline.facts.failures'),
     value: String(s.failures),
-    note: s.policy_blocks > 0 ? `${s.policy_blocks} blocked` : undefined,
+    note: s.policy_blocks > 0 ? t('activity.sessionsPanel.blockedCount', { count: s.policy_blocks }, s.policy_blocks) : undefined,
   })
   // Lifetime facts: they stay when retention has removed the failed rows.
-  if (s.first_failure_at) out.push({ label: 'First failure', value: formatDateTimeMillis(s.first_failure_at) })
+  if (s.first_failure_at) out.push({ label: t('activity.timeline.facts.firstFailure'), value: formatDateTimeMillis(s.first_failure_at) })
   if (s.last_failure) {
     const f = s.last_failure
     const where = f.server && f.tool ? `${f.server}:${f.tool}` : (f.tool || f.server || '')
-    const why = f.reason || (f.policy_block ? 'Blocked by MCPProxy' : '')
+    const why = f.reason || (f.policy_block ? t('activity.sessionsPanel.reason.blocked') : '')
     out.push({
-      label: 'Last failure',
+      label: t('activity.timeline.facts.lastFailure'),
       value: formatDateTimeMillis(f.at),
       note: [why, f.error_class, f.error_code, where].filter(Boolean).join(' · ') || undefined,
     })
@@ -788,7 +794,7 @@ const callsLink = computed(() =>
 
 const scopeNote = computed(() => {
   const applied = scopeQuery.chips.value.some(chip => chip.name === 'profile' || chip.name === 'client' || chip.name === 'token')
-  return applied ? 'The profile, client and token filters of the page are not applied to this timeline.' : ''
+  return applied ? t('activity.timeline.scopeNote') : ''
 })
 
 // ---- rows ------------------------------------------------------------------
@@ -833,9 +839,9 @@ function kindLabel(row: WorkSessionTimelineRow): string {
     case 'internal_call':
       // A call_tool_* row named by the tool it called reads like that call.
       if (isCallToolMirror(row.activity) && toolLabel(row).includes(':')) return ''
-      return row.activity?.server_name ? `built-in tool · ${row.activity.server_name}` : 'built-in tool'
-    case 'policy_decision': return 'policy decision'
-    case 'prompt': return 'prompt'
+      return row.activity?.server_name ? t('activity.timeline.kind.builtInWith', { server: row.activity.server_name }) : t('activity.timeline.kind.builtIn')
+    case 'policy_decision': return t('activity.timeline.kind.policyDecision')
+    case 'prompt': return t('activity.timeline.kind.prompt')
     default: return row.activity ? formatType(row.activity.type) : ''
   }
 }
@@ -891,10 +897,10 @@ function rowStatus(a: ActivityRecord | undefined | null): string {
 }
 
 function resultLabel(row: WorkSessionTimelineRow): string {
-  if (row.kind === 'upstream_event') return isRecoveryEvent(row.activity) ? 'Recovered' : 'Event'
+  if (row.kind === 'upstream_event') return isRecoveryEvent(row.activity) ? t('activity.timeline.result.recovered') : t('activity.timeline.result.event')
   // A call shed by a limit is counted with the policy blocks, but its
   // recorded result is "rejected": the row says what its details say.
-  if (row.policy_block && row.activity?.status !== 'rejected') return 'Blocked'
+  if (row.policy_block && row.activity?.status !== 'rejected') return t('activity.timeline.result.blocked')
   return row.activity ? statusPresentation(rowStatus(row.activity)).label : ''
 }
 
@@ -932,39 +938,39 @@ function detailFacts(row: WorkSessionTimelineRow): { label: string; value: strin
   const a = row.activity
   if (!a) return []
   const out: { label: string; value: string }[] = [
-    { label: 'Time', value: formatDateTimeMillis(row.at) },
-    { label: 'Type', value: formatType(a.type) },
-    { label: 'Status', value: statusPresentation(rowStatus(a)).label },
+    { label: t('activity.timeline.details.time'), value: formatDateTimeMillis(row.at) },
+    { label: t('activity.timeline.details.type'), value: formatType(a.type) },
+    { label: t('activity.timeline.details.status'), value: statusPresentation(rowStatus(a)).label },
   ]
   // A refused call has no class of its own in the stored row; the session
   // summary files it under proxy_policy, so the row carries that name too.
   const errorClass = a.error_class || (row.policy_block ? 'proxy_policy' : '')
-  if (errorClass) out.push({ label: 'Error class', value: errorClass })
-  if (row.kind !== 'upstream_event' && eventCode(row)) out.push({ label: 'Error code', value: eventCode(row) })
+  if (errorClass) out.push({ label: t('activity.timeline.details.errorClass'), value: errorClass })
+  if (row.kind !== 'upstream_event' && eventCode(row)) out.push({ label: t('activity.timeline.details.errorCode'), value: eventCode(row) })
   // The Duration column folds away below sm; the details always have it.
-  if (durationText(row)) out.push({ label: 'Duration', value: durationText(row) })
+  if (durationText(row)) out.push({ label: t('activity.timeline.details.duration'), value: durationText(row) })
   // The call_tool_* variant that carried the call, and how long that call
   // took end to end (the time the agent waited), next to the upstream time.
   // The body read may bring a call_tool_* row the page did not have yet.
   const carrier = callToolCarrier(a, bodyState(row)?.callTool ?? row.call_tool)
   if (carrier) {
-    out.push({ label: 'Called through', value: carrier.variant })
-    if (carrier.endToEndMs !== undefined) out.push({ label: 'End to end', value: formatDuration(carrier.endToEndMs) })
+    out.push({ label: t('activity.timeline.details.calledThrough'), value: carrier.variant })
+    if (carrier.endToEndMs !== undefined) out.push({ label: t('activity.timeline.details.endToEnd'), value: formatDuration(carrier.endToEndMs) })
   }
-  if (a.fault_domain) out.push({ label: 'Fault', value: a.fault_domain })
-  if (a.upstream_http_status) out.push({ label: 'Upstream HTTP status', value: String(a.upstream_http_status) })
-  if (a.block_reason) out.push({ label: 'Block reason', value: a.block_reason })
+  if (a.fault_domain) out.push({ label: t('activity.timeline.details.fault'), value: a.fault_domain })
+  if (a.upstream_http_status) out.push({ label: t('activity.timeline.details.upstreamHttpStatus'), value: String(a.upstream_http_status) })
+  if (a.block_reason) out.push({ label: t('activity.timeline.details.blockReason'), value: a.block_reason })
   if (row.kind === 'upstream_event') {
-    if (typeof a.metadata?.kind === 'string') out.push({ label: 'Event', value: a.metadata.kind })
-    if (eventCode(row)) out.push({ label: 'Code', value: eventCode(row) })
+    if (typeof a.metadata?.kind === 'string') out.push({ label: t('activity.timeline.details.event'), value: a.metadata.kind })
+    if (eventCode(row)) out.push({ label: t('activity.timeline.details.code'), value: eventCode(row) })
     if (eventCount(row) > 1) {
-      out.push({ label: 'Repeats', value: String(eventCount(row)) })
-      if (a.metadata?.first_at) out.push({ label: 'First at', value: formatDateTimeMillis(a.metadata.first_at) })
-      if (a.metadata?.last_at) out.push({ label: 'Last at', value: formatDateTimeMillis(a.metadata.last_at) })
+      out.push({ label: t('activity.timeline.details.repeats'), value: String(eventCount(row)) })
+      if (a.metadata?.first_at) out.push({ label: t('activity.timeline.details.firstAt'), value: formatDateTimeMillis(a.metadata.first_at) })
+      if (a.metadata?.last_at) out.push({ label: t('activity.timeline.details.lastAt'), value: formatDateTimeMillis(a.metadata.last_at) })
     }
   }
-  if (a.request_id) out.push({ label: 'Request id', value: a.request_id })
-  out.push({ label: 'Row id', value: a.id })
+  if (a.request_id) out.push({ label: t('activity.timeline.details.requestId'), value: a.request_id })
+  out.push({ label: t('activity.timeline.details.rowId'), value: a.id })
   return out
 }
 
@@ -1012,8 +1018,8 @@ async function loadBodies(row: WorkSessionTimelineRow): Promise<void> {
     // A call_tool_* row shown on its own when the page was read may since have
     // been folded into its call's row (pairing at start).
     const folded = !fresh && response?.rows?.some(r => r.call_tool?.id === id)
-    if (folded) bodies.set(key, { loading: false, error: 'This row is now part of its call\'s row. Refresh to see it.' })
-    else if (!fresh?.activity) bodies.set(key, { loading: false, error: 'This row is no longer in this timeline.' })
+    if (folded) bodies.set(key, { loading: false, error: t('activity.timeline.bodies.folded') })
+    else if (!fresh?.activity) bodies.set(key, { loading: false, error: t('activity.timeline.bodies.gone') })
     // Retention may have removed the bodies since the page was read.
     else if (fresh.bodies_removed && !hasBody(fresh.call_tool)) bodies.set(key, { loading: false, removed: true })
     else bodies.set(key, { loading: false, record: fresh.activity, callTool: fresh.call_tool, removed: fresh.bodies_removed, callToolRemoved: fresh.call_tool_bodies_removed })
@@ -1022,8 +1028,8 @@ async function loadBodies(row: WorkSessionTimelineRow): Promise<void> {
     bodies.set(key, {
       loading: false,
       error: statusOf(err) === 400 || statusOf(err) === 404
-        ? 'This row is no longer in this timeline.'
-        : (err instanceof Error && err.message ? err.message : 'Failed to load the arguments and response'),
+        ? t('activity.timeline.bodies.gone')
+        : (err instanceof Error && err.message ? err.message : t('activity.timeline.bodies.loadFailed')),
     })
   }
 }

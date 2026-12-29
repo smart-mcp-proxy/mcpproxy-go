@@ -65,7 +65,12 @@ describe('Settings naming (Spec 109 FR-056)', () => {
     // Spec 109-i: sidebar names live in navigation/navModel.ts (one model
     // read by the sidebar, the "+ Add" menu and the command palette).
     const src = readFileSync(resolve(__dirname, '../../src/navigation/navModel.ts'), 'utf-8')
-    expect(src).toMatch(/id: 'settings', label: 'Settings'/)
+    // The label is a getter over the `nav` catalog now; the entry stays
+    // identified as `settings` and still resolves to "Settings".
+    expect(src).toMatch(/id: 'settings'/)
+    expect(src).toMatch(/t\('nav\.settings'\)/)
+    const catalog = JSON.parse(readFileSync(resolve(__dirname, '../../src/locales/en/nav.json'), 'utf-8'))
+    expect(catalog.settings).toBe('Settings')
     expect(src).not.toMatch(/Configuration/)
   })
 

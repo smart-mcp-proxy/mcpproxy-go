@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, reactive, ref } from 'vue'
 import api from '@/services/api'
+import { i18n } from '@/i18n'
 import type { ClientPresence, ClientWarning, RoutingInfo } from '@/types/api'
 
 // Spec 108-f: a binding changed (any surface). Like profiles.changed it is an
@@ -121,7 +122,7 @@ export const useClientsStore = defineStore('clients', () => {
       rememberRosterCredentials(clientResponse.data.clients)
       warnings.value = clientResponse.data.warnings ?? []
       detailLoaded.clear()
-    } else error.value = clientResponse.error || 'Unable to load clients'
+    } else error.value = clientResponse.error || i18n.global.t('errors.clients.loadFailed')
     loading.value = false
   }
 
