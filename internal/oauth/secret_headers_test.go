@@ -88,3 +88,45 @@ func TestSecretHeaders_ScrubsAValueCutAtTheBodyLimit(t *testing.T) {
 	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"hidden77"))
 	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"abcdefghi"), "a shorter value must not split a cut longer one")
 }
+
+func TestSecretHeaders_ScrubsOverlappingValuesAtTheBodyLimit(t *testing.T) {
+	// Two secrets that both have partial prefixes at the 64 KiB cut. A single
+	// pass only strips the last one; the loop is needed to remove the earlier
+	// one that is left exposed after the first strip.
+	s := NewSecretHeaders(map[string][]string{"X-A": {"AAAAAAAA"}, "X-B": {"BBBBBBBB"}})
+	filler := strings.Repeat("x", secretHeaderCutAt-14)
+	// 7 B's followed by 7 A's: both secrets are present but truncated.
+	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"BBBBBBB"+"AAAAAAA"))
+	// Same but with the order reversed.
+	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"AAAAAAA"+"BBBBBBB"))
+}
+
+func TestSecretHeaders_ScrubsAValueSplitByALongerCutOne(t *testing.T) {
+	// The whole of the first value is in the text and its end is also the
+	// start of the second, which the body limit cut. Removing the cut value
+	// splits the first one, so its start has to go too.
+	s := NewSecretHeaders(map[string][]string{"X-A": {"AAAAAAAZZZ"}, "X-B": {"QQQQQAAAA"}})
+	filler := strings.Repeat("x", secretHeaderCutAt-12)
+	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"QQQQQ"+"AAAAAAA"))
+}
+
+func TestSecretHeaders_CutScanIsBounded(t *testing.T) {
+	// An upstream controls the body. One made only of a value's first bytes
+	// must not be consumed whole.
+	s := NewSecretHeaders(map[string][]string{"X-A": {"0000ZZZZ"}})
+	out := s.Scrub(strings.Repeat("0", secretHeaderCutAt))
+	assert.Greater(t, len(out), secretHeaderCutAt/2, "the diagnostic must survive")
+	assert.True(t, strings.HasSuffix(out, "[REDACTED]"))
+}
+
+func TestSecretHeaders_ScrubsAValueThatOverlapsItselfAtTheBodyLimit(t *testing.T) {
+	s := NewSecretHeaders(map[string][]string{"X-A": {"ABCDEABCD"}})
+	filler := strings.Repeat("x", secretHeaderCutAt)
+	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"ABCDEABCDE"))
+}
+
+func TestSecretHeaders_ScrubsEveryOccurrenceOfAFieldNameValue(t *testing.T) {
+	s := NewSecretHeaders(map[string][]string{"X-A": {"password"}})
+	assert.Equal(t, "rejected [REDACTED], retry with [REDACTED] or [REDACTED]",
+		s.Scrub("rejected password, retry with password or password"))
+}
