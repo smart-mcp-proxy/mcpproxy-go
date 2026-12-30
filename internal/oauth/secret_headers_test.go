@@ -118,3 +118,15 @@ func TestSecretHeaders_CutScanIsBounded(t *testing.T) {
 	assert.Greater(t, len(out), secretHeaderCutAt/2, "the diagnostic must survive")
 	assert.True(t, strings.HasSuffix(out, "[REDACTED]"))
 }
+
+func TestSecretHeaders_ScrubsAValueThatOverlapsItselfAtTheBodyLimit(t *testing.T) {
+	s := NewSecretHeaders(map[string][]string{"X-A": {"ABCDEABCD"}})
+	filler := strings.Repeat("x", secretHeaderCutAt)
+	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"ABCDEABCDE"))
+}
+
+func TestSecretHeaders_ScrubsEveryOccurrenceOfAFieldNameValue(t *testing.T) {
+	s := NewSecretHeaders(map[string][]string{"X-A": {"password"}})
+	assert.Equal(t, "rejected [REDACTED], retry with [REDACTED] or [REDACTED]",
+		s.Scrub("rejected password, retry with password or password"))
+}

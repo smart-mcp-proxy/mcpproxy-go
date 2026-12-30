@@ -138,7 +138,7 @@ func (s *SecretHeaders) scrubFieldNames(text string) string {
 	for _, name := range s.fieldNames {
 		var out strings.Builder
 		rest := text
-		for pass := 0; pass < len(s.forms); pass++ {
+		for {
 			i := strings.Index(rest, name)
 			if i < 0 {
 				break
@@ -180,10 +180,11 @@ func (s *SecretHeaders) Scrub(text string) string {
 		// pass removes only the longest cut value; where that value overlapped
 		// a second one, the start of the second is now what the text ends
 		// with, and the replacer below no longer finds it whole. The passes
-		// are bounded by the number of forms: the upstream writes this text,
-		// and an unbounded loop would let it both spend CPU on a body made of
-		// repeated prefixes and erase the whole diagnostic.
-		for pass := 0; pass < len(s.forms); pass++ {
+		// are bounded by the number of forms, plus one for a value that overlaps
+		// itself: the upstream writes this text, and an unbounded loop would
+		// let it both spend CPU on a body made of repeated prefixes and erase
+		// the whole diagnostic.
+		for pass := 0; pass <= len(s.forms); pass++ {
 			cut := 0
 			for _, form := range s.forms {
 				for n := min(len(form), len(text)); n >= minSecretHeaderScrubLen && n > cut; n-- {
