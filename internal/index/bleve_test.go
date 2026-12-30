@@ -989,7 +989,12 @@ func TestManager_ForProfileAfterCloseReturnsError(t *testing.T) {
 func TestBleveIndex_GetAllIndexedServerNames_CachesUntilMutation(t *testing.T) {
 	idx, err := NewBleveIndex(t.TempDir(), zap.NewNop())
 	require.NoError(t, err)
-	defer func() { _ = idx.Close() }()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = idx.Close()
+		}
+	}()
 
 	require.NoError(t, idx.IndexTool(&config.ToolMetadata{
 		Name:        "alpha:t1",
@@ -1040,6 +1045,13 @@ func TestBleveIndex_GetAllIndexedServerNames_CachesUntilMutation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, names)
 	assert.Equal(t, int64(4), idx.facetScanCount.Load())
+
+	// Close invalidates the cache so a retained handle reports a closed index
+	// instead of serving cached names.
+	require.NoError(t, idx.Close())
+	closed = true
+	_, err = idx.GetAllIndexedServerNames()
+	assert.Error(t, err, "GetAllIndexedServerNames after Close must not serve stale cached results")
 }
 
 func TestManager_RebuildProfileFromSharedFiltered_PurgesServerUnadmittedMidRebuild(t *testing.T) {

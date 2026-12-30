@@ -526,10 +526,11 @@ func TestCaptureSnapLock_PrunesEntriesWhenUnused(t *testing.T) {
 }
 
 // Issue #2498 (purge order + test gap): if purging a per-profile index fails,
-// cleanupOrphanedIndexEntries must keep the shared index documents as the
-// orphan marker so a subsequent sweep still discovers the server and cleans
-// both the profile index and the shared index.
-func TestCleanupOrphanedIndexEntries_ProfilePurgeFailureRetainsSharedMarkerForRetry(t *testing.T) {
+// cleanupOrphanedIndexEntries must still delete the server's shared-index
+// documents (so quarantine enforcement on retrieve_tools is never weakened)
+// while recording the server in pendingProfilePurges so a subsequent sweep
+// retries and cleans up the leftover profile copies.
+func TestCleanupOrphanedIndexEntries_ProfilePurgeFailureDeletesSharedAndRetriesProfile(t *testing.T) {
 	rt, _ := newSpec116Runtime(t, func(c *config.Config) {
 		c.Profiles = []config.ProfileConfig{
 			{Name: "alpha", Servers: []string{"kept", "quarantined"}},
@@ -562,30 +563,65 @@ func TestCleanupOrphanedIndexEntries_ProfilePurgeFailureRetainsSharedMarkerForRe
 
 	rt.cleanupOrphanedIndexEntries()
 
-	// Shared docs must still exist as the marker so the next sweep finds the orphan.
+	// Shared docs must be deleted immediately even when the profile purge fails.
 	sharedAfterFail, err := rt.indexManager.GetToolsByServer("quarantined")
 	require.NoError(t, err)
-	assert.Len(t, sharedAfterFail, 2, "shared docs must be retained when profile purge fails")
+	assert.Empty(t, sharedAfterFail, "shared docs must be deleted even when profile purge fails")
 
 	profAfterFail, err := pm.GetToolsByServer("quarantined")
 	require.NoError(t, err)
 	assert.Len(t, profAfterFail, 2, "profile docs remain until the failing profile recovers")
+	assert.Equal(t, []string{"quarantined"}, rt.snapshotPendingProfilePurges(), "failed profile purge must be tracked for retry")
 
-	// Second sweep after recovery: both profile and shared docs must be purged.
+	// Second sweep after recovery: even though shared docs are already gone,
+	// pendingProfilePurges ensures the leftover profile docs are retried and purged.
 	failProfile = false
 	rt.cleanupOrphanedIndexEntries()
 
 	profAfterRetry, err := pm.GetToolsByServer("quarantined")
 	require.NoError(t, err)
 	assert.Empty(t, profAfterRetry, "retry sweep must purge leftover profile docs")
-
-	sharedAfterRetry, err := rt.indexManager.GetToolsByServer("quarantined")
-	require.NoError(t, err)
-	assert.Empty(t, sharedAfterRetry, "retry sweep must purge shared docs after profiles are clean")
+	assert.Empty(t, rt.snapshotPendingProfilePurges(), "pending profile purge marker must be cleared after retry succeeds")
 
 	profKept, err := pm.GetToolsByServer("kept")
 	require.NoError(t, err)
 	assert.Len(t, profKept, 2, "unrelated server tools in profile index must remain")
+}
+
+// Issue #2498 review #2: purging a server from a profile must drop it from
+// profileMembership so a subsequent reconcileProfileIndexes detects the change
+// and rebuilds the profile if the server regains ownership.
+func TestPurgeServerFromProfiles_DropsFromProfileMembershipForReconcile(t *testing.T) {
+	rt, _ := newSpec116Runtime(t, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{
+			{Name: "alpha", Servers: []string{"kept", "rebound"}},
+		}
+	},
+		explicitServer(&config.ServerConfig{Name: "kept", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true}),
+		explicitServer(&config.ServerConfig{Name: "rebound", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true, Quarantined: true}),
+	)
+
+	indexTwoTools(t, rt, "kept")
+	indexTwoTools(t, rt, "rebound")
+
+	pm, err := rt.indexManager.ForProfile("alpha")
+	require.NoError(t, err)
+	require.NoError(t, pm.BatchIndexTools([]*config.ToolMetadata{
+		{Name: "rebound:tool_a", ServerName: "rebound", Description: "a"},
+	}))
+
+	// Pretend profileMembership still listed "rebound" prior to purge.
+	rt.profileIndexMu.Lock()
+	rt.profileMembership["alpha"] = []string{"kept", "rebound"}
+	rt.profileIndexMu.Unlock()
+
+	skipped, err := rt.purgeServerFromProfiles("rebound")
+	require.NoError(t, err)
+	assert.False(t, skipped)
+
+	rt.profileIndexMu.Lock()
+	assert.Equal(t, []string{"kept"}, rt.profileMembership["alpha"], "purged server must be removed from profileMembership")
+	rt.profileIndexMu.Unlock()
 }
 
 // Issue #2498 (purge order): cleanupOrphanedIndexEntries must purge per-profile

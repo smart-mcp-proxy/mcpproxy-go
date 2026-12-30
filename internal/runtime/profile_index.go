@@ -147,11 +147,15 @@ func (r *Runtime) purgeServerFromProfiles(serverName string) (skipped bool, err 
 			r.profileIndexMu.Lock()
 			pm, openErr := r.indexManager.ForProfile(name)
 			var (
-				more   bool
-				delErr error
+				deleted int
+				more    bool
+				delErr  error
 			)
 			if openErr == nil {
-				_, more, delErr = pm.DeleteServerToolsPage(serverName)
+				deleted, more, delErr = pm.DeleteServerToolsPage(serverName)
+				if deleted > 0 {
+					r.removeFromProfileMembershipLocked(name, serverName)
+				}
 			}
 			r.profileIndexMu.Unlock()
 			unlock()
@@ -272,4 +276,59 @@ func stringSlicesEqual(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// removeFromProfileMembershipLocked drops serverName from r.profileMembership[profile]
+// after a purge page deletes documents from that profile. Caller must hold
+// r.profileIndexMu. This ensures reconcileProfileIndexes detects a membership
+// change and rebuilds the profile if serverName regains ownership later.
+func (r *Runtime) removeFromProfileMembershipLocked(profile, serverName string) {
+	if r.profileMembership == nil {
+		return
+	}
+	prev, ok := r.profileMembership[profile]
+	if !ok || len(prev) == 0 {
+		return
+	}
+	filtered := make([]string, 0, len(prev))
+	changed := false
+	for _, s := range prev {
+		if s == serverName {
+			changed = true
+			continue
+		}
+		filtered = append(filtered, s)
+	}
+	if changed {
+		r.profileMembership[profile] = filtered
+	}
+}
+
+func (r *Runtime) markPendingProfilePurge(serverName string) {
+	r.pendingProfilePurgesMu.Lock()
+	if r.pendingProfilePurges == nil {
+		r.pendingProfilePurges = make(map[string]struct{})
+	}
+	r.pendingProfilePurges[serverName] = struct{}{}
+	r.pendingProfilePurgesMu.Unlock()
+}
+
+func (r *Runtime) clearPendingProfilePurge(serverName string) {
+	r.pendingProfilePurgesMu.Lock()
+	delete(r.pendingProfilePurges, serverName)
+	r.pendingProfilePurgesMu.Unlock()
+}
+
+func (r *Runtime) snapshotPendingProfilePurges() []string {
+	r.pendingProfilePurgesMu.Lock()
+	defer r.pendingProfilePurgesMu.Unlock()
+	if len(r.pendingProfilePurges) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(r.pendingProfilePurges))
+	for name := range r.pendingProfilePurges {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
 }

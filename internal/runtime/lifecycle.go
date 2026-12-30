@@ -3024,19 +3024,40 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 		return
 	}
 
+	// Include servers whose per-profile purge failed on a previous sweep even
+	// though their shared-index documents were already removed (issue #2498).
+	if pending := r.snapshotPendingProfilePurges(); len(pending) > 0 {
+		seen := make(map[string]struct{}, len(orphans))
+		for _, name := range orphans {
+			seen[name] = struct{}{}
+		}
+		for _, name := range pending {
+			if _, ok := seen[name]; !ok {
+				orphans = append(orphans, name)
+				seen[name] = struct{}{}
+			}
+		}
+	}
+
 	var removedCount int
 	for _, indexedServer := range orphans {
 		if h := r.testHooks.beforeOrphanDeleteLock; h != nil {
 			h(indexedServer)
 		}
-		// Purge per-profile indexes FIRST and the shared index LAST (issue #2498).
-		// Keeping the shared documents in place until every profile is clean
-		// preserves the shared index as the orphan marker for later sweeps if a
-		// profile purge fails or stops early, and closes the window where a
-		// profile search can still read documents already removed from shared.
+		// Purge per-profile indexes FIRST and the shared index LAST (issue #2498)
+		// so a profile search cannot read documents already removed from shared.
+		// If a profile purge fails, record the server for retry on the next sweep
+		// and STILL delete from the shared index so quarantine enforcement on
+		// ranked retrieve_tools hits is never weakened by a broken profile.
 		profileSkipped, profileErr := r.purgeServerFromProfiles(indexedServer)
-		if profileSkipped || profileErr != nil {
+		if profileSkipped {
+			r.clearPendingProfilePurge(indexedServer)
 			continue
+		}
+		if profileErr != nil {
+			r.markPendingProfilePurge(indexedServer)
+		} else {
+			r.clearPendingProfilePurge(indexedServer)
 		}
 
 		// Serialize the re-check and delete against commitDiscoveredTools

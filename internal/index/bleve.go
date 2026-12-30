@@ -653,6 +653,7 @@ func currentIndexMapping() *mapping.IndexMappingImpl {
 
 // Close closes the index
 func (b *BleveIndex) Close() error {
+	b.invalidateServerNamesCache()
 	if b.index == nil {
 		return nil // only after a rebuild whose recovery also failed
 	}
