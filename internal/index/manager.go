@@ -354,28 +354,63 @@ func (m *Manager) ClearAll() error {
 // isolation). Servers with no indexed tools contribute nothing; an empty server
 // list yields an empty profile index.
 func (m *Manager) RebuildProfileFromShared(slug string, servers []string) error {
+	_, err := m.RebuildProfileFromSharedFiltered(slug, servers, nil)
+	return err
+}
+
+// RebuildProfileFromSharedFiltered (re)builds the named profile's index from
+// the shared index while checking admit(server) both before copying each
+// server's tools and after writing the batch. If a server loses ownership
+// mid-rebuild (e.g. a concurrent quarantine commit whose shared purge failed),
+// its copied documents are immediately purged from the profile index and it is
+// omitted from the returned admitted server list (issue #2498).
+func (m *Manager) RebuildProfileFromSharedFiltered(slug string, servers []string, admit func(string) bool) ([]string, error) {
 	pm, err := m.ForProfile(slug)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if err := pm.ClearAll(); err != nil {
-		return fmt.Errorf("failed to clear profile index %q: %w", slug, err)
+		return nil, fmt.Errorf("failed to clear profile index %q: %w", slug, err)
 	}
 
-	var tools []*config.ToolMetadata
+	var (
+		tools    []*config.ToolMetadata
+		admitted []string
+	)
 	for _, srv := range servers {
+		if admit != nil && !admit(srv) {
+			continue
+		}
 		srvTools, err := m.GetToolsByServer(srv)
 		if err != nil {
-			return fmt.Errorf("failed to read shared index for server %q: %w", srv, err)
+			return nil, fmt.Errorf("failed to read shared index for server %q: %w", srv, err)
 		}
+		admitted = append(admitted, srv)
 		tools = append(tools, srvTools...)
 	}
 
-	if len(tools) == 0 {
-		return nil
+	if len(tools) > 0 {
+		if err := pm.BatchIndexTools(tools); err != nil {
+			return nil, err
+		}
 	}
-	return pm.BatchIndexTools(tools)
+
+	if admit != nil && len(admitted) > 0 {
+		kept := make([]string, 0, len(admitted))
+		for _, srv := range admitted {
+			if admit(srv) {
+				kept = append(kept, srv)
+				continue
+			}
+			if err := pm.DeleteServerTools(srv); err != nil {
+				return nil, fmt.Errorf("failed to purge newly unadmitted server %q from profile %q: %w", srv, slug, err)
+			}
+		}
+		admitted = kept
+	}
+
+	return admitted, nil
 }
 
 // DropProfile closes the named profile's index (if open) and removes its on-disk

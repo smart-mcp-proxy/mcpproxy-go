@@ -31,31 +31,33 @@ func profileEffectiveServers(cfg *config.Config) map[string][]string {
 // failed-build servers with leftover shared-index documents are never copied
 // back into a profile index on rebuild. In minimal unit tests without an
 // upstreamManager, quarantined servers are still excluded.
+// isProfileIndexOwner reports whether serverName is currently allowed to appear
+// in per-profile indexes. Evaluated dynamically per server and re-checked after
+// rebuilds so a concurrent quarantine commit cannot slip documents into a
+// profile index (issue #2498).
+func (r *Runtime) isProfileIndexOwner(serverName string) bool {
+	if r.upstreamManager != nil {
+		return r.isIndexOwnerServer(serverName)
+	}
+	cfg := r.Config()
+	if cfg == nil {
+		return true
+	}
+	for _, sc := range cfg.Servers {
+		if sc != nil && sc.Name == serverName && sc.Quarantined {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *Runtime) filterProfileIndexOwners(servers []string) []string {
 	if len(servers) == 0 {
 		return nil
 	}
-	if r.upstreamManager != nil {
-		owned := make([]string, 0, len(servers))
-		for _, s := range servers {
-			if r.isIndexOwnerServer(s) {
-				owned = append(owned, s)
-			}
-		}
-		return owned
-	}
-	cfg := r.Config()
-	quarantined := make(map[string]bool)
-	if cfg != nil {
-		for _, sc := range cfg.Servers {
-			if sc != nil && sc.Quarantined {
-				quarantined[sc.Name] = true
-			}
-		}
-	}
 	owned := make([]string, 0, len(servers))
 	for _, s := range servers {
-		if !quarantined[s] {
+		if r.isProfileIndexOwner(s) {
 			owned = append(owned, s)
 		}
 	}
@@ -83,14 +85,15 @@ func (r *Runtime) reindexAffectedProfiles(serverName string) {
 			continue
 		}
 		owned := r.filterProfileIndexOwners(servers)
-		if err := r.indexManager.RebuildProfileFromShared(name, owned); err != nil {
+		admitted, err := r.indexManager.RebuildProfileFromSharedFiltered(name, owned, r.isProfileIndexOwner)
+		if err != nil {
 			r.logger.Error("Failed to rebuild per-profile index",
 				zap.String("profile", name),
 				zap.String("trigger_server", serverName),
 				zap.Error(err))
 			continue
 		}
-		r.profileMembership[name] = owned
+		r.profileMembership[name] = admitted
 	}
 }
 
@@ -100,9 +103,9 @@ func (r *Runtime) reindexAffectedProfiles(serverName string) {
 // profileIndexMu, matching the commitInventoryAt lock order) so a server that
 // was re-enabled and re-indexed in the meantime never loses fresh profile
 // documents, and lock holds remain bounded to one page.
-func (r *Runtime) purgeServerFromProfiles(serverName string) {
+func (r *Runtime) purgeServerFromProfiles(serverName string) (skipped bool, err error) {
 	if r.indexManager == nil {
-		return
+		return false, nil
 	}
 	candidates := make(map[string]struct{})
 	for name := range profileEffectiveServers(r.Config()) {
@@ -112,7 +115,7 @@ func (r *Runtime) purgeServerFromProfiles(serverName string) {
 		candidates[slug] = struct{}{}
 	}
 	if len(candidates) == 0 {
-		return
+		return false, nil
 	}
 	slugs := make([]string, 0, len(candidates))
 	for name := range candidates {
@@ -120,33 +123,54 @@ func (r *Runtime) purgeServerFromProfiles(serverName string) {
 	}
 	sort.Strings(slugs)
 
+	var firstErr error
 	for _, name := range slugs {
 		for {
 			unlock := r.lockCaptureSnap(serverName)
 			if r.disableOrphanCleanup.Load() || (r.upstreamManager != nil && r.isIndexOwnerServer(serverName)) {
 				unlock()
-				return
+				return true, nil
+			}
+			if h := r.testHooks.beforeOrphanProfilePurge; h != nil {
+				if hookErr := h(name, serverName); hookErr != nil {
+					unlock()
+					r.logger.Warn("Failed to purge server tools from per-profile index",
+						zap.String("profile", name),
+						zap.String("server", serverName),
+						zap.Error(hookErr))
+					if firstErr == nil {
+						firstErr = hookErr
+					}
+					break
+				}
 			}
 			r.profileIndexMu.Lock()
 			pm, openErr := r.indexManager.ForProfile(name)
 			var (
-				more   bool
-				delErr error
+				deleted int
+				more    bool
+				delErr  error
 			)
 			if openErr == nil {
-				_, more, delErr = pm.DeleteServerToolsPage(serverName)
+				deleted, more, delErr = pm.DeleteServerToolsPage(serverName)
+				if deleted > 0 {
+					r.removeFromProfileMembershipLocked(name, serverName)
+				}
 			}
 			r.profileIndexMu.Unlock()
 			unlock()
 
 			if openErr != nil {
 				if errors.Is(openErr, index.ErrManagerClosed) {
-					return
+					return false, openErr
 				}
 				r.logger.Warn("Failed to open per-profile index for server purge",
 					zap.String("profile", name),
 					zap.String("server", serverName),
 					zap.Error(openErr))
+				if firstErr == nil {
+					firstErr = openErr
+				}
 				break
 			}
 			if delErr != nil {
@@ -154,6 +178,9 @@ func (r *Runtime) purgeServerFromProfiles(serverName string) {
 					zap.String("profile", name),
 					zap.String("server", serverName),
 					zap.Error(delErr))
+				if firstErr == nil {
+					firstErr = delErr
+				}
 				break
 			}
 			if !more {
@@ -161,6 +188,7 @@ func (r *Runtime) purgeServerFromProfiles(serverName string) {
 			}
 		}
 	}
+	return false, firstErr
 }
 
 // profileIndexInputsChanged reports whether an applied change set touched a
@@ -192,13 +220,14 @@ func (r *Runtime) reconcileProfileIndexes() {
 		if prev, existed := r.profileMembership[name]; existed && stringSlicesEqual(prev, owned) {
 			continue
 		}
-		if err := r.indexManager.RebuildProfileFromShared(name, owned); err != nil {
+		admitted, err := r.indexManager.RebuildProfileFromSharedFiltered(name, owned, r.isProfileIndexOwner)
+		if err != nil {
 			r.logger.Error("Failed to (re)build per-profile index",
 				zap.String("profile", name),
 				zap.Error(err))
 			continue
 		}
-		r.profileMembership[name] = owned
+		r.profileMembership[name] = admitted
 	}
 
 	// Drop profiles no longer present in config — both those we tracked this run
@@ -247,4 +276,59 @@ func stringSlicesEqual(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// removeFromProfileMembershipLocked drops serverName from r.profileMembership[profile]
+// after a purge page deletes documents from that profile. Caller must hold
+// r.profileIndexMu. This ensures reconcileProfileIndexes detects a membership
+// change and rebuilds the profile if serverName regains ownership later.
+func (r *Runtime) removeFromProfileMembershipLocked(profile, serverName string) {
+	if r.profileMembership == nil {
+		return
+	}
+	prev, ok := r.profileMembership[profile]
+	if !ok || len(prev) == 0 {
+		return
+	}
+	filtered := make([]string, 0, len(prev))
+	changed := false
+	for _, s := range prev {
+		if s == serverName {
+			changed = true
+			continue
+		}
+		filtered = append(filtered, s)
+	}
+	if changed {
+		r.profileMembership[profile] = filtered
+	}
+}
+
+func (r *Runtime) markPendingProfilePurge(serverName string) {
+	r.pendingProfilePurgesMu.Lock()
+	if r.pendingProfilePurges == nil {
+		r.pendingProfilePurges = make(map[string]struct{})
+	}
+	r.pendingProfilePurges[serverName] = struct{}{}
+	r.pendingProfilePurgesMu.Unlock()
+}
+
+func (r *Runtime) clearPendingProfilePurge(serverName string) {
+	r.pendingProfilePurgesMu.Lock()
+	delete(r.pendingProfilePurges, serverName)
+	r.pendingProfilePurgesMu.Unlock()
+}
+
+func (r *Runtime) snapshotPendingProfilePurges() []string {
+	r.pendingProfilePurgesMu.Lock()
+	defer r.pendingProfilePurgesMu.Unlock()
+	if len(r.pendingProfilePurges) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(r.pendingProfilePurges))
+	for name := range r.pendingProfilePurges {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
 }

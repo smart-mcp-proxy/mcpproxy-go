@@ -441,6 +441,12 @@ type Runtime struct {
 	profileIndexMu    sync.Mutex
 	profileMembership map[string][]string
 
+	// Tracks servers whose per-profile purge failed so a subsequent orphan
+	// cleanup sweep retries purging leftover profile copies even after the
+	// server's shared-index documents have already been deleted (issue #2498).
+	pendingProfilePurgesMu sync.Mutex
+	pendingProfilePurges   map[string]struct{}
+
 	// Schema v3 (telemetry): time-cached Docker daemon availability. The
 	// probe has a 2s `docker info` cost, so we don't want to run it on every
 	// heartbeat — but we also can't memoize it for the whole process lifetime:

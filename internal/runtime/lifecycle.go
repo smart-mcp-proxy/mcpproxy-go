@@ -3024,11 +3024,42 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 		return
 	}
 
+	// Include servers whose per-profile purge failed on a previous sweep even
+	// though their shared-index documents were already removed (issue #2498).
+	if pending := r.snapshotPendingProfilePurges(); len(pending) > 0 {
+		seen := make(map[string]struct{}, len(orphans))
+		for _, name := range orphans {
+			seen[name] = struct{}{}
+		}
+		for _, name := range pending {
+			if _, ok := seen[name]; !ok {
+				orphans = append(orphans, name)
+				seen[name] = struct{}{}
+			}
+		}
+	}
+
 	var removedCount int
 	for _, indexedServer := range orphans {
 		if h := r.testHooks.beforeOrphanDeleteLock; h != nil {
 			h(indexedServer)
 		}
+		// Purge per-profile indexes FIRST and the shared index LAST (issue #2498)
+		// so a profile search cannot read documents already removed from shared.
+		// If a profile purge fails, record the server for retry on the next sweep
+		// and STILL delete from the shared index so quarantine enforcement on
+		// ranked retrieve_tools hits is never weakened by a broken profile.
+		profileSkipped, profileErr := r.purgeServerFromProfiles(indexedServer)
+		if profileSkipped {
+			r.clearPendingProfilePurge(indexedServer)
+			continue
+		}
+		if profileErr != nil {
+			r.markPendingProfilePurge(indexedServer)
+		} else {
+			r.clearPendingProfilePurge(indexedServer)
+		}
+
 		// Serialize the re-check and delete against commitDiscoveredTools
 		// (which holds captureSnapLock while indexing) so a corrective commit
 		// that installed a client and indexed tools after findOrphanedIndexServers
@@ -3076,11 +3107,6 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 		} else {
 			removedCount++
 		}
-		// Purge from per-profile indexes directly in bounded pages with an
-		// ownership re-check under captureSnapLock so leftover shared docs
-		// are never copied back and re-enabled servers never lose fresh
-		// profile documents (issue #2478).
-		r.purgeServerFromProfiles(indexedServer)
 	}
 
 	r.logger.Debug("Orphaned index cleanup completed",
