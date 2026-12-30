@@ -51,6 +51,7 @@ func GetOrCreateHMACKey(dataDir string) ([]byte, error) {
 
 	// Try to read existing key
 	if key, ok := readValidHMACKey(keyPath); ok {
+		tightenHMACKeyMode(keyPath)
 		return key, nil
 	}
 

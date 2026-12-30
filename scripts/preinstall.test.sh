@@ -184,6 +184,51 @@ else
     bad "stale reference to packaging/macos/postinstall.sh: $stale"
 fi
 
+# --- 6. postinstall leaves the data dir's file modes alone (#2499) -------------
+# The user-directory step is cut out of postinstall.sh between its markers and
+# run against a fake home: the daemon's 0600 files must keep their mode.
+POST="$ROOT/scripts/postinstall.sh"
+step="$(sed -n '/^# >>> user-config-dir/,/^# <<< user-config-dir/p' "$POST")"
+if [ -z "$step" ]; then
+    bad "postinstall.sh has no user-config-dir section to test"
+else
+    H="$TMP/home"; mkdir -p "$H/.mcpproxy/certs" "$TMP/bundle"
+    echo cfg > "$H/.mcpproxy/mcp_config.json"; chmod 600 "$H/.mcpproxy/mcp_config.json"
+    echo key > "$H/.mcpproxy/.token_key";      chmod 600 "$H/.mcpproxy/.token_key"
+    echo pk  > "$H/.mcpproxy/certs/server.key"; chmod 600 "$H/.mcpproxy/certs/server.key"
+    chmod 700 "$H/.mcpproxy"
+    echo ca > "$TMP/bundle/ca.pem"
+    # GNU first: GNU `stat -f` prints filesystem details before failing, BSD
+    # `stat -c` prints nothing.
+    mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+    ( eval "$step"; setup_user_config_dir "$H" "$TMP/bundle" )
+    for f in mcp_config.json .token_key certs/server.key; do
+        m="$(mode "$H/.mcpproxy/$f")"
+        if [ "$m" = "600" ]; then ok "postinstall keeps $f at 600"; else bad "postinstall changed $f to $m"; fi
+    done
+    m="$(mode "$H/.mcpproxy")"
+    if [ "$m" = "700" ]; then ok "postinstall keeps the data dir at 700"; else bad "postinstall changed the data dir to $m"; fi
+    m="$(mode "$H/.mcpproxy/certs/ca.pem")"
+    if [ "$m" = "644" ]; then ok "postinstall installs ca.pem as 644"; else bad "ca.pem mode is $m"; fi
+    # A first install has no data dir yet: it must not be created world-readable.
+    H2="$TMP/home2"; mkdir -p "$H2"
+    ( eval "$step"; setup_user_config_dir "$H2" "$TMP/bundle" )
+    m="$(mode "$H2/.mcpproxy")"
+    if [ "$m" = "700" ]; then ok "postinstall creates the data dir as 700"; else bad "new data dir mode is $m"; fi
+fi
+if grep -Eq '^[^#]*ch(mod|own) +-R' "$POST"; then
+    bad "postinstall.sh has a recursive chmod or chown again (#2499)"
+else
+    ok "postinstall.sh has no recursive chmod or chown"
+fi
+# Root must not write under the user's home: the step runs through sudo -u, and
+# the function itself never chowns.
+if grep -Eq 'sudo -n -u "\$USER" /bin/bash -c' "$POST" && ! printf '%s' "$step" | grep -Eq '^[^#]*chown'; then
+    ok "postinstall runs the user-directory step as the user"
+else
+    bad "postinstall no longer drops to the user for the user-directory step"
+fi
+
 echo
 echo "passed: $pass  failed: $fail"
 [ "$fail" -eq 0 ]
