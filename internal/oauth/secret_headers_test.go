@@ -100,3 +100,21 @@ func TestSecretHeaders_ScrubsOverlappingValuesAtTheBodyLimit(t *testing.T) {
 	// Same but with the order reversed.
 	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"AAAAAAA"+"BBBBBBB"))
 }
+
+func TestSecretHeaders_ScrubsAValueSplitByALongerCutOne(t *testing.T) {
+	// The whole of the first value is in the text and its end is also the
+	// start of the second, which the body limit cut. Removing the cut value
+	// splits the first one, so its start has to go too.
+	s := NewSecretHeaders(map[string][]string{"X-A": {"AAAAAAAZZZ"}, "X-B": {"QQQQQAAAA"}})
+	filler := strings.Repeat("x", secretHeaderCutAt-12)
+	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"QQQQQ"+"AAAAAAA"))
+}
+
+func TestSecretHeaders_CutScanIsBounded(t *testing.T) {
+	// An upstream controls the body. One made only of a value's first bytes
+	// must not be consumed whole.
+	s := NewSecretHeaders(map[string][]string{"X-A": {"0000ZZZZ"}})
+	out := s.Scrub(strings.Repeat("0", secretHeaderCutAt))
+	assert.Greater(t, len(out), secretHeaderCutAt/2, "the diagnostic must survive")
+	assert.True(t, strings.HasSuffix(out, "[REDACTED]"))
+}
