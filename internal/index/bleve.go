@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/blevesearch/bleve/v2"
@@ -49,6 +52,24 @@ type BleveIndex struct {
 	// searchPageSize bounds a single search page during paginated full scans.
 	// Defaults to defaultSearchPageSize; overridable in tests.
 	searchPageSize int
+
+	// Cached result of GetAllIndexedServerNames, invalidated on any index
+	// mutation so unchanged discovery passes avoid repeating a full facet scan
+	// (issue #2498). serverNamesGen prevents a concurrent in-flight scan from
+	// storing stale results after a mutation.
+	serverNamesMu     sync.Mutex
+	serverNamesGen    uint64
+	serverNamesValid  bool
+	cachedServerNames []string
+	facetScanCount    atomic.Int64
+}
+
+func (b *BleveIndex) invalidateServerNamesCache() {
+	b.serverNamesMu.Lock()
+	b.serverNamesGen++
+	b.serverNamesValid = false
+	b.cachedServerNames = nil
+	b.serverNamesMu.Unlock()
 }
 
 // ToolDocument represents a tool document in the index
@@ -317,6 +338,7 @@ func (b *BleveIndex) RebuildIndex() error {
 		return b.recoverEmpty(tmpPath, err)
 	}
 	b.index = idx
+	b.invalidateServerNamesCache()
 	if err := os.RemoveAll(tmpPath); err != nil {
 		// The swap is complete; the next open removes the leftover.
 		b.logger.Warn("Failed to remove Bleve rebuild directory",
@@ -350,6 +372,7 @@ func (b *BleveIndex) swapInRebuilt(tmpPath string) (bleve.Index, error) {
 // servers reconnect, and returns cause either way.
 func (b *BleveIndex) recoverEmpty(tmpPath string, cause error) error {
 	b.index = nil
+	b.invalidateServerNamesCache()
 	_ = os.RemoveAll(tmpPath)
 	b.logger.Error("Bleve index rebuild failed after the old index was closed; recreating it empty",
 		zap.String("path", b.path), zap.Error(cause))
@@ -778,7 +801,9 @@ func (b *BleveIndex) IndexTool(toolMeta *config.ToolMetadata) error {
 	docID, doc := toolDocument(toolMeta)
 
 	b.logger.Debug("Indexing tool", zap.String("doc_id", docID), zap.String("tool_name", doc.ToolName))
-	return b.index.Index(docID, doc)
+	err := b.index.Index(docID, doc)
+	b.invalidateServerNamesCache()
+	return err
 }
 
 // DeleteTool removes a tool from the index, addressed by its exact raw name.
@@ -786,7 +811,9 @@ func (b *BleveIndex) DeleteTool(serverName, toolName string) error {
 	docID := toolDocID(serverName, toolName)
 
 	b.logger.Debug("Deleting tool from index", zap.String("doc_id", docID))
-	return b.index.Delete(docID)
+	err := b.index.Delete(docID)
+	b.invalidateServerNamesCache()
+	return err
 }
 
 // DeleteServerTools removes all tools from a specific server
@@ -1367,7 +1394,9 @@ func (b *BleveIndex) deleteMatchingPage(query bquery.Query, searchFailure, delet
 	for _, hit := range searchResult.Hits {
 		batch.Delete(hit.ID)
 	}
-	if err := b.index.Batch(batch); err != nil {
+	err = b.index.Batch(batch)
+	b.invalidateServerNamesCache()
+	if err != nil {
 		return 0, false, fmt.Errorf("%s: %w", deleteFailure, err)
 	}
 	more := searchResult.Total > uint64(len(searchResult.Hits)) ||
@@ -1401,7 +1430,9 @@ func (b *BleveIndex) BatchIndex(tools []*config.ToolMetadata) error {
 	}
 
 	b.logger.Debug("Batch indexing tools", zap.Int("count", len(tools)))
-	return b.index.Batch(batch)
+	err := b.index.Batch(batch)
+	b.invalidateServerNamesCache()
+	return err
 }
 
 // GetToolsByServer retrieves all tools from a specific server
@@ -1500,7 +1531,18 @@ func (b *BleveIndex) ScopedDocumentCount(inScope func(serverName string) bool) (
 }
 
 // GetAllIndexedServerNames returns the unique set of server names present in the index.
+// Results are cached until the next index mutation so repeated discovery passes
+// with no index changes avoid running a full facet scan (issue #2498).
 func (b *BleveIndex) GetAllIndexedServerNames() ([]string, error) {
+	b.serverNamesMu.Lock()
+	if b.serverNamesValid {
+		cached := slices.Clone(b.cachedServerNames)
+		b.serverNamesMu.Unlock()
+		return cached, nil
+	}
+	gen := b.serverNamesGen
+	b.serverNamesMu.Unlock()
+
 	// Use a MatchAll query to scan every document, requesting only the server_name field
 	query := bleve.NewMatchAllQuery()
 	searchReq := bleve.NewSearchRequest(query)
@@ -1514,16 +1556,21 @@ func (b *BleveIndex) GetAllIndexedServerNames() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to query indexed server names: %w", err)
 	}
-
-	facetResult, ok := searchResult.Facets["servers"]
-	if !ok {
-		return nil, nil // no facet result means no documents
-	}
+	b.facetScanCount.Add(1)
 
 	var names []string
-	for _, term := range facetResult.Terms.Terms() {
-		names = append(names, term.Term)
+	if facetResult, ok := searchResult.Facets["servers"]; ok {
+		for _, term := range facetResult.Terms.Terms() {
+			names = append(names, term.Term)
+		}
 	}
+
+	b.serverNamesMu.Lock()
+	if b.serverNamesGen == gen {
+		b.cachedServerNames = slices.Clone(names)
+		b.serverNamesValid = true
+	}
+	b.serverNamesMu.Unlock()
 
 	b.logger.Debug("Retrieved indexed server names",
 		zap.Int("count", len(names)))

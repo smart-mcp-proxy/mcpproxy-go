@@ -985,3 +985,96 @@ func TestManager_ForProfileAfterCloseReturnsError(t *testing.T) {
 	assert.ErrorIs(t, err, ErrManagerClosed)
 	assert.Nil(t, pm)
 }
+
+func TestBleveIndex_GetAllIndexedServerNames_CachesUntilMutation(t *testing.T) {
+	idx, err := NewBleveIndex(t.TempDir(), zap.NewNop())
+	require.NoError(t, err)
+	defer func() { _ = idx.Close() }()
+
+	require.NoError(t, idx.IndexTool(&config.ToolMetadata{
+		Name:        "alpha:t1",
+		ServerName:  "alpha",
+		Description: "tool 1",
+	}))
+
+	names, err := idx.GetAllIndexedServerNames()
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"alpha"}, names)
+	assert.Equal(t, int64(1), idx.facetScanCount.Load(), "first call runs a facet scan")
+
+	// Repeated calls with no index mutations must hit the cache.
+	names, err = idx.GetAllIndexedServerNames()
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"alpha"}, names)
+	assert.Equal(t, int64(1), idx.facetScanCount.Load(), "unchanged index must reuse cached server names")
+
+	// Mutating the returned slice must not corrupt the cached slice.
+	names[0] = "mutated"
+	names2, err := idx.GetAllIndexedServerNames()
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"alpha"}, names2)
+	assert.Equal(t, int64(1), idx.facetScanCount.Load())
+
+	// BatchIndex invalidates the cache.
+	require.NoError(t, idx.BatchIndex([]*config.ToolMetadata{
+		{Name: "t1", ServerName: "beta", Description: "tool b1"},
+	}))
+	names, err = idx.GetAllIndexedServerNames()
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"alpha", "beta"}, names)
+	assert.Equal(t, int64(2), idx.facetScanCount.Load())
+
+	// DeleteServerToolsPage invalidates the cache.
+	deleted, more, err := idx.DeleteServerToolsPage("alpha")
+	require.NoError(t, err)
+	assert.Equal(t, 1, deleted)
+	assert.False(t, more)
+	names, err = idx.GetAllIndexedServerNames()
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"beta"}, names)
+	assert.Equal(t, int64(3), idx.facetScanCount.Load())
+
+	// DeleteTool invalidates the cache.
+	require.NoError(t, idx.DeleteTool("beta", "t1"))
+	names, err = idx.GetAllIndexedServerNames()
+	require.NoError(t, err)
+	assert.Empty(t, names)
+	assert.Equal(t, int64(4), idx.facetScanCount.Load())
+}
+
+func TestManager_RebuildProfileFromSharedFiltered_PurgesServerUnadmittedMidRebuild(t *testing.T) {
+	mgr, err := NewManager(t.TempDir(), zap.NewNop())
+	require.NoError(t, err)
+	defer func() { _ = mgr.Close() }()
+
+	require.NoError(t, mgr.BatchIndexTools([]*config.ToolMetadata{
+		{Name: "kept:t1", ServerName: "kept", Description: "kept tool"},
+		{Name: "raced:t1", ServerName: "raced", Description: "quarantined mid-rebuild"},
+	}))
+
+	// Simulate "raced" losing ownership (e.g. a quarantine commit whose shared
+	// purge failed) after the pre-copy check admitted it and before post-write
+	// verification runs.
+	racedChecks := 0
+	admitted, err := mgr.RebuildProfileFromSharedFiltered("alpha", []string{"kept", "raced"}, func(srv string) bool {
+		if srv == "raced" {
+			racedChecks++
+			return racedChecks == 1
+		}
+		return true
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"kept"}, admitted)
+	assert.Equal(t, 2, racedChecks, "predicate must be checked both before copy and after batch write")
+
+	pm, err := mgr.ForProfile("alpha")
+	require.NoError(t, err)
+
+	racedTools, err := pm.GetToolsByServer("raced")
+	require.NoError(t, err)
+	assert.Empty(t, racedTools, "server unadmitted mid-rebuild must be purged from profile index")
+
+	keptTools, err := pm.GetToolsByServer("kept")
+	require.NoError(t, err)
+	assert.Len(t, keptTools, 1)
+}

@@ -3029,6 +3029,16 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 		if h := r.testHooks.beforeOrphanDeleteLock; h != nil {
 			h(indexedServer)
 		}
+		// Purge per-profile indexes FIRST and the shared index LAST (issue #2498).
+		// Keeping the shared documents in place until every profile is clean
+		// preserves the shared index as the orphan marker for later sweeps if a
+		// profile purge fails or stops early, and closes the window where a
+		// profile search can still read documents already removed from shared.
+		profileSkipped, profileErr := r.purgeServerFromProfiles(indexedServer)
+		if profileSkipped || profileErr != nil {
+			continue
+		}
+
 		// Serialize the re-check and delete against commitDiscoveredTools
 		// (which holds captureSnapLock while indexing) so a corrective commit
 		// that installed a client and indexed tools after findOrphanedIndexServers
@@ -3076,11 +3086,6 @@ func (r *Runtime) cleanupOrphanedIndexEntries() {
 		} else {
 			removedCount++
 		}
-		// Purge from per-profile indexes directly in bounded pages with an
-		// ownership re-check under captureSnapLock so leftover shared docs
-		// are never copied back and re-enabled servers never lose fresh
-		// profile documents (issue #2478).
-		r.purgeServerFromProfiles(indexedServer)
 	}
 
 	r.logger.Debug("Orphaned index cleanup completed",

@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -522,4 +523,114 @@ func TestCaptureSnapLock_PrunesEntriesWhenUnused(t *testing.T) {
 	}
 	wg.Wait()
 	assert.Equal(t, 0, rt.captureSnapLockCount(), "lock map must prune contended entries once all holders finish")
+}
+
+// Issue #2498 (purge order + test gap): if purging a per-profile index fails,
+// cleanupOrphanedIndexEntries must keep the shared index documents as the
+// orphan marker so a subsequent sweep still discovers the server and cleans
+// both the profile index and the shared index.
+func TestCleanupOrphanedIndexEntries_ProfilePurgeFailureRetainsSharedMarkerForRetry(t *testing.T) {
+	rt, _ := newSpec116Runtime(t, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{
+			{Name: "alpha", Servers: []string{"kept", "quarantined"}},
+		}
+	},
+		explicitServer(&config.ServerConfig{Name: "kept", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true}),
+		explicitServer(&config.ServerConfig{Name: "quarantined", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true, Quarantined: true}),
+	)
+
+	indexTwoTools(t, rt, "kept")
+	indexTwoTools(t, rt, "quarantined")
+	rt.reindexAffectedProfiles("kept")
+
+	pm, err := rt.indexManager.ForProfile("alpha")
+	require.NoError(t, err)
+	require.NoError(t, pm.BatchIndexTools([]*config.ToolMetadata{
+		{Name: "quarantined:tool_a", ServerName: "quarantined", Description: "stale a"},
+		{Name: "quarantined:tool_b", ServerName: "quarantined", Description: "stale b"},
+	}))
+
+	// First sweep: inject a transient profile purge failure.
+	failProfile := true
+	rt.testHooks.beforeOrphanProfilePurge = func(profile, serverName string) error {
+		if failProfile && profile == "alpha" && serverName == "quarantined" {
+			return errors.New("simulated profile write failure")
+		}
+		return nil
+	}
+	t.Cleanup(func() { rt.testHooks.beforeOrphanProfilePurge = nil })
+
+	rt.cleanupOrphanedIndexEntries()
+
+	// Shared docs must still exist as the marker so the next sweep finds the orphan.
+	sharedAfterFail, err := rt.indexManager.GetToolsByServer("quarantined")
+	require.NoError(t, err)
+	assert.Len(t, sharedAfterFail, 2, "shared docs must be retained when profile purge fails")
+
+	profAfterFail, err := pm.GetToolsByServer("quarantined")
+	require.NoError(t, err)
+	assert.Len(t, profAfterFail, 2, "profile docs remain until the failing profile recovers")
+
+	// Second sweep after recovery: both profile and shared docs must be purged.
+	failProfile = false
+	rt.cleanupOrphanedIndexEntries()
+
+	profAfterRetry, err := pm.GetToolsByServer("quarantined")
+	require.NoError(t, err)
+	assert.Empty(t, profAfterRetry, "retry sweep must purge leftover profile docs")
+
+	sharedAfterRetry, err := rt.indexManager.GetToolsByServer("quarantined")
+	require.NoError(t, err)
+	assert.Empty(t, sharedAfterRetry, "retry sweep must purge shared docs after profiles are clean")
+
+	profKept, err := pm.GetToolsByServer("kept")
+	require.NoError(t, err)
+	assert.Len(t, profKept, 2, "unrelated server tools in profile index must remain")
+}
+
+// Issue #2498 (purge order): cleanupOrphanedIndexEntries must purge per-profile
+// indexes before deleting from the shared index so profile searches cannot read
+// documents that were already removed from the shared index.
+func TestCleanupOrphanedIndexEntries_PurgesProfilesBeforeShared(t *testing.T) {
+	rt, _ := newSpec116Runtime(t, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{
+			{Name: "alpha", Servers: []string{"kept", "quarantined"}},
+		}
+	},
+		explicitServer(&config.ServerConfig{Name: "kept", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true}),
+		explicitServer(&config.ServerConfig{Name: "quarantined", URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true, Quarantined: true}),
+	)
+
+	indexTwoTools(t, rt, "kept")
+	indexTwoTools(t, rt, "quarantined")
+	rt.reindexAffectedProfiles("kept")
+
+	pm, err := rt.indexManager.ForProfile("alpha")
+	require.NoError(t, err)
+	require.NoError(t, pm.BatchIndexTools([]*config.ToolMetadata{
+		{Name: "quarantined:tool_a", ServerName: "quarantined", Description: "stale a"},
+	}))
+
+	var events []string
+	rt.testHooks.beforeOrphanProfilePurge = func(profile, serverName string) error {
+		if serverName == "quarantined" {
+			events = append(events, "profile:"+profile)
+		}
+		return nil
+	}
+	rt.testHooks.afterOrphanDeletePage = func(serverName string, deleted int, more bool) {
+		if serverName == "quarantined" {
+			events = append(events, "shared")
+		}
+	}
+	t.Cleanup(func() {
+		rt.testHooks.beforeOrphanProfilePurge = nil
+		rt.testHooks.afterOrphanDeletePage = nil
+	})
+
+	rt.cleanupOrphanedIndexEntries()
+
+	require.GreaterOrEqual(t, len(events), 2)
+	assert.Equal(t, "profile:alpha", events[0], "profile purge must execute before shared delete")
+	assert.Equal(t, "shared", events[len(events)-1], "shared delete must execute after profile purge")
 }
