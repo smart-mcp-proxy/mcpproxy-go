@@ -88,3 +88,15 @@ func TestSecretHeaders_ScrubsAValueCutAtTheBodyLimit(t *testing.T) {
 	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"hidden77"))
 	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"abcdefghi"), "a shorter value must not split a cut longer one")
 }
+
+func TestSecretHeaders_ScrubsOverlappingValuesAtTheBodyLimit(t *testing.T) {
+	// Two secrets that both have partial prefixes at the 64 KiB cut. A single
+	// pass only strips the last one; the loop is needed to remove the earlier
+	// one that is left exposed after the first strip.
+	s := NewSecretHeaders(map[string][]string{"X-A": {"AAAAAAAA"}, "X-B": {"BBBBBBBB"}})
+	filler := strings.Repeat("x", secretHeaderCutAt-14)
+	// 7 B's followed by 7 A's: both secrets are present but truncated.
+	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"BBBBBBB"+"AAAAAAA"))
+	// Same but with the order reversed.
+	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"AAAAAAA"+"BBBBBBB"))
+}

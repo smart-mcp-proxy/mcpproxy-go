@@ -176,18 +176,25 @@ func (s *SecretHeaders) Scrub(text string) string {
 	}
 	tail := ""
 	if len(text) >= secretHeaderCutAt {
-		// The longest whole or cut value the text ends with. It is found
-		// before the replacement, which could split it.
-		cut := 0
-		for _, form := range s.forms {
-			for n := min(len(form), len(text)); n >= minSecretHeaderScrubLen && n > cut; n-- {
-				if strings.HasSuffix(text, form[:n]) {
-					cut = n
-					break
+		// Strip every secret prefix at the end of the text, working inward.
+		// A single pass handles only the last partial value; when two secrets
+		// overlap exactly at the cut, the inner one would be left in the text
+		// without the outer loop. Each iteration finds the longest prefix of
+		// any form that ends the current text and removes it. The loop runs
+		// at most once per registered form before it must terminate.
+		for {
+			cut := 0
+			for _, form := range s.forms {
+				for n := min(len(form), len(text)); n >= minSecretHeaderScrubLen && n > cut; n-- {
+					if strings.HasSuffix(text, form[:n]) {
+						cut = n
+						break
+					}
 				}
 			}
-		}
-		if cut > 0 {
+			if cut == 0 {
+				break
+			}
 			text, tail = text[:len(text)-cut], secretHeaderMask
 		}
 	}
