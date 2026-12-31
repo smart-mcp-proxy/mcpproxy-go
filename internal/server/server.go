@@ -69,7 +69,9 @@ type Status struct {
 // maybeAutoApproveScanSettled) without standing up a full scanner backend.
 type securityScannerService interface {
 	GetScanSummary(ctx context.Context, serverName string) *scanner.ScanSummary
-	ApproveServer(ctx context.Context, serverName string, force bool, approvedBy string) error
+	// AdmitScannedServer is the automatic first admission, decided by the
+	// given completed job (Spec 137 FR-010).
+	AdmitScannedServer(ctx context.Context, job *scanner.ScanJob) error
 	StartScan(ctx context.Context, serverName string, dryRun bool, scannerIDs []string, sourceDir string) (*scanner.ScanJob, error)
 	// GetScanStatus / GetScanReport back the quarantine_security scan
 	// operations (scan_server / get_scan_report): an agent that just triggered
@@ -244,6 +246,10 @@ type Server struct {
 	// job that finished meanwhile (nil when none). Guarded by scanDecisionMu.
 	scanDecisions  map[string]*scanner.ScanJob
 	scanDecisionMu sync.Mutex
+	// admissionRescans counts the scans in a row started because the one
+	// before was out of date, per server with one in flight. Guarded by
+	// scanDecisionMu.
+	admissionRescans map[string]int
 	// scanDecisionWG lets Shutdown join running scan decisions.
 	scanDecisionWG sync.WaitGroup
 
@@ -1235,8 +1241,8 @@ func (s *Server) decideCompletedScan(job *scanner.ScanJob) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), scanDecisionTimeout)
 	defer cancel()
-	s.maybeAutoApproveScanSettled(ctx, job.ServerName)
-	s.maybeCaptureReviewDefinitions(job.ServerName, job.Status)
+	s.maybeAutoApproveScanSettled(ctx, job)
+	s.maybeCaptureReviewDefinitions(job)
 }
 
 // shouldAutoApproveScanSettled is the pure spec 086 stage-3 async admission
@@ -1262,11 +1268,17 @@ func shouldAutoApproveScanSettled(mode config.TrustMode, quarantined bool, verdi
 // defense in depth: it independently re-gates on hard-tier findings and refuses
 // if there is no scan report, so a stale or buggy verdict still cannot
 // unquarantine a dangerous or unscanned server.
-func (s *Server) maybeAutoApproveScanSettled(ctx context.Context, serverName string) {
+//
+// The decision is bound to job, never to the server's latest scan: the scanner
+// service re-checks the job's own evidence inside the approval commit. A job
+// overtaken by a new or changed tool, or by another signature bundle, leaves
+// the server quarantined and starts a new scan.
+func (s *Server) maybeAutoApproveScanSettled(ctx context.Context, job *scanner.ScanJob) {
 	scanSvc := s.securityScannerSvc()
-	if serverName == "" || scanSvc == nil {
+	if job == nil || job.ServerName == "" || scanSvc == nil {
 		return
 	}
+	serverName := job.ServerName
 	sc := s.findServerConfig(serverName)
 	if sc == nil {
 		// No live config entry (not-yet-loaded / removed): fail closed, skip.
@@ -1283,7 +1295,7 @@ func (s *Server) maybeAutoApproveScanSettled(ctx context.Context, serverName str
 	// Spec 101 US3: a post-activation re-protection job analyses the stored
 	// approved/held contracts, not the live tool list an admission verdict is
 	// about. Its settle must never drive this gate.
-	if latestScanIsReprotect(ctx, scanSvc, serverName) {
+	if isReprotectScan(job) {
 		return
 	}
 	// Spec 101 FR-007: a degraded signature bundle (unsigned external drop, an
@@ -1314,7 +1326,13 @@ func (s *Server) maybeAutoApproveScanSettled(ctx context.Context, serverName str
 			zap.String("verdict", verdict))
 		return
 	}
-	if err := scanSvc.ApproveServer(ctx, serverName, false, config.ScanAutoApprovedBy); err != nil {
+	err := scanSvc.AdmitScannedServer(ctx, job)
+	if errors.Is(err, scanner.ErrAdmissionOutdated) {
+		s.rescanForAdmission(scanSvc, serverName, err)
+		return
+	}
+	s.forgetAdmissionRescans(serverName)
+	if err != nil {
 		// ApproveServer's own hard-tier/missing-report gate can reject; that is the
 		// intended fail-closed outcome, not a fatal error. Log and leave quarantined.
 		s.logger.Warn("auto-approve of scan-mode server after green scan was rejected",
@@ -1326,13 +1344,49 @@ func (s *Server) maybeAutoApproveScanSettled(ctx context.Context, serverName str
 		zap.String("server", serverName))
 }
 
-// latestScanIsReprotect reports whether the server's newest Pass-1 job is a
-// post-activation re-protection job (it carries the activated bundle's
-// digest). A read failure reads as "no": the admission gate has its own
-// fail-closed checks.
-func latestScanIsReprotect(ctx context.Context, scanSvc securityScannerService, serverName string) bool {
-	job, err := scanSvc.GetScanStatusByPass(ctx, serverName, scanner.ScanPassSecurityScan)
-	return err == nil && job != nil && job.ScanContext != nil && job.ScanContext.BundleDigest != ""
+// isReprotectScan reports whether job is a post-activation re-protection scan
+// (it carries the activated bundle's digest).
+func isReprotectScan(job *scanner.ScanJob) bool {
+	return job.ScanContext != nil && job.ScanContext.BundleDigest != ""
+}
+
+// maxAdmissionRescans bounds the scans started in a row because the server
+// changed under each one. A server that keeps changing waits for a person.
+const maxAdmissionRescans = 3
+
+// rescanForAdmission starts a new scan of a server whose clean scan was out of
+// date when it was to admit the server.
+func (s *Server) rescanForAdmission(scanSvc securityScannerService, serverName string, reason error) {
+	s.scanDecisionMu.Lock()
+	n := s.admissionRescans[serverName] + 1
+	if n > maxAdmissionRescans {
+		delete(s.admissionRescans, serverName)
+	} else {
+		if s.admissionRescans == nil {
+			s.admissionRescans = make(map[string]int)
+		}
+		s.admissionRescans[serverName] = n
+	}
+	s.scanDecisionMu.Unlock()
+	if n > maxAdmissionRescans {
+		s.logger.Warn("server keeps changing while it is scanned; it stays quarantined for review",
+			zap.String("server", serverName), zap.Error(reason))
+		return
+	}
+	s.logger.Info("clean scan is out of date; scanning the quarantined server again",
+		zap.String("server", serverName), zap.Error(reason))
+	// Not the decision's context: the scan outlives the decision.
+	if _, err := scanSvc.StartScan(s.informationalScanContext(), serverName, false, nil, ""); err != nil {
+		s.forgetAdmissionRescans(serverName)
+		s.logger.Warn("could not start the new scan; the server stays quarantined",
+			zap.String("server", serverName), zap.Error(err))
+	}
+}
+
+func (s *Server) forgetAdmissionRescans(serverName string) {
+	s.scanDecisionMu.Lock()
+	delete(s.admissionRescans, serverName)
+	s.scanDecisionMu.Unlock()
 }
 
 // bundleAdmissionSuspended reports whether scan-mode auto-approval is suspended
@@ -5869,6 +5923,17 @@ var _ scanner.InstructionsApprovalBinder = (*serverUnquarantinerAdapter)(nil)
 
 // The REST instructions doors find this capability by assertion (Spec 146).
 var _ httpapi.InstructionsController = (*Server)(nil)
+
+// CheckAdmissionContracts checks the contracts an automatic first admission
+// would make callable against those the scan analysed (Spec 137 FR-010).
+func (a *serverUnquarantinerAdapter) CheckAdmissionContracts(serverName string, scanned map[string][]string) error {
+	if a.server == nil || a.server.runtime == nil {
+		return fmt.Errorf("admission by scan unavailable: runtime not initialized")
+	}
+	return a.server.runtime.CheckAdmissionContracts(serverName, scanned)
+}
+
+var _ scanner.AdmissionContractChecker = (*serverUnquarantinerAdapter)(nil)
 
 // CheckServerApprovalInstructions is the Spec 146 pre-check of a server
 // approval bound to expected_instructions_hash.

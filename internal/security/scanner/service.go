@@ -2462,13 +2462,13 @@ func (s *Service) ApproveServerReviewedAt(ctx context.Context, serverName string
 
 func (s *Service) approveServerBlocks(ctx context.Context, serverName string, force bool, approvedBy string, blocks []string, expected map[string]string, expectedIncarnation int64) error {
 	if len(blocks) == 0 {
-		return s.approveServer(ctx, serverName, force, approvedBy, nil, expected, expectedIncarnation)
+		return s.approveServer(ctx, serverName, force, approvedBy, nil, expected, expectedIncarnation, nil)
 	}
 	approvalBlocks, err := toolApprovalBlocks(blocks, approvedBy)
 	if err != nil {
 		return err
 	}
-	return s.approveServer(ctx, serverName, force, approvedBy, approvalBlocks, expected, expectedIncarnation)
+	return s.approveServer(ctx, serverName, force, approvedBy, approvalBlocks, expected, expectedIncarnation, nil)
 }
 
 // ApproveServerAt is ApproveServerWithBlocks (toolNames may be empty) bound
@@ -2488,7 +2488,7 @@ func (s *Service) ApproveServerWithBlocks(ctx context.Context, serverName string
 	if err != nil {
 		return err
 	}
-	return s.approveServer(ctx, serverName, force, approvedBy, blocks, nil, 0)
+	return s.approveServer(ctx, serverName, force, approvedBy, blocks, nil, 0, nil)
 }
 
 // toolApprovalBlocks validates and deduplicates block names.
@@ -2508,7 +2508,9 @@ func toolApprovalBlocks(toolNames []string, approvedBy string) ([]ToolApprovalBl
 	return blocks, nil
 }
 
-func (s *Service) approveServer(ctx context.Context, serverName string, force bool, approvedBy string, blocks []ToolApprovalBlock, expected map[string]string, expectedIncarnation int64) error {
+// approveServer is every scanner approval. admission is set for an automatic
+// first admission only.
+func (s *Service) approveServer(ctx context.Context, serverName string, force bool, approvedBy string, blocks []ToolApprovalBlock, expected map[string]string, expectedIncarnation int64, admission *admissionBinding) error {
 	// Spec 116 FR-014: bind the approval to the server identity it reviews.
 	binder, bound := s.unquarantiner.(ApprovalIncarnationBinder)
 	var inc int64
@@ -2517,6 +2519,11 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 		if inc, err = binder.CaptureApprovalIncarnation(serverName, expectedIncarnation); err != nil {
 			return err
 		}
+	}
+	if admission != nil && inc != 0 && admission.job.Incarnation != inc {
+		// Only a job that names no server identity gets here (inc is the
+		// job's own otherwise).
+		return fmt.Errorf("%w: scan %s is not bound to the current server %q", ErrAdmissionOutdated, admission.job.ID, serverName)
 	}
 
 	// Get latest scan report
@@ -2576,7 +2583,16 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 	}
 
 	// Store report IDs
-	if aggReport != nil {
+	if admission != nil {
+		// The baseline names the scan that admitted the server, not the latest.
+		reports, err := s.storage.ListScanReportsByJob(admission.job.ID)
+		if err != nil {
+			return fmt.Errorf("read the reports of scan %s: %w", admission.job.ID, err)
+		}
+		for _, r := range reports {
+			baseline.ScanReportIDs = append(baseline.ScanReportIDs, r.ID)
+		}
+	} else if aggReport != nil {
 		for _, r := range aggReport.Reports {
 			baseline.ScanReportIDs = append(baseline.ScanReportIDs, r.ID)
 		}
@@ -2614,6 +2630,15 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 				return err
 			}
 			return keeper.KeepInstructionsReviewHeld(serverName)
+		}
+	}
+	if admission != nil {
+		baseSave := save
+		save = func() error {
+			if err := admission.checkHeld(); err != nil {
+				return err
+			}
+			return baseSave()
 		}
 	}
 	if approver, ok := s.unquarantiner.(ReviewedServerApprover); ok {

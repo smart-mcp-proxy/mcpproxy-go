@@ -739,6 +739,11 @@ func (e *Engine) executeScan(ctx context.Context, job *ScanJob, scanners []resol
 			reports = append(reports, report)
 			mu.Unlock()
 
+			if report.admission != nil {
+				e.mu.Lock()
+				job.Admission = report.admission
+				e.mu.Unlock()
+			}
 			if report.InputTitleFree {
 				e.markInputTitleFree(job, scanner.ID)
 			}

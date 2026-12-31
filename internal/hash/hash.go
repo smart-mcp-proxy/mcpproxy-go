@@ -292,3 +292,43 @@ func ToolDefinitionDigest(description, schemaJSON string) string {
 	h.Write([]byte(NormalizeJSON(schemaJSON)))
 	return hex.EncodeToString(h.Sum(nil))
 }
+
+// SafetyHints renders the EFFECTIVE values of the safety-relevant MCP tool
+// annotation hints (nil = the MCP default), or "" when all are at their
+// defaults. The approval hash and ToolAdmissionDigest share it.
+func SafetyHints(readOnly, destructive, idempotent, openWorld *bool) string {
+	value := func(hint *bool, def bool) bool {
+		if hint == nil {
+			return def
+		}
+		return *hint
+	}
+	ro, de, id, ow := value(readOnly, false), value(destructive, true), value(idempotent, false), value(openWorld, true)
+	if !ro && de && !id && ow {
+		return ""
+	}
+	return fmt.Sprintf("readOnly=%t,destructive=%t,idempotent=%t,openWorld=%t", ro, de, id, ow)
+}
+
+// emptyInputSchema is what an absent input schema is exported to a scan as.
+const emptyInputSchema = `{"properties":{},"type":"object"}`
+
+// ToolAdmissionDigest identifies the complete callable contract of a tool for
+// first admission (Spec 137 FR-010): description, both schemas and the safety
+// hints (SafetyHints), never a title. An absent schema equals the empty object
+// schema a scan sees in its place; every part is length-prefixed.
+func ToolAdmissionDigest(description, schemaJSON, outputSchemaJSON, hints string) string {
+	schemaJSON, outputSchemaJSON = NormalizeJSON(schemaJSON), NormalizeJSON(outputSchemaJSON)
+	if schemaJSON == "" || schemaJSON == "null" {
+		schemaJSON = emptyInputSchema
+	}
+	if outputSchemaJSON == "null" {
+		outputSchemaJSON = ""
+	}
+	h := sha256.New()
+	h.Write([]byte("tool-admission-v1"))
+	for _, part := range []string{description, schemaJSON, outputSchemaJSON, hints} {
+		fmt.Fprintf(h, "|%d:%s", len(part), part)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}

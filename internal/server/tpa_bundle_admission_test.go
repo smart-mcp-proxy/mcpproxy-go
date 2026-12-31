@@ -61,8 +61,8 @@ func TestMaybeAutoApproveScanSettled_DegradedBundleSuspendsAutoApproval(t *testi
 		core, logs := observer.New(zapcore.InfoLevel)
 		s.logger = zap.New(core)
 
-		s.maybeAutoApproveScanSettled(context.Background(), "srv")
-		s.maybeAutoApproveScanSettled(context.Background(), "srv")
+		s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
+		s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
 
 		assert.Empty(t, fake.approvedServers())
 		entries := logs.FilterField(zap.String("reason", scanner.DegradedUnsignedExternalActive)).All()
@@ -78,7 +78,7 @@ func TestMaybeAutoApproveScanSettled_DegradedBundleSuspendsAutoApproval(t *testi
 		fake.summaries["srv"] = &scanner.ScanSummary{Status: "clean"}
 		s := newAdmissionTestServer(t, fake, scanModeServer("srv", true))
 
-		s.maybeAutoApproveScanSettled(context.Background(), "srv")
+		s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
 
 		assert.Equal(t, []string{"srv"}, fake.approvedServers())
 	})
