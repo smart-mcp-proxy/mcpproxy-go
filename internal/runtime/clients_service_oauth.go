@@ -28,10 +28,10 @@ type oauthClientStore interface {
 	GetOAuthClientBinding(clientID string) (*storage.OAuthClientBinding, error)
 	ListOAuthRegistrations() ([]storage.OAuthRegistration, error)
 	OAuthLoginEverUsed() (bool, error)
-	ForgetClient(clientID string) (*auth.AgentToken, error)
-	RevokeClient(clientID string, now time.Time) (*auth.AgentToken, error)
+	ForgetClientReport(clientID string) (revoked, audited *auth.AgentToken, err error)
+	RevokeClientReport(clientID string, now time.Time) (*auth.AgentToken, []storage.RevokedLogin, error)
 	RevokeClientAPIKey(clientID string) (*auth.AgentToken, error)
-	UpdateOAuthClientBinding(clientID, pin, mode string) (beforePin, beforeMode string, err error)
+	UpdateOAuthClientBindingReport(clientID, pin, mode string) (beforePin, beforeMode string, audited *auth.AgentToken, err error)
 	RepairOAuthClientBindings() (repaired, skipped []string, err error)
 }
 
@@ -43,17 +43,33 @@ func (s *ClientsService) oauthStore() oauthClientStore {
 // SetLoginCanceler installs the hook that cancels a client's pending and
 // approved sign-in requests; it runs under the service's mutex (the same one
 // the token exchange commits under) after a revoke or forget.
-func (s *ClientsService) SetLoginCanceler(fn func(clientID string)) {
-	s.cancelLogins = func(id string) {
-		if fn != nil {
-			fn(id)
-		}
-	}
+// fn returns the audit records of the approvals it cancelled.
+func (s *ClientsService) SetLoginCanceler(fn func(clientID string) []AdminRecord) {
+	s.cancelLogins = fn
 }
 
-func (s *ClientsService) cancelLoginRequests(clientID string) {
-	if s.cancelLogins != nil {
-		s.cancelLogins(clientID)
+// CancelSignIns cancels the client's pending and approved sign-in requests. A
+// door that cuts a client off calls it BEFORE it reads whether the client has a
+// credential: a sign-in being completed was then either stored already, and the
+// read sees it, or can no longer complete.
+func (s *ClientsService) CancelSignIns(ctx context.Context, clientID string) {
+	var out adminOutbox
+	defer out.flush(ctx, s.adminAudit)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cancelLoginRequests(clientID, &out)
+}
+
+// cancelLoginRequests adds the cancelled approvals to out at once, so they are
+// written even when a later step of the caller fails. Connect passes no outbox.
+func (s *ClientsService) cancelLoginRequests(clientID string, out *adminOutbox) {
+	if s.cancelLogins == nil {
+		return
+	}
+	for _, rec := range s.cancelLogins(clientID) {
+		if out != nil {
+			out.add(rec)
+		}
 	}
 }
 
@@ -243,7 +259,7 @@ func (s *ClientsService) oauthOnlyView(id string, b storage.OAuthClientBinding) 
 // key that has browser-login storage (s.mu held). handled is false when the
 // client has none, and the caller answers no_client_credential as before. The
 // one binding writer keeps an existing API-key record equal.
-func (s *ClientsService) setOAuthBindingLocked(ctx context.Context, a Actor, all []auth.AgentToken, rec *auth.AgentToken, clientID, profileName string, modeArg *string) (view *ClientCredentialView, handled bool, err error) {
+func (s *ClientsService) setOAuthBindingLocked(ctx context.Context, a Actor, all []auth.AgentToken, rec *auth.AgentToken, clientID, profileName string, modeArg *string, out *adminOutbox) (view *ClientCredentialView, handled bool, err error) {
 	o := s.oauthStore()
 	if o == nil {
 		return nil, false, nil
@@ -295,12 +311,14 @@ func (s *ClientsService) setOAuthBindingLocked(ctx context.Context, a Actor, all
 		GuardState{Config: cfg, Tokens: candTokens, OAuthBindings: repinOAuthClient(oauth, clientID, profileName, mode)}); err != nil {
 		return nil, true, err
 	}
-	if _, _, err := o.UpdateOAuthClientBinding(clientID, profileName, mode); err != nil {
+	_, _, audited, err := o.UpdateOAuthClientBindingReport(clientID, profileName, mode)
+	if err != nil {
 		if errors.Is(err, storage.ErrClientCredentialNotFound) {
 			return nil, false, nil
 		}
 		return nil, true, err
 	}
+	s.recordClientBind(out, audited)
 	before := &auth.AgentToken{Name: auth.ClientTokenName(clientID), Kind: auth.KindClient, ClientID: clientID, ProfilePin: curPin, ProfileMode: curMode}
 	after := &auth.AgentToken{Name: auth.ClientTokenName(clientID), Kind: auth.KindClient, ClientID: clientID, ProfilePin: profileName, ProfileMode: mode}
 	change, diff := bindingChange(before, after)
@@ -347,16 +365,18 @@ func (s *ClientsService) oauthOnlyBindingClients(all []auth.AgentToken, from str
 // RevokeClient marks the key and every grant revoked and keeps them for
 // display. It returns the API-key record, or a revoked stand-in carrying the
 // binding for a client that has none (so the surfaces and the audit record read
-// the same).
-func (s *ClientsService) oauthForgetFunc(o oauthClientStore, change profile.ChangeKind) func(string) (*auth.AgentToken, error) {
+// the same). A revoke stores the browser logins it revoked in logins.
+func (s *ClientsService) oauthForgetFunc(o oauthClientStore, change profile.ChangeKind, logins *[]storage.RevokedLogin) func(string) (*auth.AgentToken, error) {
 	return func(clientID string) (*auth.AgentToken, error) {
 		entry, _ := o.GetOAuthClientBinding(clientID)
 		var rec *auth.AgentToken
+		// What a client with no API key reports: no key was revoked.
+		noKey := &auth.AgentToken{ClientAudit: &auth.ClientAuditFacts{PriorRevoked: true}}
 		var err error
 		if change == profile.ChangeRevoke {
-			rec, err = o.RevokeClient(clientID, s.now().UTC())
+			rec, *logins, err = o.RevokeClientReport(clientID, s.now().UTC())
 		} else {
-			rec, err = o.ForgetClient(clientID)
+			rec, noKey, err = o.ForgetClientReport(clientID)
 		}
 		if err != nil {
 			return nil, err
@@ -365,6 +385,7 @@ func (s *ClientsService) oauthForgetFunc(o oauthClientStore, change profile.Chan
 			standIn := &auth.AgentToken{
 				Name: auth.ClientTokenName(clientID), Kind: auth.KindClient, ClientID: clientID,
 				Revoked: true, ExpiresAt: time.Time{},
+				AuditRef: noKey.AuditRef, ClientAudit: noKey.ClientAudit, CommittedAt: noKey.CommittedAt,
 			}
 			if entry != nil {
 				standIn.ProfilePin, standIn.ProfileMode, standIn.DisplayName = entry.ProfilePin, entry.ProfileMode, entry.DisplayName
@@ -383,6 +404,9 @@ func (s *ClientsService) RevokeAPIKey(ctx context.Context, a Actor, clientID str
 	if !auth.ValidClientID(clientID) {
 		return nil, &ValidationError{Field: "id", Message: fmt.Sprintf("invalid client id %q", clientID)}
 	}
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all, err := s.records()
@@ -410,6 +434,7 @@ func (s *ClientsService) RevokeAPIKey(ctx context.Context, a Actor, clientID str
 		clientID: clientID, tokenName: revoked.Name,
 		diff: map[string]interface{}{"credential_kind": "api_key", "via": viaOf(a), "changed": true},
 	})
+	s.recordClientKeyRevoke(&out, revoked)
 	if s.publish != nil {
 		s.publish(newEvent(EventTypeCredentialsChanged, map[string]any{
 			"kind": CredentialKindClient, "id": clientID, "token_name": revoked.Name,

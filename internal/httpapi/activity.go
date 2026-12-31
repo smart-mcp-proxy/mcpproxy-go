@@ -434,6 +434,8 @@ func (s *Server) ActivityProjector() func(*storage.ActivityRecord) contracts.Act
 		// here (Spec 149 FR-019, fail closed); GET /activity shows it.
 		contract := storageToContractActivity(withPolicyRuleHidden(record))
 		s.maskActivityPayloads(&contract)
+		// Its callers are never administrators (Spec 137 FR-013b).
+		activityWithoutTitles(record, &contract)
 		// With no request context the projector cannot tell which of the
 		// user's credentials sent the row's X-Request-Id, a label that
 		// belongs to that credential alone: never shown here.
@@ -568,6 +570,7 @@ func redactForeignIdentity(ctx context.Context, stored *storage.ActivityRecord, 
 		return
 	}
 	record.Arguments = security.StripInternalArgs(record.Arguments)
+	activityWithoutTitles(stored, record)
 	// A config_change row of a server the caller can see would otherwise
 	// carry the service names of a depends_on edit.
 	record.Metadata = withoutServiceNames(ctx, record.Metadata)
@@ -868,6 +871,11 @@ func (s *Server) handleExportActivity(w http.ResponseWriter, r *http.Request) {
 			if row.TransportRequestID != "" && !callerSeesTransportRequestID(r.Context(), row) {
 				c := *row
 				c.TransportRequestID = ""
+				row = &c
+			}
+			if auth.IsScopedCaller(r.Context()) {
+				c := *row
+				c.ErrorMessage = errorTextForScopedCaller(row, row.ErrorMessage)
 				row = &c
 			}
 			line = activityToCSVRow(row, auth.IsScopedCaller(r.Context()) && !callerOwnsActivity(r.Context(), activity))

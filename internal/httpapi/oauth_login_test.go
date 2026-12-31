@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/connect"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
@@ -40,7 +41,7 @@ func newOAuthHarness(t *testing.T, on bool) *oauthHarness {
 		Activity: h.sm.SaveActivity,
 	})
 	h.srv.SetOAuthLoginService(svc)
-	h.svc.SetLoginCanceler(func(id string) { svc.CancelForClient(id) })
+	h.svc.SetLoginCanceler(svc.CancelForClient)
 	return &oauthHarness{bindingHarness: h, svc: svc}
 }
 
@@ -464,4 +465,64 @@ func TestOAuthLoginREST_EmptyLoginIDRevokesNothing(t *testing.T) {
 	w := h.call(http.MethodGet, "/api/v1/clients", "", bindingAdminKey)
 	row := findRowByID(t, w, "cursor")
 	assert.Equal(t, "client", row["credential_state"], "the client's API key is untouched")
+}
+
+// Forget and disconnect cut a client off before anything is stored for it: an
+// approved sign-in must not be exchangeable afterwards, and the refusal must not
+// tell whether there was one.
+func TestForgetAndDisconnect_CancelAnApprovedSignIn(t *testing.T) {
+	approve := func(h *oauthHarness, body string) (exchange func() *internalRuntime.TokenError) {
+		id, regID, verifier, resource := h.pending("cursor")
+		code := codeOf(t, h.call(http.MethodPost, "/api/v1/oauth/authorizations/"+id+"/approve", body, bindingAdminKey))
+		return func() *internalRuntime.TokenError {
+			_, terr := h.svc.Exchange(internalRuntime.TokenInput{Origin: oauthTestOrigin, Code: code,
+				RedirectURI: oauthTestRedirect, ClientID: regID, CodeVerifier: verifier, Resource: resource})
+			return terr
+		}
+	}
+	const newClient = `{"client":{"id":"cursor"},"profile":"ro"}`
+
+	t.Run("forget without a credential", func(t *testing.T) {
+		h := newOAuthHarness(t, true)
+		without := h.call(http.MethodDelete, "/api/v1/clients/cursor", "", bindingAdminKey)
+		require.Equal(t, http.StatusConflict, without.Code, without.Body.String())
+		exchange := approve(h, newClient)
+		with := h.call(http.MethodDelete, "/api/v1/clients/cursor", "", bindingAdminKey)
+		require.Equal(t, http.StatusConflict, with.Code)
+		a, b := decodeBody(t, without), decodeBody(t, with)
+		delete(a, "request_id")
+		delete(b, "request_id")
+		require.Equal(t, a, b, "the refusal does not reveal the sign-in")
+		terr := exchange()
+		require.NotNil(t, terr, "the approved code stopped working")
+		require.Equal(t, "invalid_grant", terr.Code)
+	})
+
+	t.Run("disconnect", func(t *testing.T) {
+		for _, revokedKey := range []bool{false, true} {
+			h := newOAuthHarness(t, true)
+			body := newClient
+			if revokedKey {
+				h.mint("cursor", "ro")
+				w := h.call(http.MethodDelete, "/api/v1/clients/cursor/api-key", "", bindingAdminKey)
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				rev, err := h.sm.ClientBindingRevision("cursor")
+				require.NoError(t, err)
+				body = `{"client":{"id":"cursor"},"binding_revision":"` + rev + `"}`
+			}
+			exchange := approve(h, body)
+			res := &connect.ConnectResult{Success: true}
+			h.srv.revokeCredentialAfterDisconnect(httptest.NewRequest(http.MethodDelete, "/", http.NoBody), "cursor", res)
+			require.Empty(t, res.CredentialRevoked)
+			require.Empty(t, res.CredentialRevokeError)
+			require.NotNil(t, exchange(), "revoked key: %v", revokedKey)
+		}
+	})
+
+	t.Run("another client's sign-in is untouched", func(t *testing.T) {
+		h := newOAuthHarness(t, true)
+		exchange := approve(h, newClient)
+		h.call(http.MethodDelete, "/api/v1/clients/codex", "", bindingAdminKey)
+		require.Nil(t, exchange())
+	})
 }

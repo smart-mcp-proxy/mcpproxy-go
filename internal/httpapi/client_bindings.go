@@ -403,7 +403,7 @@ type ForgetClientResponse struct {
 
 // handleForgetClient godoc
 // @Summary     Forget a client (revoke its credential)
-// @Description Revokes the client's credential; it stops authenticating at once. With disconnect=true a SUPPORTED client's mcpproxy entry is removed from its config FIRST, but the credential is revoked either way: revocation never waits for a config write, so a failed write (for example a macOS App-Data denial) leaves the client cut off and is reported as disconnected:false with disconnect_error. A client with no credential record is 409 no_client_credential. disconnect=true on a custom client is ignored. Writes one forget record naming the revoked token. The FR-008a guard is not involved: revoking only removes a binding.
+// @Description Revokes the client's credential; it stops authenticating at once. With disconnect=true a SUPPORTED client's mcpproxy entry is removed from its config FIRST, but the credential is revoked either way: revocation never waits for a config write, so a failed write (for example a macOS App-Data denial) leaves the client cut off and is reported as disconnected:false with disconnect_error. The client's browser sign-ins that are not completed yet are cancelled. A client with no credential record is 409 no_client_credential, whether or not a sign-in was cancelled. disconnect=true on a custom client is ignored. Writes one forget record naming the revoked token. The FR-008a guard is not involved: revoking only removes a binding.
 // @Tags        clients
 // @Produce     json
 // @Security    ApiKeyAuth
@@ -434,6 +434,9 @@ func (s *Server) handleForgetClient(w http.ResponseWriter, r *http.Request) {
 		}
 		disconnect = v
 	}
+	// First, and whatever the read below answers: a client with nothing stored
+	// yet can still have an approved sign-in.
+	svc.CancelSignIns(r.Context(), clientID)
 	cred, err := svc.Get(clientID)
 	if err != nil {
 		s.writeClientBindingFailure(w, r, err)

@@ -99,7 +99,7 @@ func newOAuthFx(t *testing.T) *oauthFx {
 		Store: sm, HMACKey: keyf, Config: cfgf, Guard: guardf, Activity: act, Publish: pub,
 		Now: fx.clock.Now, Mu: &shared,
 	})
-	fx.clients.SetLoginCanceler(func(id string) { fx.svc.CancelForClient(id) })
+	fx.clients.SetLoginCanceler(fx.svc.CancelForClient)
 	fx.creds = fx.clients.CredentialsServiceOver(sm)
 	fx.creds.SetOAuthLogin(fx.svc)
 	return fx

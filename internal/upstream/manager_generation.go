@@ -480,6 +480,9 @@ func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen 
 	if m.resourcesChangedCallback != nil {
 		client.SetResourcesChangedCallback(m.resourcesChangedCallback)
 	}
+	if m.resourceUpdatedCallback != nil {
+		installResourceUpdatedCallback(client, m.resourceUpdatedCallback)
+	}
 	if m.skillsAnnouncedHook != nil {
 		client.SetSkillsAnnouncedHook(m.skillsAnnouncedHook)
 	}

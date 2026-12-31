@@ -1,6 +1,6 @@
 # REST contract: upstream instructions (administrator only)
 
-Agent tokens get 403 before any runtime call on every door below.
+Agent tokens get 403 before any runtime call on every door below. A server outside the token's reach is answered 404 first, like an absent one, so the 403 does not tell whether a name exists.
 
 ## GET /api/v1/servers/{id}/instructions
 

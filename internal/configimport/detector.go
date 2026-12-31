@@ -253,9 +253,9 @@ func tryDetectJSON(content []byte) *DetectionResult {
 		}
 	}
 
-	// "gemini mcp add" writes an oauth block with enabled: true (for http, sse,
-	// or bare-url entries). Claude Code and Cursor parsers would drop most or
-	// all of that oauth block.
+	// "gemini mcp add" writes an oauth block with enabled: true (for http or sse
+	// entries). Claude Code and Cursor parsers would drop most or all of that
+	// oauth block.
 	if hasGeminiOAuth(serversMap) {
 		return &DetectionResult{
 			Format:     FormatGemini,
@@ -361,10 +361,11 @@ func tryDetectJSON(content []byte) *DetectionResult {
 	}
 }
 
-// hasGeminiOAuth reports whether any server has an oauth block that imports as
-// Gemini's. The format counts for the whole file, so it is false when another
-// block would lose something as Gemini's: one with a key that only Claude Code
-// has, or with a client ID that Gemini's mapping leaves out.
+// hasGeminiOAuth reports whether any type "http" or "sse" server has an oauth
+// block that imports as Gemini's. The format counts for the whole file, so it
+// is false when another server's oauth block would lose something as Gemini's:
+// one with a key that only Claude Code has, or with a clientId when enabled is
+// absent or false.
 func hasGeminiOAuth(servers map[string]interface{}) bool {
 	found := false
 	for _, server := range servers {
@@ -382,7 +383,13 @@ func hasGeminiOAuth(servers map[string]interface{}) bool {
 		if importsAsGeminiOAuth(oauth) {
 			found = found || serverMap["type"] == "http" || serverMap["type"] == "sse"
 		} else if clientID, _ := oauth["clientId"].(string); clientID != "" {
-			return false
+			enabledVal, hasEnabled := oauth["enabled"]
+			if !hasEnabled {
+				return false
+			}
+			if enabled, isBool := enabledVal.(bool); isBool && !enabled {
+				return false
+			}
 		}
 	}
 	return found

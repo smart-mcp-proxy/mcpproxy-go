@@ -82,7 +82,7 @@
 
 ### Tests for User Story 2
 
-- [ ] T019 [P] [US2] Write unit test for startup check in `internal/updatecheck/checker_test.go`
+- [x] T019 [P] [US2] Write unit test for startup check in `internal/updatecheck/checker_test.go`
 - [ ] T020 [P] [US2] Write unit test for periodic check (4hr ticker) in `internal/updatecheck/checker_test.go`
 - [ ] T021 [P] [US2] Write unit test for GitHub API success scenario in `internal/updatecheck/github_test.go`
 - [ ] T022 [P] [US2] Write unit test for GitHub API failure scenario (graceful degradation) in `internal/updatecheck/github_test.go`

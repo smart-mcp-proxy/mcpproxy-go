@@ -152,6 +152,10 @@ type Runtime struct {
 	// firstIndex backs DiscoveryReady (Spec 128).
 	firstIndex firstIndexMarks
 
+	// fileBudgetSeen is the context budget last seen in the config file while
+	// the environment overrides it (noteFileBudget).
+	fileBudgetSeen atomic.Pointer[int]
+
 	// preFixReported holds the servers the "predate the config-load admission
 	// gate" advisory has already named in this process, so the gate passes at
 	// startup and on every later publish do not repeat it.
@@ -828,6 +832,8 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Publish:  rt.publishEvent,
 		Mu:       &rt.bindingWriteMu,
 		Logger:   logger,
+
+		adminAudit: rt.adminAudit,
 	})
 
 	// Spec 139 FR-017: wired before any server can connect, so every
@@ -878,6 +884,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		ConfigCommitLock: &rt.configCommitMu,
 	})
 	rt.oauthLoginService.policyBind = rt.ApplyPolicyBinding
+	rt.oauthLoginService.adminAudit = rt.adminAudit
 	rt.remoteOAuthService = NewRemoteOAuthService(RemoteOAuthDeps{
 		Store: storageManager,
 		HMACKey: func() ([]byte, error) {
@@ -890,7 +897,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Logger:           logger,
 		ConfigCommitLock: &rt.configCommitMu,
 	})
-	rt.clientsService.SetLoginCanceler(func(clientID string) { rt.oauthLoginService.CancelForClient(clientID) })
+	rt.clientsService.SetLoginCanceler(rt.oauthLoginService.CancelForClient)
 	rt.credentialsService.SetOAuthLogin(rt.oauthLoginService)
 	rt.repairOAuthBindings()
 

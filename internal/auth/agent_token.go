@@ -158,6 +158,10 @@ type AgentToken struct {
 	// rotate, revoke and delete reports), for the audit line's commit time
 	// (Spec 133 FR-016b). Never stored.
 	CommittedAt time.Time `json:"-"`
+	// ClientAudit carries what a client-credential transaction read before it
+	// wrote, for its audit line (Spec 133). Set by the store's report, never
+	// stored.
+	ClientAudit *ClientAuditFacts `json:"-"`
 
 	// MatchedPrefix is the display prefix of the secret that authenticated
 	// this request. It is set by validation, never stored. It differs from

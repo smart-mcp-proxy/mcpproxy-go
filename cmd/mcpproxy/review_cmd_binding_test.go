@@ -29,6 +29,10 @@ type bindingDaemon struct {
 	requests []reviewRequest
 	// instructions answers GET …/instructions (Spec 146), by server.
 	instructions map[string]string
+	// noInstructions refuses POST …/instructions/approve with 422.
+	noInstructions bool
+	// staleInstructions refuses POST …/instructions/approve as out of date.
+	staleInstructions bool
 }
 
 func (d *bindingDaemon) setReview(server string, quarantined bool, tools ...[3]string) {
@@ -83,8 +87,18 @@ func (d *bindingDaemon) start(t *testing.T) {
 		}
 		if len(parts) > 1 && parts[1] == "instructions" {
 			d.mu.Lock()
-			instr := d.instructions[server]
+			instr, stale, none := d.instructions[server], d.staleInstructions, d.noInstructions
 			d.mu.Unlock()
+			if r.Method != http.MethodGet && none {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"success":false,"error":"the server sends no instructions"}`))
+				return
+			}
+			if r.Method != http.MethodGet && stale {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"success":false,"error":"review_out_of_date: x","error_code":"review_out_of_date","stale":{"instructions":"changed"}}`))
+				return
+			}
 			if r.Method == http.MethodGet {
 				_, _ = w.Write([]byte(`{"success":true,"data":` + instr + `}`))
 			} else {
@@ -322,4 +336,60 @@ func TestReviewApproveBinding_ApproveInstructions(t *testing.T) {
 	require.NoError(t, err)
 	_, has := lastBody(t, d)["expected_instructions_hash"]
 	assert.False(t, has)
+}
+
+// Issue #2492: on a trusted server the structured output is one document that
+// also carries the outcome of the instructions approval, refused or not.
+func TestReviewApproveBinding_ApproveInstructionsStructuredOutput(t *testing.T) {
+	d := &bindingDaemon{}
+	d.setReview("t", false, [3]string{"a", "pending", "rv1-a"})
+	d.instructions = map[string]string{"t": `{"server":"t","incarnation":7,"status":"pending","approved_history":[],"current":{"text":"Use me first.","hash":"in1-abc","bytes":13},"served":false}`}
+	d.start(t)
+
+	type doc struct {
+		Status       string `json:"status"`
+		Instructions struct {
+			Status  string `json:"status"`
+			Changed bool   `json:"changed"`
+			Error   string `json:"error"`
+		} `json:"instructions"`
+	}
+	out, err := runReviewApprove(t, "json", nil, "t", "--approve-instructions", "--yes")
+	require.NoError(t, err)
+	var got doc
+	require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+	assert.Equal(t, "approved", got.Status)
+	assert.Equal(t, "approved", got.Instructions.Status)
+	assert.True(t, got.Instructions.Changed)
+
+	d.mu.Lock()
+	d.staleInstructions = true
+	d.instructions["off"] = `{"server":"off","incarnation":7,"status":"off","approved_history":[],"served":false}`
+	d.mu.Unlock()
+	d.setReview("off", false, [3]string{"a", "pending", "rv1-a"})
+	out, err = runReviewApprove(t, "json", nil, "off", "--approve-instructions", "--yes")
+	require.NoError(t, err)
+	got = doc{}
+	require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+	assert.Equal(t, "nothing_to_approve", got.Instructions.Status)
+
+	yml, err := runReviewApprove(t, "yaml", nil, "off", "--approve-instructions", "--yes")
+	require.NoError(t, err)
+	assert.Contains(t, yml, "instructions:")
+	out, err = runReviewApprove(t, "json", nil, "t", "--approve-instructions", "--yes")
+	require.ErrorContains(t, err, "changed after they were shown")
+	got = doc{}
+	require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+	assert.Equal(t, "approved", got.Status, "the tools were approved")
+	assert.Equal(t, "not_approved", got.Instructions.Status)
+	assert.Contains(t, got.Instructions.Error, "changed after they were shown")
+
+	d.mu.Lock()
+	d.noInstructions = true
+	d.mu.Unlock()
+	out, err = runReviewApprove(t, "json", nil, "t", "--approve-instructions", "--yes")
+	require.Error(t, err)
+	got = doc{}
+	require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+	assert.Equal(t, "not_approved", got.Instructions.Status, "a 422 is a refusal, not an unknown outcome")
 }

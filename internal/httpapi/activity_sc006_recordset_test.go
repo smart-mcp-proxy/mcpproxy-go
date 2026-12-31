@@ -120,9 +120,8 @@ type p108SC006Set struct {
 	RESTQuery string   `json:"rest_query"`
 	IDs       []string `json:"ids"`
 	// CallsViewType is the `type` a surface's default "Tool calls" view must send
-	// with the combination (omitted when no `type` is implied beyond the view's
-	// own call types). A profile refusal is persisted as a policy_decision, so a
-	// status=blocked filter on that view widens the type set to include it.
+	// with the combination, recorded for status=blocked. A profile refusal is
+	// persisted as a policy_decision, so the type set must include it.
 	CallsViewType string `json:"calls_view_type,omitempty"`
 }
 

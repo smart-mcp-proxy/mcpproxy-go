@@ -489,6 +489,11 @@ func (m *Manager) RevokeAgentTokenReport(userID, name string) (before, after *au
 
 		// Spec 133: a legacy record gets its audit ref the first time a
 		// reported transaction touches it, persisted with the revoke.
+		if token.Kind == auth.KindClient {
+			if err := noteClientChangeTx(tx, token.ClientID, token); err != nil {
+				return err
+			}
+		}
 		auth.EnsureAuditRef(token)
 		prior := *token
 		before = &prior
@@ -665,6 +670,11 @@ func (m *Manager) DeleteAgentTokenReport(userID, name string) (*auth.AgentToken,
 			}
 		}
 
+		if token.Kind == auth.KindClient {
+			if err := noteClientChangeTx(tx, token.ClientID, token); err != nil {
+				return err
+			}
+		}
 		auth.EnsureAuditRef(token)
 		deleted = token
 		return nil

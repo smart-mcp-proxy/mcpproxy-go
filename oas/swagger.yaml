@@ -6656,6 +6656,23 @@ components:
         state:
           type: string
       type: object
+    httpapi.SecurityApproveConflictResponse:
+      properties:
+        current_hash:
+          type: string
+        error:
+          type: string
+        error_code:
+          type: string
+        request_id:
+          type: string
+        stale:
+          $ref: '#/components/schemas/contracts.InstructionsStaleDetail'
+        stale_tools:
+          $ref: '#/components/schemas/httpapi.StaleToolsDetail'
+        success:
+          type: boolean
+      type: object
     httpapi.ServerRenameData:
       properties:
         from:
@@ -9521,10 +9538,11 @@ paths:
         its config FIRST, but the credential is revoked either way: revocation never
         waits for a config write, so a failed write (for example a macOS App-Data
         denial) leaves the client cut off and is reported as disconnected:false with
-        disconnect_error. A client with no credential record is 409 no_client_credential.
-        disconnect=true on a custom client is ignored. Writes one forget record naming
-        the revoked token. The FR-008a guard is not involved: revoking only removes
-        a binding.'
+        disconnect_error. The client''s browser sign-ins that are not completed yet
+        are cancelled. A client with no credential record is 409 no_client_credential,
+        whether or not a sign-in was cancelled. disconnect=true on a custom client
+        is ignored. Writes one forget record naming the revoked token. The FR-008a
+        guard is not involved: revoking only removes a binding.'
       parameters:
       - description: Client id
         in: path
@@ -15295,10 +15313,11 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/httpapi.StaleReviewErrorResponse'
+                $ref: '#/components/schemas/httpapi.SecurityApproveConflictResponse'
           description: Dangerous scan verdict requires force, approval failed, the
-            review is out of date (error_code review_out_of_date), or server_replaced
-            (the server was removed or re-added since expected_incarnation)
+            review is out of date (error_code review_out_of_date, with stale_tools
+            or, for expected_instructions_hash, stale.instructions and current_hash),
+            or server_replaced (the server was removed or re-added since expected_incarnation)
         "422":
           content:
             application/json:

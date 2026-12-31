@@ -21,6 +21,8 @@ type GeminiMCPGlobal struct {
 
 // GeminiServerConfig represents a single server in Gemini config.
 type GeminiServerConfig struct {
+	onOff
+
 	// Transport (httpUrl > url > command)
 	HTTPUrl string `json:"httpUrl,omitempty"` // HTTP streaming (priority)
 	URL     string `json:"url,omitempty"`     // SSE endpoint, unless Type says http
@@ -28,11 +30,11 @@ type GeminiServerConfig struct {
 	Command string `json:"command,omitempty"` // Stdio
 
 	// Common
-	Args    []string          `json:"args,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	Cwd     string            `json:"cwd,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
-	Timeout int               `json:"timeout,omitempty"` // Not supported
+	Args    []string      `json:"args,omitempty"`
+	Env     lenientMap    `json:"env,omitempty"`
+	Cwd     lenientString `json:"cwd,omitempty"`
+	Headers lenientMap    `json:"headers,omitempty"`
+	Timeout int           `json:"timeout,omitempty"` // Not supported
 
 	// Behavior (not supported)
 	Description  string   `json:"description,omitempty"`
@@ -119,16 +121,19 @@ func (p *GeminiParser) Parse(content []byte) ([]*ParsedServer, error) {
 			Fields: map[string]interface{}{
 				"command":     serverCfg.Command,
 				"args":        serverCfg.Args,
-				"env":         serverCfg.Env,
-				"cwd":         serverCfg.Cwd,
+				"env":         serverCfg.Env.values,
+				"cwd":         string(serverCfg.Cwd),
 				"url":         url,
-				"headers":     serverCfg.Headers,
+				"headers":     serverCfg.Headers.values,
+				"enabled":     serverCfg.on(),
 				"protocol":    protocol,
 				"oauth":       oauthCfg,
 				"description": serverCfg.Description,
 			},
 			Warnings: []string{},
 		}
+		parsed.Warnings = append(parsed.Warnings, serverCfg.Env.warnings("env")...)
+		parsed.Warnings = append(parsed.Warnings, serverCfg.Headers.warnings("headers")...)
 		if oauthWarning != "" {
 			parsed.Warnings = append(parsed.Warnings, oauthWarning)
 		}

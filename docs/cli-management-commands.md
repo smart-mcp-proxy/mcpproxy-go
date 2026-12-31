@@ -91,7 +91,7 @@ depending on severity:
   `needs_secret`, `needs_config`, and a `sign_in_required` re-auth/expired-token case
 
 **Tool-hold overlay (GH #938):** independent of the emoji rules above, a
-server with tools pending approval, changed (rug-pull), or blocked never
+server with tools pending approval, changed (rug-pull), or disabled never
 renders a bare ✅ — even when it is otherwise `ready`/healthy. STATUS gets a
 `· N held` suffix (e.g. `Online · 2 pending held`) and the emoji downgrades
 one step to ⚠️, so a hold is never hidden behind an all-clear green. ACTION
@@ -620,7 +620,7 @@ mcpproxy upstream instructions unblock <server>
 mcpproxy review approve <server> --approve-instructions  # with the server (quarantined) or after its tools (trusted)
 ```
 
-Statuses: `none`, `checking`, `pending`, `approved`, `changed`, `unusable`, `absent`, `blocked`, `off`. `approve` prints the current text and its hash and sends the approval bound to that hash and the server incarnation; a text that changed in between is refused, nothing is approved and the command exits with status 1. Without `--yes` it asks on a terminal and refuses without one. On a quarantined server `review approve --approve-instructions` sends `expected_instructions_hash` with the server approval, so both are approved together or neither is. All subcommands accept `-o json|yaml`.
+Statuses: `none`, `checking`, `pending`, `approved`, `changed`, `unusable`, `absent`, `blocked`, `off`. `approve` prints the current text and its hash and sends the approval bound to that hash and the server incarnation; a text that changed in between is refused, nothing is approved and the command exits with status 1. Without `--yes` it asks on a terminal and refuses without one. On a quarantined server `review approve --approve-instructions` sends `expected_instructions_hash` with the server approval, so both are approved together or neither is. On a trusted server the tools are approved first; with `-o json|yaml` the document then has an `instructions` object with the outcome: `status` is `approved`, `nothing_to_approve`, `not_approved` (refused) or `unknown` (the request failed). The last two come with an `error` and a non-zero exit status. A text over the size limit is not stored, so `--diff` cannot compare it: it says so, in the `note` field with `-o json|yaml`. All subcommands accept `-o json|yaml`.
 
 ### `mcpproxy skills`
 

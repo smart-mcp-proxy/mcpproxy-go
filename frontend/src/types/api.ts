@@ -208,6 +208,7 @@ export interface ScanJobSummary {
   findings_count: number
   risk_score: number
   scanners: string[]
+  dry_run?: boolean // history only: never affects the verdict or approval
 }
 
 // Summary from the aggregated report API (matches Go ReportSummary)

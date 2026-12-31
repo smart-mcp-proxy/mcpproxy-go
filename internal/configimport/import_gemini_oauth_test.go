@@ -58,10 +58,11 @@ func TestImport_GeminiOAuthUnusableEndpointIsWarnedAbout(t *testing.T) {
 	}`})
 
 	assert.Equal(t, &config.OAuthConfig{
-		ClientID: "c", ClientSecret: "s", RedirectURI: "http://localhost:7777/cb",
-	}, oauth["remote"], "a bad endpoint costs only itself")
+		ClientID: "c", RedirectURI: "http://localhost:7777/cb",
+	}, oauth["remote"], "a rejected tokenUrl drops clientSecret so it is not sent to a discovered endpoint")
 	assert.Contains(t, warnings["remote"], "oauth.authorizationUrl is not usable by mcpproxy and was dropped")
 	assert.Contains(t, warnings["remote"], "oauth.tokenUrl is not usable by mcpproxy and was dropped")
+	assert.Contains(t, warnings["remote"], "oauth.clientSecret was also dropped")
 	assert.NotContains(t, warnings["remote"], "hunter2")
 }
 
@@ -199,4 +200,31 @@ func TestImport_GeminiStandaloneSSEWithDynamicOAuth(t *testing.T) {
 	assert.Equal(t, "sse", s.Protocol)
 	require.NotNil(t, s.OAuth)
 	assert.Equal(t, []string{"read"}, s.OAuth.Scopes)
+}
+
+func TestImport_GeminiOAuthRejectedAuthorizationURLKeepsClientSecretWithValidTokenURL(t *testing.T) {
+	_, oauth, warnings := importHTTPOAuth(t, map[string]string{"remote": `{
+		"enabled": true, "clientId": "c", "clientSecret": "topsecret-val",
+		"authorizationUrl": 42, "tokenUrl": "https://auth.example.com/token"
+	}`})
+
+	assert.Equal(t, &config.OAuthConfig{
+		ClientID: "c", ClientSecret: "topsecret-val", TokenEndpoint: "https://auth.example.com/token",
+	}, oauth["remote"])
+	assert.Contains(t, warnings["remote"], "oauth.authorizationUrl is not usable by mcpproxy and was dropped")
+	assert.NotContains(t, warnings["remote"], "oauth.clientSecret was also dropped")
+	assert.NotContains(t, warnings["remote"], "topsecret-val")
+}
+
+func TestImport_GeminiOAuthStringEnabledOnSiblingDoesNotVeto(t *testing.T) {
+	format, oauth, warnings := importHTTPOAuth(t, map[string]string{
+		"a": `{"enabled": true, "scopes": ["read"]}`,
+		"b": `{"enabled": "yes", "clientId": "b"}`,
+	})
+
+	assert.Equal(t, FormatGemini, format)
+	require.NotNil(t, oauth["a"])
+	assert.Equal(t, []string{"read"}, oauth["a"].Scopes)
+	assert.Nil(t, oauth["b"])
+	assert.Contains(t, warnings["b"], "oauth field is malformed")
 }

@@ -193,6 +193,18 @@ All subcommands support `-o json`, `-o yaml`, and `--json` (shorthand) for scrip
 
 ### Scan operations
 
+**What an agent token reads.** Scanners get tool definitions without tool
+titles. Only the built-in scanner reads nothing else, so only its output is
+marked `input_title_free: true`. For all other output, including every scan
+made before this version, a caller that is not an administrator gets counts and
+severities, not text: findings carry a severity, threat level and scanner id;
+SARIF, `stdout` and `stderr` are left out; an error reads `scanner_failed`.
+The scan context has the source method and totals, no paths or names, and
+`scan/files` answers with totals and `"files_withheld": true`. The same applies
+to `deep_scan.scanners_failed[].reason` in the server list, `security_scan`
+activity rows and the `security.scan_settled` event. A rescan brings back the
+built-in scanner's text. Administrators read everything as written.
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/api/v1/servers/{name}/scan` | Start a scan (body: `{"scanners": [...], "dry_run": false}`) |
@@ -205,6 +217,14 @@ All subcommands support `-o json`, `-o yaml`, and `--json` (shorthand) for scrip
 | `POST` | `/api/v1/security/scan-all` | Kick off a batch scan of all servers |
 | `GET`  | `/api/v1/security/queue` | Batch scan progress |
 | `POST` | `/api/v1/security/cancel-all` | Cancel the current batch |
+
+A scan started with `"dry_run": true` is history only. It analyses the tool
+definitions MCPProxy already stored and never connects, restarts or lists the
+server. It does not change the server's scan verdict, its report or its review,
+and it cannot approve anything. Read its result by the job id the start call
+returned (`/security/scans/{jobId}/report`). It is refused while another scan of
+the server runs.
+A server with no stored definitions gives a failed run, never a clean one.
 
 ### Approval workflow
 

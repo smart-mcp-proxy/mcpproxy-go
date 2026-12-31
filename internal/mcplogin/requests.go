@@ -269,9 +269,12 @@ func (s *Store) cancelWhere(match func(*Request) bool) int {
 func (s *Store) CancelForClient(clientID string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.cancelWhere(func(r *Request) bool {
-		return r.PathClient == clientID || (r.Status == StatusApproved && r.Decision.ClientID == clientID)
-	})
+	return s.cancelWhere(func(r *Request) bool { return r.targets(clientID) })
+}
+
+// targets reports whether the request is for clientID, by address or decision.
+func (r *Request) targets(clientID string) bool {
+	return r.PathClient == clientID || (r.Status == StatusApproved && r.Decision.ClientID == clientID)
 }
 
 // CancelAll cancels every pending and approved-but-unconsumed request.

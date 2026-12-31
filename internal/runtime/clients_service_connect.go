@@ -26,6 +26,9 @@ type issueOptions struct {
 	displayName string
 	issuer      *auth.CredentialIssuer
 	purpose     string
+	// idTyped: an administrator typed the client id, or it is a registry
+	// constant (Spec 133).
+	idTyped bool
 }
 
 // pendingBinding is the state a rotating connect carries from Issue to
@@ -225,7 +228,7 @@ func (s *ClientsService) issueLockedRecord(clientID string, profilePtr, modePtr 
 	}
 	tok, err := s.store.MintClientCredentialWith(clientID, raw, key, storage.ClientMintOptions{
 		Mode: mode, Pin: pin, ExpiresAt: expiresAt, DisplayName: opts.displayName,
-		Issuer: opts.issuer, Purpose: opts.purpose,
+		Issuer: opts.issuer, Purpose: opts.purpose, IDTyped: opts.idTyped,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -243,7 +246,10 @@ func (m connectMinter) Issue(clientID string, intent connect.CredentialIntent) (
 	if m.s.connectInFlight(clientID) {
 		return nil, &ConnectInProgressError{ClientID: clientID}
 	}
-	issued, err := m.s.issueLocked(clientID, intent.Profile, intent.Mode, true, issueOptions{})
+	issued, err := m.s.issueLocked(clientID, intent.Profile, intent.Mode, true, issueOptions{
+		// A registry id is a fixed constant, not text a caller supplied.
+		idTyped: connect.FindClient(clientID) != nil,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -349,13 +355,13 @@ func (m connectMinter) Commit(clientID string, intent connect.CredentialIntent, 
 			}
 		}
 		mode := pb.mode
-		if _, err := s.setBindingLocked(ctx, a, clientID, pb.pin, &mode); err != nil {
+		if _, err := s.setBindingLocked(ctx, a, clientID, pb.pin, &mode, nil); err != nil {
 			return err
 		}
 		restore = !alreadyFinal && (prevPin != pb.pin || prevMode != pb.mode)
 	}
 	if !alreadyFinal {
-		if _, err := s.finalizeLocked(ctx, a, clientID); err != nil {
+		if _, err := s.finalizeLocked(ctx, a, clientID, nil); err != nil {
 			if restore {
 				s.restoreBindingLocked(ctx, a, clientID, prevPin, prevMode)
 			}
@@ -414,7 +420,7 @@ func (m connectMinter) Abort(clientID string, intent connect.CredentialIntent, i
 		return &CredentialSupersededError{ClientID: clientID}
 	}
 	if issued.Rotating {
-		return s.rollbackLocked(context.Background(), actorOf(intent), clientID)
+		return s.rollbackLocked(context.Background(), actorOf(intent), clientID, nil)
 	}
 	// A fresh mint whose config write failed: revoke it and write no record
 	// (from the operator's view nothing happened, plan D13).

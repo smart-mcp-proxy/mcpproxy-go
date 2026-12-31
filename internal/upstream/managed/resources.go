@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.uber.org/zap"
 
@@ -104,31 +103,11 @@ func (mc *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResour
 			}
 			return nil, err
 		}
-		mc.classifyResourceReadError(ctx, err, epoch)
+		mc.applyRequestFailure(ctx, err, epoch)
 		mc.logger.Warn("ReadResource failed", zap.String("server", mc.GetConfig().Name), zap.Error(err))
 		return nil, err
 	}
 	return res, nil
-}
-
-// classifyResourceReadError decides what a failed read says about the
-// connection. GH #965, as on the tool path: a canceled or timed-out read is
-// not a dead server, and an ambiguous cancellation is probed, not trusted.
-// Only an error the transport itself raised can mark the server unhealthy: a
-// JSON-RPC error the server answered with (whatever its message says, e.g.
-// "storage backend connection reset") means the connection works.
-func (mc *Client) classifyResourceReadError(ctx context.Context, err error, epoch int64) {
-	var tooLarge *core.ResourceTooLargeError
-	var transportErr *transport.Error
-	switch {
-	case errors.As(err, &tooLarge), errors.Is(err, core.ErrResourceReadRefused), ctx.Err() != nil:
-	case !errors.As(err, &transportErr) && !isDeadTransportError(err):
-	case !mc.isConnectionError(err):
-	case isAmbiguousCancellationError(err):
-		mc.probeAfterAmbiguousCallError(err)
-	default:
-		mc.setErrorIfCurrentConnection(err, epoch)
-	}
 }
 
 // SessionGeneration is the core client's session generation (0 without one).

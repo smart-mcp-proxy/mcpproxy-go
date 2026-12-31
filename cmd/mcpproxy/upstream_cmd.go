@@ -813,7 +813,9 @@ func serverHoldSummary(srv map[string]interface{}) (count int, label string) {
 		parts = append(parts, fmt.Sprintf("%d changed", changed))
 	}
 	if blocked > 0 {
-		label := fmt.Sprintf("%d blocked", blocked)
+		// "disabled", as the Web UI and the macOS app call it: "blocked" is
+		// what the activity log calls a refused call.
+		label := fmt.Sprintf("%d disabled", blocked)
 		if stale, _ := q["blocked_count_stale"].(bool); stale {
 			label += " (stale)"
 		}
@@ -2547,6 +2549,10 @@ func applyImportedServersDaemonMode(ctx context.Context, client *cliclient.Clien
 			Protocol:   s.Server.Protocol,
 			OAuth:      s.Server.OAuth,
 		}
+
+		// The daemon turns a server on unless the request says otherwise.
+		enabled := s.Server.Enabled
+		req.Enabled = &enabled
 
 		// Use the quarantine state from the import result (controlled by --no-quarantine flag)
 		quarantined := s.Server.Quarantined

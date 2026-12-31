@@ -5,6 +5,7 @@ import (
 	"encoding/base32"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Audit ref kinds (Spec 133 §Target): the three-letter prefix of an opaque
@@ -46,4 +47,28 @@ func EnsureAuditRef(t *AgentToken) bool {
 	}
 	t.AuditRef = NewAuditRef(kind)
 	return true
+}
+
+// ClientAuditFacts are the facts of one client-credential transaction that the
+// record it wrote no longer holds.
+type ClientAuditFacts struct {
+	// IDExplicit is true when an administrator typed the client id. Any other
+	// id may be derived from private text and is withheld on audit lines.
+	IDExplicit bool
+	// PriorPrefix and PriorPendingPrefix are the display prefixes of the
+	// active and the staged secret before the transaction.
+	PriorPrefix        string
+	PriorPendingPrefix string
+	// PriorRotationStartedAt is when the staged rotation it replaced began.
+	PriorRotationStartedAt *time.Time
+	// PriorRevoked is whether the record was already revoked, or absent.
+	PriorRevoked bool
+	// Logins is how many browser logins a forget deleted, and BindingDeleted
+	// whether it deleted the logins' stored binding.
+	Logins         int
+	BindingDeleted bool
+	// PinChanged and ModeChanged are whether the transaction changed the
+	// client's effective profile binding. A new client has none before.
+	PinChanged  bool
+	ModeChanged bool
 }

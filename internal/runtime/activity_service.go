@@ -1737,6 +1737,13 @@ func (s *ActivityService) handleSecurityScanSettled(evt Event) {
 		metadata["findings_summary"] = findingsSummary
 	}
 
+	if errMsg != "" {
+		// Provenance of the error text (Spec 137 FR-020a). Absent = unmarked.
+		metadata["job_id"] = getStringPayload(evt.Payload, "job_id")
+		titleFree, _ := evt.Payload["input_title_free"].(bool)
+		metadata["input_title_free"] = titleFree
+	}
+
 	// Map the scan's terminal state onto the activity record status.
 	status := "success"
 	if scanStatus == "failed" {

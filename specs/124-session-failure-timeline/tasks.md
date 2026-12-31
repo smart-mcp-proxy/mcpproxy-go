@@ -124,9 +124,9 @@
 ## Phase 9: PR-1 end to end and docs
 
 - [x] T090 [US1] `scripts/test-api-e2e.sh`: the morning-after scenario of User Story 1 through REST: an agent token makes calls over REST with `X-MCPProxy-Run`, one fails, the list shows the session as failed and the timeline opens at the failure with the rows before it
-- [ ] T091 [P] [US1] Docs: `docs/features/activity-log.md` (work sessions, upstream events, retention order, shortfall), `docs/api/rest-api.md` (three doors, the header), `docs/configuration.md` (`session_retention_days`, the new `activity_max_records` default), `docs/features/agent-tokens.md` (one token per agent, run name, FR-007)
+- [x] T091 [P] [US1] Docs: `docs/features/activity-log.md` (work sessions, upstream events, retention order, shortfall), `docs/api/rest-api.md` (three doors, the header), `docs/configuration.md` (`session_retention_days`, the new `activity_max_records` default), `docs/features/agent-tokens.md` (one token per agent, run name, FR-007)
 - [x] T092 [P] `CLAUDE.md` "Recent Changes": one entry for PR-1, written by hand
-- [ ] T093 Playwright sweep per `docs/development/web-ui-verification.md` (this PR touches `frontend/src/`)
+- [x] T093 Playwright sweep per `docs/development/web-ui-verification.md` (this PR touches `frontend/src/`)
 
 ---
 

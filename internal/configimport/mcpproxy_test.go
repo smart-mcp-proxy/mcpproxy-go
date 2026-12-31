@@ -102,7 +102,8 @@ func TestImportNativeFormat(t *testing.T) {
 	assert.Equal(t, "http", remote.Server.Protocol)
 	assert.True(t, remote.Server.Quarantined, "imports stay quarantined")
 	assert.Empty(t, remote.Server.TrustMode, "a file must not pick its own review tier")
-	assert.ElementsMatch(t, []string{"enabled", "trust_mode"}, remote.FieldsSkipped)
+	assert.False(t, remote.Server.Enabled, "a server that is off in the file stays off")
+	assert.ElementsMatch(t, []string{"trust_mode"}, remote.FieldsSkipped)
 	assert.Contains(t, strings.Join(remote.Warnings, "\n"), "trust_mode")
 }
 
