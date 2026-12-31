@@ -150,6 +150,11 @@ func TestListOutcomes_StayInReach(t *testing.T) {
 		ClientID: "cursor", ProfilePin: "work-readonly", ProfileMode: auth.ProfileModeSwitchable,
 		AllowedServers: []string{"*"}, Permissions: read,
 	}))
+	userCtx := func(servers ...string) context.Context {
+		user := auth.UserContext("u1", "", "", "")
+		user.AllowedServers, user.Permissions = servers, read
+		return auth.WithAuthContext(context.Background(), user)
+	}
 	callers := []struct {
 		name  string
 		ctx   context.Context
@@ -163,6 +168,7 @@ func TestListOutcomes_StayInReach(t *testing.T) {
 		{"pin and grant intersect", agentCtx([]string{"notion", "filesystem"}, read, "work-readonly"), []string{"notion"}},
 		{"stale pin", agentCtx([]string{"*"}, read, "deleted-profile"), nil},
 		{"profile URL", urlProfileCtx(proxy, "legacy"), []string{"github"}},
+		{"server edition user", userCtx("github"), []string{"github"}},
 		{"bound client", bound, []string{"github", "notion"}},
 		{"bound client on another profile's URL", atURL(bound, "work-full"), all},
 		{"set_profile does not narrow a listing", sessionProfileCtx(t, proxy, "sess-list", "legacy"), all},

@@ -1531,8 +1531,9 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	// on /mcp/s/<server> every tool is an upstream tool carrying its bare name.
 	singleBase := append([]mcpserver.ServerOption{}, opts...)
 	p.routingBaseOpts = singleBase
-	// Aggregated prompts only: a single-server endpoint serves none.
-	opts = append(opts, p.promptCompletionOptions()...)
+	// Not on a single-server endpoint, which serves no aggregated prompts and
+	// does not offer completion for its templates.
+	opts = append(opts, p.completionOptions()...)
 	opts = append(opts, p.sharedToolFilterOptions()...)
 
 	// Create direct mode server.

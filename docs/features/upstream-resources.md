@@ -75,6 +75,19 @@ Skill files ([Skills over MCP](skills.md)) are also resources on many servers. T
 - **Addresses that cannot be namespaced** (an upstream URI with an IPv6 authority such as `https://[::1]/doc`, spaces or non-ASCII bytes) are not shown.
 - **Sensitive-data detection** runs on the recorded response, as for tool calls.
 
+## Template argument completion
+
+MCP clients can ask for suggestions while a user fills in a template (`completion/complete`). MCPProxy passes the request to the server that owns the template, under the template's own pattern.
+
+- Template arguments are completed only if `aggregate_upstream_resources` was on when MCPProxy started. If you turn it on while MCPProxy is running, templates appear at once, but their completion needs a restart. Turning it off works at once.
+- The caller must be able to read through the template. A hidden, withheld or unknown template gives one "not found" error, and the server is not asked. A disconnected server counts as not found, as for a read.
+- The answer is an empty list when the server does not support completion or the template has no such argument.
+- [Output sanitisation](output-sanitisation.md) applies. A suggestion that the policy would redact or strip is left out instead of changed, and `block` refuses the whole answer. Suggestions are not wrapped in the untrusted-content markers.
+- One answer carries at most 100 suggestions of up to 4 KiB each. A server has 10 seconds to answer.
+- Clients may ask on every keystroke, so MCPProxy writes an activity row only when the policy withheld something.
+
+A suggestion is only a value: the read of the filled-in address is checked as usual, so a server can suggest a value whose address is then refused. The `/mcp/s/<server>` endpoints and the remote address do not offer completion.
+
 ## Change notifications
 
 MCPProxy announces `listChanged` in the resources capability. When the resources an MCP client sees change, the client gets one `notifications/resources/list_changed` and can list again. This happens when:
@@ -85,6 +98,28 @@ MCPProxy announces `listChanged` in the resources capability. When the resources
 Only a client that has listed resources or templates is told, and only when what that client may see changed: a change on a server outside an agent token's reach sends that token's client nothing. Before each notification MCPProxy checks that the credential the client listed with is still valid (for example that an agent token was not revoked or regenerated); a client whose credential is gone is not told any more. A client signed in with a server-edition user session is not sent change notifications; it can still list.
 
 For a streamable HTTP upstream to deliver its notifications, MCPProxy keeps its notification stream (`GET`) open when the server announces `resources.listChanged` or `resources.subscribe`, also with the feature off, so switching the feature on needs no reconnect.
+
+## Subscriptions
+
+A client can subscribe to one resource and be told when it changes (`resources/subscribe`, `resources/unsubscribe`, `notifications/resources/updated`). The client uses the address it lists: the `mcpproxy://upstream/…` form, or the original URI on `/mcp/s/<server>`. MCPProxy announces `resources.subscribe` while the feature is on.
+
+**Who may subscribe.** Exactly the callers who may read that resource. A subscription passes the same checks as a read, and a refusal gives the same "not found" answer. The server must also announce `resources.subscribe` itself; otherwise the request is refused as not supported.
+
+**When an update arrives.** The checks run again for each subscriber before it is told, with its credential validated afresh. A client that may no longer read the resource is unsubscribed and told nothing.
+
+**One session, one credential.** While the feature is on, a session belongs to the credential that initialized it. A request that names the session under another credential gets `404 Session not found`, because the session's stream carries its owner's resource addresses. A client whose key changed initializes again.
+
+**When a subscription ends.**
+
+- The client unsubscribes, or its session ends. A closed notification stream does not end the session: the client can open it again. A session with no requests for 30 minutes ends, and its subscriptions with it, even while its stream is open.
+- The server is quarantined, disabled, removed or opted out, or the feature is switched off.
+- The credential is revoked or loses reach. The client is told nothing from that moment; the subscription itself is removed at the next update or within 30 seconds.
+
+**When the server reconnects.** Subscriptions are kept. MCPProxy lists the server's resources again, repeats the checks for each subscriber, and then subscribes on the new connection. Updates the server would have sent in between are lost, so a client that must not miss a change should read the resource again after a `list_changed` or after a gap.
+
+All clients share one upstream subscription per resource. A session can hold up to 256 subscriptions, and an address can be up to 8 KiB long.
+
+Subscriptions are not available over stdio (`mcpproxy serve` used directly as a stdio server) or on the remote MCP address; neither announces them. A client signed in with a server-edition user session cannot subscribe, because its credential cannot be checked again later.
 
 ## Activity log
 
@@ -98,5 +133,5 @@ A read blocked by the output policy also records a `policy_decision` row with th
 
 ## Not yet
 
-- Subscriptions (`resources/subscribe`, `notifications/resources/updated`).
+- Subscriptions in the `2026-07-28` protocol era (`subscriptions/listen`). MCPProxy's MCP endpoints do not accept that era yet.
 - Rewriting resource links inside tool results.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -42,22 +43,50 @@ type resourceUpstream struct {
 	many   int          // extra resources, listed one per page
 	onRead func(uri string)
 	srv    *mcpserver.MCPServer // the built fixture, to change its list at runtime
+	// completions, when set, is announced and answers completion/complete.
+	completions mcpserver.ResourceCompletionProvider
 	// listGate, when set, holds every list request until it is closed;
 	// listEntered is told when one arrives.
 	listGate    chan struct{}
 	listEntered chan struct{}
+	// subscribe announces resources.subscribe; subs records the requests.
+	subscribe bool
+	subsMu    sync.Mutex
+	subs      []string
+}
+
+// subRequests are the subscribe (+) and unsubscribe (-) requests received.
+func (f *resourceUpstream) subRequests() []string {
+	f.subsMu.Lock()
+	defer f.subsMu.Unlock()
+	return append([]string{}, f.subs...)
+}
+
+func (f *resourceUpstream) pushUpdated(uri string) {
+	f.srv.SendNotificationToAllClients(mcp.MethodNotificationResourceUpdated, map[string]any{"uri": uri})
 }
 
 func (f *resourceUpstream) server() *mcpserver.MCPServer {
-	opts := []mcpserver.ServerOption{mcpserver.WithToolCapabilities(true), mcpserver.WithResourceCapabilities(false, false)}
+	opts := []mcpserver.ServerOption{mcpserver.WithToolCapabilities(true), mcpserver.WithResourceCapabilities(f.subscribe, false)}
 	if f.skills {
 		opts = append(opts, mcpserver.WithExtensions(map[string]any{skills.ExtensionKey: map[string]any{}}))
+	}
+	if f.completions != nil {
+		opts = append(opts, mcpserver.WithCompletions(), mcpserver.WithResourceCompletionProvider(f.completions))
 	}
 	if f.many > 0 {
 		opts = append(opts, mcpserver.WithPaginationLimit(1))
 	}
 	hooks := &mcpserver.Hooks{}
-	hooks.AddBeforeAny(func(_ context.Context, _ any, method mcp.MCPMethod, _ any) {
+	hooks.AddBeforeAny(func(_ context.Context, _ any, method mcp.MCPMethod, msg any) {
+		f.subsMu.Lock()
+		switch m := msg.(type) {
+		case *mcp.SubscribeRequest:
+			f.subs = append(f.subs, "+"+m.Params.URI)
+		case *mcp.UnsubscribeRequest:
+			f.subs = append(f.subs, "-"+m.Params.URI)
+		}
+		f.subsMu.Unlock()
 		if method == mcp.MethodResourcesList || method == mcp.MethodResourcesTemplatesList {
 			f.lists.Add(1)
 			if f.listGate != nil {
@@ -139,8 +168,15 @@ type resourceTestEnv struct {
 
 // newResourceTestEnv builds the proxy with one fixture upstream per name; a
 // "skills:" prefix makes the fixture announce the skills extension, a
-// "many:" prefix gives it a listing longer than the page cap.
+// "sub:" prefix resources.subscribe, a "many:" prefix gives it a listing longer than the page cap.
 func newResourceTestEnv(t *testing.T, configure func(*config.Config), names ...string) *resourceTestEnv {
+	t.Helper()
+	return newResourceTestEnvWith(t, configure, nil, names...)
+}
+
+// newResourceTestEnvWith is newResourceTestEnv with a change to each fixture
+// before it is built.
+func newResourceTestEnvWith(t *testing.T, configure func(*config.Config), prepare func(*resourceUpstream), names ...string) *resourceTestEnv {
 	t.Helper()
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
 	upstreams := map[string]*resourceUpstream{}
@@ -148,9 +184,13 @@ func newResourceTestEnv(t *testing.T, configure func(*config.Config), names ...s
 	for _, name := range names {
 		label, withSkills := strings.CutPrefix(name, "skills:")
 		label, many := strings.CutPrefix(label, "many:")
-		f := &resourceUpstream{label: label, skills: withSkills}
+		label, subscribe := strings.CutPrefix(label, "sub:")
+		f := &resourceUpstream{label: label, skills: withSkills, subscribe: subscribe}
 		if many {
 			f.many = 60
+		}
+		if prepare != nil {
+			prepare(f)
 		}
 		upstreams[label] = f
 		ts := servertest.NewTestStreamableHTTPServer(f.server())
@@ -168,6 +208,8 @@ func newResourceTestEnv(t *testing.T, configure func(*config.Config), names ...s
 		}
 	})
 	um := newTestUpstreamManager(t, zap.NewNop(), proxy.config, nil, secret.NewTestWildcardResolver(), nil)
+	um.SetResourceUpdatedCallback(proxy.onUpstreamResourceUpdated)
+	t.Cleanup(func() { proxy.StopResourceRefreshes(10 * time.Second) })
 	for _, sc := range servers {
 		stopUpstreamBeforeFixtureClose(t, um, sc.Name)
 		require.NoError(t, um.AddServerConfig(sc.Name, sc))
