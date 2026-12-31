@@ -48,3 +48,40 @@ func TestImport_KeepsServerOff(t *testing.T) {
 		})
 	}
 }
+
+// mcpproxy's own shape (detected by "protocol") is read by its own parser,
+// which must keep "enabled": false too and not list the key as skipped.
+func TestImport_KeepsServerOff_NativeShape(t *testing.T) {
+	const native = `{"mcpServers": {
+		"not enabled": {"command": "npx", "protocol": "stdio", "enabled": false},
+		"disabled": {"command": "npx", "protocol": "stdio", "disabled": true},
+		"on": {"command": "npx", "protocol": "stdio", "enabled": true},
+		"unset": {"command": "npx", "protocol": "stdio"}
+	}}`
+	want := map[string]bool{"not enabled": false, "disabled": false, "on": true, "unset": true}
+
+	result, err := Import([]byte(native), nil)
+	require.NoError(t, err)
+	require.Equal(t, FormatMCPProxy, result.Format)
+	got := map[string]bool{}
+	for _, s := range result.Imported {
+		got[s.OriginalName] = s.Server.Enabled
+		assert.NotContains(t, s.FieldsSkipped, "enabled", s.OriginalName)
+		assert.NotContains(t, s.FieldsSkipped, "disabled", s.OriginalName)
+	}
+	assert.Equal(t, want, got, "failed: %v", result.Failed)
+}
+
+// When the two keys disagree, the one that turns the server off wins.
+func TestImport_KeepsServerOff_KeysDisagree(t *testing.T) {
+	const content = `{"mcpServers": {
+		"a": {"command": "npx", "disabled": true, "enabled": true},
+		"b": {"command": "npx", "disabled": false, "enabled": false}
+	}}`
+	result, err := Import([]byte(content), nil)
+	require.NoError(t, err)
+	require.Len(t, result.Imported, 2)
+	for _, s := range result.Imported {
+		assert.False(t, s.Server.Enabled, s.OriginalName)
+	}
+}
