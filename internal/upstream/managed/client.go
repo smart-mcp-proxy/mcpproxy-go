@@ -74,6 +74,7 @@ type Client struct {
 	// and an error recorded from Ready would be a "connection lost" row in
 	// the activity log (Spec 124; QA of v0.76.0-rc.2, review round 6).
 	disconnecting atomic.Bool
+	sseRecovery   sseRecovery
 	logger        *zap.Logger
 	StateManager  *types.StateManager // Public field for callback access
 
@@ -514,7 +515,11 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 	// is losing the connection. Epoch as above.
 	coreClient.SetOnSSEStreamLost(func() func(error) {
 		epoch := mc.connectionEpoch.Load()
-		return func(err error) { mc.setErrorIfCurrentConnection(err, epoch) }
+		return func(err error) {
+			mc.mu.Lock()
+			defer mc.mu.Unlock()
+			mc.sseStreamLostLocked(err, epoch)
+		}
 	})
 
 	coreClient.SetOnElicitationCompleteCallback(mc.elicitationCompleted)
@@ -896,6 +901,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	connectInFlight = false
 	mc.epochMu.Unlock()
 	mc.connectSuccesses.Add(1)
+	mc.sseRecovery.connected(stop)
 
 	// Spec 113-e FR-080: remember the session id this connect obtained, so a
 	// transport that loses it before the first managed request can recover.
@@ -924,7 +930,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 
 	// An event stream lost before Ready was reported to nobody.
 	if err := mc.coreClient.SSEStreamLost(); err != nil {
-		mc.setErrorIfCurrentConnection(err, mc.connectionEpoch.Load())
+		mc.sseStreamLostLocked(err, mc.connectionEpoch.Load())
 	}
 
 	// Add a small delay before starting background monitoring to let connection stabilize
@@ -987,6 +993,7 @@ func (mc *Client) disconnect(forReconnect bool) error {
 
 	// Supersede any connect attempt still dialing (see connectSeq).
 	mc.connectSeq++
+	mc.sseRecovery.cancel()
 
 	// Ensure no ListTools operations remain after acquiring the lock
 	mc.cancelInFlightListTools()
@@ -2197,8 +2204,8 @@ func (mc *Client) cancelInFlightListTools() {
 // Ready over the closed transport; an attempt admitted after it dials a fresh
 // transport. The caller must not hold mc.mu.
 //
-// stop is the stop channel of the health loop asking for the reconnect (nil
-// for the other callers). A Disconnect closes it under mc.mu, so a loop that
+// stop is the stop channel of the health loop, or of the reconnect after a lost
+// event stream (sseRecovery), asking for the reconnect (nil for the others). A Disconnect closes it under mc.mu, so a loop that
 // waited here for a Disconnect to release mc.mu finds it closed and tears
 // nothing down (errReconnectStopped).
 func (mc *Client) teardownForReconnect(reset func(), stop <-chan struct{}) error {
@@ -2218,6 +2225,12 @@ func (mc *Client) teardownForReconnect(reset func(), stop <-chan struct{}) error
 		return errReconnectStopped
 	}
 	mc.connectSeq++
+	// After a lost event stream the client is still Ready here: a request that
+	// fails because its transport is closed now says nothing about the server.
+	mc.epochMu.Lock()
+	mc.disconnecting.Store(true)
+	mc.epochMu.Unlock()
+	defer mc.disconnecting.Store(false)
 	var err error
 	if mc.coreClient != nil {
 		err = mc.coreClient.DisconnectForReconnect()
