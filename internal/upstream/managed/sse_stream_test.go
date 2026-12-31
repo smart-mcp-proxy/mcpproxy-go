@@ -281,3 +281,18 @@ func TestSSEReconnectDelay(t *testing.T) {
 		assert.Greater(t, len(seen), 1, "jittered, so servers behind one proxy do not reconnect together")
 	}
 }
+
+// The reconnect closes the transport while the client is still Ready. A
+// request that fails because of that must not mark the server.
+func TestSSEStreamLost_OwnTeardownIsNotAFailure(t *testing.T) {
+	setSSETiming(t, time.Millisecond, 0)
+	up := newSSEUpstream(t)
+	mc, log := newSSEClient(t, up)
+	require.NoError(t, mc.Connect(tctx(t)))
+	epoch := mc.ConnectionEpoch()
+	hook := func() { mc.setErrorIfCurrentConnection(coreShapedTransportClosed(), epoch) }
+	mc.reconnectMidTeardown.Store(&hook)
+	up.endStreams()
+	requireReconnected(t, mc, epoch)
+	assert.NotContains(t, log.states(), types.StateError)
+}
