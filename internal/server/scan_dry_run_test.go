@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,4 +104,56 @@ func TestScanDecision_StopsAtShutdown(t *testing.T) {
 	s.handleScanDecision(job)
 	assert.Equal(t, []string{"srv"}, fake.approvedServers())
 	s.scanDecisionWG.Wait()
+}
+
+// blockingApprover holds the first approval until released, as an unresponsive
+// Docker would.
+type blockingApprover struct {
+	*fakeSecurityScanner
+	entered chan string
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (b *blockingApprover) ApproveServer(ctx context.Context, name string, force bool, by string) error {
+	if name == "stuck" {
+		b.calls.Add(1)
+		b.entered <- name
+		<-b.release
+	}
+	return b.fakeSecurityScanner.ApproveServer(ctx, name, force, by)
+}
+
+// While one approval is stuck, another server is decided, and a second clean
+// scan of the same server does not start an approval of its own: it is decided
+// afterwards, when the approval (and any quarantine set since) is visible.
+func TestScanDecision_DoesNotOverlapPerServer(t *testing.T) {
+	fake := newFakeSecurityScanner()
+	s := newAdmissionTestServer(t, fake, scanModeServer("stuck", true), scanModeServer("srv", true))
+	for _, name := range []string{"stuck", "srv"} {
+		fake.summaries[name] = &scanner.ScanSummary{Status: "clean"}
+	}
+	b := &blockingApprover{fakeSecurityScanner: fake, entered: make(chan string, 4), release: make(chan struct{})}
+	s.setSecurityScanner(b)
+	job := func(name string) *scanner.ScanJob {
+		return &scanner.ScanJob{ServerName: name, Status: scanner.ScanJobStatusCompleted}
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); s.handleScanDecision(job("stuck")) }()
+	<-b.entered
+
+	s.handleScanDecision(job("srv"))
+	assert.Equal(t, []string{"srv"}, fake.approvedServers(), "another server is not held up")
+	s.handleScanDecision(job("stuck")) // returns at once
+	assert.Equal(t, int32(1), b.calls.Load())
+
+	// The first approval stores its baseline; the server stays quarantined, as
+	// if the operator had quarantined it again.
+	fake.mu.Lock()
+	fake.hasBaseline["stuck"] = true
+	fake.mu.Unlock()
+	close(b.release)
+	<-done
+	assert.Equal(t, int32(1), b.calls.Load(), "the later decision sees the earlier approval")
+	assert.Empty(t, s.scanDecisions, "no entry outlives its decision")
 }
