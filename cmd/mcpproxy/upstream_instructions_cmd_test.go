@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -82,4 +83,38 @@ func TestInstructionsBlock(t *testing.T) {
 	out, _, err := runCLI(t, instructionsCmdFactory, "table", "block", "alpha")
 	require.NoError(t, err)
 	require.Contains(t, out, "are blocked")
+}
+
+// Issue #2492: an oversized current text has a hash but no stored text. The
+// diff must say so, neither "nothing changed" nor a deletion.
+func TestInstructionsShowDiff_UnusableCurrentText(t *testing.T) {
+	reason := "oversize"
+	for name, approved := range map[string]*contracts.InstructionsCopy{
+		"first capture": nil,
+		"replacement":   {Text: "Old text.\n", Hash: "in1-old", ApprovedBy: "baseline"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newRESTRecorder(t, map[string]cannedResponse{
+				"GET /api/v1/servers/alpha/instructions": okResp(mustJSON(t, contracts.InstructionsResponse{
+					Server: "alpha", Incarnation: 4, Status: "unusable", ApprovedHistory: []contracts.InstructionsCopy{},
+					Approved: approved, UnusableReason: &reason,
+					Current: &contracts.InstructionsCurrent{Hash: "in1-new", Bytes: 70000},
+				})),
+			})
+			out, _, err := runCLI(t, instructionsCmdFactory, "table", "alpha", "--diff")
+			require.NoError(t, err)
+			require.Contains(t, out, "70000 bytes")
+			require.Contains(t, out, "oversize")
+			require.NotContains(t, out, "nothing changed")
+			require.NotContains(t, out, "-Old text.")
+
+			out, _, err = runCLI(t, instructionsCmdFactory, "json", "alpha", "--diff")
+			require.NoError(t, err)
+			var doc map[string]interface{}
+			require.NoError(t, json.Unmarshal([]byte(out), &doc))
+			require.Equal(t, "in1-new", doc["current_hash"])
+			require.Empty(t, doc["diff"])
+			require.Contains(t, doc["note"], "70000 bytes")
+		})
+	}
 }
