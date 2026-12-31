@@ -54,11 +54,7 @@ func (r *Runtime) ApproveInstructionsReviewedAt(ctx context.Context, serverName,
 			return nil, nil
 		}
 		previous := rec.ApprovedHash
-		if rec.ApprovedHash != rec.CurrentHash {
-			approveInstructionsCopy(rec, approvedBy, now)
-		} else {
-			rec.ApprovedBy, rec.ApprovedAt = approvedBy, now
-		}
+		approveInstructionsCopy(rec, approvedBy, now)
 		rec.Status = storage.InstructionsStatusApproved
 		rec.StatusBeforeCheck, rec.HashBeforeCheck = "", ""
 		rec.OperatorReviewRequired = false
@@ -217,10 +213,8 @@ func (r *Runtime) ApproveServerApprovalInstructionsHeld(serverName, expectedHash
 	}
 	now := time.Now().UTC()
 	previous := rec.ApprovedHash
-	if rec.ApprovedHash != rec.CurrentHash {
+	if rec.ApprovedHash != rec.CurrentHash || rec.AutomaticallyApproved() || rec.OperatorReviewRequired {
 		approveInstructionsCopy(rec, by, now)
-	} else if rec.AutomaticallyApproved() || rec.OperatorReviewRequired {
-		rec.ApprovedBy, rec.ApprovedAt = by, now
 	}
 	rec.Status = storage.InstructionsStatusApproved
 	rec.StatusBeforeCheck, rec.HashBeforeCheck = "", ""

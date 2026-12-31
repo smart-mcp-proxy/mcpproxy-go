@@ -6,6 +6,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
@@ -124,6 +125,7 @@ func (r *Runtime) instructionsDormant(serverName string) bool {
 func (r *Runtime) servedCheckFor(serverName string, rec *storage.InstructionsRecord, async bool) *storage.InstructionsScan {
 	// Readiness is read before and after the inventory: a discovery
 	// published in between makes the inventory not the certified one.
+	checkSeq := r.instructions.checkSeq.Add(1)
 	epochBefore, readyBefore := r.ownDiscoveryEpoch(serverName)
 	in := r.currentInstructionsScanInputs(serverName)
 	epochAfter, readyAfter := r.ownDiscoveryEpoch(serverName)
@@ -138,7 +140,7 @@ func (r *Runtime) servedCheckFor(serverName string, rec *storage.InstructionsRec
 		return c
 	}
 	check := r.runInstructionsScan(serverName, *rec.Approved, rec.ApprovedHash, in, rec.CaptureSeq)
-	store := func() { r.storeServedCheck(serverName, rec.ApprovedHash, check) }
+	store := func() { r.storeServedCheck(serverName, rec.ApprovedHash, check, checkSeq) }
 	if async {
 		if r.instructions.begin() {
 			go func() { defer r.instructions.wg.Done(); store() }()
@@ -152,8 +154,10 @@ func (r *Runtime) servedCheckFor(serverName string, rec *storage.InstructionsRec
 // storeServedCheck writes check onto the record if its approved copy is
 // still approvedHash. A check that newly withholds the copy writes a
 // withheld row; any change of the served state announces instructions.changed.
+// checkSeq orders checks by when they read their inputs: one older than the
+// stored check is dropped, so a slow check never replaces newer evidence.
 // It never changes the status (Spec 087 RT-02: re-protection never revokes).
-func (r *Runtime) storeServedCheck(serverName, approvedHash string, check *storage.InstructionsScan) {
+func (r *Runtime) storeServedCheck(serverName, approvedHash string, check *storage.InstructionsScan, checkSeq uint64) {
 	inc, err := r.CaptureApprovalIncarnation(serverName, 0)
 	if err != nil {
 		return
@@ -163,6 +167,9 @@ func (r *Runtime) storeServedCheck(serverName, approvedHash string, check *stora
 		rec, err := r.getInstructionsRecord(serverName)
 		if err != nil || rec == nil || rec.ApprovedHash != approvedHash || !rec.AutomaticallyApproved() || r.instructionsDormant(serverName) {
 			return err
+		}
+		if !r.instructions.newestServedCheck(serverName, checkSeq) {
+			return nil
 		}
 		wasWithheld := instructionsWithheld(rec)
 		prevState := instructionsDigestState(rec)
@@ -282,6 +289,35 @@ func (r *Runtime) startInstructionsWatchers(ctx context.Context) {
 func (r *Runtime) publishInstructionsChanged(serverName, status string) {
 	r.publishEvent(newEvent(EventTypeInstructionsChanged, map[string]any{"server": serverName, "status": status}))
 	r.publishEvent(newEvent(EventTypeReviewChanged, map[string]any{"server": serverName, ReviewChangedInstructionsKey: true}))
+}
+
+// announceInstructionsSwitch announces every server whose
+// upstream_instructions switch differs between two published configurations:
+// agents stop or start receiving its approved copy without any change of the
+// record. A server without a record receives and shows nothing, so it is left
+// out.
+func (r *Runtime) announceInstructionsSwitch(oldCfg, newCfg *config.Config) {
+	if oldCfg == nil || newCfg == nil || r.storageManager == nil {
+		return
+	}
+	wasOff := make(map[string]bool, len(oldCfg.Servers))
+	for _, sc := range oldCfg.Servers {
+		if sc != nil {
+			wasOff[sc.Name] = sc.UpstreamInstructionsOff()
+		}
+	}
+	for _, sc := range newCfg.Servers {
+		if sc == nil {
+			continue
+		}
+		off := sc.UpstreamInstructionsOff()
+		if was, existed := wasOff[sc.Name]; !existed || was == off {
+			continue
+		}
+		if rec, err := r.getInstructionsRecord(sc.Name); err == nil && rec != nil {
+			r.publishInstructionsChanged(sc.Name, InstructionsDisplayStatus(rec, off))
+		}
+	}
 }
 
 // ReviewChangedInstructionsKey marks a review.changed frame caused by an
