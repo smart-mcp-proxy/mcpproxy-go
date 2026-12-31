@@ -284,6 +284,16 @@ and lower risk.
 - A disabled server is worth naming to an agent in reach. An operator who disagrees can drop the server
   from the profile, which removes it from reach.
 
+## Amendments from the Plan (2026-12-31)
+
+Decided by the root triage session and open to Algis's veto; reasons are in [plan.md](plan.md).
+
+- **FR-012a**: while `advertise_upstream_servers` is `false`, no outcome MUST appear on any surface, as with
+  `agent_server_outcomes: false`. This takes precedence over FR-001, FR-006, FR-007 and FR-009.
+- **FR-009** answers with `{id, error: "server_unavailable", status, remediation}`, where `remediation` is the
+  outcome message.
+- **Telemetry**: this spec adds none. The edge case above limits any later counter.
+
 ## Open Questions for the Plan
 
 - Exact message wording per status (≤ 20 words each, imperative, user-directed).
