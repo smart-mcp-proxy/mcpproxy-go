@@ -136,9 +136,11 @@ type Supervisor struct {
 	upstream UpstreamInterface
 
 	// State tracking
-	snapshot atomic.Value // *ServerStateSnapshot
-	version  int64
-	stateMu  sync.RWMutex
+	snapshot       atomic.Value // *ServerStateSnapshot
+	version        int64
+	connObsSeq     map[string]uint64 // Guarded by stateMu; monotonic per-server write token
+	connObsSeqNext uint64            // Guarded by stateMu
+	stateMu        sync.RWMutex
 
 	// toolTierGeneration is bumped once per publishDiscoveredTools call (Spec
 	// 108 FR-027): any tool's effective annotations may have changed, or a
@@ -272,6 +274,7 @@ func New(configSvc *configsvc.Service, upstream UpstreamInterface, logger *zap.L
 		configSvc:            configSvc,
 		upstream:             upstream,
 		version:              0,
+		connObsSeq:           make(map[string]uint64),
 		stateView:            stateview.New(),
 		eventCh:              make(chan Event, 500), // Phase 6: Increased buffer for async operations
 		listeners:            make([]chan Event, 0),
@@ -431,9 +434,78 @@ func (s *Supervisor) exemptionCleanupLoop() {
 	}
 }
 
+const maxReconcileRefreshAttempts = 3
+
+func (s *Supervisor) getConnObsSeq(name string) uint64 {
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	return s.connObsSeq[name]
+}
+
+func (s *Supervisor) getConnObsSeqLocked(name string) uint64 {
+	if s.connObsSeq == nil {
+		return 0
+	}
+	return s.connObsSeq[name]
+}
+
+func (s *Supervisor) bumpConnObsSeqLocked(name string) {
+	if s.connObsSeq == nil {
+		s.connObsSeq = make(map[string]uint64)
+	}
+	s.connObsSeqNext++
+	s.connObsSeq[name] = s.connObsSeqNext
+}
+
+func (s *Supervisor) snapshotConnObsSeqs(configSnapshot *configsvc.Snapshot) map[string]uint64 {
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	obs := make(map[string]uint64, len(configSnapshot.Config.Servers))
+	for _, srv := range configSnapshot.Config.Servers {
+		if srv != nil {
+			obs[srv.Name] = s.connObsSeq[srv.Name]
+		}
+	}
+	return obs
+}
+
+func (s *Supervisor) staleReconcileServersLocked(configSnapshot *configsvc.Snapshot, obsBefore map[string]uint64) []string {
+	var stale []string
+	for _, srv := range configSnapshot.Config.Servers {
+		if srv == nil {
+			continue
+		}
+		if s.getConnObsSeqLocked(srv.Name) != obsBefore[srv.Name] {
+			stale = append(stale, srv.Name)
+		}
+	}
+	return stale
+}
+
+func (s *Supervisor) staleReconcileServerSetLocked(configSnapshot *configsvc.Snapshot, obsBefore map[string]uint64) map[string]bool {
+	var stale map[string]bool
+	for _, srv := range configSnapshot.Config.Servers {
+		if srv == nil {
+			continue
+		}
+		if s.getConnObsSeqLocked(srv.Name) != obsBefore[srv.Name] {
+			if stale == nil {
+				stale = make(map[string]bool)
+			}
+			stale[srv.Name] = true
+		}
+	}
+	return stale
+}
+
 // reconcile compares desired vs actual state and takes corrective actions.
 // Phase 6 Fix: Made fully async to prevent blocking HTTP server startup.
 func (s *Supervisor) reconcile(configSnapshot *configsvc.Snapshot) error {
+	// Capture per-server observation tokens before reading from upstream so we
+	// can detect under stateMu whether an event or concurrent reconcile updated
+	// a server while our upstream read was in flight (#2550).
+	obsBefore := s.snapshotConnObsSeqs(configSnapshot)
+
 	// IMPORTANT: Fetch ALL manager-dependent data BEFORE acquiring stateMu.Lock().
 	// GetAllStates() and IsUserLoggedOut() call manager.GetClient() which needs manager.mu.RLock().
 	// If we held stateMu.Lock() first while a concurrent goroutine holds manager.mu.Lock()
@@ -450,13 +522,36 @@ func (s *Supervisor) reconcile(configSnapshot *configsvc.Snapshot) error {
 	}
 
 	s.stateMu.Lock()
+	for attempt := 0; attempt < maxReconcileRefreshAttempts && !s.stopping; attempt++ {
+		staleNames := s.staleReconcileServersLocked(configSnapshot, obsBefore)
+		if len(staleNames) == 0 {
+			break
+		}
+		for _, name := range staleNames {
+			obsBefore[name] = s.getConnObsSeqLocked(name)
+		}
+		s.stateMu.Unlock()
+
+		for _, name := range staleNames {
+			if st, err := s.upstream.GetServerState(name); err == nil && st != nil {
+				actualStates[name] = st
+			} else {
+				delete(actualStates, name)
+			}
+			userLoggedOut[name] = s.upstream.IsUserLoggedOut(name)
+		}
+
+		s.stateMu.Lock()
+	}
 	defer s.stateMu.Unlock()
+
+	staleServers := s.staleReconcileServerSetLocked(configSnapshot, obsBefore)
 
 	s.logger.Debug("Starting reconciliation",
 		zap.Int("desired_servers", configSnapshot.ServerCount()),
 		zap.Int("actual_states", len(actualStates)))
 
-	plan := s.computeReconcilePlan(configSnapshot, actualStates, userLoggedOut)
+	plan := s.computeReconcilePlanWithStale(configSnapshot, actualStates, userLoggedOut, staleServers)
 
 	// MCP-783: once Stop() has begun (stopping set under stateMu), do not dispatch
 	// new action goroutines. This keeps all actionWg.Add calls strictly ordered
@@ -464,9 +559,11 @@ func (s *Supervisor) reconcile(configSnapshot *configsvc.Snapshot) error {
 	// can start after we begin draining for disconnect.
 	if s.stopping {
 		s.logger.Debug("Supervisor stopping, skipping reconcile action dispatch")
-		s.updateSnapshot(configSnapshot, actualStates)
+		s.updateSnapshotWithStale(configSnapshot, actualStates, staleServers)
 		return nil
 	}
+
+	currentSnapshot := s.CurrentSnapshot()
 
 	// Phase 6 Fix: Execute actions asynchronously to prevent blocking
 	// Each action runs in its own goroutine with timeout
@@ -493,7 +590,11 @@ func (s *Supervisor) reconcile(configSnapshot *configsvc.Snapshot) error {
 		if sg, ok := configSnapshot.ServerGeneration(serverName); ok {
 			planned.Gen = sg.Gen
 		}
-		if actual, ok := actualStates[serverName]; ok && actual != nil {
+		if staleServers[serverName] {
+			if cur, ok := currentSnapshot.Servers[serverName]; ok && cur != nil {
+				planned.Instance = cur.InstanceID
+			}
+		} else if actual, ok := actualStates[serverName]; ok && actual != nil {
 			planned.Instance = actual.InstanceID
 		}
 		go func(name string, act plannedAction, snapshot *configsvc.Snapshot) {
@@ -513,7 +614,7 @@ func (s *Supervisor) reconcile(configSnapshot *configsvc.Snapshot) error {
 	}
 
 	// Update state snapshot immediately using actual states from manager
-	s.updateSnapshot(configSnapshot, actualStates)
+	s.updateSnapshotWithStale(configSnapshot, actualStates, staleServers)
 
 	s.logger.Debug("Reconciliation dispatched",
 		zap.Int("actions_dispatched", actionCount),
@@ -525,6 +626,10 @@ func (s *Supervisor) reconcile(configSnapshot *configsvc.Snapshot) error {
 // computeReconcilePlan determines what actions need to be taken.
 // actualStates and userLoggedOut are pre-fetched OUTSIDE stateMu.Lock() to prevent lock ordering issues.
 func (s *Supervisor) computeReconcilePlan(configSnapshot *configsvc.Snapshot, actualStates map[string]*ServerState, userLoggedOut map[string]bool) *ReconcilePlan {
+	return s.computeReconcilePlanWithStale(configSnapshot, actualStates, userLoggedOut, nil)
+}
+
+func (s *Supervisor) computeReconcilePlanWithStale(configSnapshot *configsvc.Snapshot, actualStates map[string]*ServerState, userLoggedOut map[string]bool, staleServers map[string]bool) *ReconcilePlan {
 	plan := &ReconcilePlan{
 		Actions:   make(map[string]ReconcileAction),
 		Timestamp: time.Now(),
@@ -543,10 +648,26 @@ func (s *Supervisor) computeReconcilePlan(configSnapshot *configsvc.Snapshot, ac
 		name := desiredServer.Name
 		currentState, exists := currentSnapshot.Servers[name]
 
-		// Use actual connection state from manager (more reliable than snapshot which depends on events)
+		// Use actual connection state from manager (more reliable than snapshot which depends on events),
+		// unless a newer observation landed under stateMu for the same incarnation after retries exhausted.
 		actuallyConnected := false
-		if actual, ok := actualStates[name]; ok {
+		var actualConnInfo *types.ConnectionInfo
+		if staleServers[name] && exists && currentState != nil {
+			var desiredInc int64
+			if g, ok := configSnapshot.ServerGeneration(name); ok {
+				desiredInc = g.Incarnation
+			}
+			sameInc := currentState.Incarnation == 0 || desiredInc == 0 || currentState.Incarnation == desiredInc
+			if sameInc {
+				actuallyConnected = currentState.Connected
+				actualConnInfo = currentState.ConnectionInfo
+			} else if actual, ok := actualStates[name]; ok && actual != nil {
+				actuallyConnected = actual.Connected
+				actualConnInfo = actual.ConnectionInfo
+			}
+		} else if actual, ok := actualStates[name]; ok && actual != nil {
 			actuallyConnected = actual.Connected
+			actualConnInfo = actual.ConnectionInfo
 		}
 
 		if !exists {
@@ -565,7 +686,7 @@ func (s *Supervisor) computeReconcilePlan(configSnapshot *configsvc.Snapshot, ac
 				// BUT: Don't auto-reconnect if user explicitly logged out
 				if userLoggedOut[name] {
 					plan.Actions[name] = ActionNone
-				} else if actual, ok := actualStates[name]; ok && !actual.ConnectionInfo.ShouldAutoReconnect(time.Now()) {
+				} else if actualConnInfo != nil && !actualConnInfo.ShouldAutoReconnect(time.Now()) {
 					// Respect the client's retry policy: exponential backoff after
 					// consecutive failures, the coarse OAuth ladder, half-hourly
 					// probes once the client gave up, and PendingAuth servers
@@ -574,10 +695,10 @@ func (s *Supervisor) computeReconcilePlan(configSnapshot *configsvc.Snapshot, ac
 					// hammering the remote server (~3 requests per tick).
 					s.logger.Debug("Skipping auto-reconnect (backoff/pending-auth/permanent)",
 						zap.String("server", name),
-						zap.String("state", actual.ConnectionInfo.State.String()),
-						zap.Int("retry_count", actual.ConnectionInfo.RetryCount),
-						zap.Bool("terminal", actual.ConnectionInfo.Terminal),
-						zap.String("terminal_code", actual.ConnectionInfo.TerminalCode))
+						zap.String("state", actualConnInfo.State.String()),
+						zap.Int("retry_count", actualConnInfo.RetryCount),
+						zap.Bool("terminal", actualConnInfo.Terminal),
+						zap.String("terminal_code", actualConnInfo.TerminalCode))
 					plan.Actions[name] = ActionNone
 				} else {
 					plan.Actions[name] = ActionConnect
@@ -741,6 +862,10 @@ func (s *Supervisor) executeAction(serverName string, planned plannedAction, con
 // actualStates is pre-fetched from the manager OUTSIDE stateMu.Lock() to prevent lock ordering issues
 // and to ensure we always have the latest connection state (not dependent on event delivery).
 func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualStates map[string]*ServerState) {
+	s.updateSnapshotWithStale(configSnapshot, actualStates, nil)
+}
+
+func (s *Supervisor) updateSnapshotWithStale(configSnapshot *configsvc.Snapshot, actualStates map[string]*ServerState, staleServers map[string]bool) {
 	s.version++
 
 	// Get existing snapshot for data that's only available from events (tools, last seen, etc.)
@@ -780,12 +905,27 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 			state.Incarnation = g.Incarnation
 		}
 
-		// Use ACTUAL state from manager (authoritative, not dependent on events)
-		if actual, ok := actualStates[srv.Name]; ok {
-			state.Connected = actual.Connected
-			state.ConnectionInfo = actual.ConnectionInfo
-			state.ToolCount = actual.ToolCount
-			state.ConnectionEpoch = actual.ConnectionEpoch
+		existing, ok := existingStates[srv.Name]
+		sameIncarnation := ok && !(existing.Incarnation != 0 && state.Incarnation != 0 && existing.Incarnation != state.Incarnation)
+
+		// Use ACTUAL state from manager (authoritative, not dependent on events),
+		// unless a newer observation landed under stateMu for the same incarnation
+		// after refresh attempts exhausted (#2550).
+		if staleServers[srv.Name] && sameIncarnation {
+			state.Connected = existing.Connected
+			state.ConnectionInfo = existing.ConnectionInfo
+			state.ToolCount = existing.ToolCount
+			state.ConnectionEpoch = existing.ConnectionEpoch
+			state.InstanceID = existing.InstanceID
+		} else {
+			if actual, hasActual := actualStates[srv.Name]; hasActual && actual != nil {
+				state.Connected = actual.Connected
+				state.ConnectionInfo = actual.ConnectionInfo
+				state.ToolCount = actual.ToolCount
+				state.ConnectionEpoch = actual.ConnectionEpoch
+				state.InstanceID = actual.InstanceID
+			}
+			s.bumpConnObsSeqLocked(srv.Name)
 		}
 
 		// Merge with existing snapshot for data only available from events.
@@ -801,8 +941,7 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 		// means the snapshot carried no generations (the snapshot the config
 		// service was constructed with): that is the same server, not a
 		// replacement.
-		existing, ok := existingStates[srv.Name]
-		if ok && existing.Incarnation != 0 && state.Incarnation != 0 && existing.Incarnation != state.Incarnation {
+		if ok && !sameIncarnation {
 			state.ConnectionGeneration = existing.ConnectionGeneration + 1
 			ok = false
 			if state.Connected {
@@ -891,6 +1030,7 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 	for name := range currentView.Servers {
 		if _, exists := newSnapshot.Servers[name]; !exists {
 			s.stateView.RemoveServer(name)
+			delete(s.connObsSeq, name)
 		}
 	}
 }
@@ -1584,32 +1724,75 @@ func (s *Supervisor) forwardUpstreamEvents(upstreamEvents <-chan Event) {
 	}
 }
 
+func (s *Supervisor) fetchServerStateForEvent(serverName string) (*ServerState, error) {
+	actualState, err := s.upstream.GetServerState(serverName)
+	if err != nil {
+		s.logger.Warn("Failed to get server state for tool count",
+			zap.String("server", serverName),
+			zap.Error(err))
+		return nil, err
+	}
+	return actualState, nil
+}
+
 // updateSnapshotFromEvent updates the snapshot based on an upstream event.
 func (s *Supervisor) updateSnapshotFromEvent(event Event) {
+	obsBefore := s.getConnObsSeq(event.ServerName)
+
 	// IMPORTANT: Fetch server state BEFORE acquiring stateMu to prevent lock ordering issues.
 	// GetServerState() needs manager.mu.RLock(), and if we hold stateMu.Lock() first while
 	// a concurrent goroutine holds manager.mu.Lock() (e.g. during AddServerConfig/reconciliation),
 	// we create a blocking chain that permanently stalls the reconciliation loop.
+	actualState, _ := s.fetchServerStateForEvent(event.ServerName)
+
+	s.stateMu.Lock()
+	for attempt := 0; attempt < maxReconcileRefreshAttempts && !s.stopping; attempt++ {
+		if s.getConnObsSeqLocked(event.ServerName) == obsBefore {
+			break
+		}
+		obsBefore = s.getConnObsSeqLocked(event.ServerName)
+		s.stateMu.Unlock()
+
+		actualState, _ = s.fetchServerStateForEvent(event.ServerName)
+
+		s.stateMu.Lock()
+	}
+	defer s.stateMu.Unlock()
+
+	if s.getConnObsSeqLocked(event.ServerName) != obsBefore {
+		// Another writer updated this server while we refreshed outside stateMu;
+		// skip applying a potentially stale observation.
+		return
+	}
+
 	var toolCount int
 	var connInfo *types.ConnectionInfo
 	var liveEpoch int64
-	if actualState, err := s.upstream.GetServerState(event.ServerName); err == nil && actualState != nil {
+	if actualState != nil {
 		toolCount = actualState.ToolCount
 		connInfo = actualState.ConnectionInfo
 		liveEpoch = actualState.ConnectionEpoch
-	} else if err != nil {
-		s.logger.Warn("Failed to get server state for tool count",
-			zap.String("server", event.ServerName),
-			zap.Error(err))
 	}
-
-	s.stateMu.Lock()
-	defer s.stateMu.Unlock()
 
 	current := s.CurrentSnapshot()
 	if state, ok := current.Servers[event.ServerName]; ok {
 		// Update connection status
 		if connected, ok := event.Payload["connected"].(bool); ok {
+			if actualState != nil && actualState.ConnectionInfo != nil {
+				if !connected && actualState.Connected {
+					// Stale pre-connect/disconnect notification (e.g. out-of-order
+					// "Server Connecting") arrived after the client reached StateReady.
+					// Ignore it so we neither mark the server disconnected nor clear
+					// the current connection's discovery marker.
+					return
+				}
+				if connected && !actualState.Connected {
+					// The server already transitioned out of StateReady after the
+					// connect notification was emitted; align with the live state.
+					connected = false
+				}
+			}
+
 			state.Connected = connected
 			state.LastSeen = event.Timestamp
 			// The discovery-completed marker (Spec 105 FR-009, research D4)
@@ -1765,6 +1948,7 @@ func (s *Supervisor) updateSnapshotFromEvent(event Event) {
 				}
 			})
 			s.notifyErrorCode(classifiedCode)
+			s.bumpConnObsSeqLocked(event.ServerName)
 
 			// Trigger reactive tool discovery when server connects
 			if connected {
