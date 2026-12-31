@@ -250,6 +250,9 @@ type Client struct {
 	// onResourcesChanged runs for an admitted (current-session)
 	// notifications/resources/list_changed (Spec 139 FR-025).
 	onResourcesChanged func(serverName string)
+	// onResourceUpdated runs for an admitted notifications/resources/updated
+	// (SetOnResourceUpdatedCallback).
+	onResourceUpdated func(uri string, session uint64, current func() bool)
 	// onSessionReinitialized runs after a session re-initialize succeeded on
 	// the current connection (Spec 139: the resource inventory is rebuilt for
 	// the new session).
