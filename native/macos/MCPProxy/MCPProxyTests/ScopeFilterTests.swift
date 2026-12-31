@@ -28,7 +28,8 @@ final class ScopeFilterTests: XCTestCase {
         XCTAssertEqual(f.view, .calls)
         let r = activity(f)
         XCTAssertEqual(r?.path, "/api/v1/activity")
-        XCTAssertEqual(items(r)["type"], ["tool_call,internal_tool_call"])
+        XCTAssertEqual(items(r)["type"], ["tool_call,internal_tool_call,policy_decision"])
+        XCTAssertEqual(items(r)["attempts"], ["true"])
     }
 
     func testSystemViewRequestsEveryOtherType() {
@@ -70,27 +71,32 @@ final class ScopeFilterTests: XCTestCase {
     /// `policy_decision` (status blocked), not a `tool_call`, so the default Tool
     /// calls view must widen its type set for a blocked filter or it hides exactly
     /// the rows `client=cursor&status=blocked` asks for (the Web UI does the same).
-    func testToolCallsViewWidensToPolicyDecisionsForABlockedFilter() {
+    func testToolCallsViewListsRefusedAttemptsWhateverTheStatus() {
         var f = ScopeFilter(query: ["client": "cursor", "status": "blocked"])
         XCTAssertEqual(f.view, .calls)
         let r = f.restRequest(for: .activity, scopeFiltersAvailable: true)
         XCTAssertEqual(items(r)["type"], ["tool_call,internal_tool_call,policy_decision"])
         XCTAssertEqual(items(r)["client"], ["cursor"])
         XCTAssertEqual(items(r)["status"], ["blocked"])
+        XCTAssertEqual(items(r)["attempts"], ["true"])
 
-        // Not widened for any other status, nor on the other views.
+        // The same selection for any other status, and none on the other views.
         f.status = "success"
-        XCTAssertEqual(items(activity(f))["type"], ["tool_call,internal_tool_call"])
+        XCTAssertEqual(items(activity(f))["type"], ["tool_call,internal_tool_call,policy_decision"])
+        XCTAssertEqual(items(activity(f))["attempts"], ["true"])
         f.status = "blocked"
         f.view = .all
         XCTAssertNil(items(activity(f))["type"])
+        XCTAssertNil(items(activity(f))["attempts"])
         f.view = .system
+        XCTAssertNil(items(activity(f))["attempts"])
         XCTAssertFalse((items(activity(f))["type"]?.first ?? "").contains("tool_call,"))
 
-        // An explicit type override still wins.
+        // An explicit type override still wins and is taken literally.
         f.view = .calls
         f.type = "tool_call"
         XCTAssertEqual(items(activity(f))["type"], ["tool_call"])
+        XCTAssertNil(items(activity(f))["attempts"])
     }
 
     func testSegmentsAreToolCallsSessionsSystemAll() {

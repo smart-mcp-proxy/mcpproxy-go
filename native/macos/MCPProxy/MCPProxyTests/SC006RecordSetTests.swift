@@ -84,10 +84,11 @@ final class SC006RecordSetTests: XCTestCase {
             XCTAssertEqual(canonical(request), set.restQuery,
                            "macOS must send exactly the combination \(set.urlQuery.isEmpty ? "(no filter)" : set.urlQuery)")
 
-            // The default Tool calls view also sends its type filter; for a blocked
-            // filter it must include policy_decision, where a refusal is stored.
+            // The default Tool calls view also sends its type filter. It always
+            // includes policy_decision, where a refusal is stored; attempts=true
+            // keeps the allow verdicts out.
             let type = request?.query.first { $0.name == "type" }?.value
-            XCTAssertEqual(type, set.callsViewType ?? "tool_call,internal_tool_call",
+            XCTAssertEqual(type, set.callsViewType ?? "tool_call,internal_tool_call,policy_decision",
                            "the Tool calls view must send the golden's type set for \(set.urlQuery)")
 
             // The list the view builds from the server's answer: exactly the ids,
