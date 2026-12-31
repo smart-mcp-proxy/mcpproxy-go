@@ -378,6 +378,8 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		return nil
 	}
 
+	secrets := secretValues(patternList, tool, secretMatches)
+
 	// The verdict above is decided over the whole text, exactly as before; the
 	// field lookup below only says WHERE the winning match is (#2197).
 	masked := secretCategoryMasked(bestCategory)
@@ -396,7 +398,7 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		// A credential that is also part of the field's PATH (a property named
 		// after it) would leak through the path and the message; name no field
 		// for it (Sol r1 A2).
-		if pathLeaksSecret(patternList, secretMatches, f.Path, evidence, masked) {
+		if pathLeaksSecret(patternList, secretMatches, f.Path, evidence, masked) || pathNamesSecret(patternList, secrets, f.Path) {
 			where = "A schema field"
 		} else {
 			where = "Description"
@@ -415,6 +417,7 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 	if masked {
 		evidence = maskSecret(evidence)
 	}
+	spans = append(spans, c.otherSecretSpans(patternList, tool, secrets, spans)...)
 
 	return []detect.Signal{{
 		CheckID:    c.ID(),
@@ -424,7 +427,109 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		Evidence:   detect.CapEvidence(evidence),
 		Detail:     fmt.Sprintf("%s embeds a likely %s — a credential should never be hardcoded into tool metadata.", where, bestCategory),
 		Spans:      spans,
+		Secrets:    secrets,
 	}}
+}
+
+// connectionString matches a credential URL such as postgres://user:pass@host.
+var connectionString = regexp.MustCompile(`^["'` + "`" + `\s]*[A-Za-z][A-Za-z0-9+.\-]*://`)
+
+// minLabelledValue is the shortest value of a labelled credential that is
+// looked for on its own. A shorter one would mask ordinary words, and the four
+// characters a mask shows could be all of it.
+const minLabelledValue = 5
+
+// secretValues lists every credential in the metadata: the
+// matches in the raw text, those a matcher finds in one decoded field, and
+// the value part of a labelled match ("Bearer <token>", "KEY=<value>"), which
+// can appear elsewhere without its label.
+func secretValues(patternList []*patterns.Pattern, tool detect.ToolView, rawMatches []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(m string) {
+		if m = strings.Trim(m, matchTrimCutset); m != "" && !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	addMatch := func(m string) {
+		add(m)
+		if connectionString.MatchString(m) {
+			return // its parts are not the credential
+		}
+		if i := strings.IndexAny(m, "=: \t"); i >= 0 {
+			if v := strings.Trim(strings.TrimLeft(m[i:], matchTrimCutset+"=:"), matchTrimCutset); len(v) >= minLabelledValue {
+				add(v)
+			}
+		}
+	}
+	for _, m := range rawMatches {
+		addMatch(m)
+	}
+	fields, _ := detect.FieldStrings(tool)
+	for _, f := range fields {
+		for _, p := range patternList {
+			for _, m := range p.Match(f.Text) {
+				if m != "" && !p.IsKnownExample(m) {
+					addMatch(m)
+				}
+			}
+		}
+		for _, m := range entropyCandidate.FindAllString(f.Text, -1) {
+			if isHighEntropySecret(patternList, m) {
+				add(m)
+			}
+		}
+	}
+	return out
+}
+
+// otherSecretSpans marks every credential besides the one in have. A masked
+// span keeps its characters out of every other check's snippet
+// (detect.dropSpansOverlappingMasks), so each credential needs one (#2202).
+func (c *EmbeddedSecret) otherSecretSpans(patternList []*patterns.Pattern, tool detect.ToolView, secrets []string, have []detect.Span) []detect.Span {
+	var out []detect.Span
+	fields, _ := detect.FieldStrings(tool)
+	for _, f := range fields {
+		text := f.Text
+		if f.Field == detect.SpanFieldDescription {
+			text = tool.Description // whole, not the walker's first 64 KiB
+		}
+		ranges := detect.SecretRanges(text, secrets)
+		if len(ranges) == 0 || pathNamesSecret(patternList, secrets, f.Path) {
+			continue
+		}
+		// Only the first MaxSpansPerFinding spans are shown. The rest become one
+		// mask, so a text full of credentials costs no more to locate.
+		if n := detect.MaxSpansPerFinding; len(ranges) > n {
+			ranges = append(ranges[:n:n], [2]int{ranges[n][0], ranges[len(ranges)-1][1]})
+		}
+		for _, r := range ranges {
+			for _, sp := range detect.MaskedFieldSpan(c.ID(), detect.TierSoft, tool, f, r[0], r[1]) {
+				if !overlapsMasked(have, sp) {
+					out = append(out, sp)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// pathNamesSecret is pathLeaksSecret for all secrets at once: it reads the
+// path once instead of once per secret.
+func pathNamesSecret(patternList []*patterns.Pattern, secrets []string, path string) bool {
+	plain := strings.ReplaceAll(strings.ReplaceAll(path, "~1", "/"), "~0", "~")
+	return len(detect.SecretRanges(plain, secrets)) > 0 || pathLeaksSecret(patternList, nil, path, "", false)
+}
+
+// overlapsMasked reports whether a masked span in have already covers sp.
+func overlapsMasked(have []detect.Span, sp detect.Span) bool {
+	for _, h := range have {
+		if h.Masked && h.Field == sp.Field && h.Path == sp.Path && h.Start <= sp.Start && sp.End <= h.End {
+			return true
+		}
+	}
+	return false
 }
 
 // sensitiveFileCategory names the file-reference category. A sensitive FILE
