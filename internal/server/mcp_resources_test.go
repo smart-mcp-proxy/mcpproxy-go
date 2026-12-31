@@ -43,6 +43,8 @@ type resourceUpstream struct {
 	many   int          // extra resources, listed one per page
 	onRead func(uri string)
 	srv    *mcpserver.MCPServer // the built fixture, to change its list at runtime
+	// completions, when set, is announced and answers completion/complete.
+	completions mcpserver.ResourceCompletionProvider
 	// listGate, when set, holds every list request until it is closed;
 	// listEntered is told when one arrives.
 	listGate    chan struct{}
@@ -68,6 +70,9 @@ func (f *resourceUpstream) server() *mcpserver.MCPServer {
 	opts := []mcpserver.ServerOption{mcpserver.WithToolCapabilities(true), mcpserver.WithResourceCapabilities(f.subscribe, false)}
 	if f.skills {
 		opts = append(opts, mcpserver.WithExtensions(map[string]any{skills.ExtensionKey: map[string]any{}}))
+	}
+	if f.completions != nil {
+		opts = append(opts, mcpserver.WithCompletions(), mcpserver.WithResourceCompletionProvider(f.completions))
 	}
 	if f.many > 0 {
 		opts = append(opts, mcpserver.WithPaginationLimit(1))
@@ -166,6 +171,13 @@ type resourceTestEnv struct {
 // "sub:" prefix resources.subscribe, a "many:" prefix gives it a listing longer than the page cap.
 func newResourceTestEnv(t *testing.T, configure func(*config.Config), names ...string) *resourceTestEnv {
 	t.Helper()
+	return newResourceTestEnvWith(t, configure, nil, names...)
+}
+
+// newResourceTestEnvWith is newResourceTestEnv with a change to each fixture
+// before it is built.
+func newResourceTestEnvWith(t *testing.T, configure func(*config.Config), prepare func(*resourceUpstream), names ...string) *resourceTestEnv {
+	t.Helper()
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
 	upstreams := map[string]*resourceUpstream{}
 	var servers []*config.ServerConfig
@@ -176,6 +188,9 @@ func newResourceTestEnv(t *testing.T, configure func(*config.Config), names ...s
 		f := &resourceUpstream{label: label, skills: withSkills, subscribe: subscribe}
 		if many {
 			f.many = 60
+		}
+		if prepare != nil {
+			prepare(f)
 		}
 		upstreams[label] = f
 		ts := servertest.NewTestStreamableHTTPServer(f.server())
