@@ -76,7 +76,7 @@ func (c resourceTemplateCompleter) CompleteResourceArgument(ctx context.Context,
 	switch {
 	case err != nil:
 		p.logger.Debug("resource template argument completion failed",
-			zap.String("server", server), zap.String("template", audit), zap.Error(err))
+			zap.String("server", server), zap.String("template", audit), zap.String("error", scrubUpstreamText(err.Error())))
 		err = errCompletionFailed
 	case answer == nil:
 		out = &mcp.Completion{}

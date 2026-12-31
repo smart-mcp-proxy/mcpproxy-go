@@ -79,7 +79,7 @@ Skill files ([Skills over MCP](skills.md)) are also resources on many servers. T
 
 MCP clients can ask for suggestions while a user fills in a template (`completion/complete`). MCPProxy passes the request to the server that owns the template, under the template's own pattern.
 
-- MCPProxy announces the `completions` capability only if `aggregate_upstream_resources` was on when it started. If you turn it on while MCPProxy is running, templates appear at once, but their completion needs a restart. Turning it off works at once.
+- Template arguments are completed only if `aggregate_upstream_resources` was on when MCPProxy started. If you turn it on while MCPProxy is running, templates appear at once, but their completion needs a restart. Turning it off works at once.
 - The caller must be able to read through the template. A hidden, withheld or unknown template gives one "not found" error, and the server is not asked. A disconnected server counts as not found, as for a read.
 - The answer is an empty list when the server does not support completion or the template has no such argument.
 - [Output sanitisation](output-sanitisation.md) applies. A suggestion that the policy would redact or strip is left out instead of changed, and `block` refuses the whole answer. Suggestions are not wrapped in the untrusted-content markers.

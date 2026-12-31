@@ -91,7 +91,7 @@ func (c promptCompleter) CompletePromptArgument(ctx context.Context, name string
 		// The upstream's own text is not checked by the output policy, so it
 		// stays in the log.
 		p.logger.Debug("prompt argument completion failed",
-			zap.String("server", stamp.server), zap.String("prompt", stamp.prompt), zap.Error(err))
+			zap.String("server", stamp.server), zap.String("prompt", stamp.prompt), zap.String("error", scrubUpstreamText(err.Error())))
 		return nil, errCompletionFailed
 	}
 	if answer == nil {

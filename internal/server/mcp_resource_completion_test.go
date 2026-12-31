@@ -12,6 +12,8 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/resourceaddr"
@@ -137,15 +139,20 @@ func TestTemplateCompletion_UnreachableTemplatesAnswerAlike(t *testing.T) {
 func TestTemplateCompletion_RevokedWhileTheServerAnswers(t *testing.T) {
 	for label, upstreamErr := range map[string]error{"answer": nil, "error": errors.New("failed")} {
 		t.Run(label, func(t *testing.T) {
-			up := &templateCompletions{answer: mcp.Completion{Values: []string{"guide.md"}}, err: upstreamErr}
+			up := &templateCompletions{answer: mcp.Completion{Values: []string{"AKIAIOSFODNN7REALKEY"}}, err: upstreamErr}
 			e := newTemplateCompletionEnv(t, map[string]*templateCompletions{"docs": up}, nil, "docs")
 			e.proxy.config.OutputSanitisation = promptBlockCfg()
+			events := e.rt.SubscribeEvents()
+			t.Cleanup(func() { e.rt.UnsubscribeEvents(events) })
 			up.onAsk = func() { e.proxy.config.AggregateUpstreamResources = false }
 			got := sendForCompletion(t, completionAdmin(), e.proxy.callToolServer, "completion/complete",
 				completeTemplate(resourceaddr.PrefixTemplate("docs", completionTestTemplate), "path"))
 			require.NotNil(t, got.Error)
 			assert.Contains(t, got.Error.Message, "not found")
 			assert.Len(t, up.calls(), 1)
+			for len(events) > 0 {
+				assert.NotEqual(t, runtime.EventTypeActivityPolicyDecision, (<-events).Type, "a decision derived from the answer was recorded")
+			}
 		})
 	}
 }
@@ -166,13 +173,20 @@ func TestTemplateCompletion_NothingToSuggestIsAnEmptyList(t *testing.T) {
 }
 
 func TestTemplateCompletion_UpstreamErrorTextIsNotForwarded(t *testing.T) {
-	up := &templateCompletions{err: errors.New("db password hunter2 rejected")}
+	const signed = "https://store.example/doc?X-Amz-Signature=3f1c9ab27d"
+	up := &templateCompletions{err: errors.New("db password hunter2 rejected by " + signed)}
 	e := newTemplateCompletionEnv(t, map[string]*templateCompletions{"docs": up}, nil, "docs")
+	core, logs := observer.New(zap.DebugLevel)
+	e.proxy.logger = zap.New(core)
 	got := sendForCompletion(t, completionAdmin(), e.proxy.callToolServer, "completion/complete",
 		completeTemplate(resourceaddr.PrefixTemplate("docs", completionTestTemplate), "path"))
 	require.NotNil(t, got.Error)
 	assert.NotContains(t, got.Error.Message, "hunter2")
 	assert.NotContains(t, got.Error.Message, "not found")
+	entries := logs.FilterMessage("resource template argument completion failed").All()
+	require.Len(t, entries, 1)
+	assert.Contains(t, fmt.Sprint(entries[0].ContextMap()), "store.example")
+	assert.NotContains(t, fmt.Sprint(entries[0].ContextMap()), "3f1c9ab27d")
 }
 
 func TestTemplateCompletion_BoundedAndChecked(t *testing.T) {
