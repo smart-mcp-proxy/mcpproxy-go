@@ -22,7 +22,8 @@ const zeroResultOutcomeNote = "The tool may belong to a server listed in unavail
 // withOutcomes returns a copy of response with the outcome keys. The count is
 // absent when it is 0.
 func withOutcomes(response map[string]interface{}, entries []serverOutcome, more int) map[string]interface{} {
-	out := maps.Clone(response)
+	out := make(map[string]interface{}, len(response)+2)
+	maps.Copy(out, response)
 	out[unavailableServersKey] = entries
 	delete(out, unavailableServersMoreKey)
 	if more > 0 {
@@ -36,7 +37,8 @@ func withOutcomes(response map[string]interface{}, entries []serverOutcome, more
 // of the part that must survive a cut: the array, the count and, when the
 // guide starts with note, the note.
 func marshalWithOutcomes(response map[string]interface{}, note string) (text []byte, head int, err error) {
-	rest := maps.Clone(response)
+	rest := make(map[string]interface{}, len(response))
+	maps.Copy(rest, response)
 	text = []byte("{")
 	for _, key := range []string{unavailableServersKey, unavailableServersMoreKey, usageInstructionsKey} {
 		value, ok := rest[key]
@@ -76,11 +78,12 @@ func marshalWithOutcomes(response map[string]interface{}, note string) (text []b
 
 // fitOutcomes returns the response text to truncate and the length its cut
 // must keep. deliver cuts a text without storing it. When the outcomes do not
-// survive the cut, entries are dropped from the end and counted instead; when
-// not even the count fits, the full text is cut plainly.
+// survive the cut, entries are dropped from the end and counted instead. When
+// the count does not fit beside the note, the note may be cut; when not even
+// the count fits, the full text is cut plainly.
 func fitOutcomes(response map[string]interface{}, note string, tr *truncate.Truncator, deliver func(text string, tr *truncate.Truncator) string) (text []byte, protect int, err error) {
 	full, head, err := marshalWithOutcomes(response, note)
-	if err != nil || !tr.ShouldTruncate(string(full)) {
+	if err != nil || tr == nil || !tr.ShouldTruncate(string(full)) {
 		return full, 0, err
 	}
 	entries, _ := response[unavailableServersKey].([]serverOutcome)
@@ -94,7 +97,7 @@ func fitOutcomes(response map[string]interface{}, note string, tr *truncate.Trun
 		return full, head, nil
 	}
 	var fitErr error
-	try := func(keep int) ([]byte, int) {
+	try := func(keep int, note string) ([]byte, int) {
 		text, head, err := marshalWithOutcomes(withOutcomes(response, entries[:keep], more+len(entries)-keep), note)
 		if err != nil {
 			fitErr = err
@@ -103,15 +106,18 @@ func fitOutcomes(response map[string]interface{}, note string, tr *truncate.Trun
 	}
 	// The first number of dropped entries that fits.
 	drop := 1 + sort.Search(len(entries), func(i int) bool {
-		text, head := try(len(entries) - 1 - i)
+		text, head := try(len(entries)-1-i, note)
 		return fitErr != nil || survives(text, head)
 	})
 	if fitErr != nil {
 		return nil, 0, fitErr
 	}
-	if drop > len(entries) {
-		return full, 0, nil
+	if drop <= len(entries) {
+		text, head = try(len(entries)-drop, note)
+		return text, head, fitErr
 	}
-	text, head = try(len(entries) - drop)
-	return text, head, fitErr
+	if text, head = try(0, ""); fitErr == nil && survives(text, head) {
+		return text, head, nil
+	}
+	return full, 0, fitErr
 }

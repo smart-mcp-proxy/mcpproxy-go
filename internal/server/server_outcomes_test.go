@@ -184,6 +184,9 @@ func TestRetrieveTools_OutcomesStayInReach(t *testing.T) {
 		}
 		return ctx
 	}
+	sessionAtURL := func(id, selected, url string) context.Context {
+		return profile.WithProfileScope(sessionProfileCtx(t, proxy, id, selected), proxy.profileScopeForSlug(url))
+	}
 	callers := []struct {
 		name  string
 		ctx   context.Context
@@ -199,6 +202,8 @@ func TestRetrieveTools_OutcomesStayInReach(t *testing.T) {
 		{"profile URL", urlProfileCtx(proxy, "legacy"), []string{"github"}},
 		{"client bound to a profile", client(auth.ProfileModeLocked, ""), []string{"github", "notion"}},
 		{"client on another profile's URL", client(auth.ProfileModeSwitchable, "work-full"), all},
+		{"wide session profile on a narrow URL", sessionAtURL("sess-wide", "work-full", "legacy"), []string{"github"}},
+		{"narrow session profile on a wide URL", sessionAtURL("sess-narrow", "legacy", "work-full"), all},
 		{"session profile", sessionProfileCtx(t, proxy, "sess-outcomes", "work-readonly"), []string{"github", "notion"}},
 	}
 	type key struct {
@@ -289,6 +294,9 @@ func TestFitOutcomes_DeliveredTextKeepsTheHead(t *testing.T) {
 				if note != "" {
 					want += `"` + note
 				}
+				if limit < 700 && len(entries) == 0 {
+					want = strings.TrimSuffix(want, note) // the count beats the note
+				}
 				require.Contains(t, got, want, at)
 				if limit >= 1000 {
 					require.NotEmpty(t, entries, at)
@@ -296,6 +304,35 @@ func TestFitOutcomes_DeliveredTextKeepsTheHead(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A proxy may be built without a truncator: the text is then delivered whole.
+func TestFitOutcomes_WithoutTruncator(t *testing.T) {
+	response := withOutcomes(map[string]interface{}{"tools": []string{}}, fakeOutcomes(1), 0)
+	want, _, err := marshalWithOutcomes(response, "")
+	require.NoError(t, err)
+	text, protect, err := fitOutcomes(response, "", nil, func(string, *truncate.Truncator) string {
+		t.Fatal("nothing to cut")
+		return ""
+	})
+	require.NoError(t, err)
+	assert.Equal(t, string(want), string(text))
+	assert.Zero(t, protect)
+}
+
+// Under a limit too small for the zero-result sentence the count still arrives.
+func TestFitOutcomes_CountBeatsTheNote(t *testing.T) {
+	response := withOutcomes(map[string]interface{}{
+		"tools": []string{}, "usage_instructions": zeroResultOutcomeNote + strings.Repeat("guide ", 90),
+	}, fakeOutcomes(3), 0)
+	tr := truncate.NewTruncator(400)
+	deliver := func(text string, tr *truncate.Truncator) string {
+		out, _ := maybeTruncateAndCacheTextPinned(text, "retrieve_tools", nil, 0, "tools", tr, nil, nil)
+		return out
+	}
+	text, protect, err := fitOutcomes(response, zeroResultOutcomeNote, tr, deliver)
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(deliver(string(text), tr.Protecting(protect)), `{"unavailable_servers":[],"unavailable_servers_more":3,`))
 }
 
 func TestRetrieveTools_OutcomesUnderTheLimitStoreOnce(t *testing.T) {
