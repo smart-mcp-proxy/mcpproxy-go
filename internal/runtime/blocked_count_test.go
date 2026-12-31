@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -82,7 +83,8 @@ func TestBlockedCountBasisChangeEmitsServersChanged(t *testing.T) {
 		want     []string
 	}{
 		{"disabled tool", true, []string{"empty", "restored"}},
-		{"nothing disabled", false, nil},
+		// The event must not tell that a disabled tool exists.
+		{"nothing disabled", false, []string{"empty", "restored"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rt, _ := newSpec116Runtime(t, nil, explicitServer(&config.ServerConfig{Name: "demo", Command: "true", Protocol: "stdio", Enabled: true}))
@@ -128,4 +130,22 @@ func TestBlockedCountBasisChangeEmitsServersChanged(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// A catalog change says less than the index change of the same pass, so it
+// must not replace its marker and lose the counts.
+func TestCatalogChangeKeepsPendingToolsChanged(t *testing.T) {
+	c := newServersChangedCoalescer(nil, time.Hour)
+	rt := &Runtime{coalescer: c}
+
+	rt.emitServersChanged("tools_changed", map[string]any{"server": "demo", "added": 1})
+	rt.emitServersChanged(reasonToolCatalogChanged, map[string]any{"server": "demo"})
+	require.Equal(t, "tools_changed", c.pending.Load().reason)
+	require.Equal(t, 1, c.pending.Load().extra["added"])
+
+	c.pending.Store(nil)
+	rt.emitServersChanged(reasonToolCatalogChanged, map[string]any{"server": "demo"})
+	require.Equal(t, reasonToolCatalogChanged, c.pending.Load().reason, "alone it is still delivered")
+	rt.emitServersChanged("tools_changed", map[string]any{"server": "demo", "added": 1})
+	require.Equal(t, "tools_changed", c.pending.Load().reason)
 }
