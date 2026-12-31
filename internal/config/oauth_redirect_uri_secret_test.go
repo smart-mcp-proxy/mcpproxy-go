@@ -19,6 +19,8 @@ func TestParseLoopbackRedirectURI_RefusalNeverQuotesCredentials(t *testing.T) {
 		{"no scheme", "cbuser:hunter2pw@localhost:7777/cb", "http scheme"},
 		{"not loopback", "http://cbuser:hunter2pw@evil.example.com/cb", "user name or password"},
 		{"no port", "http://cbuser:hunter2pw@localhost/cb", "user name or password"},
+		{"password in the host", "http://hunter2pw:7777/cb", "loopback host"},
+		{"missing @", "http://cbuser:hunter2pwlocalhost:7777/cb", "oauth.redirect_uri"},
 		{"unparseable port", "http://localhost:hunter2pw/cb", "not a valid URL"},
 		{"unparseable userinfo", "http://cbuser:hunter2pw%zz@localhost:7777/cb", "not a valid URL"},
 		{"query", "http://localhost:7777/cb?k=querysecret", "query string or fragment"},
