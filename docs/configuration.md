@@ -943,6 +943,9 @@ whose browser resolves `localhost` to `::1` without falling back, the redirect
 would reach a closed port. Write `http://[::1]:PORT/oauth/callback` if you want
 the IPv6 loopback; mcpproxy then binds `::1` itself.
 
+The value must not contain a user name or password (`http://user:password@…`), a
+query string or a fragment. Such a value counts as malformed.
+
 A malformed value, or a pinned port that is already in use, fails the login with
 an explicit error rather than silently falling back to a random port. The error
 appears in three places:

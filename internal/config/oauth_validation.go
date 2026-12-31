@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/httpx"
 )
 
 // OAuthCallbackPath is the loopback path mcpproxy's OAuth callback server
@@ -98,7 +100,8 @@ func LoopbackBindHost(hostname string) string {
 // matches what the provider will really send. OAuthCallbackPath remains the
 // default only when oauth.redirect_uri is unset entirely (dynamic allocation).
 // Anything else about the URI is rejected with an actionable error rather than
-// silently downgraded to dynamic allocation.
+// silently downgraded to dynamic allocation. No error quotes the URI: it can
+// hold a password, and the text reaches logs, last_error and API replies.
 func ParseLoopbackRedirectURI(rawURI string) (bindHost string, port int, path string, err error) {
 	trimmed := strings.TrimSpace(rawURI)
 	if trimmed == "" {
@@ -107,32 +110,38 @@ func ParseLoopbackRedirectURI(rawURI string) (bindHost string, port int, path st
 
 	parsed, err := url.Parse(trimmed)
 	if err != nil {
-		return "", 0, "", fmt.Errorf("oauth.redirect_uri %q is not a valid URL: %w", trimmed, err)
+		return "", 0, "", fmt.Errorf("oauth.redirect_uri is not a valid URL: %s", httpx.URLParseReason(err))
 	}
 
 	if parsed.Scheme != "http" {
-		return "", 0, "", fmt.Errorf("oauth.redirect_uri %q must use the http scheme for a loopback redirect (RFC 8252), got %q", trimmed, parsed.Scheme)
+		return "", 0, "", fmt.Errorf("oauth.redirect_uri must use the http scheme for a loopback redirect (RFC 8252)")
+	}
+
+	// The URI goes to the provider and into logs; a loopback callback has no
+	// use for credentials.
+	if parsed.User != nil {
+		return "", 0, "", fmt.Errorf("oauth.redirect_uri must not contain a user name or password")
 	}
 
 	hostname := parsed.Hostname()
 	switch hostname {
 	case LoopbackIPv4Host, "localhost", LoopbackIPv6Host:
 	default:
-		return "", 0, "", fmt.Errorf("oauth.redirect_uri %q must use a loopback host (127.0.0.1, localhost or ::1), got %q", trimmed, hostname)
+		return "", 0, "", fmt.Errorf("oauth.redirect_uri must use a loopback host (127.0.0.1, localhost or ::1), got %q", hostname)
 	}
 
 	if parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", 0, "", fmt.Errorf("oauth.redirect_uri %q must not contain a query string or fragment", trimmed)
+		return "", 0, "", fmt.Errorf("oauth.redirect_uri must not contain a query string or fragment")
 	}
 
 	portStr := parsed.Port()
 	if portStr == "" {
-		return "", 0, "", fmt.Errorf("oauth.redirect_uri %q must include an explicit port to pin (e.g. http://127.0.0.1:54108%s)", trimmed, OAuthCallbackPath)
+		return "", 0, "", fmt.Errorf("oauth.redirect_uri must include an explicit port to pin (e.g. http://127.0.0.1:54108%s)", OAuthCallbackPath)
 	}
 
 	parsedPort, err := strconv.Atoi(portStr)
 	if err != nil || parsedPort < 1 || parsedPort > 65535 {
-		return "", 0, "", fmt.Errorf("oauth.redirect_uri %q has an invalid port %q (expected 1-65535)", trimmed, portStr)
+		return "", 0, "", fmt.Errorf("oauth.redirect_uri has an invalid port %q (expected 1-65535)", portStr)
 	}
 
 	callbackPath := parsed.Path
