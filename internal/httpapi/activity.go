@@ -873,6 +873,11 @@ func (s *Server) handleExportActivity(w http.ResponseWriter, r *http.Request) {
 				c.TransportRequestID = ""
 				row = &c
 			}
+			if auth.IsScopedCaller(r.Context()) {
+				c := *row
+				c.ErrorMessage = errorTextForScopedCaller(row, row.ErrorMessage)
+				row = &c
+			}
 			line = activityToCSVRow(row, auth.IsScopedCaller(r.Context()) && !callerOwnsActivity(r.Context(), activity))
 		} else {
 			// JSON Lines format - one JSON object per line
