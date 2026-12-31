@@ -166,12 +166,18 @@ func TestReadCache_ActivityCopyOfSplitValueIsScrubbed(t *testing.T) {
 	}
 }
 
-// The strings of a list are records of their own, not cuts of one text.
-func TestReadCache_ActivityCopyKeepsUnrelatedStringRecords(t *testing.T) {
+// A chunk page over the response limit is cached again: its chunks then sit
+// under the path "records".
+func TestReadCache_ActivityCopyOfRecachedChunksIsScrubbed(t *testing.T) {
 	out, ok := headerfwd.SnapshotFrom(edgeCtxWith(t, "tenant-secret-42"))
 	require.True(t, ok)
-	page := &cache.ReadCacheResponse{Records: []interface{}{"tenant", "-secret-42"}}
+	page := &cache.ReadCacheResponse{
+		Records: []interface{}{"before tenant-sec", "ret-42 rest"},
+		Meta:    cache.Meta{RecordPath: "records"},
+	}
 	rec, err := json.Marshal(scrubResultForRecord(page, out))
 	require.NoError(t, err)
-	assert.Contains(t, string(rec), `["tenant","-secret-42"]`)
+	assert.NotContains(t, string(rec), "tenant-sec")
+	assert.NotContains(t, string(rec), "ret-42")
+	assert.Contains(t, string(rec), " rest")
 }

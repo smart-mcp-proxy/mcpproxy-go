@@ -127,6 +127,10 @@ func TestScrubChunks_OverlapsAndShortValues(t *testing.T) {
 			map[string]string{"X-Pin": "123"},
 			[]string{"X-Pin: 1", "23 rest"}, []string{"1", "23"},
 		},
+		"value that is its own name": {
+			map[string]string{"X-X": "X-X"},
+			[]string{"X-X:X-X:X-", "X rest"}, []string{"|X rest"},
+		},
 		"name that is a value itself": {
 			map[string]string{"X-Field": "X-Pin", "X-Pin": "123"},
 			[]string{"X-Pin: 123 rest", " more"}, []string{"123"},
@@ -143,5 +147,18 @@ func TestScrubChunks_OverlapsAndShortValues(t *testing.T) {
 				t.Errorf("text behind the value is gone: %q", got)
 			}
 		})
+	}
+}
+
+// Every match overlaps the next one; the cost stays linear in the text.
+func TestScrubChunks_RepetitiveValue(t *testing.T) {
+	s := newSnapshot(map[string]string{"X-Token": strings.Repeat("a", 4096)})
+	chunks := make([]string, 1000)
+	for i := range chunks {
+		chunks[i] = strings.Repeat("a", 1000)
+	}
+	got := ScrubChunks(chunks, s)
+	if strings.Contains(strings.Join(got, ""), "aa") {
+		t.Error("part of the value is left")
 	}
 }
