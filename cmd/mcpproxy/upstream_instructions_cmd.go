@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -109,6 +111,8 @@ type instructionsDiffDoc struct {
 	ApprovedHash string `json:"approved_hash"`
 	CurrentHash  string `json:"current_hash"`
 	Diff         string `json:"diff"`
+	// Note says why Diff is empty although the texts differ.
+	Note string `json:"note,omitempty"`
 }
 
 func printInstructionsDiff(v *contracts.InstructionsResponse) error {
@@ -120,11 +124,24 @@ func printInstructionsDiff(v *contracts.InstructionsResponse) error {
 	if v.Current != nil {
 		doc.CurrentHash, newText = v.Current.Hash, v.Current.Text
 	}
-	if doc.ApprovedHash != doc.CurrentHash {
+	switch {
+	case v.Current != nil && v.Current.Text == "" && v.Current.Bytes > 0:
+		// An unusable text is not stored: without it there is nothing to
+		// compare, and an empty one would read as a deletion.
+		reason := ""
+		if v.UnusableReason != nil {
+			reason = fmt.Sprintf(" (%s)", *v.UnusableReason)
+		}
+		doc.Note = fmt.Sprintf("The current text of %d bytes cannot be used%s and is not stored, so it cannot be compared with the approved text.", v.Current.Bytes, reason)
+	case doc.ApprovedHash != doc.CurrentHash:
 		doc.Diff = unifiedDiff("approved", "current", oldText, newText)
 	}
 	if structuredOutput() {
 		return printJSONValue(doc)
+	}
+	if doc.Note != "" {
+		fmt.Println(termSafe(doc.Note))
+		return nil
 	}
 	if doc.Diff == "" {
 		fmt.Println("The current text is the approved text; nothing changed.")
@@ -277,24 +294,59 @@ func reviewInstructionsBinding(server string) (hash string, incarnation int64, o
 }
 
 // approveReviewedInstructions approves hash on a trusted server after its
-// tool review (`review approve --approve-instructions`), bound to the
-// incarnation the review read (0 = the current one).
+// tool review (`review approve --approve-instructions`) and prints the result.
 func approveReviewedInstructions(server, hash string, incarnation int64) error {
-	s, err := newRESTSession("upstream")
+	resp, err := postReviewedInstructions(server, hash, incarnation)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), skillsCallTimeout)
-	defer cancel()
-	if _, err := s.client.ApproveServerInstructions(ctx, server, contracts.InstructionsApproveRequest{ExpectedHash: hash, ExpectedIncarnation: incarnation}); err != nil {
-		var stale *cliclient.SkillsStaleReviewError
-		if errors.As(err, &stale) {
-			return cliRefusalError{fmt.Errorf("the instructions of %s changed after they were shown; they were not approved", termSafe(server))}
-		}
-		return err
-	}
-	if !structuredOutput() {
+	if resp.Changed {
 		fmt.Printf("Approved the instructions of %s.\n", termSafe(server))
+	} else {
+		fmt.Printf("The instructions of %s were already approved.\n", termSafe(server))
 	}
 	return nil
+}
+
+// postReviewedInstructions sends the approval of hash, bound to the
+// incarnation the review read (0 = the current one).
+func postReviewedInstructions(server, hash string, incarnation int64) (*contracts.InstructionsDecisionResponse, error) {
+	s, err := newRESTSession("upstream")
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), skillsCallTimeout)
+	defer cancel()
+	resp, err := s.client.ApproveServerInstructions(ctx, server, contracts.InstructionsApproveRequest{ExpectedHash: hash, ExpectedIncarnation: incarnation})
+	if err != nil {
+		var stale *cliclient.SkillsStaleReviewError
+		if errors.As(err, &stale) {
+			return nil, cliRefusalError{fmt.Errorf("the instructions of %s changed after they were shown; they were not approved", termSafe(server))}
+		}
+		return nil, err
+	}
+	return resp, nil
+}
+
+// withInstructionsOutcome adds the outcome of the instructions approval to a
+// tools/approve answer, as data.instructions: the decision, or
+// {"status": "not_approved", "error": …}.
+func withInstructionsOutcome(response []byte, decision *contracts.InstructionsDecisionResponse, decisionErr error) ([]byte, error) {
+	var envelope map[string]interface{}
+	dec := json.NewDecoder(bytes.NewReader(response))
+	dec.UseNumber()
+	if err := dec.Decode(&envelope); err != nil {
+		return nil, fmt.Errorf("the core's answer could not be read: %w", err)
+	}
+	data, ok := envelope["data"].(map[string]interface{})
+	if !ok {
+		data = map[string]interface{}{}
+		envelope["data"] = data
+	}
+	if decisionErr != nil {
+		data["instructions"] = map[string]interface{}{"status": "not_approved", "changed": false, "error": decisionErr.Error()}
+	} else {
+		data["instructions"] = decision
+	}
+	return json.Marshal(envelope)
 }

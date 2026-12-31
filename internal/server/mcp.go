@@ -3164,11 +3164,15 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 	// Spec 028: Inject auth identity into activity metadata (separate copy for logging only)
 	activityArgs := injectAuthMetadata(ctx, args)
 
+	// One truncator for both uses below: a hot reload that lowers
+	// tool_response_limit in between would otherwise cut the instructions
+	// instead of dropping them.
+	responseTruncator := p.truncatorForProfile(profileIdx, profileName)
 	jsonResult, err := json.Marshal(response)
 	// server_instructions sorts before "tools", and truncation keeps a prefix:
 	// over the response limit, the tools the agent searched for come first.
 	if _, ok := response["server_instructions"]; ok && err == nil && routingMode != config.RoutingModeCodeExecution {
-		if tr := p.truncatorForProfile(profileIdx, profileName); tr != nil && tr.ShouldTruncate(string(jsonResult)) {
+		if responseTruncator != nil && responseTruncator.ShouldTruncate(string(jsonResult)) {
 			delete(response, "server_instructions")
 			response["usage_instructions"] = usageInstructions
 			jsonResult, err = json.Marshal(response)
@@ -3202,7 +3206,7 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 			args,
 			len(mcpTools),
 			"tools",
-			p.truncatorForProfile(profileIdx, profileName),
+			responseTruncator,
 			p.cacheStoreAs(producer),
 			p.logger,
 		)
