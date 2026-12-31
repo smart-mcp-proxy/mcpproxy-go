@@ -7,6 +7,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/health"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 )
 
 // This file holds the two caller-aware predicates every REST read door reads
@@ -43,7 +44,7 @@ func canSeeServer(ctx context.Context, name string) bool {
 //
 // A scoped caller never gets a URL sign-in's page or the server's message
 // about it, nor the name of a service the server depends on or waits for
-// (health.ForScopedCaller).
+// (health.ForScopedCaller), nor a scanner's error text.
 func visibleServers(ctx context.Context, servers []contracts.Server) []contracts.Server {
 	if !auth.IsScopedCaller(ctx) {
 		return servers
@@ -54,10 +55,27 @@ func visibleServers(ctx context.Context, servers []contracts.Server) []contracts
 			srv := servers[i]
 			srv.Health = health.ForScopedCaller(srv.Health)
 			srv.DependsOn = nil // services are administrator-only config
+			srv.SecurityScan = scanSummaryForScopedCaller(srv.SecurityScan)
 			out = append(out, srv)
 		}
 	}
 	return out
+}
+
+// scanSummaryForScopedCaller withholds the error text of external scanners,
+// which may quote a tool title nobody approved (Spec 137 FR-020a). The summary
+// is shared and not modified.
+func scanSummaryForScopedCaller(s *contracts.SecurityScanSummary) *contracts.SecurityScanSummary {
+	if s == nil || s.DeepScan == nil || len(s.DeepScan.ScannersFailed) == 0 {
+		return s
+	}
+	c, deep := *s, *s.DeepScan
+	deep.ScannersFailed = make([]contracts.DeepScanScannerFailure, len(s.DeepScan.ScannersFailed))
+	for i, f := range s.DeepScan.ScannersFailed {
+		deep.ScannersFailed[i] = contracts.DeepScanScannerFailure{ID: f.ID, Reason: scanner.WithheldScannerError}
+	}
+	c.DeepScan = &deep
+	return &c
 }
 
 // upstreamStatsScalars are the aggregate counters that sit BESIDE the

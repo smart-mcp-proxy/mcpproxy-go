@@ -353,6 +353,12 @@ func (m *Manager) StreamActivities(ctx context.Context, filter ActivityFilter) <
 	go func() {
 		defer close(ch)
 
+		// Keys sort by time, so the walk ends at the first row before StartTime.
+		var startKey []byte
+		if filter.StartTime.UnixNano() > 0 && !filter.StartTime.IsZero() {
+			startKey = activityKeyTimeBytes(filter.StartTime)
+		}
+
 		var resume []byte // last key examined; the next batch starts strictly before it
 		skipped := 0
 		collected := 0
@@ -390,6 +396,9 @@ func (m *Manager) StreamActivities(ctx context.Context, filter ActivityFilter) <
 				for examined := 0; k != nil; k, v = cursor.Prev() {
 					if examined >= streamScanPerTx || len(batch) >= streamBatchSize {
 						return nil
+					}
+					if startKey != nil && bytes.Compare(k, startKey) < 0 {
+						break
 					}
 					examined++
 					resume = append(resume[:0], k...)

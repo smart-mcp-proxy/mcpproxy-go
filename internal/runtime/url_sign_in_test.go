@@ -70,7 +70,9 @@ func TestURLSignIn_ReachesHealthAndServersChanged(t *testing.T) {
 
 	signInURL := func() string {
 		servers, err := rt.GetAllServers()
-		require.NoError(t, err)
+		if !assert.NoError(t, err) {
+			return ""
+		}
 		for _, s := range servers {
 			if s["name"] == "files" {
 				if h, ok := s["health"].(*contracts.HealthStatus); ok && h != nil {
@@ -80,7 +82,12 @@ func TestURLSignIn_ReachesHealthAndServersChanged(t *testing.T) {
 		}
 		return ""
 	}
-	assert.Equal(t, "https://example.com/connect", signInURL())
+	// Health reads the published server view, which trails the client: right
+	// after the start it may not list the server as connected yet, or drop back
+	// for a moment, and no page is offered until it does.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.Equal(c, "https://example.com/connect", signInURL())
+	}, 15*time.Second, 20*time.Millisecond, "health names the sign-in page")
 	require.Eventually(t, func() bool { return events() == 1 }, 5*time.Second, 20*time.Millisecond, "servers.changed for the new sign-in")
 
 	require.NoError(t, client.Disconnect())

@@ -175,7 +175,25 @@ func (d *channelDetector) detect() string {
 		return ChannelHomebrew
 	}
 
-	// (2) Container. /.dockerenv is created by the Docker runtime only;
+	// (2) macOS DMG install, ahead of the container signals: a variable in the
+	// user's environment must not hide it, and the CLI (insideAppBundle in
+	// cmd/mcpproxy) reports dmg for MCPProxy.app and the staged core. Three
+	// shapes, because the tray stages the bundled core out of the app bundle
+	// before running it (cmd/mcpproxy-tray ensureManagedCoreBinary):
+	//   - .app/Contents/MacOS       — the tray itself / direct bundle exec
+	//   - .app/Contents/Resources/bin — the bundled core run in place
+	//   - ~/Library/Application Support/mcpproxy/bin/mcpproxy — the staged
+	//     core, which is the process that actually serves /api/v1/info for
+	//     DMG installs; that directory is written only by the tray's
+	//     bundle-staging path, so it uniquely implies a DMG install.
+	if d.goos == "darwin" &&
+		(strings.Contains(path, ".app/Contents/MacOS") ||
+			strings.Contains(path, ".app/Contents/Resources/bin") ||
+			strings.HasSuffix(path, "/Library/Application Support/mcpproxy/bin/mcpproxy")) {
+		return ChannelDMG
+	}
+
+	// (3) Container. /.dockerenv is created by the Docker runtime only;
 	// Podman writes /run/.containerenv, a Kubernetes pod (containerd, CRI-O)
 	// has neither file but gets KUBERNETES_SERVICE_HOST from the kubelet, and the
 	// published images set installChannelEnv themselves.
@@ -183,7 +201,7 @@ func (d *channelDetector) detect() string {
 		return ChannelDocker
 	}
 
-	// (3) deb/rpm: require the package-manager-owned install path AND
+	// (4) deb/rpm: require the package-manager-owned install path AND
 	// package-specific ownership evidence AND the MCPProxy repository being
 	// configured. dpkg keeps a per-package file list (mcpproxy.list); rpm has
 	// no per-package file to stat, so the database presence (host is
@@ -215,22 +233,6 @@ func (d *channelDetector) detect() string {
 		default:
 			return ChannelUnknown
 		}
-	}
-
-	// (4) macOS DMG install. Three shapes, because the tray stages the
-	// bundled core out of the app bundle before running it
-	// (cmd/mcpproxy-tray stageBundledCore):
-	//   - .app/Contents/MacOS       — the tray itself / direct bundle exec
-	//   - .app/Contents/Resources/bin — the bundled core run in place
-	//   - ~/Library/Application Support/mcpproxy/bin/mcpproxy — the staged
-	//     core, which is the process that actually serves /api/v1/info for
-	//     DMG installs; that directory is written only by the tray's
-	//     bundle-staging path, so it uniquely implies a DMG install.
-	if d.goos == "darwin" &&
-		(strings.Contains(path, ".app/Contents/MacOS") ||
-			strings.Contains(path, ".app/Contents/Resources/bin") ||
-			strings.HasSuffix(path, "/Library/Application Support/mcpproxy/bin/mcpproxy")) {
-		return ChannelDMG
 	}
 
 	// (5) go install: the Go toolchain stamps the module version into build

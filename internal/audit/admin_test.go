@@ -927,3 +927,98 @@ func TestNewAdminAction_OAuthCaller(t *testing.T) {
 		t.Fatal("an oauth caller without a grant id is rejected")
 	}
 }
+
+// Spec 133 PR-1b: a client id is shown only when its origin is known.
+func TestClientTarget_WithholdsAnIDOfUnknownOrigin(t *testing.T) {
+	in := tokenRotateInput()
+	in.Action = audit.ActionClientRotateFinalize
+	in.Target = audit.ClientTarget("dev-laptop", "cli_7q2m9x4kab", true)
+	_, obj := mustAdmin(t, in)
+	if tgt := obj["target"].(map[string]interface{}); tgt["name"] != "dev-laptop" || tgt["kind"] != "client" {
+		t.Fatalf("explicit id: %v", tgt)
+	}
+	in.Target = audit.ClientTarget("dev-laptop", "cli_7q2m9x4kab", false)
+	line, obj := mustAdmin(t, in)
+	raw, err := line.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tgt := obj["target"].(map[string]interface{}); tgt["name_withheld"] != true || strings.Contains(string(raw), "dev-laptop") {
+		t.Fatalf("unknown origin: %s", raw)
+	}
+}
+
+func TestNewAdminAction_ClientActionRules(t *testing.T) {
+	in := tokenRotateInput()
+	in.Action = audit.ActionClientRotateFinalize // still an agent_token target
+	if _, err := audit.NewAdminAction(in); err == nil {
+		t.Fatal("a client action on an agent token must be rejected")
+	}
+	in.Action = audit.ActionClientRotateStage
+	in.Target = audit.ClientTarget("dev-laptop", "cli_7q2m9x4kab", true)
+	in.Changes = nil
+	if _, err := audit.NewAdminAction(in); err == nil {
+		t.Fatal("client.rotate_stage without the staged prefix must be rejected")
+	}
+	in.Changes = []audit.Change{audit.Literal(audit.FieldPendingTokenPrefix, nil, audit.TokenPrefix("mcp_cli_9f8e"))}
+	mustAdmin(t, in)
+}
+
+func TestLoginTarget(t *testing.T) {
+	in := tokenRotateInput()
+	in.Action, in.Changes = audit.ActionLoginRevoke, nil
+	in.Target = audit.LoginTarget("grant-1", "dev-laptop", "cli_7q2m9x4kab", true)
+	_, obj := mustAdmin(t, in)
+	if tgt := obj["target"].(map[string]interface{}); len(tgt) != 4 || tgt["grant_id"] != "grant-1" ||
+		tgt["client_id"] != "dev-laptop" || tgt["client_ref"] != "cli_7q2m9x4kab" {
+		t.Fatalf("login target: %v", tgt)
+	}
+	in.Target = audit.LoginTarget("grant-1", "dev-laptop", "cli_7q2m9x4kab", false)
+	_, obj = mustAdmin(t, in)
+	if tgt := obj["target"].(map[string]interface{}); tgt["client_id_withheld"] != true || tgt["client_id"] != nil {
+		t.Fatalf("unknown origin: %v", tgt)
+	}
+	for name, bad := range map[string]audit.AdminTarget{
+		"no grant id": audit.LoginTarget("", "dev-laptop", "cli_7q2m9x4kab", true),
+		"client":      audit.ClientTarget("dev-laptop", "cli_7q2m9x4kab", true),
+	} {
+		in.Target = bad
+		if _, err := audit.NewAdminAction(in); err == nil {
+			t.Fatalf("%s must be rejected", name)
+		}
+	}
+}
+
+func TestAuthorizationTarget(t *testing.T) {
+	in := tokenRotateInput()
+	in.Changes = nil
+	known := audit.AuthorizationTarget("req1", "dev-laptop", "cli_7q2m9x4kab", true)
+	unknown := audit.AuthorizationTarget("req1", "", "", false)
+	in.Action, in.Target = audit.ActionLoginApprove, known
+	_, obj := mustAdmin(t, in)
+	if tgt := obj["target"].(map[string]interface{}); len(tgt) != 4 || tgt["authorization_id"] != "req1" ||
+		tgt["client_id"] != "dev-laptop" || tgt["client_ref"] != "cli_7q2m9x4kab" {
+		t.Fatalf("authorization target: %v", tgt)
+	}
+	in.Action, in.Target = audit.ActionLoginDeny, unknown
+	_, obj = mustAdmin(t, in)
+	if tgt := obj["target"].(map[string]interface{}); len(tgt) != 2 || tgt["authorization_id"] != "req1" {
+		t.Fatalf("no resolved client: %v", tgt)
+	}
+	for _, bad := range []struct {
+		action string
+		target audit.AdminTarget
+	}{
+		{audit.ActionLoginApprove, unknown},
+		{audit.ActionLoginCancel, unknown},
+		{audit.ActionLoginRevoke, known},
+		{audit.ActionLoginCancel, audit.LoginTarget("grant-1", "dev-laptop", "cli_7q2m9x4kab", true)},
+		{audit.ActionLoginDeny, audit.AuthorizationTarget("req1", "dev-laptop", "", true)},
+		{audit.ActionLoginDeny, audit.AuthorizationTarget("", "", "", true)},
+	} {
+		in.Action, in.Target = bad.action, bad.target
+		if _, err := audit.NewAdminAction(in); err == nil {
+			t.Fatalf("%s with %+v must be rejected", bad.action, bad.target)
+		}
+	}
+}

@@ -70,6 +70,20 @@ func ParsePinnedRedirectURIBinding(rawURI string) (bindHost string, port int, pa
 	return config.ParseLoopbackRedirectURI(rawURI)
 }
 
+// LogSafeRedirectURI renders a stored callback URI for a log line or message
+// without userinfo, query and fragment. ParseLoopbackRedirectURI refuses these
+// now, but a registration an older version stored can still carry them.
+func LogSafeRedirectURI(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "(unreadable redirect URI)"
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}).String()
+}
+
 // namedOAuthLogger returns logger tagged with this package's logger name.
 //
 // It is idempotent: applying it twice must not produce "oauth.oauth" and break
@@ -1213,8 +1227,7 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 			// operator believing they pinned the callback URL when they had not.
 			logger.Error("❌ Invalid oauth.redirect_uri in server config - refusing to fall back to a random callback port",
 				zap.String("server", serverConfig.Name),
-				zap.String("redirect_uri", serverConfig.OAuth.RedirectURI),
-				zap.Error(err),
+				zap.Error(err), // names the problem, never the URI
 				zap.String("expected_format", "http://127.0.0.1:<port>"+DefaultRedirectPath))
 			// Returned, not just logged: the caller's "server may not support
 			// OAuth" message never mentions redirect_uri, which made a typo here
@@ -1328,7 +1341,7 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 			logger.Warn("⚠️ Redirect URI changed; keeping the DCR registration because the stored refresh token was issued to it",
 				zap.String("server", serverConfig.Name),
 				zap.String("client_id", storedClientID),
-				zap.String("stored_redirect_uri", storedRedirectURI),
+				zap.String("stored_redirect_uri", LogSafeRedirectURI(storedRedirectURI)),
 				zap.String("expected_redirect_uri", expectedRedirectURI),
 				zap.String("hint", "a sign-in on the new redirect URI registers a new client"))
 		case storedRedirectURI != "" && storedRedirectURI != expectedRedirectURI:
@@ -1342,7 +1355,7 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 			logger.Warn("⚠️ Stored DCR credentials were registered for a different redirect_uri than the one about to be used, clearing for re-registration",
 				zap.String("server", serverConfig.Name),
 				zap.String("client_id", storedClientID),
-				zap.String("stored_redirect_uri", storedRedirectURI),
+				zap.String("stored_redirect_uri", LogSafeRedirectURI(storedRedirectURI)),
 				zap.String("expected_redirect_uri", expectedRedirectURI))
 			clearOAuthCredentials(logger, storage, env, serverKey, serverConfig.Name, storedRev)
 			// NOT handled here, deliberately: storedRedirectURI == "" (legacy)

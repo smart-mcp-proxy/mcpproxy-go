@@ -951,7 +951,24 @@ and the administrator-only activity rows `tool_title_approved` and
 `tool_title_withheld`. Agent tokens and every MCP caller of
 `quarantine_security` get the emitted titles and a `title_pending` flag, never
 the pending text, and no `current_hash` (it is a digest over the hidden title).
-Scanner input carries no titles.
+Scanner input carries no titles, and output of scanners that read other files
+is shown to agent tokens as counts and severities only (see
+[what an agent token reads](/features/security-scanner-plugins#scan-operations)).
+
+**History.** Stored copies are not a title source. Agent tokens and server
+edition users read activity rows, exports, live events, work-session timelines
+and tool-call history without tool titles, whatever version wrote them. The
+annotation diff of `inspect_tools` is left out too. A stored answer that cannot
+be checked is replaced by `{"omitted": "undecodable"}` (the stored text was cut
+short) or `{"omitted": "no_provenance"}` (scan reports in `quarantine_security`
+rows, and `read_cache` rows of earlier versions). Administrators read history as
+it was written.
+
+**`read_cache`.** A cached `retrieve_tools` page keeps a title only while it is
+still the approved one, the tool is visible to the caller and the server has not
+been replaced. A title is never added. Pages of upstream tool results are not
+altered. Cache keys issued before the upgrade stop working: run the original
+call again.
 
 **After a restart** no title is served until the first discovery of the tool
 in the new process. **After a failed title write** the tool's titles are

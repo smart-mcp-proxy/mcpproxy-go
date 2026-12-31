@@ -12,14 +12,16 @@ type CursorMCPConfig struct {
 
 // CursorServerConfig represents a single server in Cursor config.
 type CursorServerConfig struct {
+	onOff
+
 	Command string            `json:"command,omitempty"`
 	Args    []string          `json:"args,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
+	Env     lenientMap        `json:"env,omitempty"`
 	EnvFile string            `json:"envFile,omitempty"` // Not supported, log warning
-	Cwd     string            `json:"cwd,omitempty"`
+	Cwd     lenientString     `json:"cwd,omitempty"`
 	URL     string            `json:"url,omitempty"`
 	Type    lenientString     `json:"type,omitempty"` // sse, streamable-http, streamableHttp
-	Headers map[string]string `json:"headers,omitempty"`
+	Headers lenientMap        `json:"headers,omitempty"`
 	Auth    *CursorAuthConfig `json:"auth,omitempty"`
 }
 
@@ -77,15 +79,18 @@ func (p *CursorParser) Parse(content []byte) ([]*ParsedServer, error) {
 			Fields: map[string]interface{}{
 				"command":  serverCfg.Command,
 				"args":     serverCfg.Args,
-				"env":      serverCfg.Env,
-				"cwd":      serverCfg.Cwd,
+				"env":      serverCfg.Env.values,
+				"cwd":      string(serverCfg.Cwd),
 				"url":      serverCfg.URL,
-				"headers":  serverCfg.Headers,
+				"headers":  serverCfg.Headers.values,
+				"enabled":  serverCfg.on(),
 				"protocol": protocol,
 				"auth":     serverCfg.Auth,
 			},
 			Warnings: []string{},
 		}
+		parsed.Warnings = append(parsed.Warnings, serverCfg.Env.warnings("env")...)
+		parsed.Warnings = append(parsed.Warnings, serverCfg.Headers.warnings("headers")...)
 
 		// Log warning for unsupported envFile
 		if serverCfg.EnvFile != "" {

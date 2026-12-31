@@ -1863,6 +1863,8 @@ Revokes the client's credential. With `disconnect=true` a supported client's
 config entry is removed first, but the credential is revoked either way:
 revocation never waits for a file write. Response `{revoked, disconnected,
 disconnect_error?}`. No credential record: `409 no_client_credential`.
+Browser sign-ins of the client that are not completed yet are cancelled in every
+case, also when the answer is 409; the answer does not say whether there was one.
 
 #### POST /api/v1/clients/bulk-assign
 
@@ -2147,7 +2149,7 @@ Administrator only. Set or clear the blocked mark. A blocked skill is never offe
 
 ### Upstream instructions
 
-Spec 146. Administrator only: a scoped agent token gets `403` on every route and nothing is read. See [Server instructions are reviewed](../features/security-quarantine.md#server-instructions).
+Spec 146. Administrator only: a scoped agent token gets `403` on every route and nothing is read. For a server outside the token's reach the answer is the same `404` as for a server that does not exist. See [Server instructions are reviewed](../features/security-quarantine.md#server-instructions).
 
 #### GET /api/v1/servers/{id}/instructions
 
@@ -2573,6 +2575,40 @@ The same `profile`, `client` and `token` filters (and the `agent` alias) apply t
 #### GET /api/v1/activity/{id}
 
 Get full activity record details including request arguments and response data.
+
+#### GET /api/v1/activity/usage
+
+Calls, errors, response sizes and latency per tool, with a timeline.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `window` | string | `24h` (default), `7d` or `all` |
+| `basis` | string | What the per-tool figures count: `lifetime` (default) or `window` |
+| `server`, `tool` | string | One server or one tool |
+| `status` | string | Keep only tools that have a call with this status: `success`, `error`, `blocked`, `rejected`. The figures of a kept tool still cover all its calls |
+| `top` | integer | Number of tools to list (default: 20). The rest are added up in `other` |
+| `sort` | string | `resp_bytes` (default), `calls`, `error_rate` or `p95` |
+| `profile`, `client`, `token` | string | Same as on the list endpoint |
+
+**Lifetime or window.** By default `window` selects which tools are listed: those used within it. The figures of each tool cover its whole recorded history. With `basis=window` every figure covers only the calls made within the window, so a tool with 10 calls last week and 3 today shows 3 for `window=24h`. `server` and `tool` then also apply to the timeline and to `total_calls`. The tokens-saved figures are 0, because they cannot be worked out for a window.
+
+`basis=window` adds these fields:
+
+| Field | Description |
+|-------|-------------|
+| `basis` | `window` |
+| `tools[].outcomes` | The tool's call attempts by how they ended: `success`, `upstream_error`, `proxy_error`, `client_error` (such as invalid arguments), `cancelled`, `unclassified` (failed, recorded without a cause), `blocked` (refused by a policy), `rejected` (over a concurrency limit). Each attempt is counted once. The fields add up to `calls` + `blocked` + `rejected` of the row |
+| `tools[].latency_samples` | Calls with a measured run time. `p50_ms` and `p95_ms` use only these; with 0 samples they mean "not measured" |
+| `window_stats.window_start`, `window_end` | The time covered. `window_start` is left out for `window=all` |
+| `window_stats.coverage` | `complete`, `partial`, or `unknown` when it is not known what retention removed. A scoped token never gets `complete`, because what retention removed covers activity it may not see |
+| `window_stats.coverage_reasons` | Why the figures are partial: `scan_limit` (more than 200,000 matching records), `time_limit` (the read took over 10 seconds), `retention` (old records of the window may have been removed) |
+| `window_stats.covered_from` | With `scan_limit` or `time_limit`: the oldest record counted. The figures cover the time from here to `window_end` |
+| `window_stats.records_matched` | Call records read: `tool_call`, `internal_tool_call` and `policy_decision` rows |
+| `window_stats.tool_calls`, `latency_samples`, `outcomes` | Totals over all tools, the ones in `other` included |
+
+`total_calls` also counts MCPProxy's own tools and refused attempts, so for an administrator it can be higher than `window_stats.tool_calls`. In a partial response the counts and sums are a lower bound: a missing call does not mean there was none. Rates, averages and percentiles describe only the calls that were read. After an upgrade from a version without `basis=window`, a window that starts before the upgrade is `partial`, because earlier removals were not tracked.
+
+An agent token gets figures for the servers it can reach only, and no timeline.
 
 #### GET /api/v1/activity/export
 

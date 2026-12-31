@@ -48,6 +48,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwrap"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toolsig"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toonenc"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
@@ -1045,6 +1046,9 @@ func NewMCPProxyServer(
 	// FR-006, cross-review round 2). With no prompts registered the filter is
 	// never invoked, so binding it early changes nothing while prompts are off.
 	mcpserver.WithPromptFilter(proxy.filterAggregatedPromptsForAuth)(mcpServer)
+	for _, opt := range proxy.promptCompletionOptions() {
+		opt(mcpServer)
+	}
 	mcpserver.WithToolFilter(proxy.filterRemoteToolSurface)(mcpServer)
 	mcpserver.WithToolFilter(proxy.filterProfileV3Tools)(mcpServer)
 	mcpserver.WithToolFilter(proxy.filterAdvertiseServersInRetrieveTools)(mcpServer)
@@ -3164,11 +3168,15 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 	// Spec 028: Inject auth identity into activity metadata (separate copy for logging only)
 	activityArgs := injectAuthMetadata(ctx, args)
 
+	// One truncator for both uses below: a hot reload that lowers
+	// tool_response_limit in between would otherwise cut the instructions
+	// instead of dropping them.
+	responseTruncator := p.truncatorForProfile(profileIdx, profileName)
 	jsonResult, err := json.Marshal(response)
 	// server_instructions sorts before "tools", and truncation keeps a prefix:
 	// over the response limit, the tools the agent searched for come first.
 	if _, ok := response["server_instructions"]; ok && err == nil && routingMode != config.RoutingModeCodeExecution {
-		if tr := p.truncatorForProfile(profileIdx, profileName); tr != nil && tr.ShouldTruncate(string(jsonResult)) {
+		if responseTruncator != nil && responseTruncator.ShouldTruncate(string(jsonResult)) {
 			delete(response, "server_instructions")
 			response["usage_instructions"] = usageInstructions
 			jsonResult, err = json.Marshal(response)
@@ -3202,8 +3210,8 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 			args,
 			len(mcpTools),
 			"tools",
-			p.truncatorForProfile(profileIdx, profileName),
-			p.cacheStoreAs(producer),
+			responseTruncator,
+			p.cacheListingStoreAs(producer, p.listingPageInfo(responseMode == config.ToolResponseModeCompact, resultServers)),
 			p.logger,
 		)
 	}
@@ -7489,6 +7497,22 @@ func (p *MCPProxyServer) handleReadCache(ctx context.Context, request mcp.CallTo
 		return readCacheRefusal(cache.ErrForwardedMismatch, reader), nil
 	}
 
+	// Spec 137 FR-013b: an entry of another version does not say what its
+	// payload is, so its titles could not be checked.
+	if response.Page == nil || !toollisting.KnownPage(response.Page.Type) {
+		if invErr := p.cacheManager.Invalidate(key); invErr != nil {
+			p.logger.Warn("Failed to drop a read_cache entry without a page type", zap.Error(invErr))
+		}
+		p.emitActivityInternalToolCall(ctx, "read_cache", "", "", "", sessionID, requestID, "error", cache.ErrLegacyProvenance.Error(), measuredSince(startTime), activityArgs, nil, nil, "")
+		return readCacheRefusal(cache.ErrLegacyProvenance, reader), nil
+	}
+	pinnedRecords := ""
+	if toollisting.IsListingPage(response.Page.Type) {
+		response.Records = p.listingPageWithLiveTitles(ctx, response.Records, response.Page)
+		// A child page of a listing is always a list of tools.
+		pinnedRecords = "records"
+	}
+
 	// Serialize response
 	jsonResult, err := json.Marshal(response)
 	if err != nil {
@@ -7513,11 +7537,12 @@ func (p *MCPProxyServer) handleReadCache(ctx context.Context, request mcp.CallTo
 	// necessarily broader in reach — a session-profiled administrator passes
 	// the gate — which is why the parent's snapshot, not "the narrower of the
 	// two", is the rule.)
-	text, reTruncated := maybeTruncateAndCacheText(
+	text, reTruncated := maybeTruncateAndCacheTextPinned(
 		string(jsonResult),
 		"read_cache",
 		args,
 		len(response.Records),
+		pinnedRecords,
 		p.truncatorForRequest(ctx),
 		p.cacheStoreAsChildPage(childPageProducer(response, reader), response),
 		p.logger,
@@ -7539,7 +7564,7 @@ func (p *MCPProxyServer) handleReadCache(ctx context.Context, request mcp.CallTo
 	}
 
 	// Spec 024: Emit success event with args and response
-	p.emitActivityInternalToolCall(ctx, "read_cache", "", "", "", sessionID, requestID, "success", "", measuredSince(startTime), activityArgs, scrubResultForRecord(response, fwdOut), nil, "")
+	p.emitActivityInternalToolCall(ctx, "read_cache", "", "", "", sessionID, requestID, "success", "", measuredSince(startTime), activityArgs, scrubResultForRecord(recordedCachePage{ReadCacheResponse: response, PageType: response.Page.Type}, fwdOut), nil, "")
 
 	return mcp.NewToolResultText(text), nil
 }

@@ -335,6 +335,9 @@ type ScannerJobStatus struct {
 	Stdout        string    `json:"stdout,omitempty"` // Scanner stdout (for log viewing)
 	Stderr        string    `json:"stderr,omitempty"` // Scanner stderr (for log viewing)
 	ExitCode      int       `json:"exit_code"`
+	// InputTitleFree is ScanReport.InputTitleFree for this scanner's error
+	// and logs.
+	InputTitleFree bool `json:"input_title_free,omitempty"`
 }
 
 // Duration returns the scanner's wall-clock execution time, or 0 when the
@@ -441,6 +444,10 @@ type ScanFinding struct {
 	// classified above info. Set only by NormalizeFindings; never accepted off
 	// the wire from a generic-JSON scanner report.
 	Informational bool `json:"informational,omitempty"`
+
+	// withheld marks a finding whose text a scoped projection removed: it is
+	// already classified, and its empty text must not classify it again.
+	withheld bool
 }
 
 // ScanReport represents aggregated scan results for a server
@@ -456,6 +463,11 @@ type ScanReport struct {
 	// Incarnation is the incarnation of the scanned server (Spec 116
 	// FR-014a), copied from the job.
 	Incarnation int64 `json:"incarnation,omitempty"`
+	// InputTitleFree says that this scanner run read nothing but tool
+	// definitions verified to hold no tool title (Spec 137 FR-020a), so its
+	// output cannot quote one. Absent on every other output: a caller that is
+	// not an administrator then gets counts and severities only.
+	InputTitleFree bool `json:"input_title_free,omitempty"`
 }
 
 // AggregatedReport combines results from all scanners for a single scan job

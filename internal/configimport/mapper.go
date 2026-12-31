@@ -61,7 +61,7 @@ func MapToServerConfig(parsed *ParsedServer, now time.Time) (*config.ServerConfi
 		}
 	}
 
-	// Map enabled field (from Codex)
+	// Map enabled field
 	if enabled, ok := parsed.Fields["enabled"].(bool); ok {
 		server.Enabled = enabled
 	}
@@ -202,6 +202,11 @@ func setGeminiEndpoints(oauth *config.OAuthConfig, src *GeminiOAuth) []string {
 			}
 			*e.dst = ""
 			reason = errs[0].Message // does not echo the value
+		}
+		if e.name == "tokenUrl" && oauth.ClientSecret != "" {
+			oauth.ClientSecret = ""
+			warnings = append(warnings, fmt.Sprintf("oauth.%s is not usable by mcpproxy and was dropped (%s); oauth.clientSecret was also dropped so it is not sent to a discovered endpoint", e.name, reason))
+			continue
 		}
 		warnings = append(warnings, fmt.Sprintf("oauth.%s is not usable by mcpproxy and was dropped (%s); the client credentials will go to the endpoint that the server advertises instead", e.name, reason))
 	}

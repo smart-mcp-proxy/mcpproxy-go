@@ -149,6 +149,10 @@ type Runtime struct {
 	selfWriteMu      sync.Mutex
 	recentSelfWrites []selfWriteEntry
 
+	// fileBudgetSeen is the context budget last seen in the config file while
+	// the environment overrides it (noteFileBudget).
+	fileBudgetSeen atomic.Pointer[int]
+
 	// preFixReported holds the servers the "predate the config-load admission
 	// gate" advisory has already named in this process, so the gate passes at
 	// startup and on every later publish do not repeat it.
@@ -825,6 +829,8 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Publish:  rt.publishEvent,
 		Mu:       &rt.bindingWriteMu,
 		Logger:   logger,
+
+		adminAudit: rt.adminAudit,
 	})
 
 	// Spec 139 FR-017: wired before any server can connect, so every
@@ -875,6 +881,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		ConfigCommitLock: &rt.configCommitMu,
 	})
 	rt.oauthLoginService.policyBind = rt.ApplyPolicyBinding
+	rt.oauthLoginService.adminAudit = rt.adminAudit
 	rt.remoteOAuthService = NewRemoteOAuthService(RemoteOAuthDeps{
 		Store: storageManager,
 		HMACKey: func() ([]byte, error) {
@@ -887,7 +894,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Logger:           logger,
 		ConfigCommitLock: &rt.configCommitMu,
 	})
-	rt.clientsService.SetLoginCanceler(func(clientID string) { rt.oauthLoginService.CancelForClient(clientID) })
+	rt.clientsService.SetLoginCanceler(rt.oauthLoginService.CancelForClient)
 	rt.credentialsService.SetOAuthLogin(rt.oauthLoginService)
 	rt.repairOAuthBindings()
 
@@ -4801,6 +4808,15 @@ func (r *Runtime) ActivityRetentionState() (*storage.RetentionShortfall, time.Du
 		return nil, DefaultSessionWindow, nil
 	}
 	return r.activityService.RetentionShortfall()
+}
+
+// ActivityCompleteSince is the time after which retention has removed no
+// activity record; known is false before the first retention pass.
+func (r *Runtime) ActivityCompleteSince() (since time.Time, known bool, err error) {
+	if r.storageManager == nil {
+		return time.Time{}, false, nil
+	}
+	return r.storageManager.ActivityCompleteSince()
 }
 
 // Work-session reads (Spec 124). Thin pass-throughs to storage.

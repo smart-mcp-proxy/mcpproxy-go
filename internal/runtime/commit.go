@@ -1062,6 +1062,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 			r.publishEvent(newEvent(EventTypeServicesChanged, map[string]any{"reason": "config"}))
 		}
 	}
+	r.announceInstructionsSwitch(oldCfg, tx.next)
 	if tx.bootstrap {
 		r.bootstrapped.Store(true)
 	}
