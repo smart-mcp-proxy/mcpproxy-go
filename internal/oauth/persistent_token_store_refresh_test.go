@@ -271,6 +271,51 @@ func TestPersistentTokenStore_SaveTokenCompareAndSwap(t *testing.T) {
 	assert.Equal(t, "cid", got.ClientID)
 }
 
+// GH #1827: a refresh response that was read just as its flight's deadline
+// passed is stored. The provider has already rotated the grant, so dropping
+// the pair would leave the consumed refresh token stored and end in a new
+// sign-in. The generation check still protects a newer grant and a logout.
+func TestPersistentTokenStore_SavesFlightResponseReadAtDeadline(t *testing.T) {
+	lateSave := func(t *testing.T, before func(store client.TokenStore, db *storage.BoltDB, key string)) *storage.OAuthTokenRecord {
+		db := newTestBolt(t)
+		name, u := uniqueServerName(t), "https://late.example.com/mcp"
+		seedToken(t, db, name, u, "rt-0", -time.Minute)
+		key := GenerateServerKey(name, u)
+		store := NewPersistentTokenStore(name, u, db)
+		rec, err := db.GetOAuthToken(key)
+		require.NoError(t, err)
+		if before != nil {
+			before(store, db, key)
+		}
+		ctx, cancel := context.WithDeadline(withFlightGeneration(context.Background(), generationOf(rec)), time.Now().Add(-time.Millisecond))
+		defer cancel()
+		require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+		require.NoError(t, store.SaveToken(ctx, &client.Token{AccessToken: "at-1", RefreshToken: "rt-1", ExpiresAt: time.Now().Add(time.Hour)}))
+		got, _ := db.GetOAuthToken(key)
+		return got
+	}
+
+	t.Run("the rotated pair is stored", func(t *testing.T) {
+		got := lateSave(t, nil)
+		require.NotNil(t, got)
+		assert.Equal(t, "rt-1", got.RefreshToken)
+		assert.Equal(t, "at-1", got.AccessToken)
+	})
+	t.Run("a newer sign-in is kept", func(t *testing.T) {
+		got := lateSave(t, func(store client.TokenStore, _ *storage.BoltDB, _ string) {
+			require.NoError(t, store.SaveToken(context.Background(), &client.Token{AccessToken: "login-at", RefreshToken: "login-rt", ExpiresAt: time.Now().Add(time.Hour)}))
+		})
+		require.NotNil(t, got)
+		assert.Equal(t, "login-rt", got.RefreshToken)
+	})
+	t.Run("a logout is not undone", func(t *testing.T) {
+		got := lateSave(t, func(_ client.TokenStore, db *storage.BoltDB, key string) {
+			require.NoError(t, db.DeleteOAuthToken(key))
+		})
+		assert.Nil(t, got)
+	})
+}
+
 // Review round 5: "still valid" is judged when the flight returns. A token
 // that expired while a slow refresh failed transiently is not handed out.
 func TestPersistentTokenStore_ExpiryJudgedAfterSlowFlight(t *testing.T) {

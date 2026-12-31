@@ -43,8 +43,9 @@ func TestPersistentTokenStore_LogsSaveOutcomeWithFlight(t *testing.T) {
 	// A token response with no refresh token is not a rotation.
 	require.NoError(t, store.SaveToken(context.Background(), &client.Token{AccessToken: "at-5", ExpiresAt: time.Now().Add(time.Hour)}))
 
-	// A response that arrives after the flight's deadline is not stored.
-	expired, cancel := context.WithCancel(flightCtx)
+	// A response whose request ended first, outside a flight, is not stored.
+	expired, cancel := context.WithCancel(withRefreshFlightInfo(context.Background(),
+		RefreshFlightInfo{Flight: 7, Trigger: RefreshTriggerReactive}))
 	cancel()
 	require.Error(t, store.SaveToken(expired, &client.Token{AccessToken: "at-4", RefreshToken: "rt-4", ExpiresAt: time.Now().Add(time.Hour)}))
 
