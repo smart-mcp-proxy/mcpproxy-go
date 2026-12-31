@@ -4935,6 +4935,11 @@ components:
       type: object
     contracts.UsageAggregateResponse:
       properties:
+        basis:
+          description: |-
+            Basis is "window" when the request asked for basis=window (#2435): every
+            figure then counts only the records of the window. Absent otherwise.
+          type: string
         freshness_ms:
           description: age of the underlying snapshot in ms
           type: integer
@@ -4994,6 +4999,8 @@ components:
           type: integer
         window:
           type: string
+        window_stats:
+          $ref: '#/components/schemas/contracts.UsageWindowStats'
       type: object
     contracts.UsageOtherBucket:
       description: present only when the list was truncated to top-N
@@ -5003,6 +5010,29 @@ components:
         tools_folded:
           type: integer
         total_resp_bytes:
+          type: integer
+      type: object
+    contracts.UsageOutcomes:
+      properties:
+        blocked:
+          description: refused by a policy
+          type: integer
+        cancelled:
+          type: integer
+        client_error:
+          description: the caller's fault, such as invalid arguments
+          type: integer
+        proxy_error:
+          type: integer
+        rejected:
+          description: shed by a concurrency limit
+          type: integer
+        success:
+          type: integer
+        unclassified:
+          description: failed, stored without a fault domain
+          type: integer
+        upstream_error:
           type: integer
       type: object
     contracts.UsageTimeBucket:
@@ -5034,6 +5064,14 @@ components:
           type: integer
         last_used:
           type: string
+        latency_samples:
+          description: |-
+            LatencySamples and Outcomes are present with basis=window only. There the
+            percentiles are taken over LatencySamples measured calls; with 0 samples
+            p50_ms and p95_ms mean "not measured".
+          type: integer
+        outcomes:
+          $ref: '#/components/schemas/contracts.UsageOutcomes'
         p50_exceeds:
           type: boolean
         p50_ms:
@@ -5063,6 +5101,44 @@ components:
           type: integer
         total_resp_bytes:
           type: integer
+      type: object
+    contracts.UsageWindowStats:
+      description: WindowStats is present with basis=window only.
+      properties:
+        coverage:
+          description: complete | partial | unknown
+          type: string
+        coverage_reasons:
+          description: 'CoverageReasons is set when coverage is partial: scan_limit,
+            time_limit, retention.'
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        covered_from:
+          description: |-
+            CoveredFrom is the oldest record counted when a scan or time limit cut
+            the read: the figures are for this time to window_end.
+          type: string
+        latency_samples:
+          description: executed calls with a measured run time
+          type: integer
+        outcomes:
+          $ref: '#/components/schemas/contracts.UsageOutcomes'
+        records_matched:
+          description: call records read for this response
+          type: integer
+        tool_calls:
+          description: |-
+            ToolCalls is the sum of calls over every tool, the ones folded into
+            `other` included. total_calls also counts MCPProxy's own tools and
+            refused attempts for an administrator.
+          type: integer
+        window_end:
+          type: string
+        window_start:
+          description: absent for window=all
+          type: string
       type: object
     contracts.ValidateConfigResponse:
       properties:
@@ -6572,6 +6648,23 @@ components:
       properties:
         state:
           type: string
+      type: object
+    httpapi.SecurityApproveConflictResponse:
+      properties:
+        current_hash:
+          type: string
+        error:
+          type: string
+        error_code:
+          type: string
+        request_id:
+          type: string
+        stale:
+          $ref: '#/components/schemas/contracts.InstructionsStaleDetail'
+        stale_tools:
+          $ref: '#/components/schemas/httpapi.StaleToolsDetail'
+        success:
+          type: boolean
       type: object
     httpapi.ServerRenameData:
       properties:
@@ -9085,7 +9178,8 @@ paths:
         + tokens-saved headline) for the Web UI usage graphs (Spec 069). Served from
         an in-memory snapshot — never a per-request full-log scan. Per-tool metrics
         are lifetime-cumulative; `window` scopes the timeline and filters the tool
-        list to tools active within the span.
+        list to tools active within the span. With basis=window every figure counts
+        only the calls of the window, from a bounded scan of the activity records.
       parameters:
       - description: Time window for timeline + tool-list membership
         in: query
@@ -9095,6 +9189,16 @@ paths:
           - 24h
           - 7d
           - all
+          type: string
+      - description: 'What the per-tool figures count: lifetime (default) or only
+          the calls of the window. window reads the activity records, is bounded,
+          and reports its coverage in window_stats'
+        in: query
+        name: basis
+        schema:
+          enum:
+          - lifetime
+          - window
           type: string
       - description: Filter to one server
         in: query
@@ -9427,10 +9531,11 @@ paths:
         its config FIRST, but the credential is revoked either way: revocation never
         waits for a config write, so a failed write (for example a macOS App-Data
         denial) leaves the client cut off and is reported as disconnected:false with
-        disconnect_error. A client with no credential record is 409 no_client_credential.
-        disconnect=true on a custom client is ignored. Writes one forget record naming
-        the revoked token. The FR-008a guard is not involved: revoking only removes
-        a binding.'
+        disconnect_error. The client''s browser sign-ins that are not completed yet
+        are cancelled. A client with no credential record is 409 no_client_credential,
+        whether or not a sign-in was cancelled. disconnect=true on a custom client
+        is ignored. Writes one forget record naming the revoked token. The FR-008a
+        guard is not involved: revoking only removes a binding.'
       parameters:
       - description: Client id
         in: path
@@ -15201,10 +15306,11 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/httpapi.StaleReviewErrorResponse'
+                $ref: '#/components/schemas/httpapi.SecurityApproveConflictResponse'
           description: Dangerous scan verdict requires force, approval failed, the
-            review is out of date (error_code review_out_of_date), or server_replaced
-            (the server was removed or re-added since expected_incarnation)
+            review is out of date (error_code review_out_of_date, with stale_tools
+            or, for expected_instructions_hash, stale.instructions and current_hash),
+            or server_replaced (the server was removed or re-added since expected_incarnation)
         "422":
           content:
             application/json:

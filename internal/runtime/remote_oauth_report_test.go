@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,6 +90,20 @@ func TestRemoteOAuthReport_OffAfterUse(t *testing.T) {
 	// A cap hit inside the hour is still reported after switching off.
 	h.svc.noteCapHit()
 	assert.Contains(t, warningCodes(h.svc.Report()), contracts.RemoteOAuthWarnPendingCap)
+	capMessage := func() string {
+		for _, w := range h.svc.Report().Warnings {
+			if w.Code == contracts.RemoteOAuthWarnPendingCap {
+				return w.Message
+			}
+		}
+		return ""
+	}
+	assert.True(t, strings.HasPrefix(capMessage(), "1 remote"), capMessage())
+	// Only the last 64 are remembered: past that the count is a lower bound.
+	for i := 0; i < remoteCapHitsKept+10; i++ {
+		h.svc.noteCapHit()
+	}
+	assert.True(t, strings.HasPrefix(capMessage(), "At least 64 remote"), capMessage())
 
 	// Another public origin: the old logins are reported as unusable.
 	h.setConfig(func(c *config.Config) {

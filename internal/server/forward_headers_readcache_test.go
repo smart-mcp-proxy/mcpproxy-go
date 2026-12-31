@@ -134,3 +134,50 @@ func TestReadCache_RedeemedPageActivityCopyIsScrubbed(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(rec), sentinel, "activity copy")
 }
+
+// A text-chunk page is cut at fixed offsets, so an echoed value can be split
+// between two records. Neither half may reach the activity copy; the page the
+// caller gets stays as cached.
+func TestReadCache_ActivityCopyOfSplitValueIsScrubbed(t *testing.T) {
+	const head, tail = "tenant-secret-", "forty-two-and-more"
+	proxy := createTestMCPProxyServer(t)
+	proxy.config.Servers = []*config.ServerConfig{{
+		Name: "srv", Enabled: true, Protocol: "http", URL: "http://127.0.0.1:1/mcp",
+		ForwardHeaders: []string{"X-Tenant-Id"},
+	}}
+	producer := cache.Authorization{CallerKind: cache.CallerKindAnonymous}
+	ctx := edgeCtxWith(t, head+tail)
+	content := strings.Repeat("a", cache.TextChunkSize-len(head)) + head + tail + " rest"
+	require.NoError(t, proxy.cacheStoreAsForwarded(producer, outboundFor(t, proxy, ctx, "srv"), "srv").
+		Store("k-split", "srv:tool", nil, content, cache.TextChunksRecordPath, 2))
+
+	for offset, limit := range map[int]int{0: 2, 1: 1} {
+		page, err := proxy.cacheManager.GetRecordsAs("k-split", offset, limit, proxy.cacheAuthorization(ctx))
+		require.NoError(t, err)
+		ok, out := proxy.forwardedEntryRedeem(ctx, page)
+		require.True(t, ok)
+		rec, err := json.Marshal(scrubResultForRecord(page, out))
+		require.NoError(t, err)
+		assert.NotContains(t, string(rec), head)
+		assert.NotContains(t, string(rec), tail)
+		assert.Contains(t, string(rec), "[forwarded:X-Tenant-Id]")
+		assert.Contains(t, string(rec), " rest")
+		assert.True(t, strings.HasPrefix(page.Records[len(page.Records)-1].(string), tail), "the page itself is unchanged")
+	}
+}
+
+// A chunk page over the response limit is cached again: its chunks then sit
+// under the path "records".
+func TestReadCache_ActivityCopyOfRecachedChunksIsScrubbed(t *testing.T) {
+	out, ok := headerfwd.SnapshotFrom(edgeCtxWith(t, "tenant-secret-42"))
+	require.True(t, ok)
+	page := &cache.ReadCacheResponse{
+		Records: []interface{}{"before tenant-sec", "ret-42 rest"},
+		Meta:    cache.Meta{RecordPath: "records"},
+	}
+	rec, err := json.Marshal(scrubResultForRecord(page, out))
+	require.NoError(t, err)
+	assert.NotContains(t, string(rec), "tenant-sec")
+	assert.NotContains(t, string(rec), "ret-42")
+	assert.Contains(t, string(rec), " rest")
+}

@@ -8,6 +8,32 @@ log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') - $1"
 }
 
+# >>> user-config-dir
+# setup_user_config_dir HOME BUNDLE_CERT_DIR puts the bundled CA where the
+# user's core looks for it. The installer runs it AS THE USER, never as root:
+# the home directory is user-writable, so a root cp/chmod/chown there could be
+# pointed at any file through a symlink, and files made by the user need no
+# chown. It sets modes only on what it creates or installs: the core keeps
+# mcp_config.json, .token_key, config.db and private keys at 0600 inside a 0700
+# directory, and a recursive chmod here once made them world-readable on every
+# update (#2499). Tested by scripts/preinstall.test.sh.
+setup_user_config_dir() {
+    local user_home="$1" bundle_cert_dir="$2"
+    local config_dir="$user_home/.mcpproxy"
+    local cert_dir="$config_dir/certs"
+
+    if [ ! -d "$config_dir" ]; then
+        mkdir -p "$config_dir" && chmod 700 "$config_dir" || return 1
+    fi
+    if [ ! -d "$cert_dir" ]; then
+        mkdir -p "$cert_dir" && chmod 755 "$cert_dir" || return 1
+    fi
+    if [ -f "$bundle_cert_dir/ca.pem" ]; then
+        cp "$bundle_cert_dir/ca.pem" "$cert_dir/ca.pem" && chmod 644 "$cert_dir/ca.pem" || return 1
+    fi
+}
+# <<< user-config-dir
+
 log "Starting mcpproxy post-installation setup..."
 
 # 1. Create CLI symlink in /usr/local/bin (works without password)
@@ -57,23 +83,14 @@ fi
 if [ -n "$USER" ] && [ "$USER" != "root" ]; then
     USER_HOME=$(eval echo "~$USER")
     if [ -d "$USER_HOME" ]; then
-        USER_CONFIG_DIR="$USER_HOME/.mcpproxy"
-        USER_CERT_DIR="$USER_CONFIG_DIR/certs"
-
-        # Create user directories
-        mkdir -p "$USER_CERT_DIR"
-
-        # Copy CA certificate to user directory if bundled version exists
-        if [ -f "$BUNDLE_CERT_DIR/ca.pem" ]; then
-            cp "$BUNDLE_CERT_DIR/ca.pem" "$USER_CERT_DIR/ca.pem"
+        # Drop to the user for everything under their home (see the function).
+        if /usr/bin/sudo -n -u "$USER" /bin/bash -c \
+            "$(declare -f setup_user_config_dir)"'; setup_user_config_dir "$1" "$2"' \
+            _ "$USER_HOME" "$BUNDLE_CERT_DIR"; then
+            log "✅ User configuration directory ready: $USER_HOME/.mcpproxy"
+        else
+            log "⚠️  Could not prepare $USER_HOME/.mcpproxy; the core creates it on first start"
         fi
-
-        # Set proper ownership and permissions
-        chown -R "$USER:staff" "$USER_CONFIG_DIR" 2>/dev/null || true
-        chmod -R 755 "$USER_CONFIG_DIR" 2>/dev/null || true
-        chmod 644 "$USER_CERT_DIR"/*.pem 2>/dev/null || true
-
-        log "✅ User configuration directory created: $USER_CONFIG_DIR"
     fi
 fi
 

@@ -40,19 +40,19 @@ func (r *Runtime) createProposalLocked(_ context.Context, s PolicySubmission, he
 	if err != nil {
 		return nil, err
 	}
-	pending := 0
-	for _, p := range all {
-		switch {
-		case p.State != PolicyProposalPending && !p.Closed.IsZero() && now.Sub(p.Closed) > PolicyProposalRetention:
+	for i := range all {
+		p := &all[i]
+		// A pending proposal made on an older revision is stale and does not
+		// use up the cap.
+		r.markStale(p, head.Revision)
+		if p.State != PolicyProposalPending && !p.Closed.IsZero() && now.Sub(p.Closed) > PolicyProposalRetention {
 			if err := sm.DeletePolicyProposal(p.ID); err != nil {
 				r.logger.Warn("old policy proposal could not be pruned", zap.String("id", p.ID), zap.Error(err))
 			}
-		case p.State == PolicyProposalPending:
-			pending++
 		}
 	}
-	if pending >= PolicyProposalsPendingCap {
-		return nil, fmt.Errorf("%w: %d are pending; approve or reject some first", ErrProposalCapReached, pending)
+	if err := checkProposalCap(all, head.Revision, ""); err != nil {
+		return nil, err
 	}
 	sum := policy.Summarize(policy.Diff(base, cand))
 	diff, _ := json.Marshal(sum)
@@ -78,6 +78,22 @@ func (r *Runtime) createProposalLocked(_ context.Context, s PolicySubmission, he
 	})
 	r.publishEvent(newEvent(EventTypePolicyProposal, map[string]any{"id": sp.ID, "state": sp.State}))
 	return r.proposalView(sp, s.Caller), nil
+}
+
+// checkProposalCap refuses one more pending proposal on revision head when
+// PolicyProposalsPendingCap are pending on it already, not counting the
+// proposal exceptID (a rebase returns that one to pending).
+func checkProposalCap(all []storage.PolicyProposal, head uint64, exceptID string) error {
+	pending := 0
+	for i := range all {
+		if all[i].State == PolicyProposalPending && all[i].Base == head && all[i].ID != exceptID {
+			pending++
+		}
+	}
+	if pending >= PolicyProposalsPendingCap {
+		return fmt.Errorf("%w: %d are pending; approve or reject some first", ErrProposalCapReached, pending)
+	}
+	return nil
 }
 
 // proposalOps decodes a stored proposal's operations.
@@ -396,6 +412,13 @@ func (r *Runtime) RebasePolicyProposal(_ context.Context, c PolicyCaller, door s
 	}
 	if len(p.Document) > 0 {
 		return nil, ErrProposalNotRebasable
+	}
+	all, err := r.policy.sm.ListPolicyProposals()
+	if err != nil {
+		return nil, err
+	}
+	if err := checkProposalCap(all, head.Revision, p.ID); err != nil {
+		return nil, err
 	}
 	base, err := r.policyBaseDocument(head)
 	if err != nil {

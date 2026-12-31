@@ -54,6 +54,21 @@ func (c *Client) extraParamValue(key string) string {
 	return ""
 }
 
+// sentClientSecrets lists the configured and registered client credentials a
+// token request through handler can carry, plus more, for removal from the text
+// of its error.
+func (c *Client) sentClientSecrets(handler *transport.OAuthHandler, more ...string) []string {
+	return append(append(more, handler.GetClientSecret(), c.staticClientSecret()), c.extraParamCredentials()...)
+}
+
+// extraParamCredentials is the credential part of oauth.extra_params.
+func (c *Client) extraParamCredentials() []string {
+	if c.config == nil || c.config.OAuth == nil {
+		return nil
+	}
+	return oauth.CredentialExtraParams(c.config.OAuth.ExtraParams)
+}
+
 // afterStoredDCRPersistHook, when set (tests only), runs after the stored-DCR
 // refresh persisted its token and before the flight's final read.
 var afterStoredDCRPersistHook func(server string)
@@ -111,8 +126,7 @@ func (c *Client) oauthRefreshOnce(handler *transport.OAuthHandler) oauth.Refresh
 			tok, err := handler.RefreshToken(oauth.WithRefreshProvenance(ctx, rec.RefreshToken, metadata.Issuer), rec.RefreshToken)
 			// mcp-go embeds the provider's error_description or raw body
 			// in the error text; scrub it before it reaches logs/events.
-			return tok, oauth.ScrubRefreshError(err, rec.RefreshToken, rec.ClientSecret, handler.GetClientSecret(),
-				c.staticClientSecret(), c.extraParamValue("client_secret"))
+			return tok, oauth.ScrubRefreshError(err, c.sentClientSecrets(handler, rec.RefreshToken, rec.ClientSecret)...)
 		case rec.ClientID != "" && c.storage != nil:
 			return c.refreshWithStoredCredentials(ctx, handler, rec)
 		default:

@@ -146,7 +146,13 @@ func (b *Bridge) startReopenLocked() {
 // reopen replays the handshake on t, the target the session was made on: the
 // transport kinds grant different authority, so it never moves to another one.
 // It retries within --wait only while nothing was delivered.
+//
+// Re-opens run one at a time, each to the end of its cleanup DELETE. The core
+// may give a later session the id that DELETE names, so a newer re-open must
+// not initialize while it is on the wire (it lasts at most deleteTimeout).
 func (b *Bridge) reopen(p *pending, t *target, oldSess sessionHeaders) {
+	b.reopenMu.Lock()
+	defer b.reopenMu.Unlock()
 	deadline := time.Now().Add(b.o.Wait)
 	backoff := sweepBackoffMin
 	for !b.stopping() {
@@ -164,14 +170,13 @@ func (b *Bridge) reopen(p *pending, t *target, oldSess sessionHeaders) {
 			ready = t.ready(ctx, b.userAgent)
 			cancel()
 		}
-		if left := time.Until(attemptEnd); ready && left > 0 && b.tryInitialize(p, t, left) {
-			b.mu.Lock()
-			currentID := b.sess.id
-			b.mu.Unlock()
-			if oldSess.id != "" && oldSess.id != currentID && !b.stopping() {
-				b.deleteSessionTarget(t, oldSess)
+		if left := time.Until(attemptEnd); ready && left > 0 {
+			if currentID, done := b.tryInitialize(p, t, left); done {
+				if oldSess.id != "" && oldSess.id != currentID && !b.stopping() {
+					b.deleteSessionTarget(t, oldSess)
+				}
+				return
 			}
-			return
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {

@@ -35,6 +35,34 @@ struct SecretFieldInput: Equatable, Identifiable {
     var kind: Kind = .env
     var value: String
     var mode: Mode
+    /// What the pasted text held for this field; nil when the field does not
+    /// come from pasted text (Catalog).
+    var pasted: Pasted?
+
+    /// The preview says only whether there is a value, never what it is.
+    enum Pasted: Equatable {
+        case nothing
+        /// An obvious placeholder (YOUR_API_KEY).
+        case placeholder
+        case value
+    }
+
+    /// Whether leaving the field blank keeps a pasted value. A placeholder is
+    /// kept as plain config but is not worth a keyring entry: in Secret mode
+    /// the real value still has to be typed.
+    var hasPastedValue: Bool {
+        switch pasted {
+        case .value: return true
+        case .placeholder: return mode == .value
+        case .nothing, nil: return false
+        }
+    }
+
+    /// A blank field from pasted text is not an edit, so it must not be sent
+    /// as an empty override (#2425).
+    var keepsPastedValue: Bool {
+        value.isEmpty && pasted != nil && (mode == .value || hasPastedValue)
+    }
 }
 
 /// Result of resolving a set of `SecretFieldInput`s: the env/header maps
@@ -45,6 +73,10 @@ struct ResolvedSecretFields: Equatable {
     let env: [String: String]
     let headers: [String: String]
     let writtenRefs: [String]
+    /// Names of the fields that keep their pasted value but move it to the OS
+    /// keyring, for the import call to do server-side.
+    var envSecrets: [String] = []
+    var headerSecrets: [String] = []
 }
 
 enum SecretFieldResolver {
@@ -69,14 +101,21 @@ enum SecretFieldResolver {
 
     /// Writes every `.secret`-mode field to the OS keyring (skipping the
     /// network round trip entirely when there are none) and returns the
-    /// resolved env/header maps. On a keyring-write failure, rolls back only
-    /// the refs this call itself wrote — never a pre-existing entry — and
-    /// rethrows.
+    /// resolved env/header maps. A blank field that keeps its pasted value is
+    /// in neither map; in Secret mode it is listed in
+    /// `envSecrets`/`headerSecrets` instead. On a keyring-write failure, rolls
+    /// back only the refs this call itself wrote — never a pre-existing entry
+    /// — and rethrows.
     static func resolve(client: APIClient, serverName: String, fields: [SecretFieldInput]) async throws -> ResolvedSecretFields {
+        let keptSecrets = fields.filter { $0.keepsPastedValue && $0.mode == .secret }
+        let envSecrets = keptSecrets.filter { $0.kind == .env }.map(\.name)
+        let headerSecrets = keptSecrets.filter { $0.kind == .header }.map(\.name)
+
+        let fields = fields.filter { !$0.keepsPastedValue }
         let secretFields = fields.filter { $0.mode == .secret }
         guard !secretFields.isEmpty else {
             let (env, headers) = buildValues(fields: fields, written: [:])
-            return ResolvedSecretFields(env: env, headers: headers, writtenRefs: [])
+            return ResolvedSecretFields(env: env, headers: headers, writtenRefs: [], envSecrets: envSecrets, headerSecrets: headerSecrets)
         }
 
         // One taken-name check up front, then tracked locally as this call
@@ -106,7 +145,7 @@ enum SecretFieldResolver {
         }
 
         let (env, headers) = buildValues(fields: fields, written: written)
-        return ResolvedSecretFields(env: env, headers: headers, writtenRefs: writtenRefs)
+        return ResolvedSecretFields(env: env, headers: headers, writtenRefs: writtenRefs, envSecrets: envSecrets, headerSecrets: headerSecrets)
     }
 
     /// Deletes only the refs THIS add wrote — never a pre-existing entry.

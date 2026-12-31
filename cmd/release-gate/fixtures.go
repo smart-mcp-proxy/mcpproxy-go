@@ -256,62 +256,89 @@ func completeOAuthFlow(ctx context.Context, authURL string) error {
 
 // stripQueryFromError removes query strings (such as "?code=...") from error
 // text produced by net/url or net/http when parsing a malformed redirect
-// Location header. When the URL is %q-quoted (as net/url formats it), escaped
-// quotes (\") do not terminate the query string; when the URL is unquoted (as
+// Location header in a single O(n) pass. When a URL is %q-quoted (opened by
+// '"' at a token boundary, as net/url formats it), only escaped quotes (\") and
+// escaped backslashes (\\) are consumed as pairs so other backslash sequences
+// such as \? still expose the query delimiter. When a URL is unquoted (as
 // net/http's MIME header error formats it), the query extends until a line
-// break (\r or \n) or the end of the message so spaces in a malformed Location
-// cannot leak trailing query parameters.
+// break (\n or \r\n) or the end of the message so spaces or bare \r cannot leak
+// trailing params. A literal '"' inside a token means the quoting is mixed and
+// no later quote or line break can be trusted to end a value: from there on
+// quoted mode stays off and the first query is redacted to the end of msg.
 func stripQueryFromError(msg string) string {
+	if strings.IndexByte(msg, '?') < 0 {
+		return msg
+	}
 	var b strings.Builder
 	b.Grow(len(msg))
+	quoted := false
+	inToken := false
+	mixedQuoting := false
 	for i := 0; i < len(msg); {
-		q := strings.IndexByte(msg[i:], '?')
-		if q < 0 {
-			b.WriteString(msg[i:])
-			break
-		}
-		qIdx := i + q
-		b.WriteString(msg[i:qIdx])
-
-		// Determine whether '?' lies inside an open %q-quoted string by
-		// counting unescaped '"' from the start of msg so quoted URLs whose
-		// path contains spaces (e.g. `"/bad%ZZ path?..."`) are recognized as
-		// quoted.
-		quoted := false
-		for k := 0; k < qIdx; k++ {
-			if quoted && msg[k] == '\\' && k+1 < qIdx {
-				k++
+		ch := msg[i]
+		if quoted {
+			if ch == '\\' && i+1 < len(msg) && (msg[i+1] == '"' || msg[i+1] == '\\') {
+				b.WriteString(msg[i : i+2])
+				i += 2
 				continue
 			}
-			if msg[k] == '"' {
-				quoted = !quoted
+			if ch == '"' {
+				quoted = false
+				inToken = false
+				b.WriteByte(ch)
+				i++
+				continue
 			}
+			if ch == '?' {
+				b.WriteString("?<redacted>")
+				i++
+				for i < len(msg) {
+					if msg[i] == '\\' && i+1 < len(msg) && (msg[i+1] == '"' || msg[i+1] == '\\') {
+						i += 2
+						continue
+					}
+					if msg[i] == '"' {
+						break
+					}
+					i++
+				}
+				continue
+			}
+			b.WriteByte(ch)
+			i++
+			continue
 		}
 
-		rest := msg[qIdx:]
-		end := -1
-		for j := 1; j < len(rest); j++ {
-			if quoted {
-				if rest[j] == '\\' && j+1 < len(rest) {
-					j++
-					continue
-				}
-				if rest[j] == '"' {
-					end = j
-					break
-				}
-			} else {
-				if rest[j] == '\r' || rest[j] == '\n' {
-					end = j
-					break
-				}
+		if ch == '?' {
+			b.WriteString("?<redacted>")
+			if mixedQuoting {
+				return b.String()
 			}
+			i++
+			for i < len(msg) {
+				if msg[i] == '\n' || (msg[i] == '\r' && i+1 < len(msg) && msg[i+1] == '\n') {
+					break
+				}
+				i++
+			}
+			inToken = false
+			continue
 		}
-		b.WriteString("?<redacted>")
-		if end < 0 {
-			break
+
+		if ch == '"' {
+			if !inToken && !mixedQuoting {
+				quoted = true
+			} else if inToken {
+				mixedQuoting = true
+			}
+			b.WriteByte(ch)
+			i++
+			continue
 		}
-		i = qIdx + end
+
+		inToken = ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n'
+		b.WriteByte(ch)
+		i++
 	}
 	return b.String()
 }

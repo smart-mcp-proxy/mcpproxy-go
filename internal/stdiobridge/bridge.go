@@ -143,6 +143,7 @@ type Bridge struct {
 	reopenedAt     time.Time          // when the last re-opened session was ready
 	hasState       bool               // the client set per-session state in the core
 	streamCancel   context.CancelFunc // ends the current standalone stream
+	reopenMu       sync.Mutex         // held by a re-open until its cleanup DELETE is over
 }
 
 type phase int
@@ -1781,7 +1782,7 @@ func (b *Bridge) handshake(p *pending) {
 			if left <= 0 {
 				continue
 			}
-			if b.tryInitialize(p, t, left) {
+			if _, done := b.tryInitialize(p, t, left); done {
 				return
 			}
 		}
@@ -1820,8 +1821,9 @@ func (b *Bridge) sessionInstance() string {
 }
 
 // tryInitialize sends the client's initialize to t. It returns false only
-// when the attempt proved nothing was delivered (keep waiting).
-func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) bool {
+// when the attempt proved nothing was delivered (keep waiting), along with
+// the session ID returned by an accepted initialize.
+func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) (string, bool) {
 	ctx, cancel := context.WithCancel(b.reqCtx)
 	defer cancel()
 	var tmu sync.Mutex
@@ -1851,7 +1853,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	}
 	req, err := t.newRequest(httptrace.WithClientTrace(withExchange(ctx, ex), trace), http.MethodPost, p.msg.raw, sessionHeaders{instance: pinned}, b.userAgent)
 	if err != nil {
-		return false
+		return "", false
 	}
 	resp, err := t.client.Do(req)
 	if err != nil {
@@ -1859,12 +1861,12 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		if !ex.possiblyWritten() {
 			if p.replay && (errors.Is(err, errInstanceChanged) || errors.Is(err, errCoreTooOld)) {
 				b.terminate(&ExitError{Code: 1, Line: msgLostLine})
-				return true
+				return "", true
 			}
-			return false
+			return "", false
 		}
 		b.failInitializeUnlessStopping(p, msgUncertain, nil)
-		return true
+		return "", true
 	}
 	defer func() { cancel(); _ = resp.Body.Close() }() // cancel first: it unblocks a read in progress
 
@@ -1876,21 +1878,21 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	if !sessionHeadersBounded(resp.Header) ||
 		(cred != "" && (strings.Contains(sid, cred) || strings.Contains(instance, cred))) {
 		b.failInitialize(p, codeInternal, refusalMessage(resp.StatusCode, msgRefusalWithheld), nil)
-		return true
+		return "", true
 	}
 	if p.replay && instance != pinned {
 		// Another core answered: a restart, not an idle expiry. Nothing of its
 		// answer is adopted, so the shutdown sends it no DELETE either (the
 		// expired session's id is already dropped).
 		b.terminate(&ExitError{Code: 1, Line: msgLostLine})
-		return true
+		return "", true
 	}
 	if b.scoped && instance == "" {
 		b.mu.Lock()
 		b.target, b.sess = t, sessionHeaders{id: sid}
 		b.mu.Unlock()
 		b.failInitialize(p, codeInternal, msgScopedUnsupported, nil)
-		return true
+		return "", true
 	}
 	b.mu.Lock()
 	b.target = t
@@ -1917,7 +1919,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 			res = exchangeResult{kind: resUncertain, status: status}
 		} else {
 			b.failInitialize(p, codeInternal, refusalMessage(status, refusalText(body, cred)), nil)
-			return true
+			return "", true
 		}
 	}
 	stopTimer()
@@ -1931,7 +1933,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	}
 	if res.kind != resRelay {
 		b.failInitializeUnlessStopping(p, msgUncertain, uncertainData(res))
-		return true
+		return "", true
 	}
 	if res.resp.errorObj != nil {
 		if b.finish(p) {
@@ -1942,16 +1944,16 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 			line = msgLostLine
 		}
 		b.terminate(&ExitError{Code: 1, Line: line})
-		return true
+		return "", true
 	}
 	version, ok := validInitializeResult(res.resp.result)
 	if !ok {
 		b.failInitialize(p, codeInternal, msgUncertain, nil)
-		return true
+		return "", true
 	}
 	if !b.supportsVersion(version) {
 		b.failInitialize(p, codeInternal, msgUnsupportedVersion, nil)
-		return true
+		return "", true
 	}
 	if res.resp.credFound || b.frameHasCredential(withID(res.resp, p.msg.id)) {
 		// The session exists: its negotiated version still goes on the
@@ -1963,12 +1965,12 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		b.mu.Unlock()
 		b.o.Diag(msgWithheldLine)
 		b.failInitialize(p, codeInternal, msgWithheld, nil)
-		return true
+		return "", true
 	}
 	if p.replay && !sameContract(first, res.resp.result) {
 		// The client's view of the core would be wrong (Story 5.4).
 		b.terminate(&ExitError{Code: 1, Line: msgLostLine})
-		return true
+		return "", true
 	}
 	b.mu.Lock()
 	if b.gen != gen {
@@ -1976,7 +1978,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		// this stream proved the session gone): no success is reported.
 		b.mu.Unlock()
 		b.failInitializeUnlessStopping(p, msgUncertain, uncertainData(res))
-		return true
+		return "", true
 	}
 	b.sess.version = version
 	if !p.replay {
@@ -1993,10 +1995,10 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	queued := p.replay || b.relayResponseUntil(p, res.resp, b.reqCtx.Done())
 	if !queued {
 		if b.stopping() {
-			return true // the shutdown grace period ended the wait: not a stdout failure
+			return "", true // the shutdown grace period ended the wait: not a stdout failure
 		}
 		b.terminate(&ExitError{Code: 1, Line: msgStdoutFailedLine})
-		return true
+		return "", true
 	}
 	b.mu.Lock()
 	b.phase = phaseInitialized
@@ -2005,7 +2007,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	if initializedIn != nil {
 		go b.completeHandshake(initializedIn)
 	}
-	return true
+	return sid, true
 }
 
 // matchingRefusalError returns the matching JSON-RPC error of a complete

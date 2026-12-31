@@ -1,6 +1,7 @@
 package index
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,6 +28,9 @@ const profilesDirName = "profiles"
 // own index at <dataDir>/index.bleve/profiles/<slug>/ and reuses the full Manager
 // method surface. Sub-Managers do not themselves nest further (their profiles map
 // is nil), so ForProfile is only meaningful on the root.
+// ErrManagerClosed is returned when a profile index is requested after Close.
+var ErrManagerClosed = errors.New("index manager is closed")
+
 type Manager struct {
 	bleveIndex *BleveIndex
 	mu         sync.RWMutex
@@ -34,6 +38,7 @@ type Manager struct {
 
 	dataDir  string              // root data dir; "" for sub-Managers
 	profiles map[string]*Manager // slug -> per-profile sub-Manager (root only)
+	closed   bool
 }
 
 // profilesBaseDir returns <dataDir>/index.bleve/profiles, the parent directory
@@ -67,6 +72,7 @@ func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	m.closed = true
 	var firstErr error
 	for slug, sub := range m.profiles {
 		if sub.bleveIndex != nil {
@@ -158,12 +164,44 @@ func (m *Manager) DeleteTool(serverName, toolName string) error {
 	return m.bleveIndex.DeleteTool(serverName, toolName)
 }
 
-// DeleteServerTools removes all tools from a specific server
+// DeleteServerTools removes all tools from a specific server from this index
+// and from any open per-profile sub-Managers. Even if the shared index purge
+// fails part-way, open profile indexes are still purged so they do not retain
+// stale documents.
 func (m *Manager) DeleteServerTools(serverName string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	return m.bleveIndex.DeleteServerTools(serverName)
+	err := m.bleveIndex.DeleteServerTools(serverName)
+	if profErr := m.deleteServerToolsFromOpenProfilesLocked(serverName); profErr != nil {
+		err = errors.Join(err, profErr)
+	}
+	return err
+}
+
+// DeleteServerToolsPage removes at most one search page of tools for
+// serverName from this index and reports how many documents were deleted and
+// whether more remain. Callers that also maintain per-profile indexes should
+// purge them separately so the lock hold stays bounded to one page.
+func (m *Manager) DeleteServerToolsPage(serverName string) (int, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.bleveIndex.DeleteServerToolsPage(serverName)
+}
+
+func (m *Manager) deleteServerToolsFromOpenProfilesLocked(serverName string) error {
+	var errs []error
+	for slug, sub := range m.profiles {
+		if err := sub.DeleteServerTools(serverName); err != nil {
+			m.logger.Warn("Failed to delete server tools from profile index",
+				zap.String("profile", slug),
+				zap.String("server", serverName),
+				zap.Error(err))
+			errs = append(errs, fmt.Errorf("profile %q: %w", slug, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // GetDocumentCount returns the number of indexed documents
@@ -265,6 +303,10 @@ func (m *Manager) ForProfile(slug string) (*Manager, error) {
 
 	// Fast path: already opened.
 	m.mu.RLock()
+	if m.closed {
+		m.mu.RUnlock()
+		return nil, ErrManagerClosed
+	}
 	if sub, ok := m.profiles[slug]; ok {
 		m.mu.RUnlock()
 		return sub, nil
@@ -273,6 +315,9 @@ func (m *Manager) ForProfile(slug string) (*Manager, error) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.closed {
+		return nil, ErrManagerClosed
+	}
 	// Re-check under the write lock in case of a concurrent opener.
 	if sub, ok := m.profiles[slug]; ok {
 		return sub, nil
@@ -309,28 +354,63 @@ func (m *Manager) ClearAll() error {
 // isolation). Servers with no indexed tools contribute nothing; an empty server
 // list yields an empty profile index.
 func (m *Manager) RebuildProfileFromShared(slug string, servers []string) error {
+	_, err := m.RebuildProfileFromSharedFiltered(slug, servers, nil)
+	return err
+}
+
+// RebuildProfileFromSharedFiltered (re)builds the named profile's index from
+// the shared index while checking admit(server) both before copying each
+// server's tools and after writing the batch. If a server loses ownership
+// mid-rebuild (e.g. a concurrent quarantine commit whose shared purge failed),
+// its copied documents are immediately purged from the profile index and it is
+// omitted from the returned admitted server list (issue #2498).
+func (m *Manager) RebuildProfileFromSharedFiltered(slug string, servers []string, admit func(string) bool) ([]string, error) {
 	pm, err := m.ForProfile(slug)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if err := pm.ClearAll(); err != nil {
-		return fmt.Errorf("failed to clear profile index %q: %w", slug, err)
+		return nil, fmt.Errorf("failed to clear profile index %q: %w", slug, err)
 	}
 
-	var tools []*config.ToolMetadata
+	var (
+		tools    []*config.ToolMetadata
+		admitted []string
+	)
 	for _, srv := range servers {
+		if admit != nil && !admit(srv) {
+			continue
+		}
 		srvTools, err := m.GetToolsByServer(srv)
 		if err != nil {
-			return fmt.Errorf("failed to read shared index for server %q: %w", srv, err)
+			return nil, fmt.Errorf("failed to read shared index for server %q: %w", srv, err)
 		}
+		admitted = append(admitted, srv)
 		tools = append(tools, srvTools...)
 	}
 
-	if len(tools) == 0 {
-		return nil
+	if len(tools) > 0 {
+		if err := pm.BatchIndexTools(tools); err != nil {
+			return nil, err
+		}
 	}
-	return pm.BatchIndexTools(tools)
+
+	if admit != nil && len(admitted) > 0 {
+		kept := make([]string, 0, len(admitted))
+		for _, srv := range admitted {
+			if admit(srv) {
+				kept = append(kept, srv)
+				continue
+			}
+			if err := pm.DeleteServerTools(srv); err != nil {
+				return nil, fmt.Errorf("failed to purge newly unadmitted server %q from profile %q: %w", srv, slug, err)
+			}
+		}
+		admitted = kept
+	}
+
+	return admitted, nil
 }
 
 // DropProfile closes the named profile's index (if open) and removes its on-disk
@@ -404,4 +484,14 @@ func (m *Manager) ProfileSlugs() []string {
 		slugs = append(slugs, slug)
 	}
 	return slugs
+}
+
+// SetSearchPageSizeForTest overrides the Bleve full-scan / paginated-delete
+// page size for deterministic multi-page tests in other packages.
+func (m *Manager) SetSearchPageSizeForTest(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if n > 0 && m.bleveIndex != nil {
+		m.bleveIndex.searchPageSize = n
+	}
 }

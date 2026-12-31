@@ -12,13 +12,15 @@ type CursorMCPConfig struct {
 
 // CursorServerConfig represents a single server in Cursor config.
 type CursorServerConfig struct {
+	onOff
+
 	Command string            `json:"command,omitempty"`
 	Args    []string          `json:"args,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
 	EnvFile string            `json:"envFile,omitempty"` // Not supported, log warning
-	Cwd     string            `json:"cwd,omitempty"`
+	Cwd     lenientString     `json:"cwd,omitempty"`
 	URL     string            `json:"url,omitempty"`
-	Type    string            `json:"type,omitempty"` // sse, streamable-http, streamableHttp
+	Type    lenientString     `json:"type,omitempty"` // sse, streamable-http, streamableHttp
 	Headers map[string]string `json:"headers,omitempty"`
 	Auth    *CursorAuthConfig `json:"auth,omitempty"`
 }
@@ -58,7 +60,7 @@ func (p *CursorParser) Parse(content []byte) ([]*ParsedServer, error) {
 	servers := make([]*ParsedServer, 0, len(cfg.MCPServers))
 	for name, serverCfg := range cfg.MCPServers {
 		// Determine protocol
-		protocol := serverCfg.Type
+		protocol := string(serverCfg.Type)
 		if protocol == "" {
 			if serverCfg.URL != "" {
 				protocol = "sse" // Default for URL-based servers in Cursor
@@ -78,9 +80,10 @@ func (p *CursorParser) Parse(content []byte) ([]*ParsedServer, error) {
 				"command":  serverCfg.Command,
 				"args":     serverCfg.Args,
 				"env":      serverCfg.Env,
-				"cwd":      serverCfg.Cwd,
+				"cwd":      string(serverCfg.Cwd),
 				"url":      serverCfg.URL,
 				"headers":  serverCfg.Headers,
+				"enabled":  serverCfg.on(),
 				"protocol": protocol,
 				"auth":     serverCfg.Auth,
 			},

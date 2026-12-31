@@ -79,7 +79,10 @@ func (r *toggleRelay) track(c net.Conn) bool {
 }
 
 func (r *toggleRelay) relay(in net.Conn) {
-	out, err := net.Dial("tcp", r.target)
+	r.mu.Lock()
+	target := r.target
+	r.mu.Unlock()
+	out, err := net.Dial("tcp", target)
 	if err != nil {
 		_ = in.Close()
 		return
@@ -106,6 +109,13 @@ func (r *toggleRelay) Down() {
 		_ = c.Close()
 	}
 	r.conns = map[net.Conn]struct{}{}
+}
+
+// setTarget points later connections at another upstream.
+func (r *toggleRelay) setTarget(target string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.target = target
 }
 
 // Up: the network is back, on the same address.
@@ -477,13 +487,13 @@ func TestNetworkRecovery_ExpiredOAuthTokenIsRefreshedOnRecovery(t *testing.T) {
 	waitNetworkFailure(t, c)
 	giveUp(t, c)
 
-	// Overnight: the access token expired …
+	// Overnight: a refresh attempted without a network failed, leaving a
+	// cooldown … The token must still be valid at this point: background
+	// reconnects go on while the relay is down and the token endpoint is not
+	// behind it, so one of them would refresh an expired token first.
 	rec, err := f.db.GetOAuthToken(key)
 	require.NoError(t, err)
 	staleAccess := rec.AccessToken
-	rec.ExpiresAt = time.Now().Add(-time.Hour)
-	require.NoError(t, f.db.SaveOAuthToken(rec))
-	// … and a refresh attempted without a network failed, leaving a cooldown.
 	coord := oauth.DefaultRefreshCoordinator()
 	load := func() (*storage.OAuthTokenRecord, error) { return f.db.GetOAuthToken(key) }
 	_, _, _ = coord.Do(context.Background(), oauth.RefreshRequest{
@@ -493,6 +503,9 @@ func TestNetworkRecovery_ExpiredOAuthTokenIsRefreshedOnRecovery(t *testing.T) {
 			return nil, &net.DNSError{Err: "no such host", Name: "auth.example", IsNotFound: true}
 		},
 	})
+	// … and the access token expired.
+	rec.ExpiresAt = time.Now().Add(-time.Hour)
+	require.NoError(t, f.db.SaveOAuthToken(rec))
 	_, _, err = coord.Do(context.Background(), oauth.RefreshRequest{
 		Key: key, Binding: c.CredentialBinding(), ServerName: name, ObservedRefreshToken: rec.RefreshToken,
 		Trigger: oauth.RefreshTriggerReactive, Load: load,

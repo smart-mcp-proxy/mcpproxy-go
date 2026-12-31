@@ -277,6 +277,7 @@ func listResourcePages[T any](
 			return nil, ResourceListing{}, fmt.Errorf("failed to list %s: %w", what, err)
 		}
 		items, next, err := page(mptransport.WithResponseLimit(ctx, MaxResourceListPageBytes), cl, cursor)
+		err = c.scrubSecretHeaders(err)
 		if err != nil {
 			return nil, ResourceListing{}, fmt.Errorf("failed to list %s: %w", what, err)
 		}
@@ -309,54 +310,97 @@ func listResourcePages[T any](
 	}
 }
 
-// ReadResource reads one upstream URI, bounded by MaxResourceResponseBytes.
-func (c *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourceResult, error) {
-	// Everything up to the send is admission: a disconnect, a missing
-	// session or a wait that ends before the read is sent refuses it with
-	// ErrResourceReadRefused (nothing was sent), so the caller answers it
-	// like an address that matches nothing.
-	cl, transportType, ok, err := c.resourcesClient()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
-	}
-	if !ok {
-		return nil, fmt.Errorf("%w: server %s offers no resources", ErrResourceReadRefused, c.config.Name)
-	}
+// acquireResourceSend takes the SSE serialisation lock (on that transport)
+// and the session gate, and returns the function that releases both.
+func (c *Client) acquireResourceSend(ctx context.Context, transportType, method string) (release func(), err error) {
+	unlock := func() {}
 	if transportType == "sse" {
 		c.sseRequestMu.Lock()
-		defer c.sseRequestMu.Unlock()
+		unlock = c.sseRequestMu.Unlock
 	}
-	release, err := c.beginRequest(ctx, string(mcp.MethodResourcesRead))
+	done, err := c.beginRequest(ctx, method)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
+		unlock()
+		return nil, err
 	}
-	defer release()
+	return func() { done(); unlock() }, nil
+}
+
+// admitResourceRequest is everything between a resource request and its send.
+// Everything up to the send is admission: a disconnect, a missing session or
+// a wait that ends before the request is sent refuses it with
+// ErrResourceReadRefused (nothing was sent), so the caller answers it like an
+// address that matches nothing. extra, when set, is the request's own check.
+// On success the caller sends on cl and then calls release.
+func (c *Client) admitResourceRequest(ctx context.Context, method string, extra func() error) (*client.Client, string, func(), error) {
+	// Released on every way out but success, a panicking check included.
+	var release func()
+	admitted := false
+	defer func() {
+		if !admitted && release != nil {
+			release()
+		}
+	}()
+	refuse := func(err error) (*client.Client, string, func(), error) {
+		if !errors.Is(err, ErrResourceReadRefused) {
+			err = fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
+		}
+		return nil, "", nil, err
+	}
+	cl, transportType, ok, err := c.resourcesClient()
+	if err != nil {
+		return refuse(err)
+	}
+	if !ok {
+		return refuse(fmt.Errorf("server %s offers no resources", c.config.Name))
+	}
+	if release, err = c.acquireResourceSend(ctx, transportType, method); err != nil {
+		return refuse(err)
+	}
 	// Waiting for the SSE lock or for admission can take a while: ask again
 	// right before sending, so an opt-out, a lost capability or a session
 	// that now announces skills is honoured, and run the caller's own
 	// admission (WithResourceSendCheck) at the same boundary.
-	if now, _, ok, err := c.resourcesClient(); err != nil || !ok || now != cl {
-		if err == nil {
-			return nil, fmt.Errorf("%w: server %s offers no resources on this connection", ErrResourceReadRefused, c.config.Name)
+	now, _, ok, err := c.resourcesClient()
+	if err != nil {
+		return refuse(err)
+	}
+	if !ok || now != cl {
+		return refuse(fmt.Errorf("server %s offers no resources on this connection", c.config.Name))
+	}
+	if extra != nil {
+		if err := extra(); err != nil {
+			return refuse(err)
 		}
-		return nil, fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
 	}
 	if err := RunResourceSendCheck(ctx); err != nil {
-		return nil, err
+		return refuse(err)
 	}
 	// A request cancelled while its admission ran is not sent: the SDK would
 	// give up before writing it, and it must not count as sent.
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
+		return refuse(err)
 	}
-	// A connection retired while the admission ran is not used: the read is
-	// refused before anything is handed to the transport.
+	// A connection retired while the admission ran is not used: the request
+	// is refused before anything is handed to the transport.
 	if c.retiredNow() {
-		return nil, fmt.Errorf("%w: %w", ErrResourceReadRefused, dialgate.ErrRetired)
+		return refuse(dialgate.ErrRetired)
 	}
+	admitted = true
+	return cl, transportType, release, nil
+}
+
+// ReadResource reads one upstream URI, bounded by MaxResourceResponseBytes.
+func (c *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourceResult, error) {
+	cl, transportType, release, err := c.admitResourceRequest(ctx, string(mcp.MethodResourcesRead), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	req := mcp.ReadResourceRequest{}
 	req.Params.URI = uri
 	res, err := cl.ReadResource(mptransport.WithResponseLimit(ctx, MaxResourceResponseBytes), req)
+	err = c.scrubSecretHeaders(err)
 	// The read counts as sent once it was handed to the SDK, unless a gated
 	// transport refused it before handing it on (dialgate.ErrNotSent): that
 	// read reached nobody. Every other outcome, retirement mid-flight and a

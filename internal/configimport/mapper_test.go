@@ -77,21 +77,23 @@ func TestMapToServerConfig(t *testing.T) {
 	})
 
 	t.Run("server_with_cwd", func(t *testing.T) {
+		// An absolute path of this platform: "/home/..." is not absolute on Windows.
+		dir := t.TempDir()
 		parsed := &ParsedServer{
 			Name:         "local",
 			SourceFormat: FormatCursor,
 			Fields: map[string]interface{}{
 				"command":  "python",
 				"args":     []string{"-m", "server"},
-				"cwd":      "/home/user/project",
+				"cwd":      dir,
 				"protocol": "stdio",
 			},
 		}
 
 		server, _, _ := MapToServerConfig(parsed, now)
 
-		if server.WorkingDir != "/home/user/project" {
-			t.Errorf("WorkingDir = %s, want /home/user/project", server.WorkingDir)
+		if server.WorkingDir != dir {
+			t.Errorf("WorkingDir = %s, want %s", server.WorkingDir, dir)
 		}
 	})
 

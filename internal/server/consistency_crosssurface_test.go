@@ -154,7 +154,9 @@ func newConsistencyServerWithLogger(t *testing.T, logger *zap.Logger) *Server {
 // not know. A fixture that indexes a hand-made server between that list and
 // the delete (or between two deletes) loses documents at random, which a
 // loaded runner makes likely. Waiting for the pass's completion line pins it
-// before the seeding starts; the discovery sweep that follows it waits 2s.
+// before the seeding starts. The discovery sweep 2s later cleans up again, and a
+// slow runner is still seeding or searching by then, so the cleanup is switched
+// off from here on.
 func newSettledConsistencyServer(t *testing.T) *Server {
 	t.Helper()
 	core, logs := observer.New(zapcore.DebugLevel)
@@ -163,6 +165,7 @@ func newSettledConsistencyServer(t *testing.T) *Server {
 		return srv.runtime.CurrentPhase() == runtime.PhaseReady &&
 			logs.FilterMessage("Orphaned index cleanup completed").Len() > 0
 	}, 10*time.Second, 10*time.Millisecond, "fixture: runtime never finished its startup orphan-index cleanup")
+	srv.runtime.SetDisableOrphanCleanupForTest(true)
 	return srv
 }
 

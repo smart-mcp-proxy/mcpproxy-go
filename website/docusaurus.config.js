@@ -26,6 +26,7 @@ const publishedDocs = {
     'cli-client-mode.md',
     'cli-output-formatting.md',
     'logging.md',
+    'observability/structured-logging.md',
     'prerelease-builds.md',
     'registries.md',
     'socket-communication.md',

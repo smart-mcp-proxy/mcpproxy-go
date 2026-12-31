@@ -208,7 +208,10 @@ func (c *Client) monitorStderr(ctx context.Context, stderr io.Reader) {
 			// Log to main logger
 			c.logger.Info("stderr output",
 				zap.String("server", c.config.Name),
-				zap.String("message", line))
+				zap.String("message", line),
+				logs.StructuredEventField(logs.EventUpstreamStderr),
+				logs.StructuredCategoryField(logs.CategoryUpstreamChildOutput),
+				logs.StructuredOutcomeField(logs.OutcomeStderr))
 
 			// Log to server-specific logger if available. The child's text is
 			// a field value stamped child_output=true (Spec 105 FR-007, D8
@@ -216,7 +219,10 @@ func (c *Client) monitorStderr(ctx context.Context, stderr io.Reader) {
 			// a colliding container — another server's — and the attributed
 			// reader withholds child-output records that mention a container.
 			if c.upstreamLogger != nil {
-				c.upstreamLogger.Info("stderr", zap.String("message", line), logs.ChildOutputField())
+				c.upstreamLogger.Info("stderr", zap.String("message", line), logs.ChildOutputField(),
+					logs.StructuredEventField(logs.EventUpstreamStderr),
+					logs.StructuredCategoryField(logs.CategoryUpstreamChildOutput),
+					logs.StructuredOutcomeField(logs.OutcomeStderr))
 			}
 
 			c.recordRecentStderr(line)
@@ -229,15 +235,18 @@ func (c *Client) monitorStderr(ctx context.Context, stderr io.Reader) {
 		if strings.Contains(err.Error(), "broken pipe") || strings.Contains(err.Error(), "closed pipe") {
 			c.logger.Error("Stdin/stdout pipe closed - container may have died",
 				zap.String("server", c.config.Name),
-				zap.Error(err))
+				zap.Error(err),
+				logs.StructuredCategoryField(logs.CategoryProxyOperation))
 		} else {
 			c.logger.Warn("Error reading stderr",
 				zap.String("server", c.config.Name),
-				zap.Error(err))
+				zap.Error(err),
+				logs.StructuredCategoryField(logs.CategoryProxyOperation))
 		}
 
 		if c.upstreamLogger != nil {
-			c.upstreamLogger.Warn("stderr read error", zap.Error(err))
+			c.upstreamLogger.Warn("stderr read error", zap.Error(err),
+				logs.StructuredCategoryField(logs.CategoryProxyOperation))
 		}
 	} else {
 		// If scanner ended without error, the pipe was likely closed gracefully

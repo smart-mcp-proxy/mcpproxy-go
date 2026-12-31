@@ -3,6 +3,7 @@ package configimport
 import (
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -48,11 +49,19 @@ func MapToServerConfig(parsed *ParsedServer, now time.Time) (*config.ServerConfi
 	}
 
 	// Map working directory (cwd -> WorkingDir)
+	// A relative cwd is relative to the project the file came from, which is
+	// not known here. Saved as is, it would be resolved against the directory
+	// the core happens to start in, and a directory missing there fails the
+	// whole configuration at load.
 	if cwd, ok := parsed.Fields["cwd"].(string); ok && cwd != "" {
-		server.WorkingDir = cwd
+		if filepath.IsAbs(cwd) {
+			server.WorkingDir = cwd
+		} else {
+			warnings = append(warnings, fmt.Sprintf("relative cwd %q was not imported: set working_dir to an absolute path", cwd))
+		}
 	}
 
-	// Map enabled field (from Codex)
+	// Map enabled field
 	if enabled, ok := parsed.Fields["enabled"].(bool); ok {
 		server.Enabled = enabled
 	}
@@ -193,6 +202,11 @@ func setGeminiEndpoints(oauth *config.OAuthConfig, src *GeminiOAuth) []string {
 			}
 			*e.dst = ""
 			reason = errs[0].Message // does not echo the value
+		}
+		if e.name == "tokenUrl" && oauth.ClientSecret != "" {
+			oauth.ClientSecret = ""
+			warnings = append(warnings, fmt.Sprintf("oauth.%s is not usable by mcpproxy and was dropped (%s); oauth.clientSecret was also dropped so it is not sent to a discovered endpoint", e.name, reason))
+			continue
 		}
 		warnings = append(warnings, fmt.Sprintf("oauth.%s is not usable by mcpproxy and was dropped (%s); the client credentials will go to the endpoint that the server advertises instead", e.name, reason))
 	}

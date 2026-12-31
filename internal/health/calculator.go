@@ -491,6 +491,12 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 			Actions:    actions,
 		}
 	case "disconnected":
+		// A logout disconnects the server and stops it reconnecting, so this
+		// is the state it stays in: signing in is the way back, not a restart
+		// (issue #2488).
+		if input.OAuthRequired && input.UserLoggedOut {
+			return loggedOutStatus()
+		}
 		level := LevelUnhealthy
 		summary := "Disconnected"
 		action := ActionRestart
@@ -567,15 +573,7 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 	if input.OAuthRequired {
 		// User explicitly logged out - needs re-authentication
 		if input.UserLoggedOut {
-			return &contracts.HealthStatus{
-				Level:      LevelUnhealthy,
-				AdminState: StateEnabled,
-				Summary:    "Logged out",
-				Action:     ActionLogin,
-				Status:     StatusSignInRequired,
-				Usable:     false,
-				Actions:    []string{ActionLogin},
-			}
+			return loggedOutStatus()
 		}
 
 		// Token expired
@@ -745,6 +743,19 @@ func connectionErrorStatus(action string) (status string, usable bool, actions [
 		return StatusSignInRequired, false, []string{ActionLogin}
 	default:
 		return StatusError, false, []string{ActionRestart, ActionViewLogs}
+	}
+}
+
+// loggedOutStatus is the health of an enabled OAuth server the user signed out.
+func loggedOutStatus() *contracts.HealthStatus {
+	return &contracts.HealthStatus{
+		Level:      LevelUnhealthy,
+		AdminState: StateEnabled,
+		Summary:    "Logged out",
+		Action:     ActionLogin,
+		Status:     StatusSignInRequired,
+		Usable:     false,
+		Actions:    []string{ActionLogin},
 	}
 }
 
@@ -1034,17 +1045,12 @@ func isEndpointAddressError(err string) bool {
 	return false
 }
 
-// isOAuthRelatedError checks if the error message indicates an OAuth issue.
-// Connection errors take precedence — when a server is simply offline,
-// the mcp-go client wraps the connection error inside "authentication strategies failed",
-// which would incorrectly trigger OAuth-related detection.
-func isOAuthRelatedError(err string) bool {
-	if err == "" {
-		return false
-	}
-	// Connection errors take precedence - these are NOT OAuth issues
-	// even if the error message also contains OAuth-related text
-	connectionPatterns := []string{
+// IsConnectionFailure reports whether the error text says the server could not
+// be reached. Such an error is never the server refusing a credential, whatever
+// else its text mentions ("token" in the URL, "authentication strategies
+// failed" around it).
+func IsConnectionFailure(err string) bool {
+	for _, pattern := range []string{
 		"connection refused",
 		"connection reset",
 		"no such host",
@@ -1057,11 +1063,30 @@ func isOAuthRelatedError(err string) bool {
 		"actively refused",
 		"forcibly closed by the remote host",
 		"aborted by the software in your host machine",
-	}
-	for _, pattern := range connectionPatterns {
+		// The TLS session was never established: no credential was looked at.
+		"x509:",
+		"tls: ",
+		"tls handshake",
+	} {
 		if stringutil.ContainsIgnoreCase(err, pattern) {
-			return false
+			return true
 		}
+	}
+	return false
+}
+
+// isOAuthRelatedError checks if the error message indicates an OAuth issue.
+// Connection errors take precedence — when a server is simply offline,
+// the mcp-go client wraps the connection error inside "authentication strategies failed",
+// which would incorrectly trigger OAuth-related detection.
+func isOAuthRelatedError(err string) bool {
+	if err == "" {
+		return false
+	}
+	// Connection errors take precedence - these are NOT OAuth issues
+	// even if the error message also contains OAuth-related text
+	if IsConnectionFailure(err) {
+		return false
 	}
 	// Check for common OAuth-related error patterns
 	oauthPatterns := []string{

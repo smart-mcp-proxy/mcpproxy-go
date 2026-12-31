@@ -401,10 +401,10 @@ func (r *Runtime) GetServerReview(ctx context.Context, serverName string) (*Serv
 	// Stored records and the live capture state are published by different
 	// writers. A capture holds captureSnapLock for persist + prune + stamp, so
 	// reading both under the read lock yields one generation, never a mix.
-	r.captureSnapLock(serverName).RLock()
+	unlockCapture := r.rlockCaptureSnap(serverName)
 	records, err := r.storageManager.ListToolApprovals(serverName)
 	if err != nil {
-		r.captureSnapLock(serverName).RUnlock()
+		unlockCapture()
 		return nil, fmt.Errorf("list tool reviews for %q: %w", serverName, err)
 	}
 	if hook := r.reviewAfterRecords; hook != nil {
@@ -420,7 +420,7 @@ func (r *Runtime) GetServerReview(ctx context.Context, serverName string) (*Serv
 		liveNames[config.RawToolName(t)] = struct{}{}
 	}
 	r.lastGoodToolsMu.RUnlock()
-	r.captureSnapLock(serverName).RUnlock()
+	unlockCapture()
 	for _, rec := range records {
 		if _, ok := liveNames[rec.ToolName]; ok {
 			reviewServer.LiveToolCount++

@@ -954,7 +954,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 			return nil, nil, fmt.Errorf("failed to commit server configuration to storage: %w", serr)
 		}
 	}
-	purged := r.commitIndexPurge(tx, changes, batch, stored)
+	purged, failedPurges := r.commitIndexPurge(tx, changes, batch, stored)
 	r.commitMemoryPurgeHeld(purgeReports)
 	if tx.reconcile || len(tx.removed) > 0 || len(tx.replaced) > 0 || (batch != nil && len(batch.Removes) > 0) {
 		r.commitOrphanGC(tx)
@@ -982,7 +982,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 			r.mu.Unlock()
 		}
 		res := &CommitResult{Changes: changes, DiskWritten: diskWritten, Purged: purgeReports, exemptionsDropped: exemptionsDropped}
-		return res, r.afterCommitFunc(tx, res, nil, purged), nil
+		return res, r.afterCommitFunc(tx, res, nil, purged, failedPurges), nil
 	}
 
 	// Step 7: advance the manager (Spec 116 PR3). AdvanceGenerations records
@@ -1062,6 +1062,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 			r.publishEvent(newEvent(EventTypeServicesChanged, map[string]any{"reason": "config"}))
 		}
 	}
+	r.announceInstructionsSwitch(oldCfg, tx.next)
 	if tx.bootstrap {
 		r.bootstrapped.Store(true)
 	}
@@ -1078,7 +1079,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		exemptionsDropped: exemptionsDropped,
 		unregistered:      advanced.Unregistered,
 	}
-	return res, r.afterCommitFunc(tx, res, snap, purged), nil
+	return res, r.afterCommitFunc(tx, res, snap, purged, failedPurges), nil
 }
 
 // writeCommitDisk is step 5: the pending-aware write of the new config (or the
@@ -1153,9 +1154,9 @@ func (r *Runtime) compensateDisk(path string, prev diskState, forgetWrite func()
 // quarantine_security, a config file edit, the admission gate). Failure is
 // logged and swallowed: the server is quarantined either way, and the boot GC
 // removes index entries of unconfigured servers.
-func (r *Runtime) commitIndexPurge(tx *CommitTx, changes map[string]ServerChange, batch *storage.ServerCommitBatch, stored map[string]*storage.StoredServer) []string {
+func (r *Runtime) commitIndexPurge(tx *CommitTx, changes map[string]ServerChange, batch *storage.ServerCommitBatch, stored map[string]*storage.StoredServer) (purged, failed []string) {
 	if r.indexManager == nil {
-		return nil
+		return nil, nil
 	}
 	targets := map[string]bool{}
 	// Relative to the stored view too, as the reconcile always did (#1061): a
@@ -1212,11 +1213,13 @@ func (r *Runtime) commitIndexPurge(tx *CommitTx, changes map[string]ServerChange
 		if err := r.indexManager.DeleteServerTools(name); err != nil {
 			r.logger.Warn("Config commit: failed to purge server tools from the index",
 				zap.String("server", name), zap.Error(err))
+			failed = append(failed, name)
 			continue
 		}
+		purged = append(purged, name)
 		r.logger.Info("Removed server tools from index (config commit)", zap.String("server", name))
 	}
-	return names
+	return purged, failed
 }
 
 func baseEntry(cfg *config.Config, name string) *config.ServerConfig {
@@ -1382,10 +1385,13 @@ func (r *Runtime) commitOrphanGC(tx *CommitTx) {
 // manager removals, connect workers, discovery for restamped instances, the
 // per-profile index rebuild, events and telemetry (FR-028: at most once per
 // commit).
-func (r *Runtime) afterCommitFunc(tx *CommitTx, res *CommitResult, snap *configsvc.Snapshot, purged []string) func() {
+func (r *Runtime) afterCommitFunc(tx *CommitTx, res *CommitResult, snap *configsvc.Snapshot, purged, failedPurges []string) func() {
 	return func() {
 		for _, name := range purged {
 			r.reindexAffectedProfiles(name)
+		}
+		for _, name := range failedPurges {
+			r.purgeServerFromProfiles(name)
 		}
 		r.afterServerPurge(res.Purged, res.exemptionsDropped)
 		if res.Published {

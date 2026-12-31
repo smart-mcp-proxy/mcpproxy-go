@@ -56,6 +56,10 @@ type LoggingTransport struct {
 	// maskNames returns the live forward_headers allowlist of the server this
 	// transport serves (Spec 112 FR-018). May be nil.
 	maskNames func() []string
+	// secrets masks the headers whose value came from a secret reference, by
+	// provenance (issue #2396). The name and pattern rules still run after it.
+	// May be nil.
+	secrets *oauth.SecretHeaders
 }
 
 // forwardedMask is the placeholder printed instead of a forwarded value.
@@ -118,16 +122,17 @@ func scrubHeaderValues(h http.Header, scrub func(string) string) http.Header {
 // echoes a forwarded header into a result or an error body would otherwise
 // have the value written to the log verbatim (Spec 112 FR-015b, FR-016).
 func (t *LoggingTransport) bodyScrubber(ctx context.Context) func(string) string {
+	// The secret values go first, while the text still holds them whole.
 	out, ok := headerfwd.OutboundFrom(ctx)
 	if !ok || out.IsEmpty() {
-		return oauth.ScrubUpstreamText
+		return func(text string) string { return oauth.ScrubUpstreamText(t.secrets.Scrub(text)) }
 	}
 	var allow []string
 	if t.maskNames != nil {
 		allow = t.maskNames()
 	}
 	return func(text string) string {
-		return oauth.ScrubUpstreamText(headerfwd.Scrub(text, out, allow))
+		return oauth.ScrubUpstreamText(headerfwd.Scrub(t.secrets.Scrub(text), out, allow))
 	}
 }
 
@@ -155,9 +160,9 @@ func (t *LoggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	// one and not the other — the Printf copy goes to the operator's terminal
 	// and an observer-only test would show green against a zap-only fix.
 	// The method, host and path survive; only credentials are replaced.
-	tracef("📤 HTTP REQUEST: %s %s\n", req.Method, oauth.AuditRedaction.URLValueDeep(req.URL.String()))
+	tracef("📤 HTTP REQUEST: %s %s\n", req.Method, oauth.AuditRedaction.URLValueDeep(t.secrets.Scrub(req.URL.String())))
 	scrub := t.bodyScrubber(req.Context())
-	tracef("   Headers: %v\n", oauth.RedactHeaders(scrubHeaderValues(t.maskForwarded(req.Context(), req.Header), scrub)))
+	tracef("   Headers: %v\n", oauth.RedactHeaders(scrubHeaderValues(t.secrets.Mask(t.maskForwarded(req.Context(), req.Header)), scrub)))
 
 	// Log request body if present (for non-SSE requests)
 	if req.Body != nil && req.Method != "GET" {
@@ -192,13 +197,14 @@ func (t *LoggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 
 	// Log response using fmt.Printf
-	tracef("📥 HTTP RESPONSE: %d %s (duration: %v)\n", resp.StatusCode, resp.Status, duration)
-	safeRespHeaders := oauth.RedactHeaders(scrubHeaderValues(t.maskForwarded(req.Context(), resp.Header), scrub))
+	safeStatus := scrub(resp.Status) // the reason phrase is upstream text
+	tracef("📥 HTTP RESPONSE: %d %s (duration: %v)\n", resp.StatusCode, safeStatus, duration)
+	safeRespHeaders := oauth.RedactHeaders(scrubHeaderValues(t.secrets.Mask(t.maskForwarded(req.Context(), resp.Header)), scrub))
 	tracef("   Response Headers: %v\n", safeRespHeaders)
 
 	t.logger.Info("📥 HTTP RESPONSE",
 		zap.Int("status", resp.StatusCode),
-		zap.String("status_text", resp.Status),
+		zap.String("status_text", safeStatus),
 		zap.Any("headers", safeRespHeaders),
 		zap.Duration("duration", duration))
 

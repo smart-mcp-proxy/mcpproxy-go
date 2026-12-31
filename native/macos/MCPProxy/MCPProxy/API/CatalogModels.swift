@@ -181,11 +181,15 @@ struct KeyringAvailability: Codable, Equatable {
 /// client-side re-derivation.
 struct ImportPreviewField: Codable, Equatable {
     let name: String
+    /// The pasted text has a value for this field. The preview never says
+    /// what it is.
+    let valuePresent: Bool
     let secretLike: Bool
     let emptyOrPlaceholder: Bool
 
     enum CodingKeys: String, CodingKey {
         case name
+        case valuePresent = "value_present"
         case secretLike = "secret_like"
         case emptyOrPlaceholder = "empty_or_placeholder"
     }

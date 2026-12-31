@@ -405,6 +405,15 @@ Resolved secret values are automatically registered with the log sanitizer. Any 
 
 > **Masking formats:** MCPProxy uses two masking functions with slightly different notation. CLI and API output uses `MaskSecretValue` with four asterisks (e.g., `sk-****23`). Log sanitization uses `maskValue` with three asterisks (e.g., `sk-a***23`). Both show the first few and last two characters of the original value.
 
+#### Secret-backed headers
+
+A server header whose value uses `${keyring:...}`, `${env:...}` or `${file:...}` is masked because of where its value came from, whatever the header is called or the value looks like:
+
+- Trace output (`--trace-transport`) prints the header name with `[REDACTED]` in place of the whole value.
+- If the upstream repeats the value in an error, MCPProxy replaces it with `[REDACTED]` before the error reaches logs, the server's `last_error` and health detail, the activity log, REST responses or the MCP client. This covers HTTP error bodies, JSON-RPC errors and tool results marked `isError`. A successful tool result is passed on unchanged.
+
+Values of 1-3 characters are not removed from error text, because such short strings occur by chance in ordinary messages; the header itself is still masked in trace output. The value is recognised as sent and in its JSON- and URL-escaped forms, not when the upstream transforms it (base64, hashing).
+
 ### Secret Registry
 
 Since OS keyring APIs do not provide a "list all entries" function, MCPProxy maintains an internal registry entry (stored in the keyring itself under the key `_mcpproxy_secret_registry`). This registry is a newline-separated list of secret names, automatically updated when secrets are added or removed.

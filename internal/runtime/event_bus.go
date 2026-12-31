@@ -56,6 +56,11 @@ type serversChangedCoalescer struct {
 	lastFlush time.Time
 }
 
+// reasonToolCatalogChanged is the servers.changed reason of a discovery that
+// moved only what blocked_count is counted against. A pass that also changed
+// the index emits tools_changed with its counts first, and that marker wins.
+const reasonToolCatalogChanged = "tool_catalog_changed"
+
 // serversChangedMarker is the lightweight "something happened" record the
 // coalescer stores between submit and flush. The drainer materialises the
 // full server-list payload at flush time using the marker's reason + extra.
@@ -81,6 +86,16 @@ func (c *serversChangedCoalescer) submit(reason string, extra map[string]any) {
 	case c.wake <- struct{}{}:
 	default:
 		// Drainer is already armed.
+	}
+}
+
+// submitIfIdle is submit for a marker that says less than any other: it never
+// replaces a pending one, whose reason and extras would be lost.
+func (c *serversChangedCoalescer) submitIfIdle(reason string, extra map[string]any) {
+	c.pending.CompareAndSwap(nil, &serversChangedMarker{reason: reason, extra: extra})
+	select {
+	case c.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -250,6 +265,10 @@ func (r *Runtime) emitServersChanged(reason string, extra map[string]any) {
 		(*hook)(reason, extra)
 	}
 	if r.coalescer != nil {
+		if reason == reasonToolCatalogChanged {
+			r.coalescer.submitIfIdle(reason, extra)
+			return
+		}
 		r.coalescer.submit(reason, extra)
 		return
 	}

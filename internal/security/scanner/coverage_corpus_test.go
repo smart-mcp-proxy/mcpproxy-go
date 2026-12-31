@@ -64,6 +64,12 @@ func scanCorpusEntry(t *testing.T, e corpusEntry) []ScanFinding {
 	tools := []map[string]interface{}{toolMap(e.Tool.Name, e.Tool.Description, e.Tool.InputSchema, e.Tool.OutputSchema)}
 	peers := map[string][]toolDef{}
 	for _, p := range e.Peers {
+		// The live scanner reads the server's own other tools from its
+		// tools.json; it drops the scanned server from the peers.
+		if p.Server == e.Server {
+			tools = append(tools, toolMap(p.Tool.Name, p.Tool.Description, p.Tool.InputSchema, p.Tool.OutputSchema))
+			continue
+		}
 		peers[p.Server] = append(peers[p.Server], toolDef{
 			Name:         p.Tool.Name,
 			Description:  p.Tool.Description,
@@ -74,7 +80,13 @@ func scanCorpusEntry(t *testing.T, e corpusEntry) []ScanFinding {
 	if len(peers) == 0 {
 		peers = nil
 	}
-	return inProcessToolScan(loadToolsJSON(t, writeToolsJSON(t, tools)), e.Server, peers, "tpa-descriptions")
+	var own []ScanFinding
+	for _, f := range inProcessToolScan(loadToolsJSON(t, writeToolsJSON(t, tools)), e.Server, peers, "tpa-descriptions") {
+		if f.Location == e.Server+":"+e.Tool.Name {
+			own = append(own, f)
+		}
+	}
+	return own
 }
 
 // toolMap builds an MCP tools/list tool entry, omitting empty schemas.

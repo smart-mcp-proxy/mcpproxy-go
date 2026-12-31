@@ -149,6 +149,10 @@ type Runtime struct {
 	selfWriteMu      sync.Mutex
 	recentSelfWrites []selfWriteEntry
 
+	// fileBudgetSeen is the context budget last seen in the config file while
+	// the environment overrides it (noteFileBudget).
+	fileBudgetSeen atomic.Pointer[int]
+
 	// preFixReported holds the servers the "predate the config-load admission
 	// gate" advisory has already named in this process, so the gate passes at
 	// startup and on every later publish do not repeat it.
@@ -358,12 +362,16 @@ type Runtime struct {
 	lastGoodCapture map[string]managed.InventoryCapture
 	// pruneAfterSnapshot is a test hook run after the prune snapshot.
 	pruneAfterSnapshot func(toolName string)
-	// captureSnapLocks holds one *sync.RWMutex per server (captureSnapLock).
-	// It makes "records persisted + pruned + stamp published" one unit for
-	// readers: a capture holds the server's write lock for all of it, a
-	// review holds its read lock while it reads records and live state. The
-	// lock is per server so one server's long pass never blocks another's.
-	captureSnapLocks sync.Map
+	// captureSnapLocks holds a reference-counted *sync.RWMutex per server
+	// (lockCaptureSnap / rlockCaptureSnap), guarded by captureSnapLocksMu.
+	// Entries are removed once no holder or waiter remains so removed or
+	// transient servers do not leak map entries. It makes "records persisted +
+	// pruned + stamp published" one unit for readers: a capture holds the
+	// server's write lock for all of it, a review holds its read lock while it
+	// reads records and live state. The lock is per server so one server's long
+	// pass never blocks another's.
+	captureSnapLocksMu sync.Mutex
+	captureSnapLocks   map[string]*captureSnapLockEntry
 	// inflightInventories (guarded by inflightInventoryMu) holds, per server,
 	// the peer-context projection of the inventory a discovery pass is
 	// applying right now (registerInflightInventory). A pass publishes its
@@ -436,6 +444,12 @@ type Runtime struct {
 	// per-profile Bleve index reconciliation (internal/runtime/profile_index.go).
 	profileIndexMu    sync.Mutex
 	profileMembership map[string][]string
+
+	// Tracks servers whose per-profile purge failed so a subsequent orphan
+	// cleanup sweep retries purging leftover profile copies even after the
+	// server's shared-index documents have already been deleted (issue #2498).
+	pendingProfilePurgesMu sync.Mutex
+	pendingProfilePurges   map[string]struct{}
 
 	// Schema v3 (telemetry): time-cached Docker daemon availability. The
 	// probe has a 2s `docker info` cost, so we don't want to run it on every
@@ -815,6 +829,8 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Publish:  rt.publishEvent,
 		Mu:       &rt.bindingWriteMu,
 		Logger:   logger,
+
+		adminAudit: rt.adminAudit,
 	})
 
 	// Spec 139 FR-017: wired before any server can connect, so every
@@ -865,6 +881,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		ConfigCommitLock: &rt.configCommitMu,
 	})
 	rt.oauthLoginService.policyBind = rt.ApplyPolicyBinding
+	rt.oauthLoginService.adminAudit = rt.adminAudit
 	rt.remoteOAuthService = NewRemoteOAuthService(RemoteOAuthDeps{
 		Store: storageManager,
 		HMACKey: func() ([]byte, error) {
@@ -3168,6 +3185,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		// Extract created time and config fields
 		var created time.Time
 		var url, command, protocol string
+		var oauthServerKey string
 		var oauthConfig map[string]interface{}
 		var authenticated bool
 		var oauthStatus string // OAuth status: "authenticated", "expired", "error", "none"
@@ -3230,12 +3248,11 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 				// Generate server key matching PersistentTokenStore format.
 				// The token is stored under the URL with references resolved, so
 				// prefer the manager's URL-matched resolved key (live or
-				// remembered for disabled servers) over one built from the
-				// configured text (issues #2445, #2461).
-				serverKey := oauth.GenerateServerKey(serverStatus.Name, url)
-				if r.upstreamManager != nil {
-					serverKey = r.upstreamManager.OAuthServerKeyForURL(serverStatus.Name, url)
-				}
+				// remembered for disabled servers when env/file references still
+				// match) over one built from the configured text (issues #2445, #2461, #2477).
+				// Reuse this key for refresh-health below so each server resolves at most once per list.
+				oauthServerKey = r.statusOAuthServerKey(serverStatus.Name, url)
+				serverKey := oauthServerKey
 
 				r.logger.Debug("Generated OAuth token lookup key",
 					zap.String("server", serverStatus.Name),
@@ -3316,7 +3333,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		// Check for OAuth error in last_error - this indicates OAuth autodiscovery detected
 		// an OAuth-required server that has no token (user needs to authenticate)
 		if oauthStatus != string(oauth.OAuthStatusExpired) && serverStatus.LastError != "" {
-			if oauth.IsOAuthError(serverStatus.LastError) {
+			if oauth.IsOAuthError(serverStatus.LastError) && !health.IsConnectionFailure(serverStatus.LastError) {
 				// If we have no oauthConfig yet, this is an autodiscovery server that needs OAuth
 				if oauthConfig == nil {
 					oauthConfig = map[string]interface{}{
@@ -3329,6 +3346,15 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 					oauthStatus = string(oauth.OAuthStatusError)
 				}
 			}
+		}
+
+		// A logout deletes the record that identified an autodiscovered OAuth
+		// server, and the server is not dialed again to rediscover it. It
+		// still needs a sign-in, so keep reporting it as an OAuth server
+		// (issue #2488).
+		if oauthConfig == nil && r.signedOutOfDiscoveredOAuth(serverStatus.Name) {
+			oauthConfig = map[string]interface{}{"autodiscovery": true}
+			oauthStatus = string(oauth.OAuthStatusNone)
 		}
 
 		// Read-only OAuth state next to the configured block: the client a
@@ -3618,7 +3644,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		}
 
 		// T032: Wire refresh state into health calculation (Spec 023)
-		if refreshState := r.HealthRefreshState(serverStatus.Name, serverStatus.Config); refreshState != nil {
+		if refreshState := r.healthRefreshStateWithKey(serverStatus.Name, serverStatus.Config, oauthServerKey); refreshState != nil {
 			healthInput.RefreshState = health.RefreshState(refreshState.State)
 			healthInput.RefreshRetryCount = refreshState.RetryCount
 			healthInput.RefreshLastError = refreshState.LastError
@@ -4080,12 +4106,33 @@ func (r *Runtime) StoredOAuthTokenInPlay(name string, cfg *config.ServerConfig) 
 	return r.serverConnectedWithOAuth(name)
 }
 
+// signedOutOfDiscoveredOAuth reports whether the live instance of name is
+// logged out by the user and that logout removed a stored OAuth record.
+func (r *Runtime) signedOutOfDiscoveredOAuth(name string) bool {
+	if r.upstreamManager == nil {
+		return false
+	}
+	client, exists := r.upstreamManager.GetClient(name)
+	return exists && client != nil && client.IsUserLoggedOut() && client.OAuthRecordForgotten()
+}
+
+func (r *Runtime) statusOAuthServerKey(name, url string) string {
+	if r.upstreamManager != nil {
+		return r.upstreamManager.OAuthServerKeyForStatus(name, url)
+	}
+	return oauth.GenerateServerKey(name, url)
+}
+
 // HealthRefreshState returns the RefreshManager state to feed into the health
 // calculator for the named server, or nil when there is none or when the token
 // it rides on is not in play for this server (StoredOAuthTokenInPlay). Every
 // CalculateHealth call site must read refresh state through this, or the
 // REST, MCP and tray surfaces disagree about a header-authenticated server.
 func (r *Runtime) HealthRefreshState(name string, cfg *config.ServerConfig) *oauth.RefreshStateInfo {
+	return r.healthRefreshStateWithKey(name, cfg, "")
+}
+
+func (r *Runtime) healthRefreshStateWithKey(name string, cfg *config.ServerConfig, statusServerKey string) *oauth.RefreshStateInfo {
 	if r.refreshManager == nil || !r.StoredOAuthTokenInPlay(name, cfg) {
 		return nil
 	}
@@ -4099,10 +4146,12 @@ func (r *Runtime) HealthRefreshState(name string, cfg *config.ServerConfig) *oau
 	// not "sign in again".
 	if cfg != nil && cfg.URL != "" {
 		var binding commitview.CredentialBinding
-		// The instance's key: its URL with references resolved (issues #2292, #2461).
-		key := oauth.GenerateServerKey(name, cfg.URL)
+		// The instance's key: its URL with references resolved (issues #2292, #2461, #2477).
+		key := statusServerKey
+		if key == "" {
+			key = r.statusOAuthServerKey(name, cfg.URL)
+		}
 		if r.upstreamManager != nil {
-			key = r.upstreamManager.OAuthServerKeyForURL(name, cfg.URL)
 			if client, ok := r.upstreamManager.GetClient(name); ok && client != nil {
 				if clientCfg := client.GetConfig(); clientCfg != nil && clientCfg.URL == cfg.URL {
 					binding = client.CredentialBinding()
@@ -4200,8 +4249,13 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocat
 	// the revocation below uses (#2292): a replacement installed meanwhile
 	// with another URL has its token deleted, never sent to this provider.
 	var logoutInstance *managed.Client
+	// A record left by an earlier login of a server that authenticates with a
+	// static header says nothing about that server (GH #1172). Read now: the
+	// disconnect below ends the connection this looks at.
+	recordInPlay := false
 	if hasClient {
 		logoutInstance = client
+		recordInPlay = r.StoredOAuthTokenInPlay(serverName, client.GetConfig())
 	}
 	taken, err := r.upstreamManager.ClearOAuthTokenForLogoutOf(serverName, logoutInstance)
 	if err != nil {
@@ -4212,6 +4266,10 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocat
 			client.SetUserLoggedOut(false)
 		}
 		return nil, fmt.Errorf("failed to clear OAuth token: %w", err)
+	}
+
+	if recordInPlay && (taken.Record != nil || taken.Unreadable) {
+		client.NoteOAuthRecordForgotten()
 	}
 
 	// GH #1172: the refresh schedule rides on the token that was just removed.
@@ -4750,6 +4808,15 @@ func (r *Runtime) ActivityRetentionState() (*storage.RetentionShortfall, time.Du
 		return nil, DefaultSessionWindow, nil
 	}
 	return r.activityService.RetentionShortfall()
+}
+
+// ActivityCompleteSince is the time after which retention has removed no
+// activity record; known is false before the first retention pass.
+func (r *Runtime) ActivityCompleteSince() (since time.Time, known bool, err error) {
+	if r.storageManager == nil {
+		return time.Time{}, false, nil
+	}
+	return r.storageManager.ActivityCompleteSince()
 }
 
 // Work-session reads (Spec 124). Thin pass-throughs to storage.

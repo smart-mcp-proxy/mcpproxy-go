@@ -891,6 +891,36 @@ func (m *Manager) RevokeOAuthGrant(id, reason string, now time.Time) (bool, erro
 	return changed, err
 }
 
+// RevokeOAuthGrantReport is RevokeOAuthGrant that also returns what the audit
+// line needs (Spec 133); nil when the grant was already revoked. The replay
+// revoke of the public token endpoint does not use it, so it never depends on
+// audit data.
+func (m *Manager) RevokeOAuthGrantReport(id, reason string, now time.Time) (*RevokedLogin, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var revoked *RevokedLogin
+	err := m.db.db.Update(func(tx *bbolt.Tx) error {
+		g, err := getOAuthGrantTx(tx, id)
+		if err != nil {
+			return err
+		}
+		if g == nil {
+			return ErrOAuthGrantNotFound
+		}
+		changed, err := revokeGrantTx(tx, g, reason, now)
+		if err != nil || !changed {
+			return err
+		}
+		revoked, err = noteLoginRevokeTx(tx, g)
+		return err
+	})
+	if err != nil || revoked == nil {
+		return nil, err
+	}
+	revoked.CommittedAt = time.Now().UTC() // after the commit, under m.mu
+	return revoked, nil
+}
+
 // TouchOAuthGrant stamps last_used_at and, when non-empty, the observed client
 // name. Best effort, off the request path, like UpdateAgentTokenLastUsedByHash.
 func (m *Manager) TouchOAuthGrant(id string, lastUsedAt time.Time, observedName string) error {

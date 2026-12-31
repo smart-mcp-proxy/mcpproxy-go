@@ -178,6 +178,7 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 		return fmt.Errorf("session re-initialize: %w", ErrSessionChanged)
 	}
 	res, err := cl.Initialize(ctx, req)
+	err = c.scrubSecretHeaders(err)
 	// The new session's capabilities are published before the gate is
 	// released, so a request queued behind the re-initialize (a resource read
 	// checks them right before it sends, Spec 139 FR-017) never sees the old

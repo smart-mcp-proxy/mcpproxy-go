@@ -155,6 +155,8 @@ type AdminTarget struct {
 	withheldName bool
 	ref          string
 	ownerUserID  string
+	// grantID is a login target's own id; name and ref are its client's.
+	grantID string
 }
 
 // AgentTokenTarget names an agent token by its name, its stable audit ref and,
@@ -163,17 +165,33 @@ func AgentTokenTarget(name, ref, ownerUserID string) AdminTarget {
 	return AdminTarget{kind: "agent_token", name: name, ref: ref, ownerUserID: ownerUserID}
 }
 
+// ClientTarget names a client by its stable audit ref and, only when an
+// administrator chose the id, by its id. Any other id is withheld: it may be
+// derived from text a caller supplied.
+func ClientTarget(id, ref string, idExplicit bool) AdminTarget {
+	return AdminTarget{kind: "client", name: id, ref: ref, withheldName: !idExplicit}
+}
+
+// LoginTarget names one stored browser login by its grant id and its client,
+// whose id is shown under the same rule as in ClientTarget.
+func LoginTarget(grantID, clientID, clientRef string, idExplicit bool) AdminTarget {
+	return AdminTarget{kind: "login", grantID: grantID, name: clientID, ref: clientRef, withheldName: !idExplicit}
+}
+
 // IsZero reports whether no target was set.
 func (t AdminTarget) IsZero() bool { return t.kind == "" }
 
 func (t AdminTarget) build() (map[string]interface{}, error) {
 	switch t.kind {
-	case "agent_token":
+	case "agent_token", "client", "login":
 	default:
 		return nil, fmt.Errorf("audit.NewAdminAction: unsupported target kind %q", t.kind)
 	}
 	if !validRef(t.ref) {
 		return nil, fmt.Errorf("audit.NewAdminAction: target %s requires a valid ref", t.kind)
+	}
+	if t.kind == "login" {
+		return t.buildLogin()
 	}
 	m := map[string]interface{}{"kind": t.kind, "ref": t.ref}
 	if name, ok := renderLabel(t.name); ok && !t.withheldName {
@@ -187,6 +205,21 @@ func (t AdminTarget) build() (map[string]interface{}, error) {
 			return nil, fmt.Errorf("audit.NewAdminAction: owner_user_id is not a label")
 		}
 		m["owner_user_id"] = owner
+	}
+	return m, nil
+}
+
+func (t AdminTarget) buildLogin() (map[string]interface{}, error) {
+	// The grant id joins the line to other records: it is whole or the line
+	// is rejected, never masked or cut.
+	if !validGrantID(t.grantID) {
+		return nil, fmt.Errorf("audit.NewAdminAction: a login target requires a plain grant id")
+	}
+	m := map[string]interface{}{"kind": "login", "grant_id": t.grantID, "client_ref": t.ref}
+	if id, ok := renderLabel(t.name); ok && !t.withheldName {
+		m["client_id"] = id
+	} else {
+		m["client_id_withheld"] = true
 	}
 	return m, nil
 }
@@ -309,6 +342,12 @@ func NewAdminAction(in AdminActionInput) (Line, error) {
 	clientRecordDelete := in.Action == ActionTokenDelete && in.Target.kind == "client"
 	if strings.HasPrefix(in.Action, "token.") && in.Target.kind != "agent_token" && !clientRecordDelete {
 		return Line{}, fmt.Errorf("audit.NewAdminAction: %s requires an agent_token target", in.Action)
+	}
+	if strings.HasPrefix(in.Action, "client.") && in.Target.kind != "client" {
+		return Line{}, fmt.Errorf("audit.NewAdminAction: %s requires a client target", in.Action)
+	}
+	if in.Action == ActionLoginRevoke != (in.Target.kind == "login") {
+		return Line{}, fmt.Errorf("audit.NewAdminAction: %s does not take a %s target", in.Action, in.Target.kind)
 	}
 	if err := checkRequiredPrefixes(in.Action, in.Changes); err != nil {
 		return Line{}, err
@@ -629,6 +668,14 @@ func checkRequiredPrefixes(action string, changes []Change) error {
 	}
 	if n > 1 {
 		return fmt.Errorf("audit.NewAdminAction: at most one /token_prefix entry")
+	}
+	if action == ActionClientRotateStage {
+		for _, c := range changes {
+			if c.path.sortKey() == FieldPendingTokenPrefix.sortKey() && c.withheld == "" && c.after != nil {
+				return nil
+			}
+		}
+		return fmt.Errorf("audit.NewAdminAction: %s requires its /pending_token_prefix entry with the staged prefix", action)
 	}
 	want, ok := requiredPrefixSides[action]
 	if !ok {

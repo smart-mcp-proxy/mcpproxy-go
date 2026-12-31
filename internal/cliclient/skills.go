@@ -61,7 +61,7 @@ func (c *Client) skillsRequest(ctx context.Context, method, path string, query u
 	jsonErr := json.Unmarshal(body, &env)
 	if resp.StatusCode != http.StatusOK || (jsonErr == nil && !env.Success) {
 		if jsonErr == nil && env.Error != "" {
-			apiErr := &APIError{Message: env.Error, RequestID: env.RequestID}
+			apiErr := &APIError{Message: env.Error, RequestID: env.RequestID, StatusCode: resp.StatusCode}
 			switch {
 			case resp.StatusCode == http.StatusConflict && env.ErrorCode == "review_out_of_date":
 				return &SkillsStaleReviewError{APIError: apiErr, Changed: env.Changed, Unreviewed: env.Unreviewed}

@@ -10,6 +10,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/connect"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
+	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -228,9 +229,39 @@ func (s *Server) limitServersToProfile(ctx context.Context, servers []contracts.
 			}
 		}
 		row.ToolCount = len(visible)
+		if callerPinned {
+			row.Quarantine = s.pinnedQuarantineStats(ctx, &row)
+		}
 		out = append(out, row)
 	}
 	return out
+}
+
+// pinnedQuarantineStats counts a row's pending, changed and disabled tools over
+// the ones the caller's own pin admits, so the block does not count tools the
+// caller cannot see (#2490). It returns a new value: the row may share its
+// original block with other readers. Unreadable records yield no block.
+func (s *Server) pinnedQuarantineStats(ctx context.Context, row *contracts.Server) *contracts.QuarantineStats {
+	if row.Quarantine == nil {
+		return nil
+	}
+	pc, ok := s.controller.(profileToolVisibilityController)
+	if !ok {
+		return row.Quarantine
+	}
+	records, err := s.controller.ListToolApprovals(row.Name)
+	if err != nil {
+		s.logger.Debugw("Failed to get tool approvals for a pinned caller", "server", row.Name, "error", err)
+		return nil
+	}
+	reachable := make([]*storage.ToolApprovalRecord, 0, len(records))
+	for _, rec := range records {
+		if pc.ToolAllowedByProfile(ctx, row.Name, rec.ToolName) {
+			reachable = append(reachable, rec)
+		}
+	}
+	provider, _ := s.controller.(internalRuntime.DiscoveredToolProvider)
+	return internalRuntime.ServerQuarantineStats(row, reachable, provider)
 }
 
 // pinOnlyEvaluator admits every tool: it lets limitServersToProfile apply only

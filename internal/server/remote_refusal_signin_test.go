@@ -5,12 +5,16 @@ package server
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
 
@@ -125,6 +130,84 @@ func TestRemoteRefusalLog_FailedSignIns(t *testing.T) {
 	rec := send(http.MethodGet, "/.well-known/oauth-authorization-server", "", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Empty(t, refusalLines(logs))
+}
+
+// A login revoked while its request is still being sent is refused after it
+// authenticated; that refusal is counted and logged as "forbidden" like the
+// one the authentication itself gives (issue #2489).
+func TestRemoteRefusalLog_LoginRevokedDuringUpload(t *testing.T) {
+	const redirect = "https://chatgpt.com/connector_platform_oauth_redirect"
+	const verifier = "verifier-verifier-verifier-verifier-verifier-0123456789"
+	on := true
+	srv := newOAuthLoginTestServer(t, func(c *config.Config) {
+		c.MCPOAuthEnabled = true
+		c.RemoteOAuth = &config.RemoteOAuthConfig{Enabled: true, PublicOrigin: remoteTestOrigin, ClientIPHeader: "CF-Connecting-IP"}
+		c.Profiles = append(c.Profiles, config.ProfileConfig{Name: "phone", MaxTier: "read", AllowRemote: &on})
+	})
+	svc := srv.remoteSvc()
+	require.NotNil(t, svc)
+	ctx, admin := context.Background(), runtime.Actor{Kind: "admin", Name: "test"}
+	_, err := svc.CreateClient(ctx, admin, "chatgpt", "ChatGPT", "phone")
+	require.NoError(t, err)
+
+	reg, regErr, err := svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{redirect}, ClientName: "ChatGPT"})
+	require.NoError(t, err)
+	require.Nil(t, regErr)
+	regID := reg["client_id"].(string)
+	sum := sha256.Sum256([]byte(verifier))
+	began, aerr := svc.BeginAuthorization(runtime.RemoteAuthorizeInput{RegistrationID: regID, RedirectURI: redirect, State: "st",
+		CodeChallenge: base64.RawURLEncoding.EncodeToString(sum[:]), Method: "S256",
+		Resource: remoteTestOrigin + "/mcp/oauth/chatgpt", ResponseType: "code"})
+	require.Nil(t, aerr)
+	waiting, err := svc.Wait(began.Handle, began.CookieSecret)
+	require.NoError(t, err)
+	_, err = svc.ApproveByCode(ctx, admin, "", waiting.UserCode)
+	require.NoError(t, err)
+	done, err := svc.Wait(began.Handle, began.CookieSecret)
+	require.NoError(t, err)
+	back, err := url.Parse(done.Redirect)
+	require.NoError(t, err)
+	tok, terr := svc.Exchange(runtime.RemoteTokenInput{Code: back.Query().Get("code"), RedirectURI: redirect, ClientID: regID, CodeVerifier: verifier})
+	require.Nil(t, terr)
+
+	reached := false
+	srv.remoteMCPHandler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
+	logs, _, _ := observeRefusals(srv.remote)
+	h := srv.remoteChokePoint(http.NotFoundHandler())
+	body := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+	r := httptest.NewRequest(http.MethodPost, remoteTestOrigin+"/mcp/oauth/chatgpt", &hookReader{Reader: strings.NewReader(body), before: func() {
+		_, err := svc.RevokeClientLogins(ctx, admin, "chatgpt")
+		require.NoError(t, err)
+	}})
+	r.RequestURI = "/mcp/oauth/chatgpt"
+	r.ContentLength = int64(len(body))
+	r.RemoteAddr = "127.0.0.1:40000"
+	r.Header.Set("CF-Connecting-IP", "203.0.113.50")
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.False(t, reached, "nothing is dispatched for a revoked login")
+	lines := refusalLines(logs)
+	require.Len(t, lines, 1)
+	assert.Equal(t, "forbidden", fieldString(lines[0], "reason"))
+	assert.Equal(t, "chatgpt", fieldString(lines[0], "client_id"))
+	assert.Equal(t, 1, srv.remote.counters.snapshot(24 * time.Hour).Refused["forbidden/authority"])
+	assert.NotContains(t, logText(lines), tok.AccessToken)
+}
+
+// hookReader runs before once, ahead of the first read.
+type hookReader struct {
+	io.Reader
+	before func()
+	once   sync.Once
+}
+
+func (h *hookReader) Read(p []byte) (int, error) {
+	h.once.Do(h.before)
+	return h.Reader.Read(p)
 }
 
 // An oversized chunked body on a sign-in route still tells net/http the body

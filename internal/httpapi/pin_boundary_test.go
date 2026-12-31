@@ -515,7 +515,7 @@ func TestPinBoundary_SSEFramesHoldToThePin(t *testing.T) {
 	assert.NotContains(t, changed[0], "server")
 	stats := changed[0]["stats"].(map[string]interface{})
 	assert.Equal(t, float64(1), stats["total_servers"])
-	assert.Equal(t, float64(2), stats["total_tools"])
+	assert.Equal(t, float64(1), stats["total_tools"], "github counts only read_* tools, as GET /servers does (#2490)")
 
 	// A hidden server's change COUNTS go with its name (round 1 MUST-FIX):
 	// a tools_changed for notion with a fleet embed reaches the token with

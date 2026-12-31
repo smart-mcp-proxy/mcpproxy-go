@@ -25,6 +25,12 @@
       </div>
       <p class="text-sm font-mono text-base-content/80 break-all" data-test="paste-summary">{{ preview.summary }}</p>
 
+      <div v-if="preview.warnings?.length" class="alert alert-warning text-sm" data-test="paste-warnings">
+        <ul class="space-y-1">
+          <li v-for="w in preview.warnings" :key="w" class="break-words">{{ w }}</li>
+        </ul>
+      </div>
+
       <div v-if="(preview.env?.length || 0) + (preview.headers?.length || 0) > 0" class="space-y-2">
         <SecretToggle
           v-for="f in envFields"

@@ -449,7 +449,8 @@ func (s *Server) handleDisconnectClient(w http.ResponseWriter, r *http.Request) 
 // config entry is gone (maintainer decision on #1435: disconnect cuts the
 // client off, so a secret copied out of the config stops authenticating).
 // Same ordering as POST /clients/{id}/forget?disconnect=true: disconnect first,
-// then revoke. A client with no credential has nothing to revoke. A revoke
+// then revoke. A client with no credential has nothing to revoke, but its
+// unfinished browser sign-ins are cancelled. A revoke
 // failure never turns the completed disconnect into an error: it is reported
 // in credential_revoke_error and the credential stays active until
 // `client forget` retries it.
@@ -458,6 +459,9 @@ func (s *Server) revokeCredentialAfterDisconnect(r *http.Request, clientID strin
 	if svc == nil || !auth.ValidClientID(clientID) {
 		return
 	}
+	// Also for a client with no live credential: an approved sign-in would give
+	// it one.
+	svc.CancelSignIns(clientID)
 	cred, err := svc.Get(clientID)
 	if err != nil {
 		result.CredentialRevokeError = err.Error()

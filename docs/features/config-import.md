@@ -57,6 +57,8 @@ For quick imports without file access:
 3. Content is validated with line numbers shown for errors
 4. Preview and import selected servers
 
+**Add Server → Paste** also takes a URL or a command line. `NAME=value` words in front of a command become the server's environment variables. For `docker run`, MCPProxy also passes those variables into the container, while a shell gives them only to the `docker` command. The preview warns about each such variable that the line does not already pass with `-e` or `--env`.
+
 ## CLI Import
 
 ### Import from File Path
@@ -245,5 +247,6 @@ When importing, MCPProxy checks for existing servers by name:
 
 - Imported servers are **quarantined by default** for security review
 - Review imported server configurations before enabling them
+- A server that is off in the source file (`"disabled": true` or `"enabled": false`) is imported as disabled
 - Environment variables and secrets are imported as-is; consider using secret references
 - File paths are validated to prevent directory traversal attacks

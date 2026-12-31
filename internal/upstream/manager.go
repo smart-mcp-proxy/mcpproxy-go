@@ -22,6 +22,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientrelay"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/qahooks"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
@@ -121,6 +122,9 @@ type Manager struct {
 	// Protected by mu. Manual logins run on transient clients sharing the
 	// registered instance's gate. Count overlapping logins per instance.
 	manualLogins map[managed.InstanceID]int
+	// Protected by mu. The logins in progress of each server name; a logout
+	// cancels them with oauth.ErrSignedOutDuringLogin (issue #2488).
+	loginCancels map[string]map[*manualLogin]struct{}
 	// desired is the committed generation of every server name (Spec 116
 	// PR3): written by AdvanceGenerations (commit step 7) and the unbound
 	// legacy methods, under captureMu W + mu W; read under mu. A bound (*At)
@@ -245,6 +249,7 @@ type Manager struct {
 	// resourcesChangedCallback runs for an upstream
 	// notifications/resources/list_changed (Spec 139 FR-025).
 	resourcesChangedCallback func(serverName string)
+	resourceUpdatedCallback  func(serverName, uri string, stamp ResourceStamp)
 	// skillsAnnouncedHook persists that a server announced skills (Spec 139).
 	skillsAnnouncedHook func(serverName string) error
 	// instructionsHook receives every handshake's instructions (Spec 146).
@@ -1267,13 +1272,19 @@ func (m *Manager) recordOAuthKeyLocked(name string, client *managed.Client) {
 	}
 }
 
-// OAuthServerKeyForURL returns the OAuth storage key for name and configuredURL.
+// OAuthServerKeyForURL returns the OAuth storage key for name and configuredURL
+// without performing any I/O or mutating remembered state, so it is safe to
+// call under commit locks (such as commitForgetRefreshState).
 // When a live client is registered for the exact same configuredURL, its
 // resolved-URL key is returned. When no live client is registered (such as a
 // disabled server) and the manager previously built a client for configuredURL,
 // that remembered resolved key is returned without re-resolving secret
 // references. Otherwise it falls back to oauth.GenerateServerKey(name, configuredURL).
 func (m *Manager) OAuthServerKeyForURL(name, configuredURL string) string {
+	if m == nil {
+		return oauth.GenerateServerKey(name, configuredURL)
+	}
+
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if client, ok := m.clients[name]; ok && client != nil {
@@ -1284,6 +1295,65 @@ func (m *Manager) OAuthServerKeyForURL(name, configuredURL string) string {
 		}
 	}
 	if remembered, ok := m.oauthKeys[name]; ok && remembered.configuredURL == configuredURL && remembered.serverKey != "" {
+		return remembered.serverKey
+	}
+	return oauth.GenerateServerKey(name, configuredURL)
+}
+
+// OAuthServerKeyForStatus returns the OAuth storage key to consult on read-only
+// status and refresh-health paths. Like OAuthServerKeyForURL it prefers a live
+// client's resolved key for the exact configuredURL and falls back to
+// oauth.GenerateServerKey(name, configuredURL) when no matching remembered entry
+// exists.
+//
+// When no live client is registered and a matching remembered entry exists, it
+// re-resolves configuredURL off m.mu (with a bounded timeout) only when every
+// secret reference in configuredURL is ${env:} or ${file:}. URLs containing
+// ${keyring:} (or any other provider type) keep the remembered key without
+// calling the resolver, because non-Linux keyring backends can trigger
+// interactive OS keychain prompts during background status polls.
+//
+// On mismatch or resolution failure it returns oauth.GenerateServerKey(name,
+// configuredURL) without deleting m.oauthKeys[name], so commitForgetRefreshState
+// continues to observe the old resolved key on removal.
+func (m *Manager) OAuthServerKeyForStatus(name, configuredURL string) string {
+	if m == nil {
+		return oauth.GenerateServerKey(name, configuredURL)
+	}
+
+	m.mu.RLock()
+	if client, ok := m.clients[name]; ok && client != nil {
+		if cfg := client.GetConfig(); cfg != nil && cfg.URL == configuredURL {
+			if k := client.OAuthServerKey(); k != "" {
+				m.mu.RUnlock()
+				return k
+			}
+		}
+	}
+	remembered, hasRemembered := m.oauthKeys[name]
+	m.mu.RUnlock()
+
+	if !hasRemembered || remembered.configuredURL != configuredURL || remembered.serverKey == "" {
+		return oauth.GenerateServerKey(name, configuredURL)
+	}
+	refs := secret.FindSecretRefs(configuredURL)
+	if len(refs) == 0 {
+		return remembered.serverKey
+	}
+	for _, ref := range refs {
+		if ref.Type != secret.SecretTypeEnv && ref.Type != secret.SecretTypeFile {
+			return remembered.serverKey
+		}
+	}
+
+	resolver := m.currentSecretResolver()
+	if resolver == nil {
+		return oauth.GenerateServerKey(name, configuredURL)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	resolvedURL, err := resolver.ExpandSecretRefs(ctx, configuredURL)
+	if err == nil && oauth.GenerateServerKey(name, resolvedURL) == remembered.serverKey {
 		return remembered.serverKey
 	}
 	return oauth.GenerateServerKey(name, configuredURL)
@@ -1702,8 +1772,8 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 
 	outcome := report.Outcome()
 	fields := []zap.Field{
-		zap.String("event", "discovery_sweep"),
-		zap.String("category", "discovery"),
+		zap.String("event", logs.EventDiscoverySweep),
+		zap.String("category", logs.CategoryDiscovery),
 		zap.String("outcome", outcome),
 		zap.String("reason", report.Reason()),
 		zap.Int("total_tools", len(allTools)),
@@ -3168,37 +3238,74 @@ func launchesLocally(cfg *config.ServerConfig) bool {
 // command is never started (core.Client.StartLauncherForSignIn). A command
 // that fails to start is the login's error: the login could not reach the
 // server otherwise, and "connection refused" would hide why.
-func (m *Manager) startLaunchedForLogin(client *managed.Client) error {
+func (m *Manager) startLaunchedForLogin(loginCtx context.Context, client *managed.Client) error {
 	cfg := client.GetConfig()
 	if !launchesLocally(cfg) {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(m.shutdownCtx, m.resolveConnectTimeout(cfg, client.DependsOnDocker()))
+	ctx, cancel := context.WithTimeout(loginCtx, m.resolveConnectTimeout(cfg, client.DependsOnDocker()))
 	defer cancel()
-	return client.StartLauncherForSignIn(ctx)
+	defer context.AfterFunc(m.shutdownCtx, cancel)()
+	err := client.StartLauncherForSignIn(ctx)
+	if signedOut := oauth.CheckNotSignedOut(loginCtx); signedOut != nil {
+		return signedOut
+	}
+	return err
+}
+
+// manualLogin is one login in progress; cancel ends its context.
+type manualLogin struct {
+	cancel context.CancelCauseFunc
+}
+
+// cancelManualLogins ends every login in progress for name because the user
+// signed the server out. Call it before clearing the stored OAuth state: a
+// save that is already past its network response then either commits before
+// the clear or is refused (oauth.SignedOutDuringLogin).
+func (m *Manager) cancelManualLogins(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for login := range m.loginCancels[name] {
+		login.cancel(oauth.ErrSignedOutDuringLogin)
+	}
 }
 
 // beginManualLogin pins only against automatic secret recovery. Registration
 // and replacement share mu, including the window before the transient client
 // starts an OAuth flow. Explicit removal or quarantine still retires the gate.
-func (m *Manager) beginManualLogin(name string) (*managed.Client, func(), error) {
+// The login must run on the returned context, which a logout of name cancels.
+func (m *Manager) beginManualLogin(name string) (*managed.Client, context.Context, func(), error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	client := m.clients[name]
 	if client == nil || client.Retired() {
-		return nil, nil, fmt.Errorf("server not found: %s", name)
+		return nil, nil, nil, fmt.Errorf("server not found: %s", name)
 	}
 	if m.manualLogins == nil {
 		m.manualLogins = make(map[managed.InstanceID]int)
 	}
 	id := client.InstanceID()
 	m.manualLogins[id]++
-	return client, func() {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	login := &manualLogin{cancel: cancel}
+	if m.loginCancels == nil {
+		m.loginCancels = make(map[string]map[*manualLogin]struct{})
+	}
+	if m.loginCancels[name] == nil {
+		m.loginCancels[name] = make(map[*manualLogin]struct{})
+	}
+	m.loginCancels[name][login] = struct{}{}
+	return client, ctx, func() {
+		cancel(nil)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.manualLogins[id]--
 		if m.manualLogins[id] == 0 {
 			delete(m.manualLogins, id)
+		}
+		delete(m.loginCancels[name], login)
+		if len(m.loginCancels[name]) == 0 {
+			delete(m.loginCancels, name)
 		}
 	}, nil
 }
@@ -3206,7 +3313,7 @@ func (m *Manager) beginManualLogin(name string) (*managed.Client, func(), error)
 // StartManualOAuth performs an in-process OAuth flow for the given server.
 // This avoids cross-process DB locking by using the daemon's storage directly.
 func (m *Manager) StartManualOAuth(serverName string, force bool) error {
-	client, finishLogin, err := m.beginManualLogin(serverName)
+	client, loginCtx, finishLogin, err := m.beginManualLogin(serverName)
 	if err != nil {
 		return err
 	}
@@ -3250,14 +3357,14 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 		return guardErr
 	}
 	// Only a login that may go ahead starts the server's command.
-	if err := m.startLaunchedForLogin(client); err != nil {
+	if err := m.startLaunchedForLogin(loginCtx, client); err != nil {
 		return err
 	}
 
 	background = true
 	go func() {
 		defer finishLogin()
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		ctx, cancel := context.WithTimeout(loginCtx, 30*time.Minute)
 		defer cancel()
 
 		if force {
@@ -3355,7 +3462,7 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 // options. GH #2282: with NoBrowser the login's own (transient) client opens
 // no browser and the result carries the URL; HEADLESS still wins without it.
 func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
-	client, finishLogin, err := m.beginManualLogin(serverName)
+	client, loginCtx, finishLogin, err := m.beginManualLogin(serverName)
 	if err != nil {
 		return nil, err
 	}
@@ -3397,7 +3504,7 @@ func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.
 	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
 		return nil, guardErr
 	}
-	if err := m.startLaunchedForLogin(client); err != nil {
+	if err := m.startLaunchedForLogin(loginCtx, client); err != nil {
 		return nil, err
 	}
 	if qahooks.ParkLogin != nil {
@@ -3405,7 +3512,7 @@ func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.
 	}
 
 	// Use a long-running context for the OAuth callback (30 minutes)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(loginCtx, 30*time.Minute)
 
 	// Clear OAuth state for fresh flow
 	coreClient.ClearOAuthState()
@@ -3421,7 +3528,11 @@ func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.
 		return nil, fmt.Errorf("server not found: %s", serverName)
 	}
 	if err != nil {
+		signedOut := oauth.SignedOutDuringLogin(ctx)
 		cancel()
+		if signedOut {
+			return result, oauth.ErrSignedOutDuringLogin
+		}
 		return result, err
 	}
 
@@ -3446,7 +3557,7 @@ func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.
 		defer cancel()
 		select {
 		case exchanged := <-result.Done():
-			if !exchanged {
+			if !exchanged || oauth.SignedOutDuringLogin(ctx) {
 				return
 			}
 		case <-ctx.Done():
@@ -3473,7 +3584,7 @@ func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.
 // This is used by Phase 3 (Spec 020) to return structured information about the OAuth flow start.
 // Unlike StartManualOAuth, this method waits for the auth URL to be obtained before returning.
 func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core.OAuthStartResult, error) {
-	client, finishLogin, err := m.beginManualLogin(serverName)
+	client, loginCtx, finishLogin, err := m.beginManualLogin(serverName)
 	if err != nil {
 		return nil, err
 	}
@@ -3507,14 +3618,14 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
 		return nil, guardErr
 	}
-	if err := m.startLaunchedForLogin(client); err != nil {
+	if err := m.startLaunchedForLogin(loginCtx, client); err != nil {
 		return nil, err
 	}
 
 	if qahooks.ParkLogin != nil {
 		qahooks.ParkLogin(cfg.Name)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(loginCtx, 30*time.Minute)
 
 	if force {
 		coreClient.ClearOAuthState()
@@ -3551,6 +3662,9 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 
 	// Run the OAuth flow synchronously to get the result
 	result, err := coreClient.ForceOAuthFlowWithResult(ctx)
+	if err != nil && oauth.SignedOutDuringLogin(ctx) {
+		err = oauth.ErrSignedOutDuringLogin
+	}
 	cancel()
 
 	if client.Retired() || dialgate.IsRetired(err) {
@@ -3930,6 +4044,8 @@ func (m *Manager) ClearOAuthTokenForLogoutOf(serverName string, instance *manage
 	// Get the server config for logging (but don't require explicit OAuth config)
 	serverConfig := client.GetConfig()
 	hasExplicitOAuth := serverConfig != nil && serverConfig.OAuth != nil
+
+	m.cancelManualLogins(serverName)
 
 	// Clear token from persistent storage
 	// This works for both explicit OAuth config and discovered OAuth (server-announced)

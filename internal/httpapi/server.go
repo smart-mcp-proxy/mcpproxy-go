@@ -5199,6 +5199,7 @@ func (s *Server) renderEventPayloadForCaller(ctx context.Context, evt internalRu
 	payload := renderActivityAttributionForCaller(ctx, evt.Type, renderPolicyRuleForCaller(ctx, evt.Type, evt.Payload))
 	// activity.config_change carries a depends_on edit's service names.
 	payload = withoutServiceNames(ctx, payload)
+	payload = renderStoredTitlesForCaller(ctx, evt.Type, payload)
 	if evt.Type == internalRuntime.EventTypeAttentionChanged {
 		return renderAttentionChangedForCaller(ctx, payload)
 	}
@@ -5272,6 +5273,11 @@ func (s *Server) renderEventPayloadForCaller(ctx context.Context, evt internalRu
 		return out
 	}
 	scoped := visibleServers(ctx, servers)
+	// A pinned caller's rows count only the tools its pin admits, as GET
+	// /servers answers it.
+	if limited, ok := s.limitServersToCallerPin(ctx, scoped); ok {
+		scoped = limited
+	}
 	out["servers"] = scoped
 	if stats, ok := payload["stats"].(*contracts.ServerStats); ok && stats != nil {
 		recomputed := recomputeServerStats(ctx, scoped, *stats)
@@ -6086,6 +6092,7 @@ func (s *Server) handleGetToolCallDetail(w http.ResponseWriter, r *http.Request)
 	detail := *toolCall
 	s.maskToolCallRecord(&detail)
 	withToolCallPolicyView(r.Context(), &detail)
+	withoutToolCallTitle(r.Context(), &detail)
 
 	response := contracts.GetToolCallDetailResponse{
 		ToolCall: detail,
@@ -6158,6 +6165,7 @@ func (s *Server) convertToolCallPointers(ctx context.Context, pointers []*contra
 			record := *ptr
 			s.maskToolCallRecord(&record)
 			withToolCallPolicyView(ctx, &record)
+			withoutToolCallTitle(ctx, &record)
 			records = append(records, record)
 		}
 	}
@@ -6269,11 +6277,13 @@ func (s *Server) handleReplayToolCall(w http.ResponseWriter, r *http.Request) {
 			s.logger.Warnw("Tool call replay shed by concurrency limiter",
 				"id", id,
 				"scope", string(limitErr.Scope),
-				"reason", string(limitErr.Reason))
+				"reason", string(limitErr.Reason),
+				logs.FieldCategory, logs.CategorySecurityRateLimit)
 			s.writeError(w, r, http.StatusTooManyRequests, limitErr.UserMessage())
 			return
 		}
-		s.logger.Errorw("Failed to replay tool call", "id", id, "error", err)
+		s.logger.Errorw("Failed to replay tool call", "id", id, "error", err,
+			logs.FieldCategory, logs.CategoryProxyOperation)
 		s.writeError(w, r, http.StatusInternalServerError, fmt.Sprintf("Failed to replay tool call: %v", err))
 		return
 	}
@@ -6283,6 +6293,7 @@ func (s *Server) handleReplayToolCall(w http.ResponseWriter, r *http.Request) {
 	replayed := *newToolCall
 	s.maskToolCallRecord(&replayed)
 	withToolCallPolicyView(r.Context(), &replayed)
+	withoutToolCallTitle(r.Context(), &replayed)
 
 	response := contracts.ReplayToolCallResponse{
 		Success:      true,
@@ -6950,11 +6961,13 @@ func (s *Server) handleCallTool(w http.ResponseWriter, r *http.Request) {
 			s.logger.Warnw("Tool call shed by concurrency limiter",
 				"tool", request.ToolName,
 				"scope", string(limitErr.Scope),
-				"reason", string(limitErr.Reason))
+				"reason", string(limitErr.Reason),
+				logs.FieldCategory, logs.CategorySecurityRateLimit)
 			s.writeError(w, r, http.StatusTooManyRequests, limitErr.UserMessage())
 			return
 		}
-		s.logger.Errorw("Failed to call tool", "tool", request.ToolName, "error", err)
+		s.logger.Errorw("Failed to call tool", "tool", request.ToolName, "error", err,
+			logs.FieldCategory, logs.CategoryProxyOperation)
 		s.writeError(w, r, http.StatusInternalServerError, fmt.Sprintf("Failed to call tool: %v", err))
 		return
 	}

@@ -930,6 +930,9 @@ func (s *CredentialsService) IssueClient(ctx context.Context, a Actor, req Issue
 	if s == nil || s.clients == nil {
 		return nil, ErrCredentialsUnavailable
 	}
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	mcp := req.RequireProfile
@@ -963,7 +966,7 @@ func (s *CredentialsService) IssueClient(ctx context.Context, a Actor, req Issue
 		now = s.now().UTC()
 	}
 	if mcp {
-		return s.issueClientMCP(ctx, a, req, now)
+		return s.issueClientMCP(ctx, a, req, now, &out)
 	}
 
 	// REST: POST /clients' existing rules, with the expiry parse after the screen.
@@ -993,10 +996,10 @@ func (s *CredentialsService) IssueClient(ctx context.Context, a Actor, req Issue
 		expiresAt = parsed
 	}
 	profileArg := req.Profile
-	return s.mintClientLocked(ctx, a, req, &profileArg, req.Mode, expiresAt)
+	return s.mintClientLocked(ctx, a, req, &profileArg, req.Mode, expiresAt, &out)
 }
 
-func (s *CredentialsService) issueClientMCP(ctx context.Context, a Actor, req IssueClientRequest, now time.Time) (*IssuedCredentialResult, error) {
+func (s *CredentialsService) issueClientMCP(ctx context.Context, a Actor, req IssueClientRequest, now time.Time, out *adminOutbox) (*IssuedCredentialResult, error) {
 	// 3. Id syntax, then a connect-registry id.
 	if req.ID == "" {
 		return nil, credErr(profile.CredentialErrorCodeMissingArgument, "client", `create_client: missing required argument "client"`, 400)
@@ -1075,14 +1078,14 @@ func (s *CredentialsService) issueClientMCP(ctx context.Context, a Actor, req Is
 			Msg: fmt.Sprintf("client %s already exists (browser_login); choose a new id", req.ID)}
 	}
 	profileArg := req.Profile
-	return s.mintClientLocked(ctx, a, req, &profileArg, &mode, expiresAt)
+	return s.mintClientLocked(ctx, a, req, &profileArg, &mode, expiresAt, out)
 }
 
 // mintClientLocked runs the client issue path (guard + mint) and the
 // post-commit effects (s.mu held).
-func (s *CredentialsService) mintClientLocked(ctx context.Context, a Actor, req IssueClientRequest, profileArg, mode *string, expiresAt time.Time) (*IssuedCredentialResult, error) {
+func (s *CredentialsService) mintClientLocked(ctx context.Context, a Actor, req IssueClientRequest, profileArg, mode *string, expiresAt time.Time, out *adminOutbox) (*IssuedCredentialResult, error) {
 	issued, rec, err := s.clients.issueLockedRecord(req.ID, profileArg, mode, false, issueOptions{
-		expiresAt: expiresAt, displayName: req.DisplayName, issuer: issuerOf(a), purpose: req.Purpose,
+		expiresAt: expiresAt, displayName: req.DisplayName, issuer: issuerOf(a), purpose: req.Purpose, idTyped: true,
 	})
 	if err != nil {
 		if req.RequireProfile && errors.Is(err, storage.ErrAgentTokenLimitReached) {
@@ -1094,6 +1097,7 @@ func (s *CredentialsService) mintClientLocked(ctx context.Context, a Actor, req 
 	// Post-commit: nothing below can fail the call (FR-007, T015a).
 	view := ViewOf(rec, s.cfg(), s.now())
 	s.writeLifecycle(ctx, a, profile.ChangeIssue, view, nil)
+	s.clients.recordClientCreate(out, rec)
 	if s.publish != nil {
 		s.publish(newEvent(EventTypeClientBindingChanged, map[string]any{
 			"client_id": req.ID, "token_name": issued.TokenName, "profile": issued.Profile,
@@ -1135,10 +1139,10 @@ func (s *CredentialsService) Revoke(ctx context.Context, a Actor, ref Credential
 	if ref.Grant != "" {
 		// The login service reads the actor from the context: stamp the one this
 		// call was given, as every other branch uses it.
-		return s.revokeGrantLocked(ContextWithActor(ctx, a), ref.Client, ref.Grant)
+		return s.revokeGrantLocked(ContextWithActor(ctx, a), ref.Client, ref.Grant, &out)
 	}
 	if ref.Client != "" {
-		return s.revokeClientLocked(ctx, a, ref.Client)
+		return s.revokeClientLocked(ctx, a, ref.Client, &out)
 	}
 	if s.tokens == nil {
 		return nil, ErrCredentialsUnavailable
@@ -1178,7 +1182,7 @@ func (s *CredentialsService) Revoke(ctx context.Context, a Actor, ref Credential
 			if s.clients == nil {
 				return nil, ErrCredentialsUnavailable // cannot cascade: refuse, nothing half-done
 			}
-			return s.revokeClientLocked(ctx, a, before.ClientID)
+			return s.revokeClientLocked(ctx, a, before.ClientID, &out)
 		}
 	}
 	cfg := s.cfg()
@@ -1211,6 +1215,9 @@ func (s *CredentialsService) Revoke(ctx context.Context, a Actor, ref Credential
 			revChanges = append(revChanges, audit.Literal(audit.Path("revoked_at"), nil, audit.Timestamp(*after.RevokedAt)))
 		}
 		s.recordTokenEffect(&out, audit.ActionTokenRevoke, after, revChanges, revokedAt)
+	}
+	if after.Kind == auth.KindClient && s.clients != nil {
+		s.clients.recordClientKeyRevoke(&out, after)
 	}
 	s.announce(view, profile.ChangeRevoke)
 	if s.clients != nil && s.clients.notifier != nil {
@@ -1300,8 +1307,7 @@ func (s *CredentialsService) Regenerate(ctx context.Context, a Actor, name strin
 // (REST DELETE /tokens/{name}/permanent, CLI `token delete`), freeing the
 // name. It writes the token.delete audit line from the deleted record. A
 // client credential's record (client-<id>) is deleted the same way; its line
-// (target.kind client) lands with the client lines (Spec 133 PR-1b) and is
-// not written yet.
+// names the client.
 func (s *CredentialsService) DeleteToken(ctx context.Context, a Actor, name string) (*auth.AgentToken, error) {
 	if s == nil || s.tokens == nil {
 		return nil, ErrCredentialsUnavailable
@@ -1332,6 +1338,8 @@ func (s *CredentialsService) DeleteToken(ctx context.Context, a Actor, name stri
 		}
 		// CommittedAt is stamped by the store right after the commit.
 		s.recordTokenEffect(&out, audit.ActionTokenDelete, deleted, changes, deleted.CommittedAt)
+	} else if s.clients != nil {
+		s.clients.recordClientDelete(&out, deleted)
 	}
 	return deleted, nil
 }
@@ -1344,9 +1352,8 @@ func (s *CredentialsService) recordTokenEffect(out *adminOutbox, action string, 
 		return
 	}
 	// A client credential's record (client-<id>, reached through the legacy
-	// token-name doors) is a `client` target, which needs the client ref and
-	// id origin of PR-1b; it is never written as an agent_token. Pending in
-	// the door registry until then.
+	// token-name doors) is a `client` target, written by ClientsService; it is
+	// never written as an agent_token.
 	if rec.Kind == auth.KindClient {
 		return
 	}
@@ -1390,7 +1397,7 @@ func (s *CredentialsService) notFound(kind, name string) error {
 	return credErr(profile.CredentialErrorCodeIdentityNotFound, field, fmt.Sprintf("%s %q not found", kind, name), 404)
 }
 
-func (s *CredentialsService) revokeClientLocked(ctx context.Context, a Actor, clientID string) (*RevokeResult, error) {
+func (s *CredentialsService) revokeClientLocked(ctx context.Context, a Actor, clientID string, out *adminOutbox) (*RevokeResult, error) {
 	if s.clients == nil {
 		return nil, ErrCredentialsUnavailable
 	}
@@ -1445,7 +1452,7 @@ func (s *CredentialsService) revokeClientLocked(ctx context.Context, a Actor, cl
 			diff[k] = v
 		}
 	}
-	revoked, err := s.clients.forgetRecordLocked(ctx, a, clientID, diff, false, profile.ChangeRevoke)
+	revoked, err := s.clients.forgetRecordLocked(ctx, a, clientID, diff, false, profile.ChangeRevoke, out)
 	if err != nil {
 		var noCred *NoClientCredentialError
 		if errors.As(err, &noCred) {

@@ -97,6 +97,8 @@ var knownFieldRoots = map[string]bool{
 	"allowed_servers": true, "permissions": true, "profile_pin": true, "purpose": true, "rate_limit": true, "guard_bound": true,
 	// who issued the credential (an actor record: withheld as a value)
 	"issuer": true,
+	// client-credential record fields (client.create)
+	"profile_mode": true, "display_name": true,
 	// upstream server fields (PR-1b and PR-3 extend this list)
 	"url": true, "command": true, "args": true, "working_dir": true, "protocol": true, "quarantined": true,
 }
@@ -256,12 +258,14 @@ var literalFields = map[string]literalKind{
 	"pending_token_prefix": kindTokenPrefix,
 	"expires_at":           kindTimestamp,
 	// Lifecycle stamps the store sets (Spec 115; round 34).
-	"created_at":  kindTimestamp,
-	"rotated_at":  kindTimestamp,
-	"revoked_at":  kindTimestamp,
-	"logins":      kindCount,
-	"guard_bound": kindBool,
-	"revoked":     kindBool,
+	"created_at": kindTimestamp,
+	"rotated_at": kindTimestamp,
+	"revoked_at": kindTimestamp,
+	// When a client's staged rotation began.
+	"rotation_started_at": kindTimestamp,
+	"logins":              kindCount,
+	"guard_bound":         kindBool,
+	"revoked":             kindBool,
 	// Bounded integers, keyed by their full path (segments joined by '/').
 	"rate_limit/per_minute": kindRateLimit,
 	"rate_limit/burst":      kindRateLimit,
