@@ -9,6 +9,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/connect"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
@@ -27,6 +28,10 @@ const (
 // reconcilerActor attributes records the reconciler writes.
 var reconcilerActor = Actor{Kind: "system", Surface: profile.SurfaceAPI}
 
+// reconcilePolicy attributes a rotation the proxy resolves while serving a
+// request (Spec 133): the policy decided it, not the caller.
+var reconcilePolicy = Decider{Kind: DeciderInternal, Trigger: audit.TriggerPolicy, Policy: audit.PolicyRotationReconcile}
+
 // Reconcile resolves every staged rotation it can (FR-021a), at startup. Only
 // records mid-rotation are examined, so it reads at most the configs of
 // clients whose rotation was interrupted.
@@ -43,7 +48,7 @@ func (s *ClientsService) Reconcile(ctx context.Context) error {
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		if err := s.ReconcileClient(ctx, id); err != nil {
+		if err := s.reconcileClient(ctx, id, Decider{Kind: DeciderInternal, Trigger: audit.TriggerStartup}); err != nil {
 			s.logger.Warn("client rotation reconcile failed", zap.String("client_id", id), zap.Error(err))
 		}
 	}
@@ -60,9 +65,16 @@ func (s *ClientsService) Reconcile(ctx context.Context) error {
 // A crash or write failure at any point therefore never leaves a client
 // holding an invalidated secret.
 func (s *ClientsService) ReconcileClient(ctx context.Context, clientID string) error {
+	return s.reconcileClient(ctx, clientID, reconcilePolicy)
+}
+
+func (s *ClientsService) reconcileClient(ctx context.Context, clientID string, by Decider) error {
 	if !auth.ValidClientID(clientID) {
 		return nil
 	}
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{decider: &by}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all, err := s.records()
@@ -78,7 +90,7 @@ func (s *ClientsService) ReconcileClient(ctx context.Context, clientID string) e
 	}
 	if def := connect.FindClient(clientID); def == nil || !def.Supported {
 		if rec.RotationStartedAt != nil && s.now().Sub(*rec.RotationStartedAt) >= clientRotationCustomOverlap {
-			_, err := s.finalizeLocked(ctx, reconcilerActor, clientID, nil)
+			_, err := s.finalizeLocked(ctx, reconcilerActor, clientID, &out)
 			return err
 		}
 		return nil
@@ -97,10 +109,10 @@ func (s *ClientsService) ReconcileClient(ctx context.Context, clientID string) e
 	h := auth.HashToken(secret, key)
 	switch {
 	case auth.ConstantTimeEqual(h, rec.PendingHash):
-		_, err := s.finalizeLocked(ctx, reconcilerActor, clientID, nil)
+		_, err := s.finalizeLocked(ctx, reconcilerActor, clientID, &out)
 		return err
 	case auth.ConstantTimeEqual(h, rec.TokenHash):
-		return s.rollbackLocked(ctx, reconcilerActor, clientID)
+		return s.rollbackLocked(ctx, reconcilerActor, clientID, &out)
 	default:
 		return nil
 	}
@@ -207,6 +219,9 @@ func (s *ClientsService) Warnings(states map[string]profile.CredentialState) []W
 // passed. The clients LIST runs only this half (Spec 075 keeps a list free of
 // content reads); the detail read runs the full ReconcileClient.
 func (s *ClientsService) ReconcileTimeOnly(ctx context.Context) error {
+	by := reconcilePolicy
+	out := adminOutbox{decider: &by}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all, err := s.records()
@@ -225,7 +240,7 @@ func (s *ClientsService) ReconcileTimeOnly(ctx context.Context) error {
 			continue // a supported client's rotation resolves from its config
 		}
 		if s.now().Sub(*rec.RotationStartedAt) >= clientRotationCustomOverlap {
-			if _, err := s.finalizeLocked(ctx, reconcilerActor, rec.ClientID, nil); err != nil {
+			if _, err := s.finalizeLocked(ctx, reconcilerActor, rec.ClientID, &out); err != nil {
 				s.logger.Warn("custom client rotation finalize failed", zap.String("client_id", rec.ClientID), zap.Error(err))
 			}
 		}

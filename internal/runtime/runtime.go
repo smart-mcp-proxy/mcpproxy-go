@@ -884,6 +884,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		ConfigCommitLock: &rt.configCommitMu,
 	})
 	rt.oauthLoginService.policyBind = rt.ApplyPolicyBinding
+	rt.oauthLoginService.adminAudit = rt.adminAudit
 	rt.remoteOAuthService = NewRemoteOAuthService(RemoteOAuthDeps{
 		Store: storageManager,
 		HMACKey: func() ([]byte, error) {

@@ -161,6 +161,7 @@ type Client struct {
 	// resourcesChangedCallback runs for an upstream
 	// notifications/resources/list_changed (Spec 139 FR-025).
 	resourcesChangedCallback func(serverName string)
+	resourceUpdatedCallback  func(uri string, epoch int64, session uint64)
 	// skillsAnnouncedHook is read without mc.mu: the core client runs it
 	// inside Connect with its own mutex held, and Disconnect takes mc.mu
 	// before the core mutex, so taking mc.mu there would invert the order.
@@ -581,6 +582,8 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 			callback(serverName)
 		}
 	})
+
+	coreClient.SetOnResourceUpdatedCallback(mc.onResourceUpdated)
 
 	return mc, nil
 }

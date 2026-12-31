@@ -250,6 +250,9 @@ type Client struct {
 	// onResourcesChanged runs for an admitted (current-session)
 	// notifications/resources/list_changed (Spec 139 FR-025).
 	onResourcesChanged func(serverName string)
+	// onResourceUpdated runs for an admitted notifications/resources/updated
+	// (SetOnResourceUpdatedCallback).
+	onResourceUpdated func(uri string, session uint64, current func() bool)
 	// onSessionReinitialized runs after a session re-initialize succeeded on
 	// the current connection (Spec 139: the resource inventory is rebuilt for
 	// the new session).
@@ -1298,7 +1301,7 @@ func (c *Client) refreshTokenWithStoredCredentials(ctx context.Context, tokenEnd
 		// The exact credentials this request sent are removed verbatim first:
 		// an opaque value echoed without a key=value shape is invisible to
 		// the pattern scrubber.
-		sent := []string{record.RefreshToken, record.ClientSecret, c.extraParamValue("client_secret")}
+		sent := append([]string{record.RefreshToken, record.ClientSecret}, c.extraParamCredentials()...)
 		raw := string(body)
 		if jsonErr == nil && tokenResp.Error != "" {
 			// A JSON error body is rendered from its DECODED fields: any
@@ -1347,10 +1350,8 @@ func (c *Client) refreshTokenWithStoredCredentials(ctx context.Context, tokenEnd
 
 // redactSent removes the exact credential values a token request sent.
 func redactSent(s string, sent ...string) string {
-	for _, v := range sent {
-		for _, form := range oauth.SentValueSpellings(v) {
-			s = strings.ReplaceAll(s, form, "[REDACTED]")
-		}
+	for _, form := range oauth.SentValuesSpellings(sent...) {
+		s = strings.ReplaceAll(s, form, "[REDACTED]")
 	}
 	return s
 }

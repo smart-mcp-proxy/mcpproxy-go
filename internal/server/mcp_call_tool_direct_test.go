@@ -12,6 +12,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cache"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 )
 
 // Every truncation banner mcpproxy emits points the caller at read_cache. That
@@ -45,8 +46,8 @@ func TestCallToolDirect_ReadCachePagesStoredRecords(t *testing.T) {
 	// unauthenticated CallToolDirect below acts under.
 	const key = "cache-key-direct"
 	content := `{"tools":[{"name":"github:get_repo"},{"name":"github:list_issues"}]}`
-	require.NoError(t, proxy.cacheManager.StoreAs(key, "retrieve_tools", map[string]interface{}{"query": "manage"}, content, "tools", 2,
-		cache.Authorization{CallerKind: cache.CallerKindAnonymous}))
+	require.NoError(t, proxy.cacheManager.StorePage(key, "retrieve_tools", map[string]interface{}{"query": "manage"}, content, "tools", 2,
+		cache.Authorization{CallerKind: cache.CallerKindAnonymous}, "", "", &cache.PageInfo{Type: toollisting.PageRetrieveToolsCompact}))
 
 	request := mcp.CallToolRequest{}
 	request.Params.Name = "read_cache"
@@ -74,8 +75,8 @@ func TestCallToolDirect_ReadCachePagesStoredRecords(t *testing.T) {
 func TestCallToolDirectResultPreservesEnvelopeForREST(t *testing.T) {
 	proxy := createTestMCPProxyServer(t)
 	const key = "cache-key-result-envelope"
-	require.NoError(t, proxy.cacheManager.StoreAs(key, "retrieve_tools", map[string]interface{}{"query": "manage"}, `{"tools":[{"name":"echo"}]}`, "tools", 1,
-		cache.Authorization{CallerKind: cache.CallerKindAnonymous}))
+	require.NoError(t, proxy.cacheManager.StorePage(key, "retrieve_tools", map[string]interface{}{"query": "manage"}, `{"tools":[{"name":"echo"}]}`, "tools", 1,
+		cache.Authorization{CallerKind: cache.CallerKindAnonymous}, "", "", &cache.PageInfo{Type: toollisting.PageRetrieveToolsCompact}))
 	request := mcp.CallToolRequest{}
 	request.Params.Name = "read_cache"
 	request.Params.Arguments = map[string]interface{}{"key": key, "offset": float64(0), "limit": float64(50)}

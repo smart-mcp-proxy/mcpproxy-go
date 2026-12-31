@@ -1788,7 +1788,9 @@ func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.O
 	}
 	// Annotate first: the re-registration rule classifies the provider's own
 	// text, which redaction of a short code could alter.
-	if err := oauth.RedactSubmittedCode(c.annotateCodeExchangeError(h, exchangeErr), code); err != nil {
+	// Every credential the request carried is removed, as on the refresh path:
+	// the provider's text can repeat any of them.
+	if err := oauth.RedactSubmittedValues(c.annotateCodeExchangeError(h, exchangeErr), c.sentClientSecrets(h, code, codeVerifier)...); err != nil {
 		return false, err
 	}
 	return login.ClientID != "", nil
