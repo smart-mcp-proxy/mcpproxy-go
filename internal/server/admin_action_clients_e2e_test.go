@@ -1,3 +1,5 @@
+//go:build !server
+
 package server
 
 // Spec 133 PR-1b door table test, custom clients: POST /clients, rotate,
