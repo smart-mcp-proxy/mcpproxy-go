@@ -383,6 +383,9 @@ func (s *ClientsService) RevokeAPIKey(ctx context.Context, a Actor, clientID str
 	if !auth.ValidClientID(clientID) {
 		return nil, &ValidationError{Field: "id", Message: fmt.Sprintf("invalid client id %q", clientID)}
 	}
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all, err := s.records()
@@ -410,6 +413,7 @@ func (s *ClientsService) RevokeAPIKey(ctx context.Context, a Actor, clientID str
 		clientID: clientID, tokenName: revoked.Name,
 		diff: map[string]interface{}{"credential_kind": "api_key", "via": viaOf(a), "changed": true},
 	})
+	s.recordClientKeyRevoke(&out, revoked)
 	if s.publish != nil {
 		s.publish(newEvent(EventTypeCredentialsChanged, map[string]any{
 			"kind": CredentialKindClient, "id": clientID, "token_name": revoked.Name,

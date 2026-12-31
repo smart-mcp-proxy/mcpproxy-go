@@ -78,7 +78,7 @@ func (s *ClientsService) ReconcileClient(ctx context.Context, clientID string) e
 	}
 	if def := connect.FindClient(clientID); def == nil || !def.Supported {
 		if rec.RotationStartedAt != nil && s.now().Sub(*rec.RotationStartedAt) >= clientRotationCustomOverlap {
-			_, err := s.finalizeLocked(ctx, reconcilerActor, clientID)
+			_, err := s.finalizeLocked(ctx, reconcilerActor, clientID, nil)
 			return err
 		}
 		return nil
@@ -97,7 +97,7 @@ func (s *ClientsService) ReconcileClient(ctx context.Context, clientID string) e
 	h := auth.HashToken(secret, key)
 	switch {
 	case auth.ConstantTimeEqual(h, rec.PendingHash):
-		_, err := s.finalizeLocked(ctx, reconcilerActor, clientID)
+		_, err := s.finalizeLocked(ctx, reconcilerActor, clientID, nil)
 		return err
 	case auth.ConstantTimeEqual(h, rec.TokenHash):
 		return s.rollbackLocked(ctx, reconcilerActor, clientID)
@@ -225,7 +225,7 @@ func (s *ClientsService) ReconcileTimeOnly(ctx context.Context) error {
 			continue // a supported client's rotation resolves from its config
 		}
 		if s.now().Sub(*rec.RotationStartedAt) >= clientRotationCustomOverlap {
-			if _, err := s.finalizeLocked(ctx, reconcilerActor, rec.ClientID); err != nil {
+			if _, err := s.finalizeLocked(ctx, reconcilerActor, rec.ClientID, nil); err != nil {
 				s.logger.Warn("custom client rotation finalize failed", zap.String("client_id", rec.ClientID), zap.Error(err))
 			}
 		}

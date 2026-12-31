@@ -825,6 +825,8 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Publish:  rt.publishEvent,
 		Mu:       &rt.bindingWriteMu,
 		Logger:   logger,
+
+		adminAudit: rt.adminAudit,
 	})
 
 	// Spec 139 FR-017: wired before any server can connect, so every

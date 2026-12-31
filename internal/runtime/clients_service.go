@@ -39,6 +39,8 @@ type ClientsService struct {
 	now      func() time.Time
 	mu       sync.Locker
 	logger   *zap.Logger
+	// adminAudit receives one record per committed key effect (Spec 133).
+	adminAudit *adminAuditHolder
 
 	notifier BindingNotifier
 	reader   ClientConfigReader
@@ -213,6 +215,8 @@ type ClientsServiceDeps struct {
 	Now      func() time.Time
 	Mu       sync.Locker
 	Logger   *zap.Logger
+
+	adminAudit *adminAuditHolder
 }
 
 // NewClientsService builds the service from its dependencies.
@@ -220,6 +224,7 @@ func NewClientsService(d ClientsServiceDeps) *ClientsService {
 	s := &ClientsService{
 		store: d.Store, hmacKey: d.HMACKey, cfg: d.Config, guard: d.Guard,
 		activity: d.Activity, publish: d.Publish, now: d.Now, mu: d.Mu, logger: d.Logger,
+		adminAudit: d.adminAudit,
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -841,6 +846,9 @@ func (s *ClientsService) Rotate(ctx context.Context, a Actor, clientID string) (
 	if !auth.ValidClientID(clientID) {
 		return "", nil, &ValidationError{Field: "id", Message: fmt.Sprintf("invalid client id %q", clientID)}
 	}
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.connectInFlight(clientID) {
@@ -861,6 +869,7 @@ func (s *ClientsService) Rotate(ctx context.Context, a Actor, clientID string) (
 		}
 		return "", nil, err
 	}
+	s.recordClientRotateStage(&out, staged)
 	return raw, s.view(staged), nil
 }
 
@@ -871,15 +880,21 @@ func (s *ClientsService) FinalizeRotation(ctx context.Context, a Actor, clientID
 	if !auth.ValidClientID(clientID) {
 		return nil, &ValidationError{Field: "id", Message: fmt.Sprintf("invalid client id %q", clientID)}
 	}
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.connectInFlight(clientID) {
 		return nil, &ConnectInProgressError{ClientID: clientID}
 	}
-	return s.finalizeLocked(ctx, a, clientID)
+	return s.finalizeLocked(ctx, a, clientID, &out)
 }
 
-func (s *ClientsService) finalizeLocked(ctx context.Context, a Actor, clientID string) (*ClientCredentialView, error) {
+// finalizeLocked promotes the staged secret. out collects its audit record; nil
+// for the callers whose lines are not written yet (Connect and the reconciler,
+// pending in the door registry).
+func (s *ClientsService) finalizeLocked(ctx context.Context, a Actor, clientID string, out *adminOutbox) (*ClientCredentialView, error) {
 	all, err := s.records()
 	if err != nil {
 		return nil, err
@@ -905,6 +920,9 @@ func (s *ClientsService) finalizeLocked(ctx context.Context, a Actor, clientID s
 			"outcome": profile.RotationFinalized, "old_token_prefix": oldPrefix, "new_token_prefix": final.TokenPrefix,
 		},
 	})
+	if out != nil {
+		s.recordClientRotateFinalize(out, final)
+	}
 	return s.view(final), nil
 }
 

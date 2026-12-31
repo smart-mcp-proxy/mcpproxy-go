@@ -47,3 +47,17 @@ func EnsureAuditRef(t *AgentToken) bool {
 	t.AuditRef = NewAuditRef(kind)
 	return true
 }
+
+// ClientAuditFacts are the facts of one client-credential transaction that the
+// record it wrote no longer holds.
+type ClientAuditFacts struct {
+	// IDExplicit is true when an administrator typed the client id. Any other
+	// id may be derived from private text and is withheld on audit lines.
+	IDExplicit bool
+	// PriorPrefix and PriorPendingPrefix are the display prefixes of the
+	// active and the staged secret before the transaction.
+	PriorPrefix        string
+	PriorPendingPrefix string
+	// PriorRevoked is whether the record was already revoked.
+	PriorRevoked bool
+}
