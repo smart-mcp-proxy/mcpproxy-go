@@ -382,6 +382,13 @@ func (s *Server) reprotectSweep(ctx context.Context, act scanner.BundleActivatio
 			}
 		}
 
+		// Titles are not part of either leg: every withheld one is scanned
+		// again on its own, whatever the server's state (Spec 137 FR-010).
+		if err := s.runtime.ReevaluateServerTitlesAt(sc.Name, 0); err != nil {
+			failed++
+			s.logger.Debug("bundle re-protection: title re-evaluation failed", zap.String("server", sc.Name), zap.Error(err))
+		}
+
 		// Leg (ii): a cached informational scan of the approved tools.
 		if !hasApproved || sc.Quarantined || scanSvc == nil {
 			continue

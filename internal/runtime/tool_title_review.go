@@ -624,7 +624,7 @@ func (r *Runtime) captureTitlesHeld(serverName string, tools []*config.ToolMetad
 		lt := liveTitlesOf(tool)
 		rec.CurrentTitle, rec.CurrentTitleInvalid = lt.top, lt.topInvalid
 		rec.CurrentAnnotationsTitle, rec.CurrentAnnotationsTitleInvalid = lt.ann, lt.annInvalid
-		approvals := r.decideRecordTitles(rec, gate)
+		approvals, release, scanErr := r.decideRecordTitlesBound(rec, gate)
 		withheld := withheldEvents(beforeTop, beforeAnn, rec)
 		changed := snapTop(rec) != beforeTop || snapAnn(rec) != beforeAnn
 
@@ -640,6 +640,11 @@ func (r *Runtime) captureTitlesHeld(serverName string, tools []*config.ToolMetad
 		}
 		nowServable := r.titleGate.servableLocked(serverName, toolName, inc)
 		r.titleGate.gate(serverName).mu.Unlock()
+		release()
+		if scanErr != nil {
+			r.logger.Debug("Tool title not decided; the next capture or scan decides it",
+				zap.String("server", serverName), zap.String("tool", toolName), zap.Error(scanErr))
+		}
 
 		// A suppression that starts or ends moves a pending title in or out
 		// of the review queue.
@@ -750,16 +755,20 @@ func (s titleSnapshot) emitted() string {
 // now-approved record's titles follow FR-010. Caller holds the server's
 // approval lock. Records this process has not observed are decided too; the
 // observation gate still keeps them off agent surfaces until a capture.
-func (r *Runtime) reevaluateTitlesHeld(serverName string, names []string) {
+//
+// The error joins the titles that could not be written or decided.
+func (r *Runtime) reevaluateTitlesHeld(serverName string, names []string) error {
 	if r.storageManager == nil || len(names) == 0 {
-		return
+		return nil
 	}
+	var errs []error
 	gate := r.resolveToolQuarantineGate(serverName)
 	inc, _ := r.ServerIncarnation(serverName)
 	reviewChanged, listingChanged := false, false
 	for _, name := range names {
 		rec, err := r.storageManager.GetToolApproval(serverName, name)
 		if err != nil {
+			errs = append(errs, fmt.Errorf("read titles of %s/%s: %w", serverName, name, err))
 			continue
 		}
 		// A suppressed tool's stored live titles may be older than the
@@ -774,9 +783,13 @@ func (r *Runtime) reevaluateTitlesHeld(serverName string, names []string) {
 		beforeTop, beforeAnn := snapTop(rec), snapAnn(rec)
 		wasPending := recordTitlesPending(rec)
 		bt, ba := emittedOf(rec)
-		approvals := r.decideRecordTitles(rec, gate)
+		approvals, release, scanErr := r.decideRecordTitlesBound(rec, gate)
 		withheld := withheldEvents(beforeTop, beforeAnn, rec)
+		if scanErr != nil {
+			errs = append(errs, fmt.Errorf("decide titles of %s/%s: %w", serverName, name, scanErr))
+		}
 		if snapTop(rec) == beforeTop && snapAnn(rec) == beforeAnn {
+			release()
 			continue
 		}
 		r.titleGate.gate(serverName).mu.Lock()
@@ -787,11 +800,13 @@ func (r *Runtime) reevaluateTitlesHeld(serverName string, names []string) {
 		err = r.writeTitlesLocked(rec, false)
 		nowServable := r.titleGate.servableLocked(serverName, name, inc)
 		r.titleGate.gate(serverName).mu.Unlock()
+		release()
 		if !wasServable {
 			bt, ba = "", ""
 		}
 		if err != nil {
-			r.logger.Warn("Tool title write failed after approval",
+			errs = append(errs, fmt.Errorf("write titles of %s/%s: %w", serverName, name, err))
+			r.logger.Warn("Tool title write failed after a re-evaluation",
 				zap.String("server", serverName), zap.String("tool", name), zap.Error(err))
 			if wasPending {
 				reviewChanged = true
@@ -819,6 +834,11 @@ func (r *Runtime) reevaluateTitlesHeld(serverName string, names []string) {
 	if listingChanged {
 		r.emitServersChanged("tool_titles_changed", map[string]any{"server": serverName})
 	}
+	err := errors.Join(errs...)
+	if err != nil {
+		r.logger.Debug("Some tool titles were not re-decided", zap.String("server", serverName), zap.Error(err))
+	}
+	return err
 }
 
 // EmittedToolTitles returns the titles agents may see for a tool (FR-008):
@@ -1303,7 +1323,7 @@ func (r *Runtime) approveToolsReviewedTitles(serverName string, toolNames []stri
 			others = append(others, n)
 		}
 	}
-	r.reevaluateTitlesHeld(serverName, others)
+	_ = r.reevaluateTitlesHeld(serverName, others) // logged there
 	unlock()
 	unlock = nil
 

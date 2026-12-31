@@ -1402,6 +1402,7 @@ func (r *Runtime) afterCommitFunc(tx *CommitTx, res *CommitResult, snap *configs
 			// goroutines; the commit lock is already released.
 			if tx.base != nil {
 				r.onSkillsConfigChanged(tx.base.Config, tx.next)
+				r.reevaluateTitlesAfterCommit(tx.base.Config, tx.next)
 			}
 			r.runCommitWorkers(tx, res, snap)
 			r.notifyTelemetryInOrder(res.Generation, tx.next)

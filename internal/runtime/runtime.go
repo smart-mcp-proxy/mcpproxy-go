@@ -479,6 +479,8 @@ type Runtime struct {
 	// policyWork joins the policy store's background work (the boot mirror
 	// write, a deferred fold, a watcher reload) in Close.
 	policyWork policyWorkGroup
+	// titleWork tracks title decisions that follow a config commit.
+	titleWork policyWorkGroup
 	// pinStoreOverride replaces the storage manager as the target of a token
 	// pin rewrite (UpdateConfig); tests inject failures through it.
 	pinStoreOverride ProfilePinStore
@@ -1380,6 +1382,8 @@ func (r *Runtime) Close() error {
 	r.instructions.shutdown()
 	// Spec 149: no policy write (config mirror, revision) lands after Close.
 	r.policyWork.closeAndWait()
+	// Spec 137: nor does a title decision that follows a config commit.
+	r.titleWork.closeAndWait()
 
 	r.mu.Lock()
 	if r.appCancel != nil {

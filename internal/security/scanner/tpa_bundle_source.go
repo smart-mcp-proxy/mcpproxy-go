@@ -136,7 +136,36 @@ var (
 	activeBundleMu    sync.RWMutex
 	activeBundleCheck *BundleCheck
 	activeBundleInfo  BundleInfo
+	// bundlePublicationMu is held exclusively while a pair is published and
+	// shared by a decision that must land before the next publication
+	// (HoldBundlePublication). It guards servingGeneration. Readers of the
+	// active pair never take it.
+	bundlePublicationMu sync.RWMutex
+	servingGeneration   uint64
 )
+
+// ServingGeneration numbers the publications of the active corpus and its
+// coverage (Spec 137 FR-010). A decision based on a scan reads it before the
+// scan and passes it to HoldBundlePublication before it writes.
+func ServingGeneration() uint64 {
+	activeBundleSnapshot() // install the default first: that is a publication too
+	bundlePublicationMu.RLock()
+	defer bundlePublicationMu.RUnlock()
+	return servingGeneration
+}
+
+// HoldBundlePublication holds off the next publication until release is called,
+// provided gen is still the serving generation; otherwise ok is false and
+// nothing is held. Keep the hold to one short write: no scan, no second hold
+// and no call that configures or activates a bundle.
+func HoldBundlePublication(gen uint64) (release func(), ok bool) {
+	bundlePublicationMu.RLock()
+	if servingGeneration != gen {
+		bundlePublicationMu.RUnlock()
+		return nil, false
+	}
+	return bundlePublicationMu.RUnlock, true
+}
 
 // ConfigureBundle installs the TPA signature corpus the scanner will run,
 // reading it from path when non-empty and falling back to the embedded default
@@ -233,6 +262,9 @@ func logBundle(log *zap.Logger, info BundleInfo) {
 }
 
 func storeBundle(check *BundleCheck, info BundleInfo) {
+	bundlePublicationMu.Lock()
+	defer bundlePublicationMu.Unlock()
+	servingGeneration++
 	activeBundleMu.Lock()
 	activeBundleCheck = check
 	activeBundleInfo = info
