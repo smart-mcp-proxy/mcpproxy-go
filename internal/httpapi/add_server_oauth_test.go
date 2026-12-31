@@ -251,11 +251,16 @@ func TestHandlePatchServer_OAuthValidationErrorKeepsMasks(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "refresh_token")
 	assert.Nil(t, reserved.capturedUpdates)
 
-	// A refusal of a value the caller sent itself still quotes that value.
+	// A refusal of a value the caller sent itself names the rule and does not
+	// blame the stored value. It quotes no part of the address, which can hold
+	// a password.
 	w = serveJSON(t, NewServer(mockCtrl, zap.NewNop().Sugar(), nil), http.MethodPatch, "/api/v1/servers/ha",
-		map[string]any{"oauth": map[string]any{"client_id": "c", "redirect_uri": "https://example.test/cb"}})
+		map[string]any{"oauth": map[string]any{"client_id": "c", "redirect_uri": "https://user:hunter2@example.test/cb"}})
 	require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
-	assert.Contains(t, w.Body.String(), "https://example.test/cb")
+	assert.Contains(t, w.Body.String(), "oauth.redirect_uri must use the http scheme")
+	assert.NotContains(t, w.Body.String(), "stored value of")
+	assert.NotContains(t, w.Body.String(), "hunter2")
+	assert.NotContains(t, w.Body.String(), "example.test")
 	assert.Nil(t, mockCtrl.capturedUpdates)
 }
 

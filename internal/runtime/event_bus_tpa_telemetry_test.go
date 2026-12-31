@@ -68,9 +68,9 @@ func TestEmitSecurityScanEvents_DoNotRecordTelemetry(t *testing.T) {
 
 	// A single scan whose three scanners all fail, plus the Pass-1 and Pass-2
 	// completions that follow a deep scan.
-	rt.EmitSecurityScanFailed("my-private-server", "tpa-descriptions", "boom: /Users/algis/secret")
-	rt.EmitSecurityScanFailed("my-private-server", "trivy", "boom")
-	rt.EmitSecurityScanFailed("my-private-server", "cisco", "boom")
+	rt.EmitSecurityScanFailed("my-private-server", "tpa-descriptions", "job", "boom: /Users/algis/secret", false)
+	rt.EmitSecurityScanFailed("my-private-server", "trivy", "job", "boom", false)
+	rt.EmitSecurityScanFailed("my-private-server", "cisco", "job", "boom", false)
 	rt.EmitSecurityScanCompleted("my-private-server", map[string]int{"high": 2})
 	rt.EmitSecurityScanCompleted("my-private-server", map[string]int{"critical": 1})
 
@@ -98,7 +98,7 @@ func TestEmitSecurityScan_NilTelemetryIsSafe(t *testing.T) {
 
 	assert.NotPanics(t, func() {
 		rt.EmitSecurityScanCompleted("srv", map[string]int{"high": 1})
-		rt.EmitSecurityScanFailed("srv", "tpa-descriptions", "err")
+		rt.EmitSecurityScanFailed("srv", "tpa-descriptions", "job", "err", false)
 		rt.EmitSecurityScanTelemetry(true, map[string]int{"high": 1})
 		rt.EmitSecurityScanTelemetry(false, nil)
 	})

@@ -902,6 +902,16 @@ func TestAutoServing_PromptsAreAdvertisedOnlyWhenOn(t *testing.T) {
 	}
 }
 
+func TestAutoServing_CompletionsAreAdvertisedOnlyWithAggregatedPrompts(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		f := newAutoFixture(t, []*config.ToolMetadata{readTool("a", "one")}, func(c *config.Config) {
+			c.EnablePrompts = true
+			c.AggregateUpstreamPrompts = on
+		})
+		assert.Equal(t, on, connectAuto(t, f.serve(t), "").init.Capabilities.Completions != nil)
+	}
+}
+
 // Whatever makes the two listings differ, a client that lists on every notice
 // comes to rest.
 func TestAutoServing_LateNoticesAreBounded(t *testing.T) {

@@ -605,11 +605,13 @@ func (c *Client) tryOAuthAuth(ctx context.Context) (oauthErr error) {
 
 			c.logger.Info("✅ MCP initialization successful after OAuth authorization",
 				zap.String("server", c.config.Name))
-		} else if c.isServerSideError(err) && !skipBrowserFlow {
+		} else if c.isServerSideError(err) && !errors.Is(err, oauth.ErrTokenRefreshTransient) && !skipBrowserFlow {
 			// Server returned 5xx (e.g., 500) during MCP initialize.
 			// Some servers (e.g., Cloudflare Workers) crash with 500 instead of returning
 			// 401 when they receive an invalid/revoked/stale token. Clear the stored token
-			// and attempt a fresh browser OAuth flow.
+			// and attempt a fresh browser OAuth flow. A 5xx from the token endpoint
+			// during a refresh says nothing about the sign-in and is excluded above:
+			// it stays stored and the next reconnect refreshes it.
 			c.logger.Warn("⚠️ Server returned 5xx during MCP init - stored token may be invalid, attempting fresh OAuth",
 				zap.String("server", c.config.Name),
 				logSafeErrorField(err))
@@ -1786,7 +1788,9 @@ func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.O
 	}
 	// Annotate first: the re-registration rule classifies the provider's own
 	// text, which redaction of a short code could alter.
-	if err := oauth.RedactSubmittedCode(c.annotateCodeExchangeError(h, exchangeErr), code); err != nil {
+	// Every credential the request carried is removed, as on the refresh path:
+	// the provider's text can repeat any of them.
+	if err := oauth.RedactSubmittedValues(c.annotateCodeExchangeError(h, exchangeErr), c.sentClientSecrets(h, code, codeVerifier)...); err != nil {
 		return false, err
 	}
 	return login.ClientID != "", nil

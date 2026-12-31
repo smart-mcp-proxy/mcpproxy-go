@@ -51,9 +51,9 @@
 **Goal**: result `_meta` on surfaces that list upstream tools.
 **Independent test**: direct `tools/list` with one connecting server in reach; `_meta` set, `tools` bytes unchanged.
 
-- [ ] T021 [US3] Write failing tests in `internal/server/server_outcomes_list_test.go`: direct, single-server (own server only), `auto` direct rungs, profile URL; request with a cursor carries nothing; default, call-tool and code-execution surfaces never carry it; `tools` bytes equal; `set_profile` choice does not change the listing's reach; a client bound to one profile that lists on another allowed profile URL sees only servers of the URL profile; agent and pinned tokens; both switches
-- [ ] T022 [US3] Move the listing scope of `filterDirectModeToolsForAuth` in `internal/server/mcp_direct_scope.go` into a helper both use, then implement the hook in `internal/server/server_outcomes_list.go` and register it with the other hooks in `internal/server/mcp_routing.go`
-- [ ] T023 [P] [US3] Document the `_meta` keys in `docs/features/agent-instructions.md`
+- [x] T021 [US3] Write failing tests in `internal/server/server_outcomes_list_test.go`: direct, single-server (own server only), `auto` direct rungs, profile URL; request with a cursor carries nothing; default, call-tool and code-execution surfaces never carry it; `tools` bytes equal; `set_profile` choice does not change the listing's reach; a client bound to one profile that lists on another allowed profile URL sees only servers of the URL profile; agent and pinned tokens; both switches
+- [x] T022 [US3] Move the listing scope of `filterDirectModeToolsForAuth` in `internal/server/mcp_direct_scope.go` into a helper both use, then implement the hook in `internal/server/server_outcomes_list.go` and register it with the other hooks in `internal/server/mcp_routing.go`
+- [x] T023 [P] [US3] Document the `_meta` keys in `docs/features/agent-instructions.md`
 
 **Checkpoint**: slice 2 PR.
 

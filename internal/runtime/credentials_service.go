@@ -1139,10 +1139,10 @@ func (s *CredentialsService) Revoke(ctx context.Context, a Actor, ref Credential
 	if ref.Grant != "" {
 		// The login service reads the actor from the context: stamp the one this
 		// call was given, as every other branch uses it.
-		return s.revokeGrantLocked(ContextWithActor(ctx, a), ref.Client, ref.Grant)
+		return s.revokeGrantLocked(ContextWithActor(ctx, a), ref.Client, ref.Grant, &out)
 	}
 	if ref.Client != "" {
-		return s.revokeClientLocked(ctx, a, ref.Client)
+		return s.revokeClientLocked(ctx, a, ref.Client, &out)
 	}
 	if s.tokens == nil {
 		return nil, ErrCredentialsUnavailable
@@ -1172,7 +1172,7 @@ func (s *CredentialsService) Revoke(ctx context.Context, a Actor, ref Credential
 		// also the HTTP token-service fallback) has nothing to cancel; whether the
 		// client has logins is read through the storage interface it does have.
 		if s.clients != nil {
-			s.clients.cancelLoginRequests(before.ClientID)
+			s.clients.cancelLoginRequests(before.ClientID, &out)
 		}
 		hasLogins, herr := s.hasLoginRecordsFor(before.ClientID)
 		if herr != nil {
@@ -1182,7 +1182,7 @@ func (s *CredentialsService) Revoke(ctx context.Context, a Actor, ref Credential
 			if s.clients == nil {
 				return nil, ErrCredentialsUnavailable // cannot cascade: refuse, nothing half-done
 			}
-			return s.revokeClientLocked(ctx, a, before.ClientID)
+			return s.revokeClientLocked(ctx, a, before.ClientID, &out)
 		}
 	}
 	cfg := s.cfg()
@@ -1215,6 +1215,9 @@ func (s *CredentialsService) Revoke(ctx context.Context, a Actor, ref Credential
 			revChanges = append(revChanges, audit.Literal(audit.Path("revoked_at"), nil, audit.Timestamp(*after.RevokedAt)))
 		}
 		s.recordTokenEffect(&out, audit.ActionTokenRevoke, after, revChanges, revokedAt)
+	}
+	if after.Kind == auth.KindClient && s.clients != nil {
+		s.clients.recordClientKeyRevoke(&out, after)
 	}
 	s.announce(view, profile.ChangeRevoke)
 	if s.clients != nil && s.clients.notifier != nil {
@@ -1304,8 +1307,7 @@ func (s *CredentialsService) Regenerate(ctx context.Context, a Actor, name strin
 // (REST DELETE /tokens/{name}/permanent, CLI `token delete`), freeing the
 // name. It writes the token.delete audit line from the deleted record. A
 // client credential's record (client-<id>) is deleted the same way; its line
-// (target.kind client) lands with the client lines (Spec 133 PR-1b) and is
-// not written yet.
+// names the client.
 func (s *CredentialsService) DeleteToken(ctx context.Context, a Actor, name string) (*auth.AgentToken, error) {
 	if s == nil || s.tokens == nil {
 		return nil, ErrCredentialsUnavailable
@@ -1336,6 +1338,8 @@ func (s *CredentialsService) DeleteToken(ctx context.Context, a Actor, name stri
 		}
 		// CommittedAt is stamped by the store right after the commit.
 		s.recordTokenEffect(&out, audit.ActionTokenDelete, deleted, changes, deleted.CommittedAt)
+	} else if s.clients != nil {
+		s.clients.recordClientDelete(&out, deleted)
 	}
 	return deleted, nil
 }
@@ -1348,9 +1352,8 @@ func (s *CredentialsService) recordTokenEffect(out *adminOutbox, action string, 
 		return
 	}
 	// A client credential's record (client-<id>, reached through the legacy
-	// token-name doors) is a `client` target, which needs the client ref and
-	// id origin of PR-1b; it is never written as an agent_token. Pending in
-	// the door registry until then.
+	// token-name doors) is a `client` target, written by ClientsService; it is
+	// never written as an agent_token.
 	if rec.Kind == auth.KindClient {
 		return
 	}
@@ -1394,7 +1397,7 @@ func (s *CredentialsService) notFound(kind, name string) error {
 	return credErr(profile.CredentialErrorCodeIdentityNotFound, field, fmt.Sprintf("%s %q not found", kind, name), 404)
 }
 
-func (s *CredentialsService) revokeClientLocked(ctx context.Context, a Actor, clientID string) (*RevokeResult, error) {
+func (s *CredentialsService) revokeClientLocked(ctx context.Context, a Actor, clientID string, out *adminOutbox) (*RevokeResult, error) {
 	if s.clients == nil {
 		return nil, ErrCredentialsUnavailable
 	}
@@ -1405,7 +1408,7 @@ func (s *CredentialsService) revokeClientLocked(ctx context.Context, a Actor, cl
 	// Cancel the client's pending AND approved sign-in requests before any
 	// idempotent early return: a revoke that changes nothing stored must still
 	// kill a login that was approved but not yet exchanged (Spec 132 R15).
-	s.clients.cancelLoginRequests(clientID)
+	s.clients.cancelLoginRequests(clientID, out)
 	all, err := s.clients.records()
 	if err != nil {
 		return nil, err
@@ -1449,7 +1452,7 @@ func (s *CredentialsService) revokeClientLocked(ctx context.Context, a Actor, cl
 			diff[k] = v
 		}
 	}
-	revoked, err := s.clients.forgetRecordLocked(ctx, a, clientID, diff, false, profile.ChangeRevoke)
+	revoked, err := s.clients.forgetRecordLocked(ctx, a, clientID, diff, false, profile.ChangeRevoke, out)
 	if err != nil {
 		var noCred *NoClientCredentialError
 		if errors.As(err, &noCred) {

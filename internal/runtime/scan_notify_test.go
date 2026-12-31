@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
 // TestScanNotify_ReconnectStormCollapses proves Spec 077 US4 (MCP-2207): a
@@ -119,5 +121,38 @@ func TestScanNotify_SettledCarriesTerminalSummary(t *testing.T) {
 		assert.NotZero(t, evt.Timestamp)
 	case <-time.After(2 * time.Second):
 		t.Fatal("did not receive settled event within timeout")
+	}
+}
+
+// Spec 137 FR-020a: an error keeps its own provenance through the debouncer. A
+// marked completion after an unmarked failure must not make its text readable.
+func TestScanNotify_ErrorKeepsItsProvenance(t *testing.T) {
+	rt := &Runtime{logger: zap.NewNop(), eventSubs: make(map[chan Event]struct{})}
+	rt.scanNotify = newScanNotifyDebouncer(rt, 20*time.Millisecond)
+	events := rt.SubscribeEvents()
+	defer rt.UnsubscribeEvents(events)
+
+	rt.EmitSecurityScanFailed("srv", "marked", "j1", "safe", true)
+	rt.EmitSecurityScanFailed("srv", "nova", "j2", "stderr", false)
+	rt.EmitSecurityScanCompleted("srv", map[string]int{"high": 1})
+
+	select {
+	case evt := <-events:
+		require.Equal(t, EventTypeSecurityScanSettled, evt.Type)
+		assert.Equal(t, "stderr", evt.Payload["error"])
+		assert.Equal(t, "j2", evt.Payload["job_id"])
+		assert.Equal(t, false, evt.Payload["input_title_free"])
+
+		store, cleanup := setupTestStorage(t)
+		defer cleanup()
+		NewActivityService(store, zap.NewNop()).handleEvent(evt)
+		rows, _, err := store.ListActivities(storage.DefaultActivityFilter())
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, "stderr", rows[0].ErrorMessage)
+		assert.Equal(t, "j2", rows[0].Metadata["job_id"])
+		assert.Equal(t, false, rows[0].Metadata["input_title_free"])
+	case <-time.After(5 * time.Second):
+		t.Fatal("no settled event")
 	}
 }

@@ -168,7 +168,20 @@ func TestE2E_UpstreamInstructionsGiveWayToTheResponseLimit(t *testing.T) {
 	assert.NotContains(t, got, "server_instructions")
 	assert.NotContains(t, got["usage_instructions"], "SERVER INSTRUCTIONS")
 
-	// Dropped, so not counted as sent: the explicit describe_tool carries them.
+	// Dropped, so not counted as sent: with room for them, the next search in
+	// the same session carries them, and only that one.
+	raised, err := env.GetConfig()
+	require.NoError(t, err)
+	raised.ToolsLimit, raised.CallToolTimeout = 15, config.Duration(time.Minute) // the fixture leaves them unset
+	raised.ToolResponseLimit = 100000
+	_, err = env.ApplyConfig(raised)
+	require.NoError(t, err)
+	got = fwdCall(t, c, "retrieve_tools", map[string]any{"query": "weather forecast"})
+	assert.Equal(t, map[string]any{"guided": guidance}, got["server_instructions"])
+	got = fwdCall(t, c, "retrieve_tools", map[string]any{"query": "weather forecast"})
+	assert.NotContains(t, got, "server_instructions")
+
+	// describe_tool carries them whatever was sent.
 	got = fwdCall(t, c, "describe_tool", map[string]any{"tool_ids": []any{"guided:forecast"}})
 	assert.Equal(t, map[string]any{"guided": guidance}, got["server_instructions"])
 }

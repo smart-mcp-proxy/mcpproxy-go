@@ -16,8 +16,10 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cache"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
 )
 
@@ -239,8 +241,9 @@ func TestScopeLatency_ReadCache_ScopedVsAdmin(t *testing.T) {
 	content := "[" + joinStrings(records, ",") + "]"
 	stamp := proxy.cacheAuthorization(scopedCtx)
 	const key = "scope-latency-frozen-key-0000000000000000000000000000000000000"
-	require.NoError(t, proxy.cacheManager.StoreAs(key, "retrieve_tools",
-		map[string]interface{}{"query": "frozen"}, content, "", len(records), stamp))
+	require.NoError(t, proxy.cacheManager.StorePage(key, "retrieve_tools",
+		map[string]interface{}{"query": "frozen"}, content, "", len(records), stamp, "", "",
+		&cache.PageInfo{Type: toollisting.PageRetrieveToolsCompact}))
 
 	call := func(ctx context.Context) error {
 		req := mcp.CallToolRequest{}

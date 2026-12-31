@@ -284,7 +284,7 @@ func (s *Server) handleStartScan(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	s.writeJSON(w, http.StatusAccepted, contracts.NewSuccessResponse(job))
+	s.writeJSON(w, http.StatusAccepted, contracts.NewSuccessResponse(scanJobForCaller(r.Context(), job)))
 }
 
 func (s *Server) handleGetScanStatus(w http.ResponseWriter, r *http.Request) {
@@ -302,7 +302,17 @@ func (s *Server) handleGetScanStatus(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusNotFound, err.Error())
 		return
 	}
-	s.writeSuccess(w, job)
+	s.writeSuccess(w, scanJobForCaller(r.Context(), job))
+}
+
+// scanJobForCaller withholds text of the scanners and of the scanned source
+// from a caller that is not an administrator (Spec 137 FR-020a). The report
+// doors get it from the scanner service, which projects before it merges.
+func scanJobForCaller(ctx context.Context, job *scanner.ScanJob) *scanner.ScanJob {
+	if auth.IsScopedCaller(ctx) {
+		return job.ForScopedReader()
+	}
+	return job
 }
 
 func (s *Server) handleGetScanReport(w http.ResponseWriter, r *http.Request) {
@@ -392,7 +402,7 @@ type reviewedSecurityApprover interface {
 // @Success 200 {object} contracts.SuccessResponse "Server approved"
 // @Failure 400 {object} contracts.ErrorResponse "Invalid request or unknown tool block target"
 // @Failure 422 {object} contracts.SkillsErrorResponse "instructions_unusable: expected_instructions_hash names a text that cannot be approved"
-// @Failure 409 {object} StaleReviewErrorResponse "Dangerous scan verdict requires force, approval failed, the review is out of date (error_code review_out_of_date), or server_replaced (the server was removed or re-added since expected_incarnation)"
+// @Failure 409 {object} SecurityApproveConflictResponse "Dangerous scan verdict requires force, approval failed, the review is out of date (error_code review_out_of_date, with stale_tools or, for expected_instructions_hash, stale.instructions and current_hash), or server_replaced (the server was removed or re-added since expected_incarnation)"
 // @Failure 404 {object} contracts.ErrorResponse "Server not configured"
 // @Router /api/v1/servers/{id}/security/approve [post]
 func (s *Server) handleSecurityApprove(w http.ResponseWriter, r *http.Request) {
@@ -605,6 +615,11 @@ func (s *Server) handleGetScanFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if auth.IsScopedCaller(r.Context()) {
+		s.writeSuccess(w, scanTotalsOf(job))
+		return
+	}
+
 	// Get report for finding locations
 	report, _ := s.securityController.GetScanReport(r.Context(), name)
 
@@ -631,6 +646,27 @@ type fileTreeResponse struct {
 	Offset          int             `json:"offset"`
 	Limit           int             `json:"limit"`
 	HasMore         bool            `json:"has_more"`
+}
+
+// scanTotals is the /scan/files answer for a caller that is not an
+// administrator: file names are text the upstream controls (Spec 137 FR-020a).
+type scanTotals struct {
+	SourceMethod    string          `json:"source_method"`
+	DockerIsolation bool            `json:"docker_isolation"`
+	TotalFiles      int             `json:"total_files"`
+	TotalSizeBytes  int64           `json:"total_size_bytes"`
+	Files           []fileTreeEntry `json:"files"`
+	FilesWithheld   bool            `json:"files_withheld"`
+}
+
+func scanTotalsOf(job *scanner.ScanJob) *scanTotals {
+	out := &scanTotals{Files: []fileTreeEntry{}, FilesWithheld: true}
+	if job != nil && job.ScanContext != nil {
+		c := job.ScanContext
+		out.SourceMethod, out.DockerIsolation = c.SourceMethod, c.DockerIsolation
+		out.TotalFiles, out.TotalSizeBytes = c.TotalFiles, c.TotalSizeBytes
+	}
+	return out
 }
 
 func buildFileTreePaginated(job *scanner.ScanJob, report *scanner.AggregatedReport, limit, offset int, suspiciousOnly bool) *fileTreeResponse {

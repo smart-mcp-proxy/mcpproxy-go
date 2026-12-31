@@ -1498,6 +1498,9 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 		p.hooks.AddBeforeCallTool(func(ctx context.Context, _ any, _ *mcp.CallToolRequest) {
 			setDirectRequestKind(ctx, directRequestKindCall)
 		})
+		p.hooks.AddAfterListTools(func(ctx context.Context, _ any, request *mcp.ListToolsRequest, result *mcp.ListToolsResult) {
+			p.attachListOutcomes(ctx, request, result)
+		})
 		opts = append(opts, mcpserver.WithHooks(p.hooks))
 	}
 	// Advertise prompts on every routing-mode server, not just the default
@@ -1528,6 +1531,8 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	// on /mcp/s/<server> every tool is an upstream tool carrying its bare name.
 	singleBase := append([]mcpserver.ServerOption{}, opts...)
 	p.routingBaseOpts = singleBase
+	// Aggregated prompts only: a single-server endpoint serves none.
+	opts = append(opts, p.promptCompletionOptions()...)
 	opts = append(opts, p.sharedToolFilterOptions()...)
 
 	// Create direct mode server.
@@ -2026,7 +2031,7 @@ func buildAggregatedServerPrompts(
 		qualifiedName := qualified.Name
 		display := qualified
 		display.Name = displayName
-		display.Meta = stampAggregatedPromptServer(display.Meta, serverName)
+		display.Meta = stampAggregatedPromptServer(display.Meta, serverName, promptName)
 
 		all = append(all, mcpserver.ServerPrompt{
 			Prompt: display,
@@ -2061,6 +2066,7 @@ const aggregatedPromptServerMetaKey = "app.mcpproxy/server"
 // unfiltered path could do) yields `{}`: the fields are unexported.
 type aggregatedPromptStamp struct {
 	server   string
+	prompt   string // the name the upstream knows it by
 	upstream *mcp.Meta
 }
 
@@ -2071,13 +2077,13 @@ type aggregatedPromptStamp struct {
 // sent. An upstream value under our key never wins — the owner is what
 // mcpproxy dispatches to, never what the upstream claims — but it is restored
 // on the client-visible copy along with the rest of the upstream _meta.
-func stampAggregatedPromptServer(upstream *mcp.Meta, serverName string) *mcp.Meta {
+func stampAggregatedPromptServer(upstream *mcp.Meta, serverName, promptName string) *mcp.Meta {
 	meta := &mcp.Meta{AdditionalFields: map[string]any{}}
 	if upstream != nil {
 		meta.ProgressToken = upstream.ProgressToken
 		maps.Copy(meta.AdditionalFields, upstream.AdditionalFields)
 	}
-	meta.AdditionalFields[aggregatedPromptServerMetaKey] = aggregatedPromptStamp{server: serverName, upstream: upstream}
+	meta.AdditionalFields[aggregatedPromptServerMetaKey] = aggregatedPromptStamp{server: serverName, prompt: promptName, upstream: upstream}
 	return meta
 }
 

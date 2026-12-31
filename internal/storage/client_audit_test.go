@@ -99,3 +99,79 @@ func TestClientAudit_UnreadableEntryNeverBlocksARevoke(t *testing.T) {
 	require.Equal(t, first.AuditRef, revoked.AuditRef)
 	require.False(t, revoked.ClientAudit.IDExplicit)
 }
+
+// A forget reports what it deleted: the key, every browser login and their
+// binding, also for a client that never had a key.
+func TestForgetClientReport_CountsLogins(t *testing.T) {
+	m, cleanup := setupTestStorageForAgentTokens(t)
+	defer cleanup()
+	twoLoginClient(t, m)
+	rec, audited, err := m.ForgetClientReport("cursor")
+	require.NoError(t, err)
+	require.Same(t, rec, audited)
+	require.Equal(t, 2, audited.ClientAudit.Logins)
+	require.True(t, audited.ClientAudit.BindingDeleted)
+	require.False(t, audited.ClientAudit.PriorRevoked)
+	require.False(t, audited.CommittedAt.IsZero())
+
+	rec, audited, err = m.ForgetClientReport("bystander") // only a browser login
+	require.NoError(t, err)
+	require.Nil(t, rec)
+	require.True(t, auth.ValidAuditRef(audited.AuditRef))
+	require.Equal(t, 1, audited.ClientAudit.Logins)
+	require.True(t, audited.ClientAudit.PriorRevoked, "there was no key to revoke")
+	require.False(t, audited.ClientAudit.IDExplicit)
+}
+
+// The legacy token-name revoke and delete keep the client's ref and origin.
+func TestClientAudit_TokenNameDoors(t *testing.T) {
+	m, cleanup := setupTestStorageForAgentTokens(t)
+	defer cleanup()
+	first := mintAudited(t, m, "dev-laptop", true)
+	_, after, err := m.RevokeAgentTokenReport("", "client-dev-laptop")
+	require.NoError(t, err)
+	require.Equal(t, first.AuditRef, after.AuditRef)
+	require.True(t, after.ClientAudit.IDExplicit)
+	require.False(t, after.ClientAudit.PriorRevoked)
+	deleted, err := m.DeleteAgentTokenReport("", "client-dev-laptop")
+	require.NoError(t, err)
+	require.Equal(t, first.AuditRef, deleted.AuditRef)
+	require.True(t, deleted.ClientAudit.IDExplicit)
+}
+
+// A client revoke reports only the logins it revoked itself, with or without
+// an API key, all under the client's one ref.
+func TestRevokeClientReport_NamesTheLoginsItRevoked(t *testing.T) {
+	m, cleanup := setupTestStorageForAgentTokens(t)
+	defer cleanup()
+	twoLoginClient(t, m)
+	now := time.Now().UTC()
+	commitNew(t, m, "reg-x", "grant-x", "two-live", "", auth.ProfileModeSwitchable, now)
+	rev, err := m.ClientBindingRevision("two-live")
+	require.NoError(t, err)
+	require.NoError(t, m.CreateOAuthRegistration(newTestReg("reg-y", now)))
+	_, err = m.CommitOAuthLogin(CommitLoginInput{
+		Grant: newTestGrant("grant-y", "reg-y", "two-live", now), Client: "two-live", ExpectedBindingRevision: rev, Now: now,
+	})
+	require.NoError(t, err)
+
+	first, err := m.RevokeOAuthGrantReport("grant-cursor", OAuthRevokeAdmin, now)
+	require.NoError(t, err)
+	require.False(t, first.CommittedAt.IsZero())
+	again, err := m.RevokeOAuthGrantReport("grant-cursor", OAuthRevokeAdmin, now)
+	require.NoError(t, err)
+	require.Nil(t, again)
+
+	key, logins, err := m.RevokeClientReport("cursor", now)
+	require.NoError(t, err)
+	require.Len(t, logins, 1, "grant-cursor was revoked before")
+	require.Equal(t, "grant-cursor-2", logins[0].GrantID)
+	require.Equal(t, first.ClientRef, logins[0].ClientRef)
+	require.Equal(t, key.AuditRef, logins[0].ClientRef)
+
+	key, logins, err = m.RevokeClientReport("two-live", now)
+	require.NoError(t, err)
+	require.Nil(t, key)
+	require.Len(t, logins, 2)
+	require.Equal(t, logins[0].ClientRef, logins[1].ClientRef)
+}

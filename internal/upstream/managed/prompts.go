@@ -43,11 +43,7 @@ func (mc *Client) GetPrompt(ctx context.Context, name string, args map[string]st
 		return e
 	})
 	if err != nil {
-		if mc.isConnectionError(err) {
-			// Guarded: concurrent failures on one dead transport mark it
-			// once, and never a connection Disconnect already replaced.
-			mc.setErrorIfCurrentConnection(err, promptEpoch)
-		}
+		mc.applyRequestFailure(ctx, err, promptEpoch)
 		mc.logger.Error("GetPrompt failed",
 			zap.String("server", mc.GetConfig().Name),
 			zap.String("prompt", name),
@@ -56,4 +52,29 @@ func (mc *Client) GetPrompt(ctx context.Context, name string, args map[string]st
 	}
 
 	return result, nil
+}
+
+// CompletePromptArgument asks the upstream for suggestions for one argument of
+// a prompt. Failures are left to the caller to log: clients ask on every
+// keystroke.
+func (mc *Client) CompletePromptArgument(ctx context.Context, name string, arg mcp.CompleteArgument, cc mcp.CompleteContext) (*mcp.Completion, error) {
+	if !mc.IsConnected() {
+		return nil, fmt.Errorf("client not connected (state: %s)", mc.StateManager.GetState().String())
+	}
+
+	epoch := mc.connectionEpoch.Load()
+	var completion *mcp.Completion
+	err := mc.withSession(ctx, string(mcp.MethodCompletionComplete), func() (e error) {
+		completion, e = mc.coreClient.CompletePromptArgument(ctx, name, arg, cc)
+		return e
+	})
+	if err != nil {
+		// A closed transport only: a request the client dropped by typing on,
+		// or a slow answer, says nothing about the connection.
+		if ctx.Err() == nil && isDeadTransportError(err) {
+			mc.setErrorIfCurrentConnection(err, epoch)
+		}
+		return nil, err
+	}
+	return completion, nil
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -212,7 +213,12 @@ func TestImportServersJSON_SecretsRefused(t *testing.T) {
 			rr := postImportJSON(t, srv, "", tt.req)
 			assert.Equal(t, http.StatusBadRequest, rr.Code)
 			assert.Contains(t, rr.Body.String(), tt.want)
-			assert.NotContains(t, rr.Body.String(), "abc-")
+			// The body carries a random request id, which can itself hold "abc-".
+			requestID := rr.Header().Get("X-Request-Id")
+			require.NotEmpty(t, requestID)
+			body := strings.ReplaceAll(rr.Body.String(), requestID, "")
+			assert.NotContains(t, body, "abc-")
+			assert.NotContains(t, body, "pasted-key")
 			assert.Empty(t, keyring)
 			assert.Empty(t, ctrl.added)
 		})

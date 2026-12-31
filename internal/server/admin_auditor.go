@@ -66,6 +66,25 @@ func adminProfileFromContext(ctx context.Context) string {
 	return s
 }
 
+// withAdminIngress prepares the context of one admin MCP tool call for the
+// admin_action lines it causes: the session's clientInfo as it is now, as authz
+// lines carry it, and one request id (Spec 133 rule 3): the one already on the
+// context, or a fresh one installed there, so a line carries the wrapper row's
+// id.
+func (p *MCPProxyServer) withAdminIngress(ctx context.Context, tool string) (context.Context, string) {
+	if sid := sessionIDFromContext(ctx); sid != "" && p.sessionStore != nil {
+		if sess := p.sessionStore.GetSession(sid); sess != nil {
+			ctx = withAdminClient(ctx, sess.ClientName, sess.ClientVersion)
+		}
+	}
+	requestID := reqcontext.GetRequestID(ctx)
+	if requestID == "" {
+		requestID = mintCorrelationID(tool)
+		ctx = reqcontext.WithRequestID(ctx, requestID)
+	}
+	return ctx, requestID
+}
+
 // newSinkAdminAuditor returns nil when there is no sink (audit off).
 func newSinkAdminAuditor(sink audit.Sink, logger *zap.Logger) *sinkAdminAuditor {
 	if sink == nil {

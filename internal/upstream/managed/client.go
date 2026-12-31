@@ -161,6 +161,7 @@ type Client struct {
 	// resourcesChangedCallback runs for an upstream
 	// notifications/resources/list_changed (Spec 139 FR-025).
 	resourcesChangedCallback func(serverName string)
+	resourceUpdatedCallback  func(uri string, epoch int64, session uint64)
 	// skillsAnnouncedHook is read without mc.mu: the core client runs it
 	// inside Connect with its own mutex held, and Disconnect takes mc.mu
 	// before the core mutex, so taking mc.mu there would invert the order.
@@ -581,6 +582,8 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 			callback(serverName)
 		}
 	})
+
+	coreClient.SetOnResourceUpdatedCallback(mc.onResourceUpdated)
 
 	return mc, nil
 }
@@ -1873,6 +1876,7 @@ func (mc *Client) callTool(ctx context.Context, toolName string, args map[string
 		// flips the whole upstream to Error and burns a retry, evicting it for
 		// every other client — so only hard evidence of a broken transport may
 		// take that path. Classify, most-specific first.
+		verdict := mc.classifyRequestFailure(ctx, err)
 		switch {
 		case ctx.Err() != nil:
 			// The caller itself went away (HTTP client disconnect, per-request
@@ -1882,19 +1886,18 @@ func (mc *Client) callTool(ctx context.Context, toolName string, args map[string
 				zap.String("tool", toolName),
 				zap.Error(ctx.Err()))
 
-		case !mc.isConnectionError(err):
-			// Log non-connection errors at error level
+		case verdict == failureOfRequest:
+			// The server answered, or the failure says nothing about the
+			// connection: an ordinary call error.
 			mc.logger.Error("Tool call failed",
 				zap.String("server", mc.GetConfig().Name),
 				zap.String("tool", toolName),
 				zap.Error(err))
 
-		case isAmbiguousCancellationError(err):
-			// Cancellation surfaced from inside the transport while our caller
-			// context is still live (mcp-go internals, an HTTP client timeout,
-			// or remote error text). It could be a dead server or just a dropped
-			// request — probe asynchronously instead of evicting on a guess.
-			mc.logger.Warn("Tool call failed with an ambiguous cancellation; probing server liveness before marking it unhealthy",
+		case verdict == failureAmbiguous:
+			// It could be a dead server or just a lost request — probe
+			// asynchronously instead of evicting on a guess.
+			mc.logger.Warn("Tool call failed without an answer; probing server liveness before marking it unhealthy",
 				zap.String("server", mc.GetConfig().Name),
 				zap.String("tool", toolName),
 				zap.Error(err))

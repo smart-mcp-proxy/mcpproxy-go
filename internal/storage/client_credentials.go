@@ -221,9 +221,21 @@ func (m *Manager) MintClientCredentialWith(clientID, rawToken string, hmacKey []
 			if pendingBucket != nil && existing.PendingHash != "" {
 				_ = pendingBucket.Delete([]byte(existing.PendingHash))
 			}
-		} else if ob, obErr := getOAuthBindingTx(tx, clientID); obErr != nil {
+		}
+		ob, obErr := getOAuthBindingTx(tx, clientID)
+		if obErr != nil {
 			return obErr
-		} else if ob != nil {
+		}
+		if ob != nil {
+			// The logins already use a binding, and the mint rewrites it. The
+			// key record's copy wins, as everywhere on the request path.
+			prevPin, prevMode := ob.ProfilePin, ob.ProfileMode
+			if existing != nil {
+				prevPin, prevMode = existing.ProfilePin, existing.ProfileMode
+			}
+			facts.PinChanged, facts.ModeChanged = prevPin != pin, prevMode != mode
+		}
+		if existing == nil && ob != nil {
 			// A client with only browser logins: snapshot its binding so an
 			// aborted or undone connect can put it back on the OAuth entry
 			// (Spec 132 R4). With no OAuth entry nothing is read or written.
@@ -312,12 +324,18 @@ func (m *Manager) UpdateClientCredentialBinding(clientID, pin, mode string) (bef
 		if err := writeClientBindingOptsTx(tx, clientID, pin, mode, true); err != nil {
 			return err
 		}
+		if err := noteClientChangeTx(tx, clientID, &updated); err != nil {
+			return err
+		}
+		updated.ClientAudit.PinChanged = snapshot.ProfilePin != pin
+		updated.ClientAudit.ModeChanged = snapshot.ProfileMode != mode
 		before, after = &snapshot, &updated
 		return nil
 	})
 	if err != nil {
 		return nil, nil, err
 	}
+	after.CommittedAt = time.Now().UTC() // after the commit, under m.mu
 	return before, after, nil
 }
 
@@ -368,11 +386,9 @@ func (m *Manager) StageClientCredentialRotation(clientID, newRawToken string, hm
 			_ = pendingBucket.Delete([]byte(existing.PendingHash))
 		}
 
-		facts := clientAuditFacts(existing)
-		if facts.IDExplicit, err = stampClientAuditTx(tx, clientID, existing, false); err != nil {
+		if err := noteClientChangeTx(tx, clientID, existing); err != nil {
 			return err
 		}
-		existing.ClientAudit = facts
 
 		existing.PendingHash = pendingHash
 		existing.PendingPrefix = auth.TokenPrefix(newRawToken)
@@ -430,11 +446,9 @@ func (m *Manager) FinalizeClientCredentialRotation(clientID string) (*auth.Agent
 			return nil
 		}
 
-		facts := clientAuditFacts(existing)
-		if facts.IDExplicit, err = stampClientAuditTx(tx, clientID, existing, false); err != nil {
+		if err := noteClientChangeTx(tx, clientID, existing); err != nil {
 			return err
 		}
-		existing.ClientAudit = facts
 
 		pendingBucket := tx.Bucket([]byte(AgentTokenPendingBucket))
 		newHash := existing.PendingHash
@@ -504,6 +518,9 @@ func (m *Manager) RollbackClientCredentialRotation(clientID string) (*auth.Agent
 		if pendingBucket != nil {
 			_ = pendingBucket.Delete([]byte(existing.PendingHash))
 		}
+		if err := noteClientChangeTx(tx, clientID, existing); err != nil {
+			return err
+		}
 		existing.PendingHash = ""
 		existing.PendingPrefix = ""
 		existing.RotationStartedAt = nil
@@ -521,6 +538,7 @@ func (m *Manager) RollbackClientCredentialRotation(clientID string) (*auth.Agent
 	if err != nil {
 		return nil, err
 	}
+	result.CommittedAt = time.Now().UTC() // after the commit, under m.mu
 	return result, nil
 }
 
@@ -606,11 +624,9 @@ func (m *Manager) forgetClientCredential(clientID string, restorePrior bool) (*a
 		if tok == nil || tok.Kind != auth.KindClient {
 			return ErrClientCredentialNotFound
 		}
-		facts := clientAuditFacts(tok)
-		if facts.IDExplicit, err = stampClientAuditTx(tx, clientID, tok, false); err != nil {
+		if err := noteClientChangeTx(tx, clientID, tok); err != nil {
 			return err
 		}
-		tok.ClientAudit = facts
 		markRevoked(tok, time.Now())
 		priorPin, priorMode := tok.PriorProfilePin, tok.PriorProfileMode
 		tok.PriorProfilePin, tok.PriorProfileMode = "", ""

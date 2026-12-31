@@ -155,6 +155,10 @@ type AdminTarget struct {
 	withheldName bool
 	ref          string
 	ownerUserID  string
+	// grantID, or authorizationID while the sign-in is not exchanged, is a login
+	// target's own id; name and ref are its client's.
+	grantID         string
+	authorizationID string
 }
 
 // AgentTokenTarget names an agent token by its name, its stable audit ref and,
@@ -170,17 +174,34 @@ func ClientTarget(id, ref string, idExplicit bool) AdminTarget {
 	return AdminTarget{kind: "client", name: id, ref: ref, withheldName: !idExplicit}
 }
 
+// LoginTarget names one stored browser login by its grant id and its client,
+// whose id is shown under the same rule as in ClientTarget.
+func LoginTarget(grantID, clientID, clientRef string, idExplicit bool) AdminTarget {
+	return AdminTarget{kind: "login", grantID: grantID, name: clientID, ref: clientRef, withheldName: !idExplicit}
+}
+
+// AuthorizationTarget names a browser sign-in that has no grant yet by its
+// authorization id. clientRef is empty when no client was resolved; otherwise
+// the client is shown under the same rule as in ClientTarget.
+func AuthorizationTarget(authorizationID, clientID, clientRef string, idExplicit bool) AdminTarget {
+	return AdminTarget{kind: "login", authorizationID: authorizationID, name: clientID, ref: clientRef, withheldName: !idExplicit}
+}
+
 // IsZero reports whether no target was set.
 func (t AdminTarget) IsZero() bool { return t.kind == "" }
 
 func (t AdminTarget) build() (map[string]interface{}, error) {
 	switch t.kind {
-	case "agent_token", "client":
+	case "agent_token", "client", "login":
 	default:
 		return nil, fmt.Errorf("audit.NewAdminAction: unsupported target kind %q", t.kind)
 	}
-	if !validRef(t.ref) {
+	noClient := t.authorizationID != "" && t.name == "" && t.ref == ""
+	if !noClient && !validRef(t.ref) {
 		return nil, fmt.Errorf("audit.NewAdminAction: target %s requires a valid ref", t.kind)
+	}
+	if t.kind == "login" {
+		return t.buildLogin()
 	}
 	m := map[string]interface{}{"kind": t.kind, "ref": t.ref}
 	if name, ok := renderLabel(t.name); ok && !t.withheldName {
@@ -194,6 +215,29 @@ func (t AdminTarget) build() (map[string]interface{}, error) {
 			return nil, fmt.Errorf("audit.NewAdminAction: owner_user_id is not a label")
 		}
 		m["owner_user_id"] = owner
+	}
+	return m, nil
+}
+
+func (t AdminTarget) buildLogin() (map[string]interface{}, error) {
+	// The id joins the line to other records: it is whole or the line is
+	// rejected, never masked or cut.
+	key, id := "grant_id", t.grantID
+	if t.authorizationID != "" {
+		key, id = "authorization_id", t.authorizationID
+	}
+	if !validGrantID(id) {
+		return nil, fmt.Errorf("audit.NewAdminAction: a login target requires a plain %s", key)
+	}
+	m := map[string]interface{}{"kind": "login", key: id}
+	if t.ref == "" {
+		return m, nil // an authorization with no resolved client
+	}
+	m["client_ref"] = t.ref
+	if id, ok := renderLabel(t.name); ok && !t.withheldName {
+		m["client_id"] = id
+	} else {
+		m["client_id_withheld"] = true
 	}
 	return m, nil
 }
@@ -319,6 +363,16 @@ func NewAdminAction(in AdminActionInput) (Line, error) {
 	}
 	if strings.HasPrefix(in.Action, "client.") && in.Target.kind != "client" {
 		return Line{}, fmt.Errorf("audit.NewAdminAction: %s requires a client target", in.Action)
+	}
+	if in.Action == ActionLoginRevoke != (in.Target.grantID != "") {
+		return Line{}, fmt.Errorf("audit.NewAdminAction: %s does not take a %s target", in.Action, in.Target.kind)
+	}
+	decision := in.Action == ActionLoginApprove || in.Action == ActionLoginDeny || in.Action == ActionLoginCancel
+	if decision != (in.Target.authorizationID != "") {
+		return Line{}, fmt.Errorf("audit.NewAdminAction: %s does not take a %s target", in.Action, in.Target.kind)
+	}
+	if decision && in.Action != ActionLoginDeny && in.Target.ref == "" {
+		return Line{}, fmt.Errorf("audit.NewAdminAction: %s requires the client it was approved for", in.Action)
 	}
 	if err := checkRequiredPrefixes(in.Action, in.Changes); err != nil {
 		return Line{}, err

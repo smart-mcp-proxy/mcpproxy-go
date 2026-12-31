@@ -151,6 +151,7 @@ func TestPolicyProposals_CapAndPrune(t *testing.T) {
 	g := newSlice3Rig(t)
 	sm := g.rt.StorageManager()
 	now := time.Now().UTC()
+	grantPropose(t, g, "ro")
 	for i := 0; i < PolicyProposalsPendingCap; i++ {
 		require.NoError(t, sm.PutPolicyProposal(&storage.PolicyProposal{
 			ID: fmt.Sprintf("pp-fill%04d", i), Base: headRev(g), State: PolicyProposalPending, Created: now,
@@ -163,7 +164,6 @@ func TestPolicyProposals_CapAndPrune(t *testing.T) {
 	require.NoError(t, sm.PutPolicyProposal(&storage.PolicyProposal{
 		ID: "pp-recent", State: PolicyProposalRejected, Created: now.AddDate(0, 0, -10), Closed: now.AddDate(0, 0, -5),
 	}))
-	grantPropose(t, g, "ro")
 	_, err := submitOps(g, proposerCaller("ro", "token:agent@1"), PolicySourceREST, headRev(g), allowOp("ro", "w", "a:*"))
 	assert.True(t, errors.Is(err, ErrProposalCapReached), "%v", err)
 
@@ -189,4 +189,34 @@ func TestPolicyProposals_ProposerSeesOnlyItsOps(t *testing.T) {
 		assert.Equal(t, policy.ChangeRule, c.Kind)
 	}
 	assert.NotContains(t, fmt.Sprint(got), "secret-rule")
+}
+
+// Issue #2271: pending proposals made on an older revision are stale. They do
+// not use up the cap, and a rebase, which makes one pending again, obeys it.
+func TestPolicyProposals_StaleOnesDoNotUseUpTheCap(t *testing.T) {
+	g := newSlice3Rig(t)
+	sm := g.rt.StorageManager()
+	grantPropose(t, g, "ro")
+	me := proposerCaller("ro", "token:agent@1")
+	first := proposeWidening(t, g, me, "w0")
+	now := time.Now().UTC()
+	fill := func(prefix string, n int) {
+		for i := 0; i < n; i++ {
+			require.NoError(t, sm.PutPolicyProposal(&storage.PolicyProposal{
+				ID: fmt.Sprintf("pp-%s%04d", prefix, i), Base: headRev(g), State: PolicyProposalPending, Created: now,
+			}))
+		}
+	}
+	fill("old", PolicyProposalsPendingCap-1)
+	_, err := submitOps(g, adminCaller(), PolicySourceREST, headRev(g), allowOp("ro", "admin-rule", "a:*"))
+	require.NoError(t, err)
+
+	proposeWidening(t, g, me, "w1") // the head moved: nothing else is pending
+	old, err := sm.GetPolicyProposal("pp-old0000")
+	require.NoError(t, err)
+	assert.Equal(t, PolicyProposalStale, old.State)
+
+	fill("new", PolicyProposalsPendingCap-1)
+	_, err = g.rt.RebasePolicyProposal(context.Background(), adminCaller(), PolicySourceREST, first.ID)
+	assert.True(t, errors.Is(err, ErrProposalCapReached), "%v", err)
 }

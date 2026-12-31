@@ -61,6 +61,14 @@ type ClientAuditFacts struct {
 	PriorPendingPrefix string
 	// PriorRotationStartedAt is when the staged rotation it replaced began.
 	PriorRotationStartedAt *time.Time
-	// PriorRevoked is whether the record was already revoked.
+	// PriorRevoked is whether the record was already revoked, or absent.
 	PriorRevoked bool
+	// Logins is how many browser logins a forget deleted, and BindingDeleted
+	// whether it deleted the logins' stored binding.
+	Logins         int
+	BindingDeleted bool
+	// PinChanged and ModeChanged are whether the transaction changed the
+	// client's effective profile binding. A new client has none before.
+	PinChanged  bool
+	ModeChanged bool
 }

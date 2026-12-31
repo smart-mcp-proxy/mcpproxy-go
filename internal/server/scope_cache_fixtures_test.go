@@ -524,8 +524,9 @@ func TestScopeCacheFixture_EmptyGrantAgentIsDenyAllOnRedemption(t *testing.T) {
 			require.Equal(t, cache.CallerKindAgent, stamp.CallerKind)
 			require.Empty(t, stamp.AllowedServers)
 			key := strings.Repeat("e", 63) + map[bool]string{true: "0", false: "1"}[grant.allowed == nil]
-			require.NoError(t, proxy.cacheManager.StoreAs(key, "retrieve_tools",
-				map[string]interface{}{"query": "manage"}, `[{"name":"SENTINEL_EMPTY_GRANT"}]`, "", 1, stamp))
+			require.NoError(t, proxy.cacheManager.StorePage(key, "retrieve_tools",
+				map[string]interface{}{"query": "manage"}, `[{"name":"SENTINEL_EMPTY_GRANT"}]`, "", 1, stamp, "", "",
+				&cache.PageInfo{Type: "retrieve_tools_compact"}))
 			absentKey := strings.Repeat("f", 64)
 
 			// Control: an administrator redeems it (kind first), so the

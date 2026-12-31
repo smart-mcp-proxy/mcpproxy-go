@@ -47,7 +47,7 @@ type ClientsService struct {
 
 	// cancelLogins cancels a client's pending and approved browser sign-in
 	// requests (Spec 132). Called under mu after a revoke or forget.
-	cancelLogins func(clientID string)
+	cancelLogins func(clientID string) []AdminRecord
 
 	// upgrade is the connect port behind the admin-key upgrade, observe the
 	// sink for on-demand credential classifications (Spec 108-f).
@@ -564,15 +564,18 @@ func (s *ClientsService) SetBinding(ctx context.Context, a Actor, clientID, prof
 	if !auth.ValidClientID(clientID) {
 		return nil, &ValidationError{Field: "id", Message: fmt.Sprintf("invalid client id %q", clientID)}
 	}
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.connectInFlight(clientID) {
 		return nil, &ConnectInProgressError{ClientID: clientID}
 	}
-	return s.setBindingLocked(ctx, a, clientID, profileName, modeArg)
+	return s.setBindingLocked(ctx, a, clientID, profileName, modeArg, &out)
 }
 
-func (s *ClientsService) setBindingLocked(ctx context.Context, a Actor, clientID, profileName string, modeArg *string) (*ClientCredentialView, error) {
+func (s *ClientsService) setBindingLocked(ctx context.Context, a Actor, clientID, profileName string, modeArg *string, out *adminOutbox) (*ClientCredentialView, error) {
 	all, err := s.records()
 	if err != nil {
 		return nil, err
@@ -583,7 +586,7 @@ func (s *ClientsService) setBindingLocked(ctx context.Context, a Actor, clientID
 	if state := s.stateOf(rec); state != profile.CredentialStateClient {
 		// Spec 132: a client with browser logins and no active API key is
 		// still a client; its binding changes through the one binding writer.
-		if v, handled, err := s.setOAuthBindingLocked(ctx, a, all, rec, clientID, profileName, modeArg); handled {
+		if v, handled, err := s.setOAuthBindingLocked(ctx, a, all, rec, clientID, profileName, modeArg, out); handled {
 			return v, err
 		}
 		return nil, &NoClientCredentialError{ClientID: clientID, State: state}
@@ -610,6 +613,7 @@ func (s *ClientsService) setBindingLocked(ctx context.Context, a Actor, clientID
 		}
 		return nil, err
 	}
+	s.recordClientBind(out, after)
 	change, diff := bindingChange(before, after)
 	s.writeChange(ctx, a, changeRecord{
 		change: change, profile: after.ProfilePin, previousProfile: before.ProfilePin,
@@ -632,6 +636,9 @@ type Skipped struct {
 // with the same code the single operation returns, the others are moved and
 // each writes its own record.
 func (s *ClientsService) BulkAssign(ctx context.Context, a Actor, from, to string, modeArg *string) (moved []string, skipped []Skipped, err error) {
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all, err := s.records()
@@ -652,7 +659,7 @@ func (s *ClientsService) BulkAssign(ctx context.Context, a Actor, from, to strin
 			skipped = append(skipped, skipReason(id, &ConnectInProgressError{ClientID: id}))
 			continue
 		}
-		if _, err := s.setBindingLocked(ctx, a, id, to, modeArg); err != nil {
+		if _, err := s.setBindingLocked(ctx, a, id, to, modeArg, &out); err != nil {
 			skipped = append(skipped, skipReason(id, err))
 			continue
 		}
@@ -744,27 +751,27 @@ func (s *ClientsService) forget(ctx context.Context, a Actor, clientID string, d
 	if !auth.ValidClientID(clientID) {
 		return nil, &ValidationError{Field: "id", Message: fmt.Sprintf("invalid client id %q", clientID)}
 	}
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.forgetLocked(ctx, a, clientID, diff)
+	return s.forgetLockedChange(ctx, a, clientID, diff, false, profile.ChangeForget, &out)
 }
 
-func (s *ClientsService) forgetLocked(ctx context.Context, a Actor, clientID string, diff map[string]interface{}) (*ClientCredentialView, error) {
-	return s.forgetLockedOpt(ctx, a, clientID, diff, false)
-}
-
-// forgetLockedOpt is forgetLocked; restorePrior rolls the tombstone's binding
-// back to the one the revoked record replaced (an undone connect).
+// forgetLockedOpt is a forget under the caller's lock; restorePrior rolls the
+// tombstone's binding back to the one the revoked record replaced (an undone
+// connect, whose audit lines are not written yet: pending in the registry).
 func (s *ClientsService) forgetLockedOpt(ctx context.Context, a Actor, clientID string, diff map[string]interface{}, restorePrior bool) (*ClientCredentialView, error) {
-	return s.forgetLockedChange(ctx, a, clientID, diff, restorePrior, profile.ChangeForget)
+	return s.forgetLockedChange(ctx, a, clientID, diff, restorePrior, profile.ChangeForget, nil)
 }
 
 // forgetLockedChange is forgetLockedOpt with the record kind: `forget` for the
 // Clients page and connect undo, `revoke` for the credentials service (Spec
 // 115 D7). Either way it publishes the credentials.changed invalidation
 // (closing G6).
-func (s *ClientsService) forgetLockedChange(ctx context.Context, a Actor, clientID string, diff map[string]interface{}, restorePrior bool, change profile.ChangeKind) (*ClientCredentialView, error) {
-	revoked, err := s.forgetRecordLocked(ctx, a, clientID, diff, restorePrior, change)
+func (s *ClientsService) forgetLockedChange(ctx context.Context, a Actor, clientID string, diff map[string]interface{}, restorePrior bool, change profile.ChangeKind, out *adminOutbox) (*ClientCredentialView, error) {
+	revoked, err := s.forgetRecordLocked(ctx, a, clientID, diff, restorePrior, change, out)
 	if err != nil {
 		return nil, err
 	}
@@ -773,12 +780,13 @@ func (s *ClientsService) forgetLockedChange(ctx context.Context, a Actor, client
 
 // forgetRecordLocked is forgetLockedChange returning the committed revoked
 // record, so the credentials service projects its view without a re-read.
-func (s *ClientsService) forgetRecordLocked(ctx context.Context, a Actor, clientID string, diff map[string]interface{}, restorePrior bool, change profile.ChangeKind) (*auth.AgentToken, error) {
+func (s *ClientsService) forgetRecordLocked(ctx context.Context, a Actor, clientID string, diff map[string]interface{}, restorePrior bool, change profile.ChangeKind, out *adminOutbox) (*auth.AgentToken, error) {
 	// Cancel the client's pending and approved sign-in requests FIRST, under the
 	// mutex the token exchange commits under, and whatever the storage call
 	// below answers: a client with nothing stored yet (no_client_credential)
 	// must not keep an approved first login alive (Spec 132 R15).
-	s.cancelLoginRequests(clientID)
+	s.cancelLoginRequests(clientID, out)
+	var revokedLogins []storage.RevokedLogin
 	forget := s.store.ForgetClientCredential
 	if restorePrior {
 		forget = s.store.ForgetClientCredentialRestoringPrior
@@ -800,7 +808,7 @@ func (s *ClientsService) forgetRecordLocked(ctx context.Context, a Actor, client
 		if hasLogins {
 			// Spec 132: forget deletes the client's browser logins, revoke
 			// marks them revoked; both cover the API key exactly as before.
-			forget = s.oauthForgetFunc(o, change)
+			forget = s.oauthForgetFunc(o, change, &revokedLogins)
 		}
 	}
 	// The restore path rewrites the revoked record's binding, so capture the
@@ -827,6 +835,16 @@ func (s *ClientsService) forgetRecordLocked(ctx context.Context, a Actor, client
 		change: change, profile: heldPin, previousProfile: heldPin,
 		clientID: clientID, tokenName: revoked.Name, diff: diff,
 	})
+	switch {
+	case out == nil:
+	case change == profile.ChangeRevoke:
+		s.recordClientKeyRevoke(out, revoked)
+		for i := range revokedLogins {
+			recordLoginRevoke(out, &revokedLogins[i])
+		}
+	default:
+		s.recordClientForget(out, revoked)
+	}
 	// Live MCP sessions and streams are not terminated here: a revoked login is
 	// refused on its next request, which the HTTP layer enforces per request.
 	if s.publish != nil {
@@ -892,8 +910,7 @@ func (s *ClientsService) FinalizeRotation(ctx context.Context, a Actor, clientID
 }
 
 // finalizeLocked promotes the staged secret. out collects its audit record; nil
-// for the callers whose lines are not written yet (Connect and the reconciler,
-// pending in the door registry).
+// for Connect, whose lines are not written yet (pending in the door registry).
 func (s *ClientsService) finalizeLocked(ctx context.Context, a Actor, clientID string, out *adminOutbox) (*ClientCredentialView, error) {
 	all, err := s.records()
 	if err != nil {
@@ -926,7 +943,8 @@ func (s *ClientsService) finalizeLocked(ctx context.Context, a Actor, clientID s
 	return s.view(final), nil
 }
 
-func (s *ClientsService) rollbackLocked(ctx context.Context, a Actor, clientID string) error {
+// rollbackLocked drops the staged secret; out is as for finalizeLocked.
+func (s *ClientsService) rollbackLocked(ctx context.Context, a Actor, clientID string, out *adminOutbox) error {
 	all, err := s.records()
 	if err != nil {
 		return err
@@ -947,6 +965,9 @@ func (s *ClientsService) rollbackLocked(ctx context.Context, a Actor, clientID s
 			"outcome": profile.RotationRolledBack, "old_token_prefix": kept.TokenPrefix, "new_token_prefix": dropped,
 		},
 	})
+	if out != nil {
+		s.recordClientRotateRollback(out, kept)
+	}
 	return nil
 }
 

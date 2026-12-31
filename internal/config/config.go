@@ -3275,12 +3275,17 @@ func (c *Config) validateDetailedCore() []ValidationError {
 					Message: "command is required for stdio protocol",
 				})
 			}
-			// Validate working directory exists if specified
+			// Validate working directory exists and is a directory if specified
 			if server.WorkingDir != "" {
-				if _, err := os.Stat(server.WorkingDir); os.IsNotExist(err) {
+				if info, err := os.Stat(server.WorkingDir); os.IsNotExist(err) {
 					errors = append(errors, ValidationError{
 						Field:   fieldPrefix + ".working_dir",
 						Message: fmt.Sprintf("directory does not exist: %s", server.WorkingDir),
+					})
+				} else if err == nil && !info.IsDir() {
+					errors = append(errors, ValidationError{
+						Field:   fieldPrefix + ".working_dir",
+						Message: fmt.Sprintf("working_dir is not a directory: %s", server.WorkingDir),
 					})
 				}
 			}

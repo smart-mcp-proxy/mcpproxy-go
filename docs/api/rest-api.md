@@ -1863,6 +1863,8 @@ Revokes the client's credential. With `disconnect=true` a supported client's
 config entry is removed first, but the credential is revoked either way:
 revocation never waits for a file write. Response `{revoked, disconnected,
 disconnect_error?}`. No credential record: `409 no_client_credential`.
+Browser sign-ins of the client that are not completed yet are cancelled in every
+case, also when the answer is 409; the answer does not say whether there was one.
 
 #### POST /api/v1/clients/bulk-assign
 
@@ -2147,7 +2149,7 @@ Administrator only. Set or clear the blocked mark. A blocked skill is never offe
 
 ### Upstream instructions
 
-Spec 146. Administrator only: a scoped agent token gets `403` on every route and nothing is read. See [Server instructions are reviewed](../features/security-quarantine.md#server-instructions).
+Spec 146. Administrator only: a scoped agent token gets `403` on every route and nothing is read. For a server outside the token's reach the answer is the same `404` as for a server that does not exist. See [Server instructions are reviewed](../features/security-quarantine.md#server-instructions).
 
 #### GET /api/v1/servers/{id}/instructions
 

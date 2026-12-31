@@ -112,7 +112,9 @@ var oauthReadPathInventory = []string{
 	"internal/oauth/persistent_token_store.go:PersistentTokenStore.GetToken",
 	"internal/oauth/persistent_token_store.go:PersistentTokenStore.loadRecord",
 	"internal/oauth/refresh_manager.go:RefreshManager.lookupToken",
-	"internal/runtime/runtime.go:Runtime.GetAllServers",
+	// GetAllServers' read, moved into the shared health computation: an
+	// undecryptable row still becomes the coded error and the health detail.
+	"internal/runtime/server_health.go:Runtime.serverHealth",
 	"internal/upstream/core/client.go:Client.RefreshOAuthTokenDirect",
 	// GH #2193: an undecryptable row reads as "no stored token" here, but
 	// every manual login is refused on it first
