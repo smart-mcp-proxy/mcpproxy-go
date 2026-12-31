@@ -490,3 +490,19 @@ profiles:
 		}
 	}
 }
+
+// A candidate whose later operation fails leaves the document as it was.
+func TestApplyCandidate_FailureChangesNothing(t *testing.T) {
+	rules := []Rule{{ID: "deny-1", Effect: EffectDeny, Tools: []string{"a:*"}}}
+	doc := &Document{Profiles: map[string]Profile{"ro": {Rules: &rules}}}
+	err := ApplyCandidate(doc, Candidate{Ops: []CandidateOp{
+		{Op: OpRemove, Profile: "ro", ID: "deny-1"},
+		{Op: OpRemove, Profile: "ro", ID: "missing"},
+	}})
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if findRule(doc, "ro", "deny-1") == nil {
+		t.Error("the failed candidate removed deny-1")
+	}
+}
