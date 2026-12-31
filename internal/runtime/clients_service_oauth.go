@@ -28,7 +28,7 @@ type oauthClientStore interface {
 	GetOAuthClientBinding(clientID string) (*storage.OAuthClientBinding, error)
 	ListOAuthRegistrations() ([]storage.OAuthRegistration, error)
 	OAuthLoginEverUsed() (bool, error)
-	ForgetClient(clientID string) (*auth.AgentToken, error)
+	ForgetClientReport(clientID string) (revoked, audited *auth.AgentToken, err error)
 	RevokeClient(clientID string, now time.Time) (*auth.AgentToken, error)
 	RevokeClientAPIKey(clientID string) (*auth.AgentToken, error)
 	UpdateOAuthClientBinding(clientID, pin, mode string) (beforePin, beforeMode string, err error)
@@ -352,11 +352,13 @@ func (s *ClientsService) oauthForgetFunc(o oauthClientStore, change profile.Chan
 	return func(clientID string) (*auth.AgentToken, error) {
 		entry, _ := o.GetOAuthClientBinding(clientID)
 		var rec *auth.AgentToken
+		// What a client with no API key reports: no key was revoked.
+		noKey := &auth.AgentToken{ClientAudit: &auth.ClientAuditFacts{PriorRevoked: true}}
 		var err error
 		if change == profile.ChangeRevoke {
 			rec, err = o.RevokeClient(clientID, s.now().UTC())
 		} else {
-			rec, err = o.ForgetClient(clientID)
+			rec, noKey, err = o.ForgetClientReport(clientID)
 		}
 		if err != nil {
 			return nil, err
@@ -365,6 +367,7 @@ func (s *ClientsService) oauthForgetFunc(o oauthClientStore, change profile.Chan
 			standIn := &auth.AgentToken{
 				Name: auth.ClientTokenName(clientID), Kind: auth.KindClient, ClientID: clientID,
 				Revoked: true, ExpiresAt: time.Time{},
+				AuditRef: noKey.AuditRef, ClientAudit: noKey.ClientAudit, CommittedAt: noKey.CommittedAt,
 			}
 			if entry != nil {
 				standIn.ProfilePin, standIn.ProfileMode, standIn.DisplayName = entry.ProfilePin, entry.ProfileMode, entry.DisplayName

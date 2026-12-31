@@ -96,11 +96,44 @@ func (s *ClientsService) recordClientRotateRollback(out *adminOutbox, rec *auth.
 // recordClientKeyRevoke writes nothing when the transaction found the key
 // already revoked: only a committed false -> true is an effect.
 func (s *ClientsService) recordClientKeyRevoke(out *adminOutbox, rec *auth.AgentToken) {
-	var changes []audit.Change
+	if f := rec.ClientAudit; f != nil && f.PriorRevoked {
+		return
+	}
+	s.recordClientEffect(out, audit.ActionClientKeyRevoke, rec, keyRevokeChanges(rec))
+}
+
+// recordClientForget covers the key and the browser logins in one line. A
+// forget that found neither a live key nor a login writes nothing.
+func (s *ClientsService) recordClientForget(out *adminOutbox, rec *auth.AgentToken) {
+	changes := keyRevokeChanges(rec)
 	if f := rec.ClientAudit; f != nil {
-		if f.PriorRevoked {
+		if f.PriorRevoked && f.Logins == 0 && !f.BindingDeleted {
 			return
 		}
+		if f.Logins > 0 {
+			changes = append(changes, audit.Literal(audit.FieldLogins, audit.Count(f.Logins), audit.Count(0)))
+		}
+	}
+	s.recordClientEffect(out, audit.ActionClientForget, rec, changes)
+}
+
+// recordClientDelete is the permanent delete of the client's key record.
+func (s *ClientsService) recordClientDelete(out *adminOutbox, rec *auth.AgentToken) {
+	var changes []audit.Change
+	if rec.TokenPrefix != "" {
+		changes = append(changes, audit.Literal(audit.FieldTokenPrefix, audit.TokenPrefix(rec.TokenPrefix), nil))
+	}
+	if rec.PendingPrefix != "" {
+		changes = append(changes, audit.Literal(audit.FieldPendingTokenPrefix, audit.TokenPrefix(rec.PendingPrefix), nil))
+	}
+	s.recordClientEffect(out, audit.ActionTokenDelete, rec, changes)
+}
+
+// keyRevokeChanges is what revoking the API key changed; nothing when it was
+// already revoked.
+func keyRevokeChanges(rec *auth.AgentToken) []audit.Change {
+	var changes []audit.Change
+	if f := rec.ClientAudit; f != nil && !f.PriorRevoked {
 		changes = []audit.Change{
 			audit.Literal(audit.FieldTokenPrefix, audit.TokenPrefix(f.PriorPrefix), nil),
 			audit.Literal(audit.Path("revoked"), audit.Bool(false), audit.Bool(true)),
@@ -113,5 +146,5 @@ func (s *ClientsService) recordClientKeyRevoke(out *adminOutbox, rec *auth.Agent
 			changes = append(changes, audit.Literal(audit.Path("revoked_at"), nil, audit.Timestamp(*rec.RevokedAt)))
 		}
 	}
-	s.recordClientEffect(out, audit.ActionClientKeyRevoke, rec, changes)
+	return changes
 }

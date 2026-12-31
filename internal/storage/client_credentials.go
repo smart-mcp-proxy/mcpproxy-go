@@ -368,11 +368,9 @@ func (m *Manager) StageClientCredentialRotation(clientID, newRawToken string, hm
 			_ = pendingBucket.Delete([]byte(existing.PendingHash))
 		}
 
-		facts := clientAuditFacts(existing)
-		if facts.IDExplicit, err = stampClientAuditTx(tx, clientID, existing, false); err != nil {
+		if err := noteClientChangeTx(tx, clientID, existing); err != nil {
 			return err
 		}
-		existing.ClientAudit = facts
 
 		existing.PendingHash = pendingHash
 		existing.PendingPrefix = auth.TokenPrefix(newRawToken)
@@ -430,11 +428,9 @@ func (m *Manager) FinalizeClientCredentialRotation(clientID string) (*auth.Agent
 			return nil
 		}
 
-		facts := clientAuditFacts(existing)
-		if facts.IDExplicit, err = stampClientAuditTx(tx, clientID, existing, false); err != nil {
+		if err := noteClientChangeTx(tx, clientID, existing); err != nil {
 			return err
 		}
-		existing.ClientAudit = facts
 
 		pendingBucket := tx.Bucket([]byte(AgentTokenPendingBucket))
 		newHash := existing.PendingHash
@@ -504,11 +500,9 @@ func (m *Manager) RollbackClientCredentialRotation(clientID string) (*auth.Agent
 		if pendingBucket != nil {
 			_ = pendingBucket.Delete([]byte(existing.PendingHash))
 		}
-		facts := clientAuditFacts(existing)
-		if facts.IDExplicit, err = stampClientAuditTx(tx, clientID, existing, false); err != nil {
+		if err := noteClientChangeTx(tx, clientID, existing); err != nil {
 			return err
 		}
-		existing.ClientAudit = facts
 		existing.PendingHash = ""
 		existing.PendingPrefix = ""
 		existing.RotationStartedAt = nil
@@ -612,11 +606,9 @@ func (m *Manager) forgetClientCredential(clientID string, restorePrior bool) (*a
 		if tok == nil || tok.Kind != auth.KindClient {
 			return ErrClientCredentialNotFound
 		}
-		facts := clientAuditFacts(tok)
-		if facts.IDExplicit, err = stampClientAuditTx(tx, clientID, tok, false); err != nil {
+		if err := noteClientChangeTx(tx, clientID, tok); err != nil {
 			return err
 		}
-		tok.ClientAudit = facts
 		markRevoked(tok, time.Now())
 		priorPin, priorMode := tok.PriorProfilePin, tok.PriorProfileMode
 		tok.PriorProfilePin, tok.PriorProfileMode = "", ""

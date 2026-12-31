@@ -28,6 +28,10 @@ type clientAuditRecord struct {
 // the entry is created, and the caller passes it only for a client with no
 // other earlier trace.
 func stampClientAuditTx(tx *bbolt.Tx, clientID string, tok *auth.AgentToken, typed bool) (idExplicit bool, err error) {
+	if clientID == "" { // a malformed record: nothing to key an entry by
+		auth.EnsureAuditRef(tok)
+		return false, nil
+	}
 	b, err := tx.CreateBucketIfNotExists([]byte(ClientAuditBucket))
 	if err != nil {
 		return false, fmt.Errorf("failed to create %s bucket: %w", ClientAuditBucket, err)
@@ -57,4 +61,16 @@ func stampClientAuditTx(tx *bbolt.Tx, clientID string, tok *auth.AgentToken, typ
 		return false, err
 	}
 	return rec.IDExplicit, b.Put([]byte(clientID), data)
+}
+
+// noteClientChangeTx records on tok what the transaction read, with the
+// client's stable ref. Call it before changing tok.
+func noteClientChangeTx(tx *bbolt.Tx, clientID string, tok *auth.AgentToken) error {
+	facts := clientAuditFacts(tok)
+	var err error
+	if facts.IDExplicit, err = stampClientAuditTx(tx, clientID, tok, false); err != nil {
+		return err
+	}
+	tok.ClientAudit = facts
+	return nil
 }

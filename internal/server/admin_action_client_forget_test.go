@@ -1,0 +1,111 @@
+//go:build !server
+
+package server
+
+// Spec 133 PR-1b: forgetting a client, revoking all of it, and the legacy
+// token-name doors on a client-<id> record.
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/mark3labs/mcp-go/client"
+	"github.com/mark3labs/mcp-go/client/transport"
+	"github.com/stretchr/testify/require"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+)
+
+// useTempHome keeps the connect doors away from the developer's own client
+// config files.
+func useTempHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	return home
+}
+
+func TestAdminActionDoors_ForgetAndRevokeClient(t *testing.T) {
+	home := useTempHome(t)
+	e := newAdminE2E(t)
+	seen := 0
+	mint := func(id string) (prefix, ref string) {
+		t.Helper()
+		code, body := e.rest(http.MethodPost, "/api/v1/clients", "", map[string]any{"id": id, "profile": "ro"})
+		require.Less(t, code, 300, string(body))
+		lines := e.adminLines(&seen)
+		require.Len(t, lines, 1)
+		return auth.TokenPrefix(responseCredential(t, body)), lines[0]["target"].(map[string]interface{})["ref"].(string)
+	}
+	one := func(action, id, ref, prefix string) map[string]interface{} {
+		t.Helper()
+		lines := e.adminLines(&seen)
+		require.Len(t, lines, 1, action)
+		require.Equal(t, action, lines[0]["action"])
+		require.Equal(t, map[string]interface{}{"kind": "client", "name": id, "ref": ref}, lines[0]["target"])
+		require.Equal(t, prefix, auditChanges(lines[0])["/token_prefix"]["before"])
+		return lines[0]
+	}
+
+	prefix, ref := mint("dev-laptop")
+	code, body := e.rest(http.MethodDelete, "/api/v1/clients/dev-laptop", "req-f1", nil)
+	require.Less(t, code, 300, string(body))
+	l := one("client.forget", "dev-laptop", ref, prefix)
+	require.Equal(t, "req-f1", l["request_id"])
+	require.Equal(t, true, auditChanges(l)["/revoked"]["after"])
+	require.NotContains(t, auditChanges(l), "/logins", "it had no browser login")
+	_, _ = e.rest(http.MethodDelete, "/api/v1/clients/dev-laptop", "", nil)
+	require.Empty(t, e.adminLines(&seen), "forgetting a forgotten client changes nothing")
+
+	// Disconnecting a supported client forgets it too. Connect mints its key;
+	// mint it in storage here, without writing a config file.
+	raw, err := auth.GenerateClientToken()
+	require.NoError(t, err)
+	cur, err := e.env.proxyServer.runtime.StorageManager().MintClientCredentialWith("cursor", raw,
+		[]byte("0123456789abcdef0123456789abcdef"), storage.ClientMintOptions{
+			Mode: auth.ProfileModeLocked, Pin: "ro", ExpiresAt: adminClientExpiry(), IDTyped: true})
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".cursor"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".cursor", "mcp.json"),
+		[]byte(`{"mcpServers":{"mcpproxy":{"url":"`+e.base+`/mcp"}}}`), 0o600))
+	code, body = e.rest(http.MethodDelete, "/api/v1/connect/cursor", "req-f2", nil)
+	require.Less(t, code, 300, string(body))
+	l = one("client.forget", "cursor", cur.AuditRef, auth.TokenPrefix(raw))
+	require.Equal(t, "req-f2", l["request_id"])
+
+	// The legacy token-name doors act on the client's record.
+	prefix, ref = mint("legacy-door")
+	code, body = e.rest(http.MethodDelete, "/api/v1/tokens/client-legacy-door", "", nil)
+	require.Less(t, code, 300, string(body))
+	one("client.key_revoke", "legacy-door", ref, prefix)
+	code, _ = e.rest(http.MethodDelete, "/api/v1/tokens/client-legacy-door", "", nil)
+	require.Less(t, code, 300)
+	require.Empty(t, e.adminLines(&seen), "already revoked")
+	code, body = e.rest(http.MethodDelete, "/api/v1/tokens/client-legacy-door/permanent", "", nil)
+	require.Less(t, code, 300, string(body))
+	one("token.delete", "legacy-door", ref, prefix)
+
+	// MCP credentials revoke with client.
+	prefix, ref = mint("worker-box")
+	tr, err := transport.NewStreamableHTTP(e.base+"/mcp", transport.WithHTTPHeaders(map[string]string{"X-API-Key": adminE2EAPIKey}))
+	require.NoError(t, err)
+	c := client.NewClient(tr)
+	e.env.ConnectClient(c)
+	t.Cleanup(func() { _ = c.Close() })
+	for i := 0; i < 2; i++ {
+		res, err := c.CallTool(context.Background(), callReq("credentials", map[string]any{"operation": "revoke", "client": "worker-box"}))
+		require.NoError(t, err)
+		require.False(t, res.IsError, getToolResultText(res))
+		if i == 0 {
+			l := one("client.key_revoke", "worker-box", ref, prefix)
+			require.Equal(t, "mcp", l["source"])
+		} else {
+			require.Empty(t, e.adminLines(&seen), "a retried revoke writes nothing")
+		}
+	}
+}

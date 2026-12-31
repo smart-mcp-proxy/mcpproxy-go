@@ -276,7 +276,9 @@ The API keys of clients are recorded too, except where Connect changes them (Spe
 | `client.rotate_stage` | `POST /api/v1/clients/{client}/rotate` and `mcpproxy client rotate`, for a custom client | `/pending_token_prefix` (after; also before when an earlier staged key was replaced) and `/rotation_started_at` (after; also before when it replaced an earlier staged rotation). Both keys work from this moment |
 | `client.rotate_finalize` | `POST /api/v1/clients/{client}/rotate/finalize`, `mcpproxy client rotate --finalize` | `/token_prefix` before and after |
 | `client.rotate_rollback` | only the proxy itself (below) | `/pending_token_prefix` and `/rotation_started_at` (before): the staged key was dropped, the active one keeps working |
-| `client.key_revoke` | `DELETE /api/v1/clients/{client}/api-key` | `/token_prefix` (before), `/revoked` (`false` → `true`), `/revoked_at` (after), and `/pending_token_prefix` (before) when a staged key stopped working too |
+| `client.key_revoke` | `DELETE /api/v1/clients/{client}/api-key`, MCP `credentials revoke` with `client`, and `DELETE /api/v1/tokens/client-<id>` | `/token_prefix` (before), `/revoked` (`false` → `true`), `/revoked_at` (after), and `/pending_token_prefix` (before) when a staged key stopped working too |
+| `client.forget` | `DELETE /api/v1/clients/{client}`, `mcpproxy client forget`, and `DELETE /api/v1/connect/{client}` when it cuts the client off | the same entries as `client.key_revoke` when a live key was revoked, and `/logins` (`n` → `0`) when browser logins were deleted; the deleted logins get no line of their own |
+| `token.delete` | `DELETE /api/v1/tokens/client-<id>/permanent` | `/token_prefix` (before), and `/pending_token_prefix` (before) when a key was staged |
 
 The `ref` belongs to the client, not to one key, so it stays the same when the key
 is rotated, revoked or issued again. The client id is shown only when the proxy
@@ -296,7 +298,9 @@ that led to it; at startup it has `trigger: startup` and no `request_id`.
 
 Not recorded yet: the steps of Connect, including rotations of a supported client;
 a rotation an offline `mcpproxy connect` resolves; a binding that issuing a key
-changes (`client.bind`); and forgetting a client.
+changes (`client.bind`); an offline `mcpproxy disconnect`; and browser logins. So a
+client-wide revoke records the key it revoked, but not yet the logins it revoked
+with it.
 
 Browser logins, keyring secrets and Connect (the rest of the
 priority-1 list), approvals (priority 2) and config changes (priority 3) follow
@@ -304,7 +308,7 @@ in later slices; the full action list is already part of the schema's closed
 `action` enum. A stored client-credential record (kind `client`) reached through
 the token doors — `DELETE /api/v1/tokens/client-<id>` and
 `DELETE /api/v1/tokens/client-<id>/permanent` (and `mcpproxy token revoke|delete
-client-<id>`) — writes no line yet; its `client` lines follow in a later part. What decides this is the stored kind, not the name: an agent token that
+client-<id>`) — is recorded with a `client` target (above). What decides this is the stored kind, not the name: an agent token that
 happens to be named `client-…` (one created before the prefix was reserved) is
 revoked and deleted with ordinary `token.revoke` / `token.delete` lines.
 

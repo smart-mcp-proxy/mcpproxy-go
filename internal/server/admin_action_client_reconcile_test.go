@@ -71,6 +71,7 @@ func requireInternalLine(t *testing.T, l map[string]interface{}, action, trigger
 }
 
 func TestAdminActionDoors_ReconcileSupportedClient(t *testing.T) {
+	useTempHome(t)
 	e := newAdminE2E(t)
 	seen := 0
 	svc := e.env.proxyServer.runtime.ClientsService()
