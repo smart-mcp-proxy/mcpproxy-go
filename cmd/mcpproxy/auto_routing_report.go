@@ -194,10 +194,10 @@ func candidateText(c autoroute.Candidate) string {
 
 // redactConfigError is a validation error as it may be shown: it can quote a
 // value of the file.
-func redactConfigError(err error, cfg *config.Config) string {
+func redactConfigError(err error, apiKey string) string {
 	text := redactDoctorString(err.Error())
-	if cfg.APIKey != "" {
-		text = strings.ReplaceAll(text, cfg.APIKey, doctorRedactionMask)
+	if apiKey != "" {
+		text = strings.ReplaceAll(text, apiKey, doctorRedactionMask)
 	}
 	return text
 }
