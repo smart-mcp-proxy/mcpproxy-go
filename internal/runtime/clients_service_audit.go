@@ -79,6 +79,20 @@ func (s *ClientsService) recordClientRotateFinalize(out *adminOutbox, rec *auth.
 	s.recordClientEffect(out, audit.ActionClientRotateFinalize, rec, changes)
 }
 
+// recordClientRotateRollback names only the dropped key: the active one keeps
+// working. A rollback that found nothing staged writes nothing.
+func (s *ClientsService) recordClientRotateRollback(out *adminOutbox, rec *auth.AgentToken) {
+	f := rec.ClientAudit
+	if f == nil || f.PriorPendingPrefix == "" {
+		return
+	}
+	changes := []audit.Change{audit.Literal(audit.FieldPendingTokenPrefix, audit.TokenPrefix(f.PriorPendingPrefix), nil)}
+	if f.PriorRotationStartedAt != nil {
+		changes = append(changes, audit.Literal(audit.Path("rotation_started_at"), audit.Timestamp(*f.PriorRotationStartedAt), nil))
+	}
+	s.recordClientEffect(out, audit.ActionClientRotateRollback, rec, changes)
+}
+
 // recordClientKeyRevoke writes nothing when the transaction found the key
 // already revoked: only a committed false -> true is an effect.
 func (s *ClientsService) recordClientKeyRevoke(out *adminOutbox, rec *auth.AgentToken) {

@@ -504,6 +504,11 @@ func (m *Manager) RollbackClientCredentialRotation(clientID string) (*auth.Agent
 		if pendingBucket != nil {
 			_ = pendingBucket.Delete([]byte(existing.PendingHash))
 		}
+		facts := clientAuditFacts(existing)
+		if facts.IDExplicit, err = stampClientAuditTx(tx, clientID, existing, false); err != nil {
+			return err
+		}
+		existing.ClientAudit = facts
 		existing.PendingHash = ""
 		existing.PendingPrefix = ""
 		existing.RotationStartedAt = nil
@@ -521,6 +526,7 @@ func (m *Manager) RollbackClientCredentialRotation(clientID string) (*auth.Agent
 	if err != nil {
 		return nil, err
 	}
+	result.CommittedAt = time.Now().UTC() // after the commit, under m.mu
 	return result, nil
 }
 

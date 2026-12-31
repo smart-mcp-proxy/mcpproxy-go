@@ -892,8 +892,7 @@ func (s *ClientsService) FinalizeRotation(ctx context.Context, a Actor, clientID
 }
 
 // finalizeLocked promotes the staged secret. out collects its audit record; nil
-// for the callers whose lines are not written yet (Connect and the reconciler,
-// pending in the door registry).
+// for Connect, whose lines are not written yet (pending in the door registry).
 func (s *ClientsService) finalizeLocked(ctx context.Context, a Actor, clientID string, out *adminOutbox) (*ClientCredentialView, error) {
 	all, err := s.records()
 	if err != nil {
@@ -926,7 +925,8 @@ func (s *ClientsService) finalizeLocked(ctx context.Context, a Actor, clientID s
 	return s.view(final), nil
 }
 
-func (s *ClientsService) rollbackLocked(ctx context.Context, a Actor, clientID string) error {
+// rollbackLocked drops the staged secret; out is as for finalizeLocked.
+func (s *ClientsService) rollbackLocked(ctx context.Context, a Actor, clientID string, out *adminOutbox) error {
 	all, err := s.records()
 	if err != nil {
 		return err
@@ -947,6 +947,9 @@ func (s *ClientsService) rollbackLocked(ctx context.Context, a Actor, clientID s
 			"outcome": profile.RotationRolledBack, "old_token_prefix": kept.TokenPrefix, "new_token_prefix": dropped,
 		},
 	})
+	if out != nil {
+		s.recordClientRotateRollback(out, kept)
+	}
 	return nil
 }
 

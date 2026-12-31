@@ -112,9 +112,19 @@ func agentTokenTarget(name, ref, ownerUserID string) audit.AdminTarget {
 
 // adminOutbox collects the records a locked section commits, for writing
 // after the lock is released.
-type adminOutbox struct{ recs []AdminRecord }
+type adminOutbox struct {
+	recs []AdminRecord
+	// decider attributes every record to the proxy instead of the request's
+	// caller; nil for changes the caller asked for.
+	decider *Decider
+}
 
-func (o *adminOutbox) add(rec AdminRecord) { o.recs = append(o.recs, rec) }
+func (o *adminOutbox) add(rec AdminRecord) {
+	if rec.Decider == nil {
+		rec.Decider = o.decider
+	}
+	o.recs = append(o.recs, rec)
+}
 
 // flush hands every collected record to the auditor, in commit order.
 func (o *adminOutbox) flush(ctx context.Context, h *adminAuditHolder) {
