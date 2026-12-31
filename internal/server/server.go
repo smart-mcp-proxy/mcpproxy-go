@@ -240,6 +240,12 @@ type Server struct {
 	// reviewCaptureInFlight is the per-server single-flight guard.
 	reviewCaptureFn       func(ctx context.Context, serverName string) error
 	reviewCaptureInFlight sync.Map
+	// scanDecisions holds the servers whose scan decision is running, with the
+	// job that finished meanwhile (nil when none). Guarded by scanDecisionMu.
+	scanDecisions  map[string]*scanner.ScanJob
+	scanDecisionMu sync.Mutex
+	// scanDecisionWG lets Shutdown join running scan decisions.
+	scanDecisionWG sync.WaitGroup
 
 	// Informational Pass-1 baseline scanning (see scan_informational.go).
 	// infoScanKnown holds every server name observed since process start, so a
@@ -1165,19 +1171,72 @@ func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
 			if s.mcpProxy != nil {
 				s.mcpProxy.RefreshPrompts()
 			}
-		case runtime.EventTypeSecurityScanSettled:
-			// Spec 086 stage 3 (FR-011): a scan-mode server that was quarantined on
-			// add stays quarantined until its baseline scan settles GREEN. React to
-			// the single debounced settle event: on a clean verdict, auto-approve
-			// (unquarantine + baseline-approve pending tools); otherwise fail closed.
-			serverName, _ := evt.Payload["server_name"].(string)
-			s.maybeAutoApproveScanSettled(context.Background(), serverName)
-			// A freshly scanned, still-quarantined server has its tool
-			// definitions captured for review (never blocks this loop).
-			status, _ := evt.Payload["status"].(string)
-			s.maybeCaptureReviewDefinitions(serverName, status)
 		}
 	}
+}
+
+// scanDecisionTimeout bounds one decision, whose approval asks Docker for the
+// server's image digest.
+const scanDecisionTimeout = 2 * time.Minute
+
+// handleScanDecision acts on one completed, non-dry-run scan job: first the
+// scan-mode admission gate (spec 086 FR-011: a clean baseline unquarantines a
+// new server, anything else leaves it quarantined), then the capture of a
+// still-quarantined server's definitions for review. The scanner calls it once
+// per job (SetScanDecisionHook), on a goroutine of its own, so a stuck decision
+// (Docker not answering) holds up no other server.
+//
+// Decisions of one server never overlap: the gate reads "never approved before"
+// ahead of the approval, so an overlapping second one could undo a quarantine
+// the operator set after the first. A job that finishes meanwhile makes the
+// running call decide once more, on the then current state.
+func (s *Server) handleScanDecision(job *scanner.ScanJob) {
+	if job == nil || job.DryRun {
+		return
+	}
+	name := job.ServerName
+	s.scanDecisionMu.Lock()
+	if _, running := s.scanDecisions[name]; running {
+		s.scanDecisions[name] = job
+		s.scanDecisionMu.Unlock()
+		return
+	}
+	if s.scanDecisions == nil {
+		s.scanDecisions = make(map[string]*scanner.ScanJob)
+	}
+	s.scanDecisions[name] = nil
+	s.scanDecisionMu.Unlock()
+
+	for job != nil {
+		s.decideCompletedScan(job)
+		s.scanDecisionMu.Lock()
+		job = s.scanDecisions[name]
+		if job == nil {
+			delete(s.scanDecisions, name)
+		} else {
+			s.scanDecisions[name] = nil
+		}
+		s.scanDecisionMu.Unlock()
+	}
+}
+
+// decideCompletedScan is one decision of handleScanDecision.
+func (s *Server) decideCompletedScan(job *scanner.ScanJob) {
+	// Counted under the lock that sets the shutdown flag, so Shutdown either
+	// waits for this decision or it does not start.
+	s.mu.RLock()
+	if s.shutdown {
+		s.mu.RUnlock()
+		return
+	}
+	s.scanDecisionWG.Add(1)
+	s.mu.RUnlock()
+	defer s.scanDecisionWG.Done()
+
+	ctx, cancel := context.WithTimeout(context.Background(), scanDecisionTimeout)
+	defer cancel()
+	s.maybeAutoApproveScanSettled(ctx, job.ServerName)
+	s.maybeCaptureReviewDefinitions(job.ServerName, job.Status)
 }
 
 // shouldAutoApproveScanSettled is the pure spec 086 stage-3 async admission
@@ -1731,6 +1790,17 @@ func (s *Server) Shutdown() error {
 		case <-time.After(10 * time.Second):
 			s.logger.Warn("Routing-mode listener did not stop within 10s of shutdown")
 		}
+	}
+	// The same boundary for a decision a finished scan is making.
+	decisionsDone := make(chan struct{})
+	go func() {
+		s.scanDecisionWG.Wait()
+		close(decisionsDone)
+	}()
+	select {
+	case <-decisionsDone:
+	case <-time.After(10 * time.Second):
+		s.logger.Warn("A scan admission decision did not finish within 10s of shutdown")
 	}
 	if s.listenersDone != nil {
 		close(s.listenersDone)
@@ -3999,6 +4069,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 		})
 		secService.SetInstanceID(core.GetInstanceID())
 		secService.SetEmitter(s.runtime)
+		secService.SetScanDecisionHook(s.handleScanDecision)
 		secService.SetServerInfoProvider(&configServerInfoProvider{
 			cfg:        cfg,
 			liveConfig: s.runtime.Config, // resolve against the live snapshot (MCP-2123)

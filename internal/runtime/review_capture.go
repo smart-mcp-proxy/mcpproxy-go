@@ -1,8 +1,6 @@
 package runtime
 
 import (
-	"time"
-
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 )
 
@@ -29,16 +27,7 @@ func (r *Runtime) ShouldCaptureReviewDefinitionsAfterScan(serverName string) boo
 	if err != nil {
 		return false
 	}
-	var newest *scanner.ScanJobMeta
-	var newestStart time.Time
-	for _, meta := range metas {
-		if meta == nil || (meta.ScanPass != scanner.ScanPassSecurityScan && meta.ScanPass != 0) {
-			continue
-		}
-		if newest == nil || meta.StartedAt.After(newestStart) {
-			newest, newestStart = meta, meta.StartedAt
-		}
-	}
+	newest, _ := scanner.LatestDecisionMetas(metas, r.storageManager.GetScanJob)
 	if newest == nil || newest.Status != scanner.ScanJobStatusCompleted {
 		return false
 	}

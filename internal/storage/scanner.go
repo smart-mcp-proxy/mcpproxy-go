@@ -17,6 +17,9 @@ func scanJobMetaFrom(job *scanner.ScanJob) *scanner.ScanJobMeta {
 		ScanPass:    job.ScanPass,
 		StartedAt:   job.StartedAt,
 		CompletedAt: job.CompletedAt,
+		DryRun:      job.DryRun,
+
+		IndexVersion: scanner.ScanJobMetaVersion,
 	}
 }
 

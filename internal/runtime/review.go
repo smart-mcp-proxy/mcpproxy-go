@@ -681,22 +681,9 @@ func (r *Runtime) reviewScanAndFindings(ctx context.Context, serverName string) 
 	if err != nil {
 		return &ReviewScan{Verdict: "not_scanned"}, nil, nil
 	}
-	var latest, latestPass2 *scanner.ScanJobMeta
-	for _, meta := range metas {
-		if meta == nil {
-			continue
-		}
-		switch meta.ScanPass {
-		case scanner.ScanPassSupplyChainAudit:
-			if latestPass2 == nil || meta.StartedAt.After(latestPass2.StartedAt) {
-				latestPass2 = meta
-			}
-		case scanner.ScanPassSecurityScan, 0: // zero is a legacy Pass-1 record
-			if latest == nil || meta.StartedAt.After(latest.StartedAt) {
-				latest = meta
-			}
-		}
-	}
+	// Dry runs are history only: the per-tool verdicts and what a confirmation
+	// makes callable rest on the scan the approval gate reads.
+	latest, latestPass2 := scanner.LatestDecisionMetas(metas, r.storageManager.GetScanJob)
 	if latest == nil && latestPass2 == nil {
 		return &ReviewScan{Verdict: "not_scanned"}, nil, nil
 	}

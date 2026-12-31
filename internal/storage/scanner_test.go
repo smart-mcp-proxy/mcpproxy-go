@@ -803,3 +803,31 @@ func TestStampToolApprovalsIdentityKeyedStripsLegacyAnnotationTitle(t *testing.T
 		t.Fatalf("dedicated title field changed: %q", got.CurrentTitle)
 	}
 }
+
+// Spec 137 FR-010: the index says which jobs are dry runs, and says that it
+// knows. An entry an older binary wrote carries no version.
+func TestScanJobIndex_MarksDryRuns(t *testing.T) {
+	db := newTestDB(t)
+	now := time.Now()
+	for _, dry := range []bool{false, true} {
+		id := "real"
+		if dry {
+			id = "dry"
+		}
+		if err := db.SaveScanJob(&scanner.ScanJob{ID: id, ServerName: "srv", StartedAt: now, DryRun: dry}); err != nil {
+			t.Fatalf("SaveScanJob: %v", err)
+		}
+	}
+	metas, err := db.ListScanJobMetas("srv")
+	if err != nil {
+		t.Fatalf("ListScanJobMetas: %v", err)
+	}
+	if len(metas) != 2 {
+		t.Fatalf("expected 2 metas, got %d", len(metas))
+	}
+	for _, m := range metas {
+		if m.DryRun != (m.ID == "dry") || m.IndexVersion != scanner.ScanJobMetaVersion {
+			t.Errorf("unexpected index entry: %+v", m)
+		}
+	}
+}
