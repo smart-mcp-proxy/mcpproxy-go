@@ -1784,6 +1784,7 @@ Whatever the base text, each connection also gets a per-caller **YOUR ACCESS** b
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `advertise_upstream_servers` | bool | `true` | Name the caller's reachable upstream servers in the initialize instructions and in the `retrieve_tools` description, so agents use proxied tools instead of shell CLIs. Names are always filtered to the caller's profile and agent-token scope. Set `false` to keep server names out of client context; operation limits are still stated. Read live. |
+| `agent_server_outcomes` | bool | `true` | Tell agents in `retrieve_tools` which servers in their reach are not usable now, and why (`unavailable_servers`). Has no effect while `advertise_upstream_servers` is `false`. Read live. Env `MCPPROXY_AGENT_SERVER_OUTCOMES=true\|false` overrides it for the process (never persisted). |
 
 **Warning:** the text is operator-published content, returned verbatim to **every** client that initializes — including [agent tokens](https://docs.mcpproxy.app/features/agent-tokens/#what-a-scoped-token-cannot-learn) scoped to a subset of servers. Do not put server names, hostnames, credentials or other secrets in it.
 

@@ -15,6 +15,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/health"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/truncate"
@@ -173,6 +174,16 @@ func TestRetrieveTools_OutcomesStayInReach(t *testing.T) {
 	indexEnforcementMatrixFixtureTools(t, proxy)
 	all := []string{"filesystem", "github", "notion"}
 
+	client := func(mode, url string) context.Context {
+		ctx := auth.WithAuthContext(context.Background(), auth.ClientAuthContext(auth.ClientIdentity{
+			ClientID: "cursor", ProfilePin: "work-readonly", ProfileMode: mode,
+			AllowedServers: []string{"*"}, Permissions: read,
+		}))
+		if url != "" {
+			ctx = profile.WithProfileScope(ctx, proxy.profileScopeForSlug(url))
+		}
+		return ctx
+	}
 	callers := []struct {
 		name  string
 		ctx   context.Context
@@ -186,6 +197,8 @@ func TestRetrieveTools_OutcomesStayInReach(t *testing.T) {
 		{"pin and grant intersect", agentCtx([]string{"notion", "filesystem"}, read, "work-readonly"), []string{"notion"}},
 		{"stale pin", agentCtx([]string{"*"}, read, "deleted-profile"), nil},
 		{"profile URL", urlProfileCtx(proxy, "legacy"), []string{"github"}},
+		{"client bound to a profile", client(auth.ProfileModeLocked, ""), []string{"github", "notion"}},
+		{"client on another profile's URL", client(auth.ProfileModeSwitchable, "work-full"), all},
 		{"session profile", sessionProfileCtx(t, proxy, "sess-outcomes", "work-readonly"), []string{"github", "notion"}},
 	}
 	type key struct {
