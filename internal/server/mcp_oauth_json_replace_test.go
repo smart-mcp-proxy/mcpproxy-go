@@ -173,10 +173,14 @@ func TestUpstreamServers_OAuthJSONErrorNeverQuotesRestoredValue(t *testing.T) {
 	assert.NotContains(t, err.Error(), token, "the error must not hand back the stored value")
 	assert.Contains(t, err.Error(), "stored value of oauth.redirect_uri is not valid")
 
-	// A refusal of a value the caller sent itself still quotes that value.
-	err = build(`{"client_id":"c","redirect_uri":"https://example.test/cb"}`)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "https://example.test/cb")
+	// A refusal of a value the caller sent itself names the rule and does not
+	// blame the stored value. It quotes no part of the address, which can hold
+	// a password.
+	err = build(`{"client_id":"c","redirect_uri":"https://user:hunter2@example.test/cb"}`)
+	require.ErrorContains(t, err, "oauth.redirect_uri must use the http scheme")
+	assert.NotContains(t, err.Error(), "stored value of")
+	assert.NotContains(t, err.Error(), "hunter2")
+	assert.NotContains(t, err.Error(), "example.test")
 }
 
 // oauth_json is checked for keys the block does not have, as on REST PATCH:

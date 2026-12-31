@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -267,6 +268,33 @@ func TestRecoverStaleDCRClient_Helper(t *testing.T) {
 		assert.Equal(t, "st", u.Query().Get("state"))
 		assert.EqualValues(t, 1, f.srv.Server.RegistrationCount())
 	})
+}
+
+// A registration stored for a callback URI with a password is re-registered,
+// and the reason in the log does not show the password.
+func TestRecoverStaleDCRClient_StoredURIWithPasswordNotLogged(t *testing.T) {
+	f := newStaleDCRFixture(t, oauthserver.ErrorMode{}, "stale-dcr-userinfo")
+	f.seedPersistedClient(t, "old-client")
+	h := newStaleDCRHelperHandler(f, "old-client")
+	require.NoError(t, f.db.UpdateOAuthClientCredentials(f.key, "old-client", "", 7777, "http://cbuser:hunter2pw@localhost:7777/cb"))
+	core, logs := observer.New(zap.DebugLevel)
+	c := &Client{
+		config:  &config.ServerConfig{Name: f.name, URL: f.srv.MCPURL, Protocol: "http"},
+		logger:  zap.New(core),
+		storage: f.db,
+	}
+	authURL, err := h.GetAuthorizationURL(t.Context(), "st", "cc")
+	require.NoError(t, err)
+	_, err = c.recoverStaleDCRClient(t.Context(), h, "old-client", authURL, "st", "cc", nil, "corr")
+	require.NoError(t, err)
+
+	lines := logs.FilterMessageSnippet("cannot be used for this sign-in").All()
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0].ContextMap()["reason"], "http://localhost:7777/cb")
+	for _, e := range logs.All() {
+		assert.NotContains(t, fmt.Sprint(e.Message, e.ContextMap()), "hunter2pw")
+		assert.NotContains(t, fmt.Sprint(e.Message, e.ContextMap()), "cbuser")
+	}
 }
 
 // Review round 1 (opencode Sol 6.1) findings, each pinned by a test.

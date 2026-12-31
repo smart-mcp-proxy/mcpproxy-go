@@ -1863,6 +1863,8 @@ Revokes the client's credential. With `disconnect=true` a supported client's
 config entry is removed first, but the credential is revoked either way:
 revocation never waits for a file write. Response `{revoked, disconnected,
 disconnect_error?}`. No credential record: `409 no_client_credential`.
+Browser sign-ins of the client that are not completed yet are cancelled in every
+case, also when the answer is 409; the answer does not say whether there was one.
 
 #### POST /api/v1/clients/bulk-assign
 

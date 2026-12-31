@@ -271,16 +271,26 @@ func (c *Client) currentNotificationStamp() notificationStamp {
 // from a replaced connection or a re-initialized (retired) session is dropped
 // (Spec 139 FR-025). Other notifications keep their routing unchanged.
 func (c *Client) dispatchStampedNotification(n mcp.JSONRPCNotification, stamp notificationStamp) {
-	if n.Method == string(mcp.MethodNotificationResourcesListChanged) {
-		// A retired instance (removed or replaced) asks for nothing, even with
-		// its connection still in place while it is torn down.
-		if cur := c.currentNotificationStamp(); stamp.cl == nil || cur != stamp || c.Gate().Retired() {
-			c.logger.Debug("dropping resources/list_changed from a retired upstream session",
-				zap.String("server", c.config.Name))
+	switch n.Method {
+	case string(mcp.MethodNotificationResourcesListChanged), mcp.MethodNotificationResourceUpdated:
+		if !c.stampCurrent(stamp) {
+			c.logger.Debug("dropping a resources notification from a retired upstream session",
+				zap.String("server", c.config.Name), zap.String("method", n.Method))
 			return
 		}
 	}
+	if n.Method == mcp.MethodNotificationResourceUpdated {
+		c.handleResourceUpdated(n, stamp)
+		return
+	}
 	c.dispatchNotification(n)
+}
+
+// stampCurrent reports whether stamp is still the current connection and
+// session. A retired instance (removed or replaced) has none, even with its
+// connection still in place while it is torn down.
+func (c *Client) stampCurrent(stamp notificationStamp) bool {
+	return stamp.cl != nil && c.currentNotificationStamp() == stamp && !c.Gate().Retired()
 }
 
 // registerNotificationHandler registers a handler for MCP notifications.
@@ -334,8 +344,8 @@ func (c *Client) dispatchNotification(notification mcp.JSONRPCNotification) {
 	case string(mcp.MethodNotificationProgress):
 		c.progress.Dispatch(notification) // GH #1967
 	default:
-		// Ignore all other notifications (resources/updated until Spec 139
-		// PR-3, ...).
+		// Ignore all other notifications. resources/updated never gets here:
+		// it needs its stamp (dispatchStampedNotification).
 	}
 }
 
