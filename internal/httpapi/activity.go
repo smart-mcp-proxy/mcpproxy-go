@@ -1419,6 +1419,7 @@ const (
 // usageParams holds the validated query parameters for the usage endpoint,
 // plus the caller's server entitlement (#1166 follow-up, G2).
 type usageParams struct {
+	basis  string // "lifetime" | "window" (#2435)
 	window string // "24h" | "7d" | "all"
 	server string
 	tool   string
@@ -1488,7 +1489,7 @@ func (p usageParams) cacheKey() string {
 		b.WriteByte(':')
 		b.WriteString(part)
 	}
-	for _, part := range []string{p.window, p.server, p.tool, p.status, p.sort, strconv.Itoa(p.top), p.profile, p.client, p.token} {
+	for _, part := range []string{p.basis, p.window, p.server, p.tool, p.status, p.sort, strconv.Itoa(p.top), p.profile, p.client, p.token} {
 		write(part)
 	}
 	if p.scopeFiltered() && p.owner != nil {
@@ -1530,6 +1531,7 @@ func (p usageParams) windowStart(now time.Time) (time.Time, bool) {
 func parseUsageParams(r *http.Request) (usageParams, error) {
 	q := r.URL.Query()
 	p := usageParams{
+		basis:  usageBasisLifetime,
 		window: usageDefaultWindow,
 		server: q.Get("server"),
 		tool:   q.Get("tool"),
@@ -1551,6 +1553,15 @@ func parseUsageParams(r *http.Request) (usageParams, error) {
 		return p, tokenErr
 	}
 	p.token = token
+
+	if v := q.Get("basis"); v != "" {
+		switch v {
+		case usageBasisLifetime, usageBasisWindow:
+			p.basis = v
+		default:
+			return p, fmt.Errorf("invalid basis %q (expected lifetime or window)", v)
+		}
+	}
 
 	if v := q.Get("window"); v != "" {
 		switch v {
@@ -1594,11 +1605,12 @@ func parseUsageParams(r *http.Request) (usageParams, error) {
 
 // handleActivityUsage handles GET /api/v1/activity/usage
 // @Summary Get usage statistics aggregate
-// @Description Returns the actor-owned usage aggregate (per-tool rollup + timeline + tokens-saved headline) for the Web UI usage graphs (Spec 069). Served from an in-memory snapshot — never a per-request full-log scan. Per-tool metrics are lifetime-cumulative; `window` scopes the timeline and filters the tool list to tools active within the span.
+// @Description Returns the actor-owned usage aggregate (per-tool rollup + timeline + tokens-saved headline) for the Web UI usage graphs (Spec 069). Served from an in-memory snapshot — never a per-request full-log scan. Per-tool metrics are lifetime-cumulative; `window` scopes the timeline and filters the tool list to tools active within the span. With basis=window every figure counts only the calls of the window, from a bounded scan of the activity records.
 // @Tags Activity
 // @Accept json
 // @Produce json
 // @Param window query string false "Time window for timeline + tool-list membership" Enums(24h, 7d, all)
+// @Param basis query string false "What the per-tool figures count: lifetime (default) or only the calls of the window. window reads the activity records, is bounded, and reports its coverage in window_stats" Enums(lifetime, window)
 // @Param server query string false "Filter to one server"
 // @Param tool query string false "Filter to one tool"
 // @Param status query string false "Filter to tools with activity of this status" Enums(success, error, blocked, rejected)
@@ -1637,7 +1649,12 @@ func (s *Server) handleActivityUsage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var resp *contracts.UsageAggregateResponse
-	if params.scopeFiltered() {
+	if params.basis == usageBasisWindow {
+		var ok bool
+		if resp, ok = s.windowUsageResponse(r.Context(), params, time.Now().UTC()); !ok {
+			return // the client is gone
+		}
+	} else if params.scopeFiltered() {
 		resp = s.scopedUsageResponse(r.Context(), params, time.Now().UTC())
 	} else {
 		snap := s.controller.UsageSnapshot()
@@ -1657,22 +1674,7 @@ func (s *Server) handleActivityUsage(w http.ResponseWriter, r *http.Request) {
 // (lifetime-cumulative on the unfiltered path), and the global tokens-saved
 // headline is omitted because it cannot be re-derived for a subset.
 func (s *Server) scopedUsageResponse(ctx context.Context, p usageParams, now time.Time) *contracts.UsageAggregateResponse {
-	filter := storage.ActivityFilter{
-		// Every record Apply may admit, including the call_tool_* mirrors it
-		// drops itself: the population a cold-start rebuild scans.
-		ExcludeCallToolSuccess: false,
-		Profile:                p.profile,
-		ClientID:               p.client,
-		TokenName:              p.token,
-		IdentityOwner:          p.owner,
-	}
-	if start, bounded := p.windowStart(now); bounded {
-		filter.StartTime = start
-	}
-	if p.scoped {
-		filter.AllowedServers = p.allowed
-		filter.ExcludeAdminOnlyTypes = true
-	}
+	filter := s.usageScanFilter(p, now)
 	agg := internalRuntime.NewUsageAggregate()
 	// The producer releases its read transaction when the request context is
 	// cancelled, so a client that disconnects mid-scan does not pin the store.
@@ -1812,7 +1814,9 @@ func buildUsageResponse(snap *internalRuntime.UsageAggregate, tokens *contracts.
 		return resp
 	}
 	for _, b := range snap.Timeline() {
-		if bounded && b.Start.Before(start) {
+		// basis=window counted only records of the window, so its first bucket
+		// is whole for the window even when it starts before it.
+		if bounded && b.Start.Before(start) && p.basis != usageBasisWindow {
 			continue
 		}
 		resp.Timeline = append(resp.Timeline, contracts.UsageTimeBucket{

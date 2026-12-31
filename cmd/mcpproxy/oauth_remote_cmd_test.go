@@ -37,13 +37,16 @@ func TestOAuthRequests_WrongCodeIsAnError(t *testing.T) {
 
 func TestOAuthRequests_ListAndDeny(t *testing.T) {
 	rec := newRESTRecorder(t, map[string]cannedResponse{
-		"GET /api/v1/oauth/remote/requests":          okResp(`{"requests":[{"request_id":"h1","client_id":"chatgpt","profile":"remote-ro","eligible":false,"blocked_by":"allow_remote_off","redirect_host":"chatgpt.com","requester_address":"unknown"}]}`),
+		"GET /api/v1/oauth/remote/requests":          okResp(`{"requests":[{"request_id":"h1","client_id":"chatgpt","profile":"remote-ro","eligible":false,"blocked_by":"allow_remote_off","redirect_host":"chatgpt.com","requester_address":"unknown"},{"request_id":"h2","client_id":"codex","profile":"remote-ro","eligible":true,"redirect_host":"127.0.0.1:61234","requester_address":"unknown","native":true}]}`),
 		"POST /api/v1/oauth/remote/requests/h1/deny": okResp(`{"denied":true}`),
 	})
 	out, _, err := runCLI(t, GetOAuthCommand, "table", "requests", "list")
 	require.NoError(t, err)
 	assert.Contains(t, out, "chatgpt.com")
 	assert.Contains(t, out, "blocked: allow_remote_off")
+	assert.Contains(t, out, "KIND")
+	assert.Contains(t, out, "web connector (https allow-list)")
+	assert.Contains(t, out, "desktop app (loopback return)")
 	_, _, err = runCLI(t, GetOAuthCommand, "table", "requests", "deny", "h1")
 	require.NoError(t, err)
 	assert.Len(t, rec.all(), 2)

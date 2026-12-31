@@ -149,6 +149,10 @@ type Runtime struct {
 	selfWriteMu      sync.Mutex
 	recentSelfWrites []selfWriteEntry
 
+	// fileBudgetSeen is the context budget last seen in the config file while
+	// the environment overrides it (noteFileBudget).
+	fileBudgetSeen atomic.Pointer[int]
+
 	// preFixReported holds the servers the "predate the config-load admission
 	// gate" advisory has already named in this process, so the gate passes at
 	// startup and on every later publish do not repeat it.
@@ -4804,6 +4808,15 @@ func (r *Runtime) ActivityRetentionState() (*storage.RetentionShortfall, time.Du
 		return nil, DefaultSessionWindow, nil
 	}
 	return r.activityService.RetentionShortfall()
+}
+
+// ActivityCompleteSince is the time after which retention has removed no
+// activity record; known is false before the first retention pass.
+func (r *Runtime) ActivityCompleteSince() (since time.Time, known bool, err error) {
+	if r.storageManager == nil {
+		return time.Time{}, false, nil
+	}
+	return r.storageManager.ActivityCompleteSince()
 }
 
 // Work-session reads (Spec 124). Thin pass-throughs to storage.

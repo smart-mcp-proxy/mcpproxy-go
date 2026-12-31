@@ -318,6 +318,27 @@ func (r *Runtime) pruneExpiredSelfWritesLocked(now time.Time) {
 	r.recentSelfWrites = kept
 }
 
+// noteFileBudget remembers the context budget the config file text holds while
+// the environment overrides it. With warn set it names a changed value in the
+// log, once. before is the previous value when none was seen yet.
+func (r *Runtime) noteFileBudget(before int, text []byte, warn bool) {
+	effective, ok := config.ContextBudgetFromEnvironment()
+	if !ok {
+		return
+	}
+	budget, ok := config.ContextBudgetInFileBytes(text)
+	if !ok {
+		return
+	}
+	if seen := r.fileBudgetSeen.Swap(&budget); seen != nil {
+		before = *seen
+	}
+	if warn && budget != before && budget != effective {
+		r.logger.Warn("context_budget_tokens in the config file has no effect; the environment sets it",
+			zap.Int("effective_value", effective))
+	}
+}
+
 // reloadFromDiskIfChanged reloads the configuration from disk unless the file
 // content matches the in-memory snapshot or the last self-written config
 // (self-write suppression: our own ApplyConfig / SaveConfiguration writes
@@ -383,9 +404,11 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 			// the recorded self-writes, the file has moved past our saves —
 			// drop the stale markers so a later external re-write of those
 			// old self-saved bytes still reloads.
-			if !r.matchesRecentSelfWrite(trimmedDisk) {
+			ownSave := r.matchesRecentSelfWrite(trimmedDisk)
+			if !ownSave {
 				r.clearSelfWrites()
 			}
+			r.noteFileBudget(snapCfg.ContextBudgetInFile(), trimmedDisk, !ownSave)
 			r.logger.Debug("Config file event matches in-memory config; skipping reload",
 				zap.String("path", absPath))
 			return diskBytes
@@ -396,6 +419,7 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 	// snapshot comparison above can't recognize them as ours — check the
 	// recorded recent self-writes too.
 	if !cancelsPending && r.matchesRecentSelfWrite(trimmedDisk) {
+		r.noteFileBudget(snapCfg.ContextBudgetInFile(), trimmedDisk, false)
 		r.logger.Debug("Config file event matches one of mcpproxy's own recent saves; skipping reload",
 			zap.String("path", absPath))
 		return diskBytes
