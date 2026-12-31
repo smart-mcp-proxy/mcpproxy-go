@@ -4526,6 +4526,17 @@ func (s *Server) GetTokenSavings() (*contracts.ServerTokenMetrics, error) {
 	return s.runtime.CalculateTokenSavings()
 }
 
+var _ management.ActivityRetentionOperations = (*Server)(nil)
+
+// ActivityRetentionState lets the usage door say whether retention removed
+// records of the window it counts.
+func (s *Server) ActivityRetentionState() (*storage.RetentionShortfall, time.Duration, error) {
+	if s.runtime == nil {
+		return nil, 0, fmt.Errorf("runtime not available")
+	}
+	return s.runtime.ActivityRetentionState()
+}
+
 // DiscoveredToolNames provides the same catalog to REST as to servers.changed.
 func (s *Server) DiscoveredToolNames(name string) (map[string]bool, bool) {
 	if s.runtime == nil {

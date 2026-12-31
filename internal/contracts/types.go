@@ -649,8 +649,8 @@ type ServerTokenMetrics struct {
 //   - The per-tool rollup (Tools) carries lifetime-cumulative metrics. `window`
 //     scopes the tool LIST to tools last used within the span (by LastUsed); the
 //     counts/bytes/latency themselves are lifetime totals over the aggregate's
-//     retention horizon. Exact per-tool windowed counts would require per-tool
-//     time buckets in the aggregate and are a deferred follow-on.
+//     retention horizon. basis=window counts the window instead, from a bounded
+//     scan of the activity records (see WindowStats).
 //   - The Timeline buckets are global (not per-tool); `window` trims them to the
 //     requested span. Timeline is therefore not filtered by tool/server/status.
 //   - tool/server/status act as membership filters on the per-tool rollup.
@@ -691,6 +691,56 @@ type UsageAggregateResponse struct {
 	//     the Usage tab prints it ("Updated 3s ago").
 	TotalCalls  int64 `json:"total_calls"`
 	TotalErrors int64 `json:"total_errors"`
+
+	// Basis is "window" when the request asked for basis=window (#2435): every
+	// figure then counts only the records of the window. Absent otherwise.
+	Basis string `json:"basis,omitempty"`
+	// WindowStats is present with basis=window only.
+	WindowStats *UsageWindowStats `json:"window_stats,omitempty"`
+}
+
+// Values of UsageWindowStats.Coverage and CoverageReasons.
+const (
+	UsageCoverageComplete = "complete"
+	UsageCoveragePartial  = "partial"
+	UsageCoverageUnknown  = "unknown"
+
+	UsageCoverageScanLimit = "scan_limit" // more matching records than one request reads
+	UsageCoverageTimeLimit = "time_limit" // the read took too long
+	UsageCoverageRetention = "retention"  // retention may have removed records of the window
+)
+
+// UsageWindowStats says what a basis=window response counted and how much of
+// the window it covers. A partial response is a lower bound, never zero traffic.
+type UsageWindowStats struct {
+	WindowStart *time.Time `json:"window_start,omitempty"` // absent for window=all
+	WindowEnd   time.Time  `json:"window_end"`
+	Coverage    string     `json:"coverage"` // complete | partial | unknown
+	// CoverageReasons is set when coverage is partial: scan_limit, time_limit, retention.
+	CoverageReasons []string `json:"coverage_reasons,omitempty"`
+	// CoveredFrom is the oldest record counted when a scan or time limit cut
+	// the read: the figures are for this time to window_end.
+	CoveredFrom    *time.Time `json:"covered_from,omitempty"`
+	RecordsMatched int64      `json:"records_matched"` // activity records read for this response, of every type
+	// ToolCalls is the sum of calls over every tool, the ones folded into
+	// `other` included. total_calls also counts MCPProxy's own tools and
+	// refused attempts for an administrator.
+	ToolCalls      int64         `json:"tool_calls"`
+	LatencySamples int64         `json:"latency_samples"` // executed calls with a measured run time
+	Outcomes       UsageOutcomes `json:"outcomes"`
+}
+
+// UsageOutcomes splits tool call attempts by how they ended. Each attempt is in
+// one field, so the fields add up to calls + blocked + rejected of the row.
+type UsageOutcomes struct {
+	Success       int64 `json:"success"`
+	UpstreamError int64 `json:"upstream_error"`
+	ProxyError    int64 `json:"proxy_error"`
+	ClientError   int64 `json:"client_error"` // the caller's fault, such as invalid arguments
+	Cancelled     int64 `json:"cancelled"`
+	Unclassified  int64 `json:"unclassified"` // failed, stored without a fault domain
+	Blocked       int64 `json:"blocked"`      // refused by a policy
+	Rejected      int64 `json:"rejected"`     // shed by a concurrency limit
 }
 
 // UsageToolStat is the per-(server,tool) rollup row in UsageAggregateResponse.
@@ -717,6 +767,11 @@ type UsageToolStat struct {
 	P95Ms      int64     `json:"p95_ms"`
 	P95Exceeds bool      `json:"p95_exceeds"`
 	LastUsed   time.Time `json:"last_used"`
+	// LatencySamples and Outcomes are present with basis=window only. There the
+	// percentiles are taken over LatencySamples measured calls; with 0 samples
+	// p50_ms and p95_ms mean "not measured".
+	LatencySamples *int64         `json:"latency_samples,omitempty"`
+	Outcomes       *UsageOutcomes `json:"outcomes,omitempty"`
 }
 
 // UsageOtherBucket folds the tail of the per-tool list beyond top-N (FR: charts
