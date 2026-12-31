@@ -1,3 +1,5 @@
+//go:build !server
+
 package server
 
 // Spec 133 PR-1b: a staged rotation the proxy resolves by itself writes one
@@ -165,7 +167,20 @@ func TestAdminActionDoors_ReconcileCustomClientAfterTheOverlap(t *testing.T) {
 	rid, _ := lines[0]["request_id"].(string)
 	require.NotEmpty(t, rid)
 	require.Eventually(t, func() bool { return e.activityRequestIDs(rid) >= 1 },
-		10*time.Second, 50*time.Millisecond, "the line joins the tool call's own activity rows")
+		10*time.Second, 50*time.Millisecond, "the line joins its profile_change row")
+	require.Eventually(t, func() bool {
+		rows, _, err := e.env.proxyServer.runtime.StorageManager().ListActivities(storage.ActivityFilter{RequestID: rid, Limit: 100})
+		if err != nil {
+			return false
+		}
+		for _, r := range rows {
+			if r.Type == storage.ActivityTypeInternalToolCall && r.ToolName == "profiles" {
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 50*time.Millisecond, "and the tool call's own row")
+	require.NotEmpty(t, lines[0]["client"].(map[string]interface{})["name"], "the session's clientInfo")
 
 	// The startup pass has no request at all.
 	stage()

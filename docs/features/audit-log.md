@@ -286,9 +286,10 @@ login, has `name_withheld: true`.
 
 The proxy also resolves a staged rotation by itself: a supported client's from the
 key its config file holds, a custom client's once both keys have worked for 24
-hours. It does this when a client is listed or read (`GET /api/v1/clients…`,
-`GET /api/v1/connect/{client}…`, MCP `profiles list_clients`), before a connect or a
-rotation, and at startup. The line is `client.rotate_finalize` or
+hours. It does this when a client is read (`GET /api/v1/clients/{client}`,
+`GET /api/v1/connect/{client}…`), before a connect or a rotation, and at startup.
+Listing clients (`GET /api/v1/clients`, MCP `profiles list_clients`) opens no config
+file, so it resolves custom clients only. The line is `client.rotate_finalize` or
 `client.rotate_rollback` with `caller: {kind: internal}`. In a request it has
 `trigger: policy`, `policy: rotation_reconcile` and the `request_id` of the request
 that led to it; at startup it has `trigger: startup` and no `request_id`.
