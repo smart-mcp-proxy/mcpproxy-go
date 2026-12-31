@@ -117,6 +117,10 @@ type ClientMintOptions struct {
 	DisplayName string
 	Issuer      *auth.CredentialIssuer
 	Purpose     string
+	// IDTyped is true when an administrator typed the client id (POST /clients,
+	// MCP create_client) or it is a connect registry constant, so audit lines
+	// may show it (Spec 133).
+	IDTyped bool
 }
 
 // MintClientCredentialWith is MintClientCredentialNamed with the Spec 115
@@ -177,6 +181,7 @@ func (m *Manager) MintClientCredentialWith(clientID, rawToken string, hmacKey []
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	facts := &auth.ClientAuditFacts{}
 	err := m.db.db.Update(func(tx *bbolt.Tx) error {
 		tokenBucket, err := tx.CreateBucketIfNotExists([]byte(AgentTokensBucket))
 		if err != nil {
@@ -193,6 +198,9 @@ func (m *Manager) MintClientCredentialWith(clientID, rawToken string, hmacKey []
 		if err != nil {
 			return err
 		}
+		// An id with an earlier trace may have come from elsewhere: typing it
+		// again to issue a key does not show who chose it.
+		idTyped := opts.IDTyped
 		if existing != nil {
 			if existing.Kind != auth.KindClient {
 				return ErrClientCredentialConflict
@@ -200,6 +208,8 @@ func (m *Manager) MintClientCredentialWith(clientID, rawToken string, hmacKey []
 			if !clientCredentialUnusable(existing) {
 				return ErrClientCredentialActive
 			}
+			idTyped = false
+			token.AuditRef = existing.AuditRef
 			// Soft-revoked/expired: replace in the same transaction. The name
 			// stays reserved by the record we are about to write. Keep the
 			// replaced binding so an aborted/undone connect can restore it.
@@ -218,11 +228,15 @@ func (m *Manager) MintClientCredentialWith(clientID, rawToken string, hmacKey []
 			// aborted or undone connect can put it back on the OAuth entry
 			// (Spec 132 R4). With no OAuth entry nothing is read or written.
 			token.PriorProfilePin, token.PriorProfileMode = ob.ProfilePin, ob.ProfileMode
+			idTyped = false
 		}
 
 		count := tokenBucket.Stats().KeyN
 		if count >= auth.MaxTokens {
 			return ErrAgentTokenLimitReached
+		}
+		if facts.IDExplicit, err = stampClientAuditTx(tx, clientID, &token, idTyped); err != nil {
+			return err
 		}
 
 		data, err := json.Marshal(token)
@@ -239,6 +253,8 @@ func (m *Manager) MintClientCredentialWith(clientID, rawToken string, hmacKey []
 	if err != nil {
 		return nil, err
 	}
+	token.CommittedAt = time.Now().UTC() // after the commit, under m.mu
+	token.ClientAudit = facts
 	return &token, nil
 }
 
@@ -352,6 +368,12 @@ func (m *Manager) StageClientCredentialRotation(clientID, newRawToken string, hm
 			_ = pendingBucket.Delete([]byte(existing.PendingHash))
 		}
 
+		facts := clientAuditFacts(existing)
+		if facts.IDExplicit, err = stampClientAuditTx(tx, clientID, existing, false); err != nil {
+			return err
+		}
+		existing.ClientAudit = facts
+
 		existing.PendingHash = pendingHash
 		existing.PendingPrefix = auth.TokenPrefix(newRawToken)
 		existing.RotationStartedAt = &now
@@ -372,6 +394,7 @@ func (m *Manager) StageClientCredentialRotation(clientID, newRawToken string, hm
 	if err != nil {
 		return nil, err
 	}
+	updated.CommittedAt = time.Now().UTC() // after the commit, under m.mu
 	return updated, nil
 }
 
@@ -407,6 +430,12 @@ func (m *Manager) FinalizeClientCredentialRotation(clientID string) (*auth.Agent
 			return nil
 		}
 
+		facts := clientAuditFacts(existing)
+		if facts.IDExplicit, err = stampClientAuditTx(tx, clientID, existing, false); err != nil {
+			return err
+		}
+		existing.ClientAudit = facts
+
 		pendingBucket := tx.Bucket([]byte(AgentTokenPendingBucket))
 		newHash := existing.PendingHash
 		existing.PriorProfilePin, existing.PriorProfileMode = "", ""
@@ -438,6 +467,7 @@ func (m *Manager) FinalizeClientCredentialRotation(clientID string) (*auth.Agent
 	if notRotating {
 		return result, ErrClientCredentialNotRotating
 	}
+	result.CommittedAt = time.Now().UTC() // after the commit, under m.mu
 	return result, nil
 }
 
@@ -576,6 +606,11 @@ func (m *Manager) forgetClientCredential(clientID string, restorePrior bool) (*a
 		if tok == nil || tok.Kind != auth.KindClient {
 			return ErrClientCredentialNotFound
 		}
+		facts := clientAuditFacts(tok)
+		if facts.IDExplicit, err = stampClientAuditTx(tx, clientID, tok, false); err != nil {
+			return err
+		}
+		tok.ClientAudit = facts
 		markRevoked(tok, time.Now())
 		priorPin, priorMode := tok.PriorProfilePin, tok.PriorProfileMode
 		tok.PriorProfilePin, tok.PriorProfileMode = "", ""
@@ -600,7 +635,16 @@ func (m *Manager) forgetClientCredential(clientID string, restorePrior bool) (*a
 	if err != nil {
 		return nil, err
 	}
+	revoked.CommittedAt = time.Now().UTC() // after the commit, under m.mu
 	return revoked, nil
+}
+
+// clientAuditFacts captures rec as a transaction read it.
+func clientAuditFacts(rec *auth.AgentToken) *auth.ClientAuditFacts {
+	return &auth.ClientAuditFacts{
+		PriorPrefix: rec.TokenPrefix, PriorPendingPrefix: rec.PendingPrefix, PriorRevoked: rec.Revoked,
+		PriorRotationStartedAt: rec.RotationStartedAt,
+	}
 }
 
 // clientCredentialUnusable reports whether a kind=client record can no longer

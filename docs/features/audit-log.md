@@ -17,7 +17,7 @@ history read back through REST/CLI, the audit log exists only to answer "who cal
 what, and what happened" from an external file or stream, with a stable schema a
 security reviewer signs off once. Since Spec 133 it also answers "who changed the
 rules" with `admin_action` lines. They ship slice by slice: today only agent-token
-changes are recorded (see [Administrative changes](#administrative-changes-admin_action)),
+and custom-client API-key changes are recorded (see [Administrative changes](#administrative-changes-admin_action)),
 so the absence of a line for any other change means "not audited yet", not a
 logging failure.
 
@@ -267,14 +267,33 @@ are not recorded yet; they follow with the server-edition slice:
 | `token.revoke` | `DELETE /api/v1/tokens/{name}`, `mcpproxy token revoke`, MCP `credentials revoke` with `token` | `/token_prefix` (before), `/revoked` (`false` → `true`) and `/revoked_at` (after, the stored revocation time) — only when the token was not already revoked |
 | `token.delete` | `DELETE /api/v1/tokens/{name}/permanent`, `mcpproxy token delete` | `/token_prefix` (before). A permanent delete writes no activity row, so its `request_id` has nothing to join in `activity list`; the line is the record |
 
-Client credentials, browser logins, keyring secrets and Connect (the rest of the
+The API keys of custom clients are recorded too (Spec 133 PR-1b, first part). Their
+`target` is `{kind: client, name, ref}`:
+
+| `action` | Doors | `changes` |
+|---|---|---|
+| `client.create` | `POST /api/v1/clients`, `mcpproxy client add`, MCP `credentials create_client` | `/token_prefix`, `/created_at`, `/revoked` (`false`) and `/expires_at` (after); `/allowed_servers` (the `*` sentinel); `/permissions` and `/profile_mode` (withheld); and, when set, `/profile_pin`, `/display_name`, `/purpose` and `/issuer` (withheld) |
+| `client.rotate_stage` | `POST /api/v1/clients/{client}/rotate` and `mcpproxy client rotate`, for a custom client | `/pending_token_prefix` (after; also before when an earlier staged key was replaced) and `/rotation_started_at` (after; also before when it replaced an earlier staged rotation). Both keys work from this moment |
+| `client.rotate_finalize` | `POST /api/v1/clients/{client}/rotate/finalize`, `mcpproxy client rotate --finalize` | `/token_prefix` before and after |
+| `client.key_revoke` | `DELETE /api/v1/clients/{client}/api-key` | `/token_prefix` (before), `/revoked` (`false` → `true`), `/revoked_at` (after), and `/pending_token_prefix` (before) when a staged key stopped working too |
+
+The `ref` belongs to the client, not to one key, so it stays the same when the key
+is rotated, revoked or issued again. The client id is shown only when the proxy
+recorded that an administrator typed it (or that it is a built-in client such as
+`cursor`). A client that existed before this record, or whose id came from a browser
+login, has `name_withheld: true`.
+
+Not recorded yet: rotations of a supported client, which go through Connect;
+a staged rotation the proxy finalizes or rolls back by itself; a binding that
+issuing a key changes (`client.bind`); and forgetting a client.
+
+Browser logins, keyring secrets and Connect (the rest of the
 priority-1 list), approvals (priority 2) and config changes (priority 3) follow
 in later slices; the full action list is already part of the schema's closed
 `action` enum. A stored client-credential record (kind `client`) reached through
 the token doors — `DELETE /api/v1/tokens/client-<id>` and
 `DELETE /api/v1/tokens/client-<id>/permanent` (and `mcpproxy token revoke|delete
-client-<id>`) — writes no line yet; its `client` lines follow with the client
-slice. What decides this is the stored kind, not the name: an agent token that
+client-<id>`) — writes no line yet; its `client` lines follow in a later part. What decides this is the stored kind, not the name: an agent token that
 happens to be named `client-…` (one created before the prefix was reserved) is
 revoked and deleted with ordinary `token.revoke` / `token.delete` lines.
 
