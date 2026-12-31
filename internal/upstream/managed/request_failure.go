@@ -35,7 +35,9 @@ const (
 //     uses network words may be a gateway in front of a dead server: probe.
 //   - A cancellation inside the transport, a connection closed without an
 //     answer (EOF: a dead server, but also a keep-alive race or a load
-//     balancer) and an SSE answer that never came are probed, not trusted.
+//     balancer) are probed, not trusted.
+//   - A legacy SSE answer that never came still counts as a broken connection:
+//     when the event stream is lost, nothing else notices.
 func (mc *Client) classifyRequestFailure(ctx context.Context, err error) requestFailure {
 	var tooLarge *core.ResourceTooLargeError
 	if err == nil || ctx.Err() != nil || errors.As(err, &tooLarge) || errors.Is(err, core.ErrResourceReadRefused) {
@@ -45,18 +47,21 @@ func (mc *Client) classifyRequestFailure(ctx context.Context, err error) request
 	if !raised {
 		return failureOfRequest
 	}
-	if status, ok := httpErrorStatus(cause); ok {
-		if status >= 500 && mc.isConnectionError(err) {
+	if status, ok := httpErrorStatus(cause.Error()); ok {
+		if status >= 500 && mc.isConnectionError(cause) {
 			return failureAmbiguous
 		}
 		return failureOfRequest
 	}
 	switch {
+	// Types are looked up in all of err: a failed session recovery is joined
+	// to the 404 that started it.
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF),
-		isAmbiguousCancellationError(err),
-		strings.HasPrefix(cause, "timeout waiting for SSE response"):
+		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded),
+		isAmbiguousCancellationError(cause),
+		strings.Contains(cause.Error(), "SSE stream ended without a response"):
 		return failureAmbiguous
-	case mc.isConnectionError(err):
+	case mc.isConnectionError(cause):
 		return failureOfConnection
 	}
 	return failureOfRequest
@@ -74,29 +79,30 @@ func (mc *Client) applyRequestFailure(ctx context.Context, err error, epoch int6
 	}
 }
 
-// transportCause reports whether the transport raised err, as opposed to the
-// server answering with it, and the text of what the transport raised.
-func transportCause(err error) (string, bool) {
+// transportCause returns the part of err the transport raised, or false when
+// the server answered with err. The text around it is left out: it names the
+// tool or prompt, which may be called "set_timeout".
+func transportCause(err error) (error, bool) {
 	var raised *transport.Error
-	if errors.As(err, &raised) && raised.Err != nil {
-		return raised.Err.Error(), true
+	if errors.As(err, &raised) {
+		return raised, true
 	}
 	// A scrubbed error (a secret in its text) hides the wrapper but still
 	// yields the network error types.
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
-		return urlErr.Error(), true
+		return urlErr, true
 	}
 	if opErr, ok := socketOpError(err); ok {
-		return opErr.Error(), true
+		return opErr, true
 	}
-	return err.Error(), isDeadTransportError(err)
+	return err, isDeadTransportError(err)
 }
 
 // httpErrorStatus reads the status out of mcp-go's untyped
-// "request failed with status <code>: <body>".
+// "request failed with status <code>: <body>", raised as a transport.Error.
 func httpErrorStatus(cause string) (int, bool) {
-	rest, ok := strings.CutPrefix(cause, "request failed with status ")
+	rest, ok := strings.CutPrefix(cause, "transport error: request failed with status ")
 	if !ok {
 		return 0, false
 	}

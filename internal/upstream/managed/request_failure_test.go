@@ -136,17 +136,24 @@ func TestClassifyRequestFailure(t *testing.T) {
 		want requestFailure
 	}{
 		"json-rpc error with network words": {errors.New("storage backend connection reset"), failureOfRequest},
-		"SSE response timeout":              {raised(errors.New("timeout waiting for SSE response after 1m0s")), failureAmbiguous},
-		"504 with timeout text":             {raised(errors.New("request failed with status 504: upstream request timeout")), failureAmbiguous},
+		// Nothing else notices a lost SSE stream, and the server may refuse the
+		// ping with an error that says nothing about it.
+		"SSE response timeout":  {raised(errors.New("timeout waiting for SSE response after 1m0s")), failureOfConnection},
+		"stream without answer": {raised(errors.New("SSE stream ended without a response")), failureAmbiguous},
+		"tool name with a network word": {
+			fmt.Errorf("CallTool failed for 'set_timeout': %w", transport.NewError(errors.New("failed to decode response"))), failureOfRequest},
+		"504 with timeout text": {raised(errors.New("request failed with status 504: upstream request timeout")), failureAmbiguous},
 		"502 quoting the gateway's own dial": {
 			raised(errors.New("request failed with status 502: dial tcp 10.0.0.1:80: connection refused")), failureAmbiguous},
 		"400 mentioning a timeout": {raised(errors.New("request failed with status 400: bad timeout value")), failureOfRequest},
 		"EOF":                      {raised(fmt.Errorf(`Post "http://x": %w`, io.EOF)), failureAmbiguous},
 		"unexpected EOF":           {raised(io.ErrUnexpectedEOF), failureAmbiguous},
 		"canceled inside":          {raised(context.Canceled), failureAmbiguous},
-		"refused":                  {raised(errors.New("dial tcp 127.0.0.1:1: connect: connection refused")), failureOfConnection},
-		"dial timeout":             {raised(errors.New("dial tcp 10.0.0.1:443: i/o timeout")), failureOfConnection},
-		"closed stdio transport":   {raised(transport.ErrTransportClosed), failureOfConnection},
+		"session recovery timed out": {
+			errors.Join(raised(transport.ErrSessionTerminated), context.DeadlineExceeded), failureAmbiguous},
+		"refused":                {raised(errors.New("dial tcp 127.0.0.1:1: connect: connection refused")), failureOfConnection},
+		"dial timeout":           {raised(errors.New("dial tcp 10.0.0.1:443: i/o timeout")), failureOfConnection},
+		"closed stdio transport": {raised(transport.ErrTransportClosed), failureOfConnection},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mc := newTestClientForHealth(t)
