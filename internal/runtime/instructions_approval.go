@@ -213,9 +213,7 @@ func (r *Runtime) ApproveServerApprovalInstructionsHeld(serverName, expectedHash
 	}
 	now := time.Now().UTC()
 	previous := rec.ApprovedHash
-	if rec.ApprovedHash != rec.CurrentHash || rec.AutomaticallyApproved() || rec.OperatorReviewRequired {
-		approveInstructionsCopy(rec, by, now)
-	}
+	approveInstructionsCopy(rec, by, now)
 	rec.Status = storage.InstructionsStatusApproved
 	rec.StatusBeforeCheck, rec.HashBeforeCheck = "", ""
 	rec.OperatorReviewRequired = false

@@ -53,9 +53,8 @@ type instructionsState struct {
 	wg sync.WaitGroup
 
 	// checkSeq numbers served-copy checks in the order they read their
-	// inputs; servedSeq (under mu) is the newest one stored per server.
-	checkSeq  atomic.Uint64
-	servedSeq map[string]uint64
+	// inputs (InstructionsScan.CheckSeq, within one boot id).
+	checkSeq atomic.Uint64
 
 	recheckMu      sync.Mutex
 	recheckRunning bool
@@ -89,20 +88,14 @@ type instructionsState struct {
 	cancel  context.CancelFunc
 }
 
-// newestServedCheck records seq as the number of the served-copy check that is
-// about to be stored for server; false when a newer one is stored already.
-// The caller holds server's approval lock.
-func (s *instructionsState) newestServedCheck(server string, seq uint64) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if seq < s.servedSeq[server] {
-		return false
-	}
-	if s.servedSeq == nil {
-		s.servedSeq = map[string]uint64{}
-	}
-	s.servedSeq[server] = seq
-	return true
+// stampCheck numbers check, whose inputs were read after seq was taken.
+func (s *instructionsState) stampCheck(check *storage.InstructionsScan, seq uint64) {
+	check.CheckSeq, check.CheckBootID = seq, s.boot()
+}
+
+// newerServedCheck reports that stored read its inputs after check did.
+func newerServedCheck(stored, check *storage.InstructionsScan) bool {
+	return stored != nil && stored.CheckBootID == check.CheckBootID && stored.CheckSeq > check.CheckSeq
 }
 
 // workerContext is the context instructions workers run under.
@@ -753,7 +746,7 @@ func (r *Runtime) runInstructionsScan(serverName, text, hash string, in instruct
 		Hash: hash, BundleDigest: bundleDigest, OwnToolsDigest: in.ownDigest, PeersDigest: in.peersDigest,
 		CaptureSeq: seq, Verdict: verdict, Complete: coverageOK, ScannedAt: time.Now().UTC(),
 	}
-	if sc.BundleDigest == "" {
+	if sc.BundleDigest == "" && r.instructions.scanHook != nil {
 		sc.BundleDigest = in.bundleDigest
 	} else {
 		sc.BundleDigest = withBundleCoverage(sc.BundleDigest, in.coverageDegraded)
@@ -849,8 +842,8 @@ func (r *Runtime) scanCapturedInstructions(ctx context.Context, serverName, text
 			rec.Scan = sc
 			if d.approve {
 				served := *sc
+				r.instructions.stampCheck(&served, checkSeq)
 				rec.ServedCheck = &served
-				r.instructions.newestServedCheck(serverName, checkSeq)
 			}
 			enforceInstructionsInvariant(rec, r.logger)
 			rec.UpdatedAt = now

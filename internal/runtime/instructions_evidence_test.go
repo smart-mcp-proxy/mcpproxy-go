@@ -102,8 +102,10 @@ func TestInstructions_OlderServedCheckDoesNotReplaceNewer(t *testing.T) {
 	now := time.Now().UTC()
 	bad := &storage.InstructionsScan{Hash: hash, BundleDigest: "new", Verdict: "dangerous", Complete: true, ScannedAt: now}
 	clean := &storage.InstructionsScan{Hash: hash, BundleDigest: "old", Verdict: "clean", Complete: true, ScannedAt: now.Add(time.Second)}
-	g.rt.storeServedCheck(instrSrv, hash, bad, newer)
-	g.rt.storeServedCheck(instrSrv, hash, clean, older)
+	g.rt.instructions.stampCheck(bad, newer)
+	g.rt.instructions.stampCheck(clean, older)
+	g.rt.storeServedCheck(instrSrv, hash, bad)
+	g.rt.storeServedCheck(instrSrv, hash, clean)
 	assert.Equal(t, "dangerous", g.rec(t).ServedCheck.Verdict)
 }
 
@@ -168,4 +170,43 @@ func TestInstructions_SwitchAnnouncesInstructionsChanged(t *testing.T) {
 	assert.Equal(t, []string{InstructionsDisplayOff}, announced())
 	set(config.UpstreamInstructionsReview)
 	assert.Contains(t, announced(), storage.InstructionsStatusApproved)
+}
+
+// A server without a record still moves between "off" and "none": an open
+// view must hear about it.
+func TestInstructions_SwitchWithoutRecordIsAnnounced(t *testing.T) {
+	g := newInstrRig(t, func(sc *config.ServerConfig) { sc.UpstreamInstructions = config.UpstreamInstructionsOff }, nil)
+	require.Nil(t, g.rec(t))
+	_, err := g.rt.Commit("test_switch", func(tx *CommitTx) error {
+		return tx.UpdateServer(instrSrv, func(sc *config.ServerConfig) error {
+			sc.UpstreamInstructions = config.UpstreamInstructionsReview
+			return nil
+		})
+	})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		select {
+		case evt := <-g.ch:
+			return evt.Type == EventTypeInstructionsChanged && evt.Payload["status"] == InstructionsDisplayNone
+		default:
+			return false
+		}
+	}, 2*time.Second, 5*time.Millisecond)
+}
+
+// A server approval bound to a text another operator approved earlier is an
+// approval of that text by the second operator.
+func TestInstructions_ServerApprovalOfApprovedCopyIsInHistory(t *testing.T) {
+	g := newInstrRig(t, trust(config.TrustModeManual), nil)
+	g.capture("A")
+	_, err := g.rt.ApproveInstructionsReviewedAt(adminCtx(), instrSrv, storage.InstructionsHash("A"), "alice", 0)
+	require.NoError(t, err)
+	require.NoError(t, g.rt.ApproveServerApprovalInstructionsHeld(instrSrv, storage.InstructionsHash("A"), "bob"))
+	g.rt.waitInstructionsCaptures()
+	r := g.rec(t)
+	assert.Equal(t, "bob", r.ApprovedBy)
+	n := len(r.ApprovedHistory)
+	require.GreaterOrEqual(t, n, 2)
+	assert.Equal(t, "alice", r.ApprovedHistory[n-2].ApprovedBy)
+	assert.Equal(t, "bob", r.ApprovedHistory[n-1].ApprovedBy)
 }

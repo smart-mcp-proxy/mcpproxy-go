@@ -140,7 +140,8 @@ func (r *Runtime) servedCheckFor(serverName string, rec *storage.InstructionsRec
 		return c
 	}
 	check := r.runInstructionsScan(serverName, *rec.Approved, rec.ApprovedHash, in, rec.CaptureSeq)
-	store := func() { r.storeServedCheck(serverName, rec.ApprovedHash, check, checkSeq) }
+	r.instructions.stampCheck(check, checkSeq)
+	store := func() { r.storeServedCheck(serverName, rec.ApprovedHash, check) }
 	if async {
 		if r.instructions.begin() {
 			go func() { defer r.instructions.wg.Done(); store() }()
@@ -154,10 +155,10 @@ func (r *Runtime) servedCheckFor(serverName string, rec *storage.InstructionsRec
 // storeServedCheck writes check onto the record if its approved copy is
 // still approvedHash. A check that newly withholds the copy writes a
 // withheld row; any change of the served state announces instructions.changed.
-// checkSeq orders checks by when they read their inputs: one older than the
-// stored check is dropped, so a slow check never replaces newer evidence.
+// Checks are ordered by when they read their inputs (CheckSeq): one older than
+// the stored check is dropped, so a slow check never replaces newer evidence.
 // It never changes the status (Spec 087 RT-02: re-protection never revokes).
-func (r *Runtime) storeServedCheck(serverName, approvedHash string, check *storage.InstructionsScan, checkSeq uint64) {
+func (r *Runtime) storeServedCheck(serverName, approvedHash string, check *storage.InstructionsScan) {
 	inc, err := r.CaptureApprovalIncarnation(serverName, 0)
 	if err != nil {
 		return
@@ -168,7 +169,7 @@ func (r *Runtime) storeServedCheck(serverName, approvedHash string, check *stora
 		if err != nil || rec == nil || rec.ApprovedHash != approvedHash || !rec.AutomaticallyApproved() || r.instructionsDormant(serverName) {
 			return err
 		}
-		if !r.instructions.newestServedCheck(serverName, checkSeq) {
+		if newerServedCheck(rec.ServedCheck, check) {
 			return nil
 		}
 		wasWithheld := instructionsWithheld(rec)
@@ -293,9 +294,8 @@ func (r *Runtime) publishInstructionsChanged(serverName, status string) {
 
 // announceInstructionsSwitch announces every server whose
 // upstream_instructions switch differs between two published configurations:
-// agents stop or start receiving its approved copy without any change of the
-// record. A server without a record receives and shows nothing, so it is left
-// out.
+// its display status and what agents receive change without any change of the
+// record. A server without a record moves between "off" and "none".
 func (r *Runtime) announceInstructionsSwitch(oldCfg, newCfg *config.Config) {
 	if oldCfg == nil || newCfg == nil || r.storageManager == nil {
 		return
@@ -314,9 +314,11 @@ func (r *Runtime) announceInstructionsSwitch(oldCfg, newCfg *config.Config) {
 		if was, existed := wasOff[sc.Name]; !existed || was == off {
 			continue
 		}
-		if rec, err := r.getInstructionsRecord(sc.Name); err == nil && rec != nil {
-			r.publishInstructionsChanged(sc.Name, InstructionsDisplayStatus(rec, off))
+		rec, err := r.getInstructionsRecord(sc.Name)
+		if err != nil {
+			rec = nil
 		}
+		r.publishInstructionsChanged(sc.Name, InstructionsDisplayStatus(rec, off))
 	}
 }
 
