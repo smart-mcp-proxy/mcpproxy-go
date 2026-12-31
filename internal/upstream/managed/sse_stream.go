@@ -89,17 +89,22 @@ func (mc *Client) reconnectSSEStream(lost error, epoch int64, delay time.Duratio
 		return
 	case <-timer.C:
 	}
-	mc.logger.Info("Reconnecting after the SSE event stream was lost",
-		zap.String("server", mc.GetConfig().Name),
-		zap.NamedError("lost", lost))
-	mc.tryReconnectWithin(context.Background(), stop)
+	// A rate-limited server said when to come back (#1040). Until then it is
+	// marked below, and the health check waits for that time.
+	mc.syncRetryAfterFromTransport()
+	if !time.Now().Before(mc.StateManager.RetryAfter()) {
+		mc.logger.Info("Reconnecting after the SSE event stream was lost",
+			zap.String("server", mc.GetConfig().Name),
+			zap.NamedError("lost", lost))
+		mc.tryReconnectWithin(context.Background(), stop)
+	}
 
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
 	if mc.sseRecovery.stop == stop {
 		mc.sseRecovery.stop = nil
 	}
-	// The reconnect was not allowed to run (a service the server needs is not
-	// ready): do not stay Ready on a connection that cannot answer.
+	// The reconnect was not allowed to run (rate limited, or a service the
+	// server needs is not ready): do not stay Ready on a connection that cannot answer.
 	mc.setErrorIfCurrentConnection(lost, epoch)
 }

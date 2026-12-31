@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,7 +24,8 @@ import (
 // while the server itself stays up, as a proxy that recycles them does.
 type sseUpstream struct {
 	*httptest.Server
-	called chan struct{} // the tool "slow" was entered
+	called    chan struct{} // the tool "slow" was entered
+	rateLimit atomic.Bool   // answer every POST with 429 and Retry-After
 
 	mu      sync.Mutex
 	streams []context.CancelFunc
@@ -45,6 +47,11 @@ func newSSEUpstream(t *testing.T) *sseUpstream {
 	})
 	inner := mcpserver.NewSSEServer(srv)
 	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && u.rateLimit.Load() {
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, "slow down", http.StatusTooManyRequests)
+			return
+		}
 		if r.Method == http.MethodGet {
 			ctx, cancel := context.WithCancel(r.Context())
 			defer cancel()
@@ -295,4 +302,20 @@ func TestSSEStreamLost_OwnTeardownIsNotAFailure(t *testing.T) {
 	up.endStreams()
 	requireReconnected(t, mc, epoch)
 	assert.NotContains(t, log.states(), types.StateError)
+}
+
+// A server that said when to come back is not reconnected before that.
+func TestSSEStreamLost_HonoursRetryAfter(t *testing.T) {
+	setSSETiming(t, time.Millisecond, 0)
+	up := newSSEUpstream(t)
+	mc, _ := newSSEClient(t, up)
+	require.NoError(t, mc.Connect(tctx(t)))
+	up.rateLimit.Store(true)
+	_, err := mc.CallTool(tctx(t), "slow", nil)
+	require.ErrorContains(t, err, "429")
+	up.endStreams()
+	requireFailed(t, mc)
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, 1, up.streamsOpened())
+	assert.False(t, mc.ShouldRetry(), "the health check waits too")
 }
