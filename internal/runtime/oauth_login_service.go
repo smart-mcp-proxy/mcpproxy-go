@@ -545,10 +545,11 @@ func (s *OAuthLoginService) exchangeFenced(ctx context.Context, in TokenInput, r
 		decided mcplogin.Decision
 		target  bool
 		report  storage.CommitLoginReport
-		burned  string // the request whose code this exchange consumed
+		burned  string // the request whose code this exchange consumed, and when
+		burnAt  time.Time
 	)
 	commit := func(req mcplogin.Request) (string, error) {
-		decided, burned = req.Decision, req.ID
+		decided, burned, burnAt = req.Decision, req.ID, s.now()
 		// (the origin was already compared inside the store, before consumption)
 		if !mcplogin.VerifyS256(in.CodeVerifier, req.CodeChallenge) ||
 			in.ClientID != req.RegistrationID || in.RedirectURI != req.RedirectURI {
@@ -622,8 +623,7 @@ func (s *OAuthLoginService) exchangeFenced(ctx context.Context, in TokenInput, r
 	default:
 		if burned != "" {
 			// Nothing was stored, but the approved code no longer works.
-			at := s.now()
-			*after = append(*after, func() { s.recordExchangeFailed(ctx, burned, decided.ClientID, at) })
+			*after = append(*after, func() { s.recordExchangeFailed(ctx, burned, decided.ClientID, burnAt) })
 		}
 		if target {
 			return TokenResult{}, errInvalidTarget

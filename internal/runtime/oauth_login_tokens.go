@@ -10,6 +10,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientidentity"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -102,6 +103,9 @@ func (s *OAuthLoginService) revokeReplayedCode(ctx context.Context, grantID stri
 	}
 	g, err := s.store.GetOAuthGrant(grantID)
 	if err != nil || g == nil {
+		if s.adminAudit.active() {
+			audit.NoteBuildFailure() // revoked, but nothing left to name on the line
+		}
 		return nil
 	}
 	s.writeGrantRow(ctx, profile.ChangeReplayRevoke, *g, mcplogin.Decision{}, "code_replay")

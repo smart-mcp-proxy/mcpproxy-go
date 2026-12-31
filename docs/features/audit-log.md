@@ -304,9 +304,8 @@ that led to it; at startup it has `trigger: startup` and no `request_id`.
 Not recorded yet: the steps of Connect, including rotations of a supported client;
 a rotation an offline `mcpproxy connect` resolves; a binding that renaming or
 deleting a profile rewrites; an offline `mcpproxy disconnect`; and
-the other browser-login changes: the login a completed sign-in stores, an
-approval cancelled by turning browser login off or by a failed exchange, and a
-login the proxy itself revokes on replacement or replay.
+the other browser-login changes: a client registration, an approval cancelled by
+turning browser login off, and remote sign-in.
 
 A policy write that changes a binding, an approved proposal included, is recorded in
 the activity log as `policy_change`, not here.

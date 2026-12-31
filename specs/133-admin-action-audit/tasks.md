@@ -93,6 +93,7 @@ description: "Task list for Spec 133 — admin_action audit events"
 - [ ] T041 [US1] Ingress tags for the server-edition sibling group, the public SSO callback, the public OAuth mux and stdio in internal/serveredition/setup.go and internal/server/server.go; request-id plumbing for the other MCP admin tools in internal/server/mcp.go
 - [ ] T042 [US1] MCP admin-tool operation descriptors (move `TestActivityAttributedOps_MatchTheOperationSwitches` with them), the single outer-mux registrar with its enumeration, per-surface MCP enumeration and the `-tags server` router enumeration in internal/server/mcp.go, internal/server/server.go and internal/audit/admindoors.go; add the Cobra guard to the tagged CI job in .github/workflows/unit-tests.yml
 - [ ] T043 [US1] Flip the PR-1b registry rows to done and remove their keys from `AdminDoorsFrozenPending` in internal/audit/admindoors.go and internal/audit/admindoors_pending.go — *partial (custom clients): rows of those doors flipped; the rest open*
+- [ ] T067 [US1] Activity row for a permanent delete: `DELETE /tokens/{name}/permanent` and CLI `token delete` write a `profile_change` row with the actor and the `request_id` of their `token.delete` line (today the line has nothing to join), on every activity read door; update the `token.delete` row in contracts/admin-action-line.md and docs/features/audit-log.md, in internal/runtime/credentials_service.go
 
 **Checkpoint**: SC-002 holds for every token and credential change.
 

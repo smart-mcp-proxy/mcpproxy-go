@@ -321,7 +321,10 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request, svc *runtime
 	}
 	// Outside the REST chain nothing gave the request an id yet; its activity
 	// rows and audit lines share this one (Spec 133).
-	ctx := reqcontext.WithRequestID(r.Context(), mintCorrelationID("oauth-token"))
+	ctx := r.Context()
+	if reqcontext.GetRequestID(ctx) == "" {
+		ctx = reqcontext.WithRequestID(ctx, mintCorrelationID("oauth-token"))
+	}
 	var (
 		res  runtime.TokenResult
 		terr *runtime.TokenError
