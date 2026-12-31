@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -32,4 +34,50 @@ func TestReload_NamesABudgetEditTheEnvironmentOverrides(t *testing.T) {
 	first := reload(12000)
 	assert.Equal(t, first+1, reload(9000))
 	assert.Equal(t, first+1, reload(9000), "nothing changed")
+}
+
+// The watcher takes a file that matches memory for mcpproxy's own save. An
+// edit of only the overridden budget looks the same, and must still be named.
+func TestConfigWatcher_NamesABudgetEditTheEnvironmentOverrides(t *testing.T) {
+	config.ResetProcessOverrides()
+	t.Cleanup(config.ResetProcessOverrides)
+	t.Setenv("MCPPROXY_CONTEXT_BUDGET_TOKENS", "777")
+	cfgPath := filepath.Join(t.TempDir(), "mcp_config.json")
+	write := func(budget int) {
+		t.Helper()
+		text := fmt.Sprintf(`{"listen":"127.0.0.1:0","data_dir":%q,"context_budget_tokens":%d}`, filepath.Dir(cfgPath), budget)
+		require.NoError(t, os.WriteFile(cfgPath, []byte(text), 0o600))
+	}
+	write(12000)
+	cfg, err := config.LoadFromFile(cfgPath)
+	require.NoError(t, err)
+	core, logs := observer.New(zap.InfoLevel)
+	rt, err := New(cfg, cfgPath, zap.New(core))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+	warnings := func() int {
+		return logs.FilterMessageSnippet("context_budget_tokens in the config file has no effect").Len()
+	}
+	reloads := func() int { return logs.FilterMessage("Reloading configuration from disk").Len() }
+
+	write(9000)
+	rt.reloadFromDiskIfChanged(cfgPath)
+	assert.Equal(t, 1, warnings())
+	rt.reloadFromDiskIfChanged(cfgPath)
+	assert.Equal(t, 1, warnings(), "nothing changed")
+	assert.Equal(t, 1, reloads())
+
+	// A budget saved through the API is mcpproxy's own write: no reload.
+	desired, err := rt.GetDesiredConfig()
+	require.NoError(t, err)
+	next := *desired
+	budget := 8000
+	next.ContextBudgetTokens = &budget
+	_, err = rt.ApplyConfig(&next, cfgPath)
+	require.NoError(t, err)
+	onDisk, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	require.Contains(t, string(onDisk), "8000", "premise: the save reached the file")
+	rt.reloadFromDiskIfChanged(cfgPath)
+	assert.Equal(t, 1, reloads(), "an own save is not reloaded")
 }

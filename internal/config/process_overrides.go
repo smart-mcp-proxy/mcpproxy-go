@@ -698,7 +698,8 @@ func persistableConfigWithEdits(effective, mergeBase *Config, path string) (*Con
 // comparison made through it cannot see the edit: secret_file_dirs, a serve
 // default (logging.log_dir), or an expanded reference (data_dir). Fields a
 // flag or env var overrides are not included: a reload would keep the process
-// value anyway.
+// value anyway. The context budget is: the reload says why the edit has no
+// effect.
 func FileEditsRestoredFields(disk []byte, snap *Config) bool {
 	if snap == nil {
 		return false
@@ -708,6 +709,9 @@ func FileEditsRestoredFields(disk []byte, snap *Config) bool {
 		return true // cannot compare: let the reload decide
 	}
 	if !SecretFileDirsEqual(cfg.SecretFileDirs, snap.SecretFileDirs) {
+		return true
+	}
+	if _, ok := ContextBudgetFromEnvironment(); ok && cfg.ConfiguredContextBudgetTokens() != snap.ContextBudgetInFile() {
 		return true
 	}
 	processOverridesMu.RLock()
