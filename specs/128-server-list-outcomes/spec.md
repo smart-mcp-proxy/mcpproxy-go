@@ -225,9 +225,12 @@ and lower risk.
   `describe_tool` MUST return the server's status and message, instead of
   the not-found remediation, for an id that would otherwise be "not found" and whose owning server
   resolves unambiguously, through the existing collision-aware resolution, to an in-reach unavailable
-  server. The answer MUST be identical for every tool name on that server that is not policy-denied.
+  server. While that server is not connected, the answer MUST be identical, except for the echoed id, for
+  every tool name on it that is not policy-denied. While it is connected but not `ready` (for example one
+  tool asked for a sign-in), an id whose definition is returned today MUST still return it, and every other
+  id that is not policy-denied, held or unknown, MUST get that one identical answer.
   Scope and tool-policy gates run first and keep their answers. After them, for an unavailable server,
-  the server outcome is authoritative and is returned **before** any index-dependent visibility gate
+  the server outcome is authoritative and, but for the definitions kept above, is returned **before** any index-dependent visibility gate
   (quarantine, pending or changed approval). On this path those gates' existing answers are deliberately
   not preserved, so an indexed held or quarantined tool and an unindexed name get the same answer. Tool policy MUST be
   evaluated for every syntactically valid, in-scope candidate id **before** any index-dependent fallback,
@@ -291,7 +294,8 @@ Decided by the root triage session and open to Algis's veto; reasons are in [pla
 - **FR-012a**: while `advertise_upstream_servers` is `false`, no outcome MUST appear on any surface, as with
   `agent_server_outcomes: false`. This takes precedence over FR-001, FR-006, FR-007 and FR-009.
 - **FR-009** answers with `{id, error: "server_unavailable", status, remediation}`, where `remediation` is the
-  outcome message.
+  outcome message. Its wording above was changed so that a connected server that is not `ready` keeps
+  answering with the definitions it answers with today.
 - **Telemetry**: this spec adds none. The edge case above limits any later counter.
 
 ## Open Questions for the Plan

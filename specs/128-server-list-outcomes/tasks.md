@@ -7,14 +7,14 @@
 ## Phase 1: Setup
 
 - [ ] T001 [P] Write failing tests for `agent_server_outcomes` (nil = on, JSON round trip, invalid env value refused, env override not written to the file, change reported on hot reload) in `internal/config/agent_server_outcomes_test.go` and `internal/runtime/config_hotreload_test.go`
-- [ ] T002 Implement the field, accessor and `MCPPROXY_AGENT_SERVER_OUTCOMES` override in `internal/config/config.go`, and the changed-field entry in `internal/runtime/config_hotreload.go`
+- [ ] T002 Implement the field, accessor and `MCPPROXY_AGENT_SERVER_OUTCOMES` override in `internal/config/config.go`, the changed-field entry in `internal/runtime/config_hotreload.go`, and regenerate `schema/mcp_config.schema.json` (`TestSchemaInSync`)
 
 ## Phase 2: Foundational (blocks every story)
 
 - [ ] T003 [P] Write failing test in `internal/health/agent_messages_test.go`: every `StatusOrder` value except `ready` has a message of at most 20 words; one entry is at most 40 tokens; the two sentences fixed by the spec match
 - [ ] T004 Add `AgentMessages` in `internal/health/agent_messages.go`
 - [ ] T005 Write a characterization test of the `health` object `GetAllServers` returns for each state (ready, connecting, sign-in from missing, expired and undecryptable token, call-time sign-in, quarantined, quarantined and signed out, disabled, missing secret, config error, retry stopped, service wait) in `internal/runtime/server_health_test.go`; it passes before and after T006
-- [ ] T006 Extract the per-server calculator input from `GetAllServers` in `internal/runtime/runtime.go` into `internal/runtime/server_health.go`, as its own commit
+- [ ] T006 Extract the per-server calculator input from `GetAllServers` in `internal/runtime/runtime.go` into `internal/runtime/server_health.go`, as its own commit; point the source-level flag test in `internal/runtime/oauth_undecryptable_calltime_test.go` at the new file
 - [ ] T007 Write failing tests for `ServerStatuses` in `internal/runtime/server_statuses_test.go`: same status and first action as `GetAllServers` for every T005 state; a server `include` rejects is not read; a removed server is absent; no storage write, no activity row, no connection attempt; nothing without a supervisor
 - [ ] T008 Implement `ServerStatuses` in `internal/runtime/server_statuses.go`
 - [ ] T009 Write failing tests for `DiscoveryReady` in `internal/runtime/discovery_ready_test.go`: discovery pending, first index update running (hold the profile rebuild), empty-ready, all-held, stamp of an older connection, a later pass on a ready server never reports not ready, mark cleared when the pass fails
@@ -29,10 +29,10 @@
 **Goal**: `retrieve_tools` carries the outcomes.
 **Independent test**: a ready stdio fixture and an OAuth fixture without a token; exactly one outcome, `sign_in_required`.
 
-- [ ] T013 [US1] Write failing tests in `internal/server/server_outcomes_retrieve_test.go`: the independent test; key absent when all are ready; zero-result sentence at the front and absent with results; `server` selector (ready selected with another unavailable, unavailable selected without indexed tools, unknown); every surface that offers `retrieve_tools`, and a call from inside `code_execution`
+- [ ] T013 [US1] Write failing tests in `internal/server/server_outcomes_retrieve_test.go`: the independent test; key absent when all are ready; zero-result sentence at the front and absent with results; `server` selector (ready selected with another unavailable, unavailable selected without indexed tools, unknown); every surface that offers `retrieve_tools`, the code-execution surface included
 - [ ] T014 [US1] Add the golden `internal/server/testdata/retrieve_unavailable_servers.golden.json` and a test that the three existing goldens are unchanged with all servers ready and with either switch off
-- [ ] T015 [US1] Write failing delivered-text tests under a restrictive limit with zero, one and many tools: array, count and sentence complete; entries dropped from the end and counted; limit too small for one entry; `server_instructions` dropped first; exactly one cache entry, which `read_cache` pages, in `internal/server/server_outcomes_truncation_test.go`
-- [ ] T016 [US1] Implement attach, key order and truncation fit in `internal/server/server_outcomes_retrieve.go` and call it from `handleRetrieveToolsWithMode` in `internal/server/mcp.go`
+- [ ] T015 [US1] Write failing delivered-text tests under a restrictive limit with zero, one and many tools: array, count and sentence complete; entries dropped from the end and counted; limit too small for one entry; `server_instructions` dropped first; the array fits but the back-up lands on its last `}` (seven entries, two tools, limit 1,500); one cache entry for two or more tools, none for zero or one, in `internal/server/server_outcomes_truncation_test.go`
+- [ ] T016 [US1] Add the protected length to `internal/truncate/truncator.go` (test in `internal/truncate/truncator_test.go`: output without it unchanged), then implement attach, key order and truncation fit in `internal/server/server_outcomes_retrieve.go` and call it from `handleRetrieveToolsWithMode` in `internal/server/mcp.go`
 
 ## Phase 4: User Story 2 - A scoped agent never learns about servers outside its reach (P1)
 
@@ -51,8 +51,8 @@
 **Goal**: result `_meta` on surfaces that list upstream tools.
 **Independent test**: direct `tools/list` with one connecting server in reach; `_meta` set, `tools` bytes unchanged.
 
-- [ ] T021 [US3] Write failing tests in `internal/server/server_outcomes_list_test.go`: direct, single-server (own server only), `auto` direct rungs, profile URL; request with a cursor carries nothing; default, call-tool and code-execution surfaces never carry it; `tools` bytes equal; `set_profile` choice does not change the listing's reach; agent and pinned tokens; both switches
-- [ ] T022 [US3] Implement the hook in `internal/server/server_outcomes_list.go` and register it with the other hooks in `internal/server/mcp_routing.go`
+- [ ] T021 [US3] Write failing tests in `internal/server/server_outcomes_list_test.go`: direct, single-server (own server only), `auto` direct rungs, profile URL; request with a cursor carries nothing; default, call-tool and code-execution surfaces never carry it; `tools` bytes equal; `set_profile` choice does not change the listing's reach; a client bound to one profile that lists on another allowed profile URL sees only servers of the URL profile; agent and pinned tokens; both switches
+- [ ] T022 [US3] Move the listing scope of `filterDirectModeToolsForAuth` in `internal/server/mcp_direct_scope.go` into a helper both use, then implement the hook in `internal/server/server_outcomes_list.go` and register it with the other hooks in `internal/server/mcp_routing.go`
 - [ ] T023 [P] [US3] Document the `_meta` keys in `docs/features/agent-instructions.md`
 
 **Checkpoint**: slice 2 PR.
@@ -62,7 +62,7 @@
 **Goal**: `server_unavailable` for an in-reach id on an unavailable server.
 **Independent test**: a disconnected server; two ids, one real and one invented, differ only in `id`.
 
-- [ ] T024 [US4] Write failing tests in `internal/server/server_outcomes_describe_test.go` for every row of `contracts/describe-tool.md`, on both surfaces; the same denied id with and without its index document, byte for byte; an indexed held tool and an unknown name give the same answer; the case-correction hint is unchanged for a ready server
+- [ ] T024 [US4] Write failing tests in `internal/server/server_outcomes_describe_test.go` for every row of `contracts/describe-tool.md`, on both surfaces; the same denied id with and without its index document, byte for byte, also with an admitted sibling that differs only in case; an indexed held tool and an unknown name give the same answer (equal but for the id), on a disconnected server and on a connected one that is `sign_in_required`; on the latter a usable tool still returns its definition; the case-correction hint is unchanged for a ready server
 - [ ] T025 [US4] Move the scope and policy gates of `toolVisibleToSession` into a shared helper in `internal/server/mcp_visibility.go` with no behaviour change
 - [ ] T026 [US4] Implement the outcome step in `internal/server/mcp_describe_tool.go` and in `singleServerDescribeHandler` in `internal/server/mcp_single_server.go`
 - [ ] T027 [P] [US4] Document the answer in `docs/features/agent-instructions.md`

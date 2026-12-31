@@ -28,6 +28,11 @@ Algis's words; overrule them on this PR.
    present, so the cut takes tools first. With every server ready the bytes do not change (golden test), and
    a cut response still carries the outcomes (delivered-text test).
 
+5. **A connected server that is not `ready` keeps its definitions in `describe_tool`.** An id that returns
+   its schema today still does; every other id on that server gets the same `server_unavailable` answer.
+   While the server is not connected, every id gets it. No agent loses a schema, and held and unknown ids
+   stay indistinguishable. FR-009 contradicted itself here and is reworded.
+
 ## Technical Context
 
 **Language/Version**: Go 1.26
@@ -73,6 +78,7 @@ internal/config/config.go                  # agent_server_outcomes, env override
 internal/server/server_outcomes.go         # NEW: collector, cap, order, switches
 internal/server/server_outcomes_retrieve.go # NEW: attach, key order, truncation fit
 internal/server/server_outcomes_list.go    # NEW (slice 2): after-list hook
+internal/truncate/truncator.go             # protected length for the break-point back-up
 internal/server/mcp.go                     # attach call in handleRetrieveToolsWithMode
 internal/server/mcp_describe_tool.go       # slice 3
 internal/server/mcp_single_server.go       # slice 3
@@ -95,7 +101,8 @@ other status without a message, over 20 words, or, as a JSON entry with a typica
 row lookup, OAuth error detection, sign-in state, refresh state, network retry, service wait, call stats)
 into one function returning the facts plus the input. `GetAllServers` keeps rendering its map from those
 facts. `ServerStatuses(include func(name string) bool) []ServerStatus` calls the same function only for
-configured servers `include` accepts, and returns name, `Status`, `Actions[0]`.
+configured servers `include` accepts, and returns name, `Status` and the first action, empty when there is
+none (ready and connecting servers have an empty action list).
 
 - The caller's `include` runs before any per-server read, so a server out of reach costs nothing and
   cannot influence the result.
@@ -117,7 +124,8 @@ The stamp is published after the shared index is written, but `reindexAffectedPr
 stamp. A profile-scoped search in between finds nothing for a server that looks ready. So the pass that
 stamps a connection for the first time sets a per-server mark before `complete()` and clears it after the
 profile rebuild, on every return path. Later passes on the same connection set no mark, so a ready server
-never flips back to `connecting`. An empty non-authoritative list stamps through
+never flips back to `connecting`. A profile rebuild that fails is logged, as today, and still clears the
+mark: nothing retries it until the tools change, so keeping the mark would report `connecting` for good. An empty non-authoritative list stamps through
 `markServerZeroToolsDiscovered` and has nothing to index, so it needs no mark.
 
 A reconnected server that answers an empty list while its old tool set is retained is not stamped, by
@@ -139,8 +147,13 @@ It never resolves a profile. Callers pass the predicate:
 |---|---|
 | `retrieve_tools`, no selector | `serverInScope(authCtx, profileScope, name)` with the scope the handler already resolved |
 | `retrieve_tools`, `server` selector | the same, and `name == selectedServer` |
-| direct `tools/list` | `directScopeAllows` with `directProfileViewFor(ctx).scope` (list-time resolution) |
+| direct `tools/list` | `directScopeAllows` with the scope `filterDirectModeToolsForAuth` uses for the listing |
 | `/mcp/s/<server>` | the direct predicate, and `name` is the instance's own server |
+
+The listing scope is `resolveActiveProfileWithIndex` plus `ResolveProfileV3` on `listOnlyProfileResolution(ctx)`.
+Slice 2 moves those lines of the filter into one helper that both call. `directProfileViewFor` must not be
+used: it skips `ResolveProfileV3` for named callers, so a client bound to one profile that lists on another
+profile's URL would be told about servers of the wrong one.
 
 ### D5. `retrieve_tools` (slice 1)
 
@@ -155,6 +168,10 @@ text: a binary search that truncates with a nil cache store. The chosen text is 
 real store, so one cache entry is written. Dropped entries move to `unavailable_servers_more`. If not even
 one entry fits, the array is empty and the count holds them all; if that does not fit either, the plain cut
 stands. The code-execution surface is not truncated today and stays so.
+
+The banner path backs up to the last `}` in the kept text, which can be the one just before the array's `]`.
+The truncator gets a protected length (the outcome head), and the back-up never goes below it. Callers that
+pass none are unchanged.
 
 The full response goes to the activity log as today, so the row already shows the outcomes. No new field.
 
@@ -171,13 +188,19 @@ changed in place. The rung-cost listing of `auto` uses its own hooks and is unaf
 On the indexed surface, after `splitServerTool`: scope, then the existing tool-policy gate, then the
 outcome, then today's path. The two gates are the ones `toolVisibleToSession` uses, moved into a shared
 helper, not copied. The policy gate reads annotations from the state snapshot, not from the index, so a
-denied id answers the same with and without its index document. An id that fails either gate, or whose
-server is ready or not configured, takes today's path unchanged, including the case-correction hint.
+denied id is denied with and without its index document. For a denied id on an unavailable server the answer
+is the plain `not_found` entry, without the case-correction hint: today's path offers that hint only when the
+id is not indexed, which would tell the two cases apart. An id whose server is out of reach, ready or not
+configured takes today's path unchanged, including the hint.
 
 On `/mcp/s/<server>` the wrapper that qualifies ids runs the same step for its own server before the direct
 handler. The step is bound where MCPProxy registers its built-in, so an upstream tool named
 `describe_tool` is untouched. The direct surface and `check: true` do not run it. The server outcomes are
 read once per request, not once per id.
+
+When the live client is connected, the step first asks `toolVisibleToSession` (on `/mcp/s/<server>`, the
+direct resolver) and returns the definition if today's path does; any refusal becomes the outcome. When it is
+not connected, the step does not ask.
 
 ### D8. Configuration
 
