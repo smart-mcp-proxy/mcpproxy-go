@@ -104,6 +104,7 @@ var (
 	FieldMCPOAuthEnabled          = scalar("mcp_oauth_enabled", func(c *Config) *bool { return &c.MCPOAuthEnabled })
 	FieldOAuthCallbackBaseURL     = scalar("oauth_callback_base_url", func(c *Config) *string { return &c.OAuthCallbackBaseURL })
 	FieldForwardClientHeaders     = scalar("forward_client_headers", func(c *Config) **bool { return &c.ForwardClientHeaders })
+	FieldAgentServerOutcomes      = scalar("agent_server_outcomes", func(c *Config) **bool { return &c.AgentServerOutcomes })
 
 	FieldLogLevel = Field[string]{
 		Name: "logging.level",

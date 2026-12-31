@@ -120,6 +120,13 @@ components:
             filtered to the caller's profile and agent-token scope. Default true;
             set false to keep server names out of client context. Read live.
           type: boolean
+        agent_server_outcomes:
+          description: |-
+            AgentServerOutcomes controls whether agents are told which of the servers
+            they can reach are not usable now, and why (Spec 128). Default true. It
+            has no effect while advertise_upstream_servers is false: then no server
+            name is given. Read live.
+          type: boolean
         agent_token_rate_limit:
           $ref: '#/components/schemas/config.AgentTokenRateLimit'
         aggregate_upstream_prompts:

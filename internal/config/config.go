@@ -736,6 +736,12 @@ type Config struct {
 	// set false to keep server names out of client context. Read live.
 	AdvertiseUpstreamServers *bool `json:"advertise_upstream_servers,omitempty" mapstructure:"advertise-upstream-servers"`
 
+	// AgentServerOutcomes controls whether agents are told which of the servers
+	// they can reach are not usable now, and why (Spec 128). Default true. It
+	// has no effect while advertise_upstream_servers is false: then no server
+	// name is given. Read live.
+	AgentServerOutcomes *bool `json:"agent_server_outcomes,omitempty" mapstructure:"agent-server-outcomes"`
+
 	// QuarantineEnabled controls whether quarantine is active. It gates two
 	// things together:
 	//   1. Server-level auto-quarantine for newly added servers (issue #370).
@@ -2969,6 +2975,11 @@ func NormalizeForwardHeaders(cfg *Config) []ForwardHeaderNormalization {
 // is ignored. Never persisted.
 const EnvMCPOAuthEnabled = "MCPPROXY_MCP_OAUTH_ENABLED"
 
+// EnvAgentServerOutcomes is the process-only environment override for
+// Config.AgentServerOutcomes (Spec 128). Accepts true|1 / false|0; anything
+// else is ignored. Never persisted.
+const EnvAgentServerOutcomes = "MCPPROXY_AGENT_SERVER_OUTCOMES"
+
 // EnvOAuthCallbackBaseURL is the process-only environment override for
 // Config.OAuthCallbackBaseURL (issue #2253). Never persisted.
 const EnvOAuthCallbackBaseURL = "MCPPROXY_OAUTH_CALLBACK_BASE_URL"
@@ -4204,6 +4215,12 @@ func migrateDeepScanConfig(cfg *Config) {
 // advertise_upstream_servers value (default true when unset).
 func (c *Config) AdvertiseUpstreamServersEnabled() bool {
 	return c == nil || c.AdvertiseUpstreamServers == nil || *c.AdvertiseUpstreamServers
+}
+
+// AgentServerOutcomesEnabled reports the agent_server_outcomes value (default
+// true when unset).
+func (c *Config) AgentServerOutcomesEnabled() bool {
+	return c == nil || c.AgentServerOutcomes == nil || *c.AgentServerOutcomes
 }
 
 // Client features an upstream can be granted (ServerConfig.ClientFeatures).

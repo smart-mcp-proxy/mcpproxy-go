@@ -1055,6 +1055,18 @@ func applyTLSEnvOverrides(cfg *Config) {
 	}
 	envOverride(b, cfg, FieldMCPOAuthEnabled, mcpOAuth != nil, derefBool(mcpOAuth))
 
+	// Spec 128: MCPPROXY_AGENT_SERVER_OUTCOMES, same vocabulary.
+	var outcomes *bool
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(EnvAgentServerOutcomes))) {
+	case trueValue, "1":
+		on := true
+		outcomes = &on
+	case falseValue, "0":
+		off := false
+		outcomes = &off
+	}
+	envOverride(b, cfg, FieldAgentServerOutcomes, outcomes != nil, outcomes)
+
 	// Issue #2253: MCPPROXY_OAUTH_CALLBACK_BASE_URL sets the default upstream
 	// OAuth callback origin for this process (validated with the config).
 	value = os.Getenv(EnvOAuthCallbackBaseURL)
