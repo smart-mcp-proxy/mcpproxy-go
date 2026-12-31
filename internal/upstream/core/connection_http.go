@@ -247,15 +247,7 @@ func (c *Client) trySSEHeadersAuth(ctx context.Context) error {
 
 	c.client = sseClient
 
-	// Register connection lost handler for SSE transport to detect GOAWAY/disconnects
-	c.client.OnConnectionLost(func(err error) {
-		c.logger.Warn("⚠️ SSE connection lost detected",
-			zap.String("server", c.config.Name),
-			// #1148: a dropped-stream error quotes the stream URL.
-			logSafeErrorField(err),
-			zap.String("transport", "sse"),
-			zap.String("note", "Connection dropped by server or network - will attempt reconnection"))
-	})
+	c.watchSSEStream(sseClient, "sse")
 
 	// Start the client with persistent context so SSE stream keeps running
 	// even if the connect context is short-lived (same as stdio transport).
@@ -289,15 +281,7 @@ func (c *Client) trySSENoAuth(ctx context.Context) error {
 
 	c.client = sseClient
 
-	// Register connection lost handler for SSE transport to detect GOAWAY/disconnects
-	c.client.OnConnectionLost(func(err error) {
-		c.logger.Warn("⚠️ SSE connection lost detected",
-			zap.String("server", c.config.Name),
-			// #1148: a dropped-stream error quotes the stream URL.
-			logSafeErrorField(err),
-			zap.String("transport", "sse"),
-			zap.String("note", "Connection dropped by server or network - will attempt reconnection"))
-	})
+	c.watchSSEStream(sseClient, "sse")
 
 	// Start the client with persistent context so SSE stream keeps running
 	// even if the connect context is short-lived (same as stdio transport).

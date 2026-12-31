@@ -232,6 +232,12 @@ type Client struct {
 	// onLauncherExit is told when the launched child of a connected server
 	// exits on its own (see SetOnLauncherExit, watchLauncher). Guarded by mu.
 	onLauncherExit func() func(err error)
+	// onSSEStreamLost is told when the event stream of a legacy SSE server
+	// ends on its own; sseLostClient and sseLostErr say whose stream did and
+	// why (see sse_stream.go). Guarded by mu.
+	onSSEStreamLost func() func(err error)
+	sseLostClient   *client.Client
+	sseLostErr      error
 	// launcherKeptForSignIn marks the launched child as kept running after
 	// a connect that ended waiting for sign-in. Guarded by mu.
 	launcherKeptForSignIn bool
