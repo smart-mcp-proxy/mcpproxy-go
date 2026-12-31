@@ -5,6 +5,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/detect"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/patterns"
@@ -434,7 +435,7 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 // connectionString matches a credential URL such as postgres://user:pass@host.
 var connectionString = regexp.MustCompile(`^["'` + "`" + `\s]*[A-Za-z][A-Za-z0-9+.\-]*://`)
 
-// minLabelledValue is the shortest value of a labelled credential that is
+// minLabelledValue is the shortest value, in characters, of a labelled credential that is
 // looked for on its own. A shorter one would mask ordinary words, and the four
 // characters a mask shows could be all of it.
 const minLabelledValue = 5
@@ -458,7 +459,7 @@ func secretValues(patternList []*patterns.Pattern, tool detect.ToolView, rawMatc
 			return // its parts are not the credential
 		}
 		if i := strings.IndexAny(m, "=: \t"); i >= 0 {
-			if v := strings.Trim(strings.TrimLeft(m[i:], matchTrimCutset+"=:"), matchTrimCutset); len(v) >= minLabelledValue {
+			if v := strings.Trim(strings.TrimLeft(m[i:], matchTrimCutset+"=:"), matchTrimCutset); utf8.RuneCountInString(v) >= minLabelledValue {
 				add(v)
 			}
 		}

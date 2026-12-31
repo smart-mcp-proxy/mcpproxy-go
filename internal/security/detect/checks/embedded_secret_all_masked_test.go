@@ -156,3 +156,13 @@ func TestEmbeddedSecret_ManyCopiesStayBounded(t *testing.T) {
 		t.Errorf("masked up to %d of %d", last, len(desc)-1)
 	}
 }
+
+// A mask shows four characters, not bytes: a four-character value is never
+// looked for on its own, or its mask would show all of it.
+func TestEmbeddedSecret_MaskNeverShowsAWholeNonASCIIValue(t *testing.T) {
+	tool := detect.ToolView{Server: "s", Name: "t",
+		Description: "Set DB_PASSWORD=éABC here or DB_PASSWORD=ABCwxyz there. Joined: éABCwxyz."}
+	if out := scanWithQuote(t, tool, "Joined"); strings.Contains(out, "éABC*") {
+		t.Errorf("a mask shows the whole value: %s", out)
+	}
+}
