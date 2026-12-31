@@ -73,3 +73,16 @@ func containsSensitiveKeyword(key string) bool {
 	}
 	return false
 }
+
+// CredentialExtraParams returns the values of the oauth.extra_params whose name
+// says they are credentials (api_key, client_secret, ...). OAuthTransportWrapper
+// puts them into every token request, so a provider can repeat them in an error.
+func CredentialExtraParams(params map[string]string) []string {
+	var out []string
+	for k, v := range params {
+		if v != "" && containsSensitiveKeyword(k) {
+			out = append(out, v)
+		}
+	}
+	return out
+}

@@ -249,6 +249,7 @@ type Manager struct {
 	// resourcesChangedCallback runs for an upstream
 	// notifications/resources/list_changed (Spec 139 FR-025).
 	resourcesChangedCallback func(serverName string)
+	resourceUpdatedCallback  func(serverName, uri string, stamp ResourceStamp)
 	// skillsAnnouncedHook persists that a server announced skills (Spec 139).
 	skillsAnnouncedHook func(serverName string) error
 	// instructionsHook receives every handshake's instructions (Spec 146).

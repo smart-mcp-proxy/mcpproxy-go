@@ -149,3 +149,13 @@ func TestScrubRefreshError_JSONSpellings(t *testing.T) {
 		assert.NotContains(t, err.Error(), "08", echoed)
 	}
 }
+
+// A sent value that contains another one is removed whole, in either order.
+func TestScrubRefreshError_OverlappingValues(t *testing.T) {
+	const token, key = "tenant-7284", "tenant-7284-private-part"
+	for _, sent := range [][]string{{token, key}, {key, token}} {
+		msg := ScrubRefreshError(errors.New("invalid_client: unknown "+key), sent...).Error()
+		assert.NotContains(t, msg, "private-part")
+		assert.NotContains(t, msg, token)
+	}
+}

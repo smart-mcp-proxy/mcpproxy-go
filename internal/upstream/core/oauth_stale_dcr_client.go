@@ -217,7 +217,7 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 	deferSave := false
 	registered, sent := c.registeredRedirectURI(serverKey, persistedClientID), authURLParam(authURL, "redirect_uri")
 	if registered != "" && sent != "" && registered != sent {
-		rejection = fmt.Sprintf("registered for redirect_uri %s, this sign-in uses %s", registered, sent)
+		rejection = fmt.Sprintf("registered for redirect_uri %s, this sign-in uses %s", oauth.LogSafeRedirectURI(registered), oauth.LogSafeRedirectURI(sent))
 		deferSave = oauthHandler.GetClientSecret() == ""
 	} else {
 		probe := oauth.ProbeAuthorizationClient(ctx, c.authorizeProbeClient(), authURL)

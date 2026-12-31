@@ -163,7 +163,7 @@ func (s *CredentialsService) getOAuthOnlyClient(clientID string) (*CredentialVie
 
 // revokeGrantLocked revokes one browser login (s.mu held): the login service
 // writes the `revoke` record and the credentials.changed event itself.
-func (s *CredentialsService) revokeGrantLocked(ctx context.Context, clientID, grantID string) (*RevokeResult, error) {
+func (s *CredentialsService) revokeGrantLocked(ctx context.Context, clientID, grantID string, out *adminOutbox) (*RevokeResult, error) {
 	if s.oauth == nil || s.clients == nil {
 		return nil, ErrCredentialsUnavailable
 	}
@@ -171,7 +171,7 @@ func (s *CredentialsService) revokeGrantLocked(ctx context.Context, clientID, gr
 		return nil, credErr(profile.CredentialErrorCodeInvalidArgument, "client",
 			`invalid argument "client": must be lower-case letters, digits, '-' or '_', at most 56 characters`, 400)
 	}
-	changed, err := s.oauth.revokeGrantLocked(ctx, clientID, grantID)
+	changed, err := s.oauth.revokeGrantLocked(ctx, clientID, grantID, out)
 	if err != nil {
 		if errors.Is(err, ErrOAuthGrantNotFound) {
 			return nil, credErr(profile.CredentialErrorCodeIdentityNotFound, "grant", "browser login not found", 404)

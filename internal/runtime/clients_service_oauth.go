@@ -28,8 +28,8 @@ type oauthClientStore interface {
 	GetOAuthClientBinding(clientID string) (*storage.OAuthClientBinding, error)
 	ListOAuthRegistrations() ([]storage.OAuthRegistration, error)
 	OAuthLoginEverUsed() (bool, error)
-	ForgetClient(clientID string) (*auth.AgentToken, error)
-	RevokeClient(clientID string, now time.Time) (*auth.AgentToken, error)
+	ForgetClientReport(clientID string) (revoked, audited *auth.AgentToken, err error)
+	RevokeClientReport(clientID string, now time.Time) (*auth.AgentToken, []storage.RevokedLogin, error)
 	RevokeClientAPIKey(clientID string) (*auth.AgentToken, error)
 	UpdateOAuthClientBinding(clientID, pin, mode string) (beforePin, beforeMode string, err error)
 	RepairOAuthClientBindings() (repaired, skipped []string, err error)
@@ -49,6 +49,16 @@ func (s *ClientsService) SetLoginCanceler(fn func(clientID string)) {
 			fn(id)
 		}
 	}
+}
+
+// CancelSignIns cancels the client's pending and approved sign-in requests. A
+// door that cuts a client off calls it BEFORE it reads whether the client has a
+// credential: a sign-in being completed was then either stored already, and the
+// read sees it, or can no longer complete.
+func (s *ClientsService) CancelSignIns(clientID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cancelLoginRequests(clientID)
 }
 
 func (s *ClientsService) cancelLoginRequests(clientID string) {
@@ -347,16 +357,18 @@ func (s *ClientsService) oauthOnlyBindingClients(all []auth.AgentToken, from str
 // RevokeClient marks the key and every grant revoked and keeps them for
 // display. It returns the API-key record, or a revoked stand-in carrying the
 // binding for a client that has none (so the surfaces and the audit record read
-// the same).
-func (s *ClientsService) oauthForgetFunc(o oauthClientStore, change profile.ChangeKind) func(string) (*auth.AgentToken, error) {
+// the same). A revoke stores the browser logins it revoked in logins.
+func (s *ClientsService) oauthForgetFunc(o oauthClientStore, change profile.ChangeKind, logins *[]storage.RevokedLogin) func(string) (*auth.AgentToken, error) {
 	return func(clientID string) (*auth.AgentToken, error) {
 		entry, _ := o.GetOAuthClientBinding(clientID)
 		var rec *auth.AgentToken
+		// What a client with no API key reports: no key was revoked.
+		noKey := &auth.AgentToken{ClientAudit: &auth.ClientAuditFacts{PriorRevoked: true}}
 		var err error
 		if change == profile.ChangeRevoke {
-			rec, err = o.RevokeClient(clientID, s.now().UTC())
+			rec, *logins, err = o.RevokeClientReport(clientID, s.now().UTC())
 		} else {
-			rec, err = o.ForgetClient(clientID)
+			rec, noKey, err = o.ForgetClientReport(clientID)
 		}
 		if err != nil {
 			return nil, err
@@ -365,6 +377,7 @@ func (s *ClientsService) oauthForgetFunc(o oauthClientStore, change profile.Chan
 			standIn := &auth.AgentToken{
 				Name: auth.ClientTokenName(clientID), Kind: auth.KindClient, ClientID: clientID,
 				Revoked: true, ExpiresAt: time.Time{},
+				AuditRef: noKey.AuditRef, ClientAudit: noKey.ClientAudit, CommittedAt: noKey.CommittedAt,
 			}
 			if entry != nil {
 				standIn.ProfilePin, standIn.ProfileMode, standIn.DisplayName = entry.ProfilePin, entry.ProfileMode, entry.DisplayName

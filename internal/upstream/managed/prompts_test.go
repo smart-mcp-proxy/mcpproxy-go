@@ -2,9 +2,12 @@ package managed
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	servertest "github.com/mark3labs/mcp-go/server/servertest"
@@ -197,4 +200,104 @@ func TestManagedClient_AbandonedCompletionKeepsConnection(t *testing.T) {
 	_, err := c.CompletePromptArgument(ctx, "greeting", mcp.CompleteArgument{Name: "who"}, mcp.CompleteContext{})
 	require.Error(t, err)
 	assert.True(t, c.IsConnected(), "state: %s", c.StateManager.GetState())
+}
+
+// A cancelled prompts/get, or a server error whose text mentions a
+// timeout, must not mark a healthy upstream as disconnected; only a
+// transport-raised connection error may.
+func TestClassifyPromptGetError_KeepsConnectionUnlessTransportFails(t *testing.T) {
+	// Caller canceled: never touch server state, no probe.
+	mc := newTestClientForHealth(t)
+	prober := newRecordingProber(nil)
+	mc.healthProbe = prober
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	mc.classifyPromptGetError(ctx,
+		fmt.Errorf("GetPrompt failed for 'greeting': %w", transport.NewError(context.Canceled)),
+		mc.connectionEpoch.Load())
+	assert.Equal(t, types.StateReady, mc.StateManager.GetState())
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, 0, prober.pingCount())
+
+	// Server-answered error mentioning a timeout: connection works.
+	mc = newTestClientForHealth(t)
+	mc.classifyPromptGetError(context.Background(),
+		fmt.Errorf("GetPrompt failed for 'greeting': %w", errors.New("rendering timeout after 30s")),
+		mc.connectionEpoch.Load())
+	assert.Equal(t, types.StateReady, mc.StateManager.GetState())
+
+	// Ambiguous cancellation with a live caller context: probe, stay Ready.
+	mc = newTestClientForHealth(t)
+	prober = newRecordingProber(nil)
+	mc.healthProbe = prober
+	mc.classifyPromptGetError(context.Background(),
+		fmt.Errorf("GetPrompt failed for 'greeting': %w", transport.NewError(context.DeadlineExceeded)),
+		mc.connectionEpoch.Load())
+	prober.waitForPing(t)
+	assert.Equal(t, types.StateReady, mc.StateManager.GetState())
+
+	// Hard transport failure still marks the server unhealthy.
+	mc = newTestClientForHealth(t)
+	mc.classifyPromptGetError(context.Background(),
+		fmt.Errorf("GetPrompt failed for 'greeting': %w",
+			transport.NewError(errors.New("dial tcp 127.0.0.1:1: connect: connection refused"))),
+		mc.connectionEpoch.Load())
+	assert.Equal(t, types.StateError, mc.StateManager.GetState())
+}
+
+// A client that gives up on a slow prompts/get says nothing about the
+// upstream's connection.
+func TestClient_GetPrompt_AbandonedByCallerKeepsConnection(t *testing.T) {
+	for name, abandon := range map[string]func() (context.Context, context.CancelFunc){
+		"cancelled": func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			time.AfterFunc(500*time.Millisecond, cancel)
+			return ctx, cancel
+		},
+		"deadline passed": func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 500*time.Millisecond)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			release, started := make(chan struct{}), make(chan struct{})
+			srv := mcpserver.NewMCPServer("up", "0", mcpserver.WithPromptCapabilities(true))
+			srv.AddPrompt(mcp.NewPrompt("slow"), func(ctx context.Context, _ mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+				close(started)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return &mcp.GetPromptResult{}, nil
+			})
+			fixture := servertest.NewTestStreamableHTTPServer(srv)
+			defer closeHTTPFixture(fixture)
+			defer close(release)
+			mc := connectedManagedTestClient(t, fixture.URL)
+
+			ctx, cancel := abandon()
+			defer cancel()
+			_, err := mc.GetPrompt(ctx, "slow", nil)
+			require.Error(t, err)
+			select {
+			case <-started:
+			default:
+				t.Fatal("the request never reached the server")
+			}
+			assert.True(t, mc.IsConnected(), "state: %s", mc.StateManager.GetState())
+		})
+	}
+}
+
+func TestClient_GetPrompt_ErrorAnswerKeepsConnection(t *testing.T) {
+	srv := mcpserver.NewMCPServer("up", "0", mcpserver.WithPromptCapabilities(true))
+	srv.AddPrompt(mcp.NewPrompt("report"), func(context.Context, mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+		return nil, errors.New("database timeout")
+	})
+	fixture := servertest.NewTestStreamableHTTPServer(srv)
+	defer closeHTTPFixture(fixture)
+	mc := connectedManagedTestClient(t, fixture.URL)
+
+	_, err := mc.GetPrompt(context.Background(), "report", nil)
+	require.ErrorContains(t, err, "database timeout")
+	assert.True(t, mc.IsConnected(), "state: %s", mc.StateManager.GetState())
 }

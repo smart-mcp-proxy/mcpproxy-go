@@ -182,7 +182,7 @@ func (p *MCPProxyServer) handleProfiles(ctx context.Context, request mcp.CallToo
 
 	start := time.Now()
 	sessionID := sessionIDFromContext(ctx)
-	requestID := mintCorrelationID(profilesToolName)
+	ctx, requestID := p.withAdminIngress(ctx, profilesToolName)
 	args := activityArgsFromRequest(request)
 
 	opCtx := ctx
