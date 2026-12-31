@@ -146,7 +146,6 @@ tail -f ~/Library/Logs/mcpproxy/main.log  # main log (macOS; Linux: ~/.mcpproxy/
 - **Windows installer**: [docs/github-actions-windows-wix-research.md](docs/github-actions-windows-wix-research.md). **Prerelease** (`next` branch + `v*-rc.*` tags, opt-in, off stable channels): [docs/prerelease-builds.md](docs/prerelease-builds.md).
 
 ## Recent Changes
-- 139 PR-3: resource subscriptions, `internal/server/mcp_resources_subs*.go`. Docs: `docs/features/upstream-resources.md`
 - 145 client address: `client_address.go`
 - 149-policy-language (slice 5b): Web UI — Activity refusals name their rule (`RuleReference.vue`) and offer a checked fix (`FixFromRefusalDialog.vue`); helpers `utils/policyActivity.ts`. Docs: `docs/web-ui/policy-editor.md`. Allowed calls: `policy_admission`.
 - 149-policy-language (slice 4): `args`/`cel` rules decided at every dispatching door by `decideCallPolicy` (`internal/server/policy_decide.go`, inventory test); refusals name rule, revision, decision row; scoped rule hiding `internal/httpapi/policy_activity_view.go`; `policy suggest`, explain `--args`. Docs: `docs/features/policy.md`.
