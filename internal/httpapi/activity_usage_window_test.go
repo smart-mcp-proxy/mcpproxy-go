@@ -266,6 +266,7 @@ func TestUsageWindowBasis_ScopedCaller(t *testing.T) {
 		usageRec("beta", "secret_tool", 2*time.Minute, nil),
 		usageRec("", "retrieve_tools", 3*time.Minute, func(r *storage.ActivityRecord) { r.Type = storage.ActivityTypeInternalToolCall }),
 	)
+	ctrl.completeSince = time.Now().Add(-time.Minute)
 	srv := scopeParamsAdminServer(t, &ctrl.scopeParamsController)
 	srv.controller = ctrl
 	get := func(ctx context.Context) (string, contracts.UsageAggregateResponse) {
@@ -293,6 +294,8 @@ func TestUsageWindowBasis_ScopedCaller(t *testing.T) {
 	assert.EqualValues(t, 1, scoped.WindowStats.ToolCalls)
 	assert.EqualValues(t, 1, scoped.WindowStats.Outcomes.Success)
 	assert.EqualValues(t, 1, scoped.WindowStats.RecordsMatched, "the count must not reveal other servers' traffic")
+	assert.Equal(t, contracts.UsageCoverageUnknown, scoped.WindowStats.Coverage)
+	assert.Empty(t, scoped.WindowStats.CoverageReasons, "a removal elsewhere in the log must not show")
 	assert.Empty(t, scoped.Timeline)
 
 	none, _ := get(auth.WithAuthContext(context.Background(), &auth.AuthContext{

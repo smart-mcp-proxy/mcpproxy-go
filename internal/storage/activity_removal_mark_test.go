@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/bbolt"
+	"go.uber.org/zap"
 )
 
 func saveSessionless(t *testing.T, m *Manager, n int, newest time.Time) {
@@ -37,7 +39,7 @@ func TestActivityCompleteSince_SeesSessionlessRemovals(t *testing.T) {
 	since, known, err := m.ActivityCompleteSince()
 	require.NoError(t, err)
 	assert.True(t, known)
-	assert.True(t, since.IsZero(), "a log empty at the first pass is whole")
+	assert.True(t, since.IsZero(), "a new database has a whole log")
 
 	saveSessionless(t, m, 20, now)
 	_, err = m.RunActivityRetention(policy)
@@ -51,17 +53,37 @@ func TestActivityCompleteSince_SeesSessionlessRemovals(t *testing.T) {
 	assert.True(t, since.Equal(now.Add(-9*time.Minute)), "11 of 20 rows removed, the newest of them 9 minutes old: got %s", now.Sub(since))
 }
 
-func TestActivityCompleteSince_ExistingLogIsUnknownBeforeTheMark(t *testing.T) {
-	m, cleanup := setupTestStorageForActivity(t)
-	defer cleanup()
-	now := time.Now().UTC()
-	saveSessionless(t, m, 2, now.Add(-time.Hour))
-	_, err := m.RunActivityRetention(RetentionPolicy{Now: now})
-	require.NoError(t, err)
-	since, known, err := m.ActivityCompleteSince()
-	require.NoError(t, err)
-	assert.True(t, known)
-	assert.True(t, since.Equal(now))
+// A database from an older version: removals before the mark are unknown, also
+// when that version's age cap had emptied the log.
+func TestActivityCompleteSince_OldDatabaseIsNotWholeBeforeTheMark(t *testing.T) {
+	for name, rows := range map[string]int{"with rows": 2, "emptied log": 0} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			m, err := NewManager(dir, zap.NewNop().Sugar())
+			require.NoError(t, err)
+			now := time.Now().UTC()
+			saveSessionless(t, m, rows, now.Add(-time.Hour))
+			require.NoError(t, m.db.db.Update(func(tx *bbolt.Tx) error {
+				b, err := tx.CreateBucketIfNotExists([]byte(MetaBucket))
+				if err != nil {
+					return err
+				}
+				return b.Put([]byte("older_version_record"), []byte("1"))
+			}))
+			require.NoError(t, m.Close())
+
+			m, err = NewManager(dir, zap.NewNop().Sugar())
+			require.NoError(t, err)
+			defer m.Close()
+			require.False(t, m.WasEmptyAtOpen())
+			_, err = m.RunActivityRetention(RetentionPolicy{Now: now})
+			require.NoError(t, err)
+			since, known, err := m.ActivityCompleteSince()
+			require.NoError(t, err)
+			assert.True(t, known)
+			assert.True(t, since.Equal(now))
+		})
+	}
 }
 
 func TestStreamActivities_StartTimeBoundIsInclusive(t *testing.T) {

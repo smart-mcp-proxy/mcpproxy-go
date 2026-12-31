@@ -18,7 +18,7 @@ const (
 	activityRemovedThroughKey = "activity_removed_through"
 	// activityRemovalTrackedKey holds the time the mark started. A removal
 	// before it is unknown, but it took only rows older than this. All zeros
-	// when the log was empty then.
+	// when the database itself was new, so nothing can have been removed.
 	activityRemovalTrackedKey = "activity_removal_tracked_since"
 
 	activityKeyTimeLen = 20
@@ -39,12 +39,8 @@ func (m *Manager) startRemovalTracking(now time.Time) error {
 			return nil
 		}
 		since := activityKeyTimeBytes(now)
-		empty := true
-		if acts := tx.Bucket([]byte(ActivityRecordsBucket)); acts != nil {
-			k, _ := acts.Cursor().First()
-			empty = k == nil
-		}
-		if empty {
+		// An empty log proves nothing: an older version may have emptied it.
+		if m.db.WasEmptyAtOpen() {
 			since = bytes.Repeat([]byte("0"), activityKeyTimeLen)
 		}
 		return meta.Put([]byte(activityRemovalTrackedKey), since)

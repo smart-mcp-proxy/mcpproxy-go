@@ -98,7 +98,12 @@ func (s *Server) windowUsageResponse(ctx context.Context, p usageParams, now tim
 		oldest := window.Oldest
 		stats.CoveredFrom = &oldest
 	}
-	retention, known := s.usageRetentionGap(start)
+	// The removal mark covers the whole log, so it could tell a scoped caller
+	// about activity it may not see. It gets "unknown" instead.
+	var retention, known bool
+	if !p.scoped {
+		retention, known = s.usageRetentionGap(start)
+	}
 	if retention {
 		stats.CoverageReasons = append(stats.CoverageReasons, contracts.UsageCoverageRetention)
 	}

@@ -2598,7 +2598,7 @@ Calls, errors, response sizes and latency per tool, with a timeline.
 | `tools[].outcomes` | The tool's call attempts by how they ended: `success`, `upstream_error`, `proxy_error`, `client_error` (such as invalid arguments), `cancelled`, `unclassified` (failed, recorded without a cause), `blocked` (refused by a policy), `rejected` (over a concurrency limit). Each attempt is counted once. The fields add up to `calls` + `blocked` + `rejected` of the row |
 | `tools[].latency_samples` | Calls with a measured run time. `p50_ms` and `p95_ms` use only these; with 0 samples they mean "not measured" |
 | `window_stats.window_start`, `window_end` | The time covered. `window_start` is left out for `window=all` |
-| `window_stats.coverage` | `complete`, `partial`, or `unknown` when it is not known what retention removed |
+| `window_stats.coverage` | `complete`, `partial`, or `unknown` when it is not known what retention removed. A scoped token never gets `complete`, because what retention removed covers activity it may not see |
 | `window_stats.coverage_reasons` | Why the figures are partial: `scan_limit` (more than 200,000 matching records), `time_limit` (the read took over 10 seconds), `retention` (old records of the window may have been removed) |
 | `window_stats.covered_from` | With `scan_limit` or `time_limit`: the oldest record counted. The figures cover the time from here to `window_end` |
 | `window_stats.records_matched` | Call records read: `tool_call`, `internal_tool_call` and `policy_decision` rows |
