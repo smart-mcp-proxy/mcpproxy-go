@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
@@ -108,4 +109,73 @@ func TestAdminActionDoors_ForgetAndRevokeClient(t *testing.T) {
 			require.Empty(t, e.adminLines(&seen), "a retried revoke writes nothing")
 		}
 	}
+}
+
+// A client's browser logins are counted on its forget line; a client-wide
+// revoke names the key it revoked and nothing for a client without one.
+func TestAdminActionDoors_ForgetClientWithLogins(t *testing.T) {
+	e := newAdminE2E(t)
+	seen := 0
+	sm := e.env.proxyServer.runtime.StorageManager()
+	login := func(client, grant string, first bool) {
+		t.Helper()
+		now := time.Now().UTC()
+		require.NoError(t, sm.CreateOAuthRegistration(storage.OAuthRegistration{
+			ClientID: "reg-" + grant, ReportedName: "Test Client", RedirectURIs: []string{"http://127.0.0.1:9999/cb"},
+			TokenEndpointAuthMethod: "none", GrantTypes: []string{"authorization_code", "refresh_token"}, CreatedAt: now,
+		}))
+		in := storage.CommitLoginInput{Client: client, Now: now, Grant: storage.OAuthGrant{
+			GrantID: grant, RegistrationID: "reg-" + grant, Client: client,
+			RedirectURI: "http://127.0.0.1:9999/cb", Resource: e.base + "/mcp/oauth", Issuer: e.base,
+			RefreshHash: "rh-" + grant, RefreshPrefix: "mcp_ort_x", AccessHash: "ah-" + grant, DisplayPrefix: "mcp_oat_x",
+			AccessExpiresAt: now.Add(time.Hour), RefreshExpiresAt: now.Add(24 * time.Hour), ApprovedAt: now,
+			ApprovedBy: storage.OAuthActor{Kind: "admin"},
+		}}
+		if first {
+			in.NewClient, in.Mode, in.ExpectedBindingRevision = true, auth.ProfileModeSwitchable, storage.OAuthBindingAbsent
+		} else {
+			rev, err := sm.ClientBindingRevision(client)
+			require.NoError(t, err)
+			in.ExpectedBindingRevision = rev
+		}
+		_, err := sm.CommitOAuthLogin(in)
+		require.NoError(t, err)
+	}
+
+	// Only a browser login: no key entries, and the id's origin is unknown.
+	login("webonly", "grant-w1", true)
+	code, body := e.rest(http.MethodDelete, "/api/v1/clients/webonly", "", nil)
+	require.Less(t, code, 300, string(body))
+	lines := e.adminLines(&seen)
+	require.Len(t, lines, 1)
+	require.Equal(t, "client.forget", lines[0]["action"])
+	require.Equal(t, true, lines[0]["target"].(map[string]interface{})["name_withheld"])
+	ch := auditChanges(lines[0])
+	require.Len(t, ch, 1)
+	require.EqualValues(t, 1, ch["/logins"]["before"])
+	require.EqualValues(t, 0, ch["/logins"]["after"])
+
+	// A key and a login: the legacy door takes the client-wide revoke.
+	code, body = e.rest(http.MethodPost, "/api/v1/clients", "", map[string]any{"id": "both", "profile": "ro"})
+	require.Less(t, code, 300, string(body))
+	login("both", "grant-b1", false)
+	code, body = e.rest(http.MethodPost, "/api/v1/clients/both/rotate", "", nil)
+	require.Less(t, code, 300, string(body))
+	staged := auth.TokenPrefix(responseCredential(t, body))
+	e.adminLines(&seen)
+	code, body = e.rest(http.MethodDelete, "/api/v1/tokens/client-both", "", nil)
+	require.Less(t, code, 300, string(body))
+	lines = e.adminLines(&seen)
+	require.Len(t, lines, 1, "the login's own line is not written yet")
+	require.Equal(t, "client.key_revoke", lines[0]["action"])
+	require.Equal(t, staged, auditChanges(lines[0])["/pending_token_prefix"]["before"])
+
+	// Forgetting it afterwards deletes the revoked login record.
+	code, body = e.rest(http.MethodDelete, "/api/v1/clients/both", "", nil)
+	require.Less(t, code, 300, string(body))
+	lines = e.adminLines(&seen)
+	require.Len(t, lines, 1)
+	require.Equal(t, "client.forget", lines[0]["action"])
+	require.EqualValues(t, 1, auditChanges(lines[0])["/logins"]["before"])
+	require.NotContains(t, auditChanges(lines[0]), "/token_prefix", "the key was already revoked")
 }
