@@ -353,6 +353,7 @@ func (p *PersistentTokenStore) SaveToken(ctx context.Context, token *client.Toke
 	flightGen, inFlight := FlightGeneration(ctx)
 	login, isLogin := loginClientFrom(ctx)
 	discarded := false
+	signedOut := false
 	// A successful token response is being stored: from here until the
 	// coordinator has been told (NoteTokenSavedFor below), it must not report
 	// the credential as transiently failing (GH #1929).
@@ -366,6 +367,10 @@ func (p *PersistentTokenStore) SaveToken(ctx context.Context, token *client.Toke
 	var savedRec *storage.OAuthTokenRecord
 	rtChanged := false
 	written, err := p.storage.UpdateOAuthTokenIfBound(p.serverKey, p.serverName, p.cb, func(rec *storage.OAuthTokenRecord) error {
+		if SignedOutDuringLogin(ctx) {
+			signedOut = true
+			return storage.ErrSkipOAuthTokenUpdate
+		}
 		if inFlight && !GenerationMatches(rec, flightGen) {
 			discarded = true
 			return storage.ErrSkipOAuthTokenUpdate
@@ -402,6 +407,10 @@ func (p *PersistentTokenStore) SaveToken(ctx context.Context, token *client.Toke
 			return fmt.Errorf("failed to save OAuth token: %w", TokenUndecryptableError(p.serverName, err))
 		}
 		return fmt.Errorf("failed to save OAuth token: %w", err)
+	}
+	if signedOut {
+		LogTokenSave(ctx, p.saveLogger, p.serverName, TokenSaveCancelled, false)
+		return fmt.Errorf("failed to save OAuth token: %w", ErrSignedOutDuringLogin)
 	}
 	if discarded {
 		LogTokenSave(ctx, p.saveLogger, p.serverName, TokenSaveSuperseded, false)

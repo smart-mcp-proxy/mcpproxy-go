@@ -69,7 +69,7 @@ func (c *Client) applyExtraParamsToAuthURL(authURL string, extraParams map[strin
 // it was registered for (Spec 022), so later logins and token refreshes reuse
 // it. It returns the callback port it stored, or errDCRRegistrationSuperseded
 // when another login stored a registration first.
-func (c *Client) persistDCRRegistration(clientID, clientSecret string) (int, error) {
+func (c *Client) persistDCRRegistration(ctx context.Context, clientID, clientSecret string) (int, error) {
 	if c.storage == nil || clientID == "" {
 		return 0, nil
 	}
@@ -87,6 +87,14 @@ func (c *Client) persistDCRRegistration(clientID, clientSecret string) (int, err
 	}
 	if !saved {
 		return callbackPort, errDCRRegistrationSuperseded
+	}
+	if oauth.SignedOutDuringLogin(ctx) {
+		// A logout cleared the stored registration while this one was being
+		// made; it may have run before the save above. Take it back.
+		if _, err := c.storage.ClearOAuthClientIfBoundAndClientID(serverKey, c.config.Name, c.CredentialBinding(), clientID); err != nil {
+			return callbackPort, err
+		}
+		return callbackPort, oauth.ErrSignedOutDuringLogin
 	}
 	return callbackPort, nil
 }
@@ -330,7 +338,7 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 			zap.String("correlation_id", correlationID),
 			zap.String("old_client_id", persistedClientID),
 			zap.String("new_client_id", newClientID))
-	} else if callbackPort, saveErr := c.persistDCRRegistration(newClientID, oauthHandler.GetClientSecret()); saveErr != nil && !errors.Is(saveErr, errDCRRegistrationSuperseded) {
+	} else if callbackPort, saveErr := c.persistDCRRegistration(ctx, newClientID, oauthHandler.GetClientSecret()); saveErr != nil && !errors.Is(saveErr, errDCRRegistrationSuperseded) {
 		c.logger.Warn("Failed to persist the re-registered DCR credentials - token refresh may fail later",
 			zap.String("server", c.config.Name),
 			logSafeErrorField(saveErr))
