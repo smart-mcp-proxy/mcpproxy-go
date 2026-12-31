@@ -465,8 +465,20 @@ const (
 // precondition holds on the record, in one transaction. It reports whether
 // it wrote.
 func (b *BoltDB) SaveOAuthClientIfBound(serverKey, server string, binding commitview.CredentialBinding, mode OAuthClientSaveMode, clientID, clientSecret string, callbackPort int, redirectURI string) (bool, error) {
+	return b.SaveOAuthClientIfBoundAnd(serverKey, server, binding, mode, clientID, clientSecret, callbackPort, redirectURI, nil)
+}
+
+// SaveOAuthClientIfBoundAnd is SaveOAuthClientIfBound with one more
+// precondition: an error from precondition (nil: none), which runs inside the
+// transaction, is returned and nothing is written.
+func (b *BoltDB) SaveOAuthClientIfBoundAnd(serverKey, server string, binding commitview.CredentialBinding, mode OAuthClientSaveMode, clientID, clientSecret string, callbackPort int, redirectURI string, precondition func() error) (bool, error) {
 	saved := false
 	err := b.db.Update(func(tx *bbolt.Tx) error {
+		if precondition != nil {
+			if err := precondition(); err != nil {
+				return err
+			}
+		}
 		allowed, epoch, err := oauthWriteAllowedTx(tx, server, binding)
 		if err != nil || !allowed {
 			return err
