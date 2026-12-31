@@ -66,10 +66,28 @@ func TestGetAllServers_ForgottenDiscoveredServerStillOffersSignIn(t *testing.T) 
 	assert.Equal(t, "Logged out", h.Summary)
 }
 
+// A record left by an earlier login does not turn a server with a static
+// Authorization header into an OAuth server when it is cleared.
+func TestGetAllServers_ForgottenStaleRecordOfAStaticHeaderServer(t *testing.T) {
+	as := newLogoutAS(t)
+	sc := as.serverConfig("o")
+	sc.OAuth = nil
+	sc.Headers = map[string]string{"Authorization": "Bearer static-value"}
+	rt := newStaleTokenRuntime(t)
+	require.NoError(t, rt.upstreamManager.AddServerConfig(sc.Name, sc))
+	saveLiveToken(t, rt, oauth.GenerateServerKey(sc.Name, sc.URL), sc.Name, "access-A", "refresh-A")
+	_, err := rt.TriggerOAuthLogout(sc.Name)
+	require.NoError(t, err)
+
+	row, h := oauthRow(t, rt, sc, "disconnected", "")
+	assert.Nil(t, row["oauth"])
+	assert.Equal(t, health.ActionRestart, h.Action)
+}
+
 // Issue #2488: an unreachable server whose error text mentions a token was
 // reported as having refused the sign-in.
 func TestGetAllServers_NetworkErrorIsNotARefusedSignIn(t *testing.T) {
-	const netErr = `failed to connect: all authentication strategies failed, last error: Post "https://up.example.com/mcp?token=***": dial tcp 192.0.2.1:443: connect: connection refused`
+	const prefix = `failed to connect: all authentication strategies failed, last error: OAuth: Post "https://up.example.com/mcp?token=***": `
 
 	sc := oauthHTTP("o", "read")
 	rt, _ := newSpec116Runtime(t, nil, sc)
@@ -78,10 +96,16 @@ func TestGetAllServers_NetworkErrorIsNotARefusedSignIn(t *testing.T) {
 		AccessToken: "a", TokenType: "Bearer", ExpiresAt: time.Now().Add(time.Hour),
 	}))
 
-	row, h := oauthRow(t, rt, sc, "error", netErr)
-	assert.Equal(t, "authenticated", row["oauth_status"])
-	assert.NotEqual(t, health.ActionLogin, h.Action)
+	for _, cause := range []string{
+		"dial tcp 192.0.2.1:443: connect: connection refused",
+		"tls: failed to verify certificate: x509: certificate has expired or is not yet valid",
+		"net/http: TLS handshake timeout",
+	} {
+		row, h := oauthRow(t, rt, sc, "error", prefix+cause)
+		assert.Equal(t, "authenticated", row["oauth_status"], cause)
+		assert.NotEqual(t, health.ActionLogin, h.Action, cause)
+	}
 
-	row, _ = oauthRow(t, rt, sc, "error", "401 Unauthorized: invalid token")
+	row, _ := oauthRow(t, rt, sc, "error", "401 Unauthorized: invalid token")
 	assert.Equal(t, "error", row["oauth_status"], "a real refusal is still shown")
 }

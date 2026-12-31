@@ -1063,6 +1063,10 @@ func IsConnectionFailure(err string) bool {
 		"actively refused",
 		"forcibly closed by the remote host",
 		"aborted by the software in your host machine",
+		// The TLS session was never established: no credential was looked at.
+		"x509:",
+		"tls: ",
+		"tls handshake",
 	} {
 		if stringutil.ContainsIgnoreCase(err, pattern) {
 			return true
