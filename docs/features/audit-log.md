@@ -273,7 +273,7 @@ The API keys of custom clients are recorded too (Spec 133 PR-1b, first part). Th
 | `action` | Doors | `changes` |
 |---|---|---|
 | `client.create` | `POST /api/v1/clients`, `mcpproxy client add`, MCP `credentials create_client` | `/token_prefix`, `/created_at`, `/revoked` (`false`) and `/expires_at` (after); `/allowed_servers` (the `*` sentinel); `/permissions` and `/profile_mode` (withheld); and, when set, `/profile_pin`, `/display_name`, `/purpose` and `/issuer` (withheld) |
-| `client.rotate_stage` | `POST /api/v1/clients/{client}/rotate` and `mcpproxy client rotate`, for a custom client | `/pending_token_prefix` (after; also before when an earlier staged key was replaced) and `/rotation_started_at` (after). Both keys work from this moment |
+| `client.rotate_stage` | `POST /api/v1/clients/{client}/rotate` and `mcpproxy client rotate`, for a custom client | `/pending_token_prefix` (after; also before when an earlier staged key was replaced) and `/rotation_started_at` (after; also before when it replaced an earlier staged rotation). Both keys work from this moment |
 | `client.rotate_finalize` | `POST /api/v1/clients/{client}/rotate/finalize`, `mcpproxy client rotate --finalize` | `/token_prefix` before and after |
 | `client.key_revoke` | `DELETE /api/v1/clients/{client}/api-key` | `/token_prefix` (before), `/revoked` (`false` → `true`), `/revoked_at` (after), and `/pending_token_prefix` (before) when a staged key stopped working too |
 

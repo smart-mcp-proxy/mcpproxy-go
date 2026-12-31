@@ -56,13 +56,16 @@ func (s *ClientsService) recordClientCreate(out *adminOutbox, rec *auth.AgentTok
 }
 
 func (s *ClientsService) recordClientRotateStage(out *adminOutbox, rec *auth.AgentToken) {
-	var before audit.LiteralValue
-	if rec.ClientAudit != nil && rec.ClientAudit.PriorPendingPrefix != "" {
-		before = audit.TokenPrefix(rec.ClientAudit.PriorPendingPrefix)
+	var before, startedBefore audit.LiteralValue
+	if f := rec.ClientAudit; f != nil && f.PriorPendingPrefix != "" {
+		before = audit.TokenPrefix(f.PriorPendingPrefix)
+		if f.PriorRotationStartedAt != nil {
+			startedBefore = audit.Timestamp(*f.PriorRotationStartedAt)
+		}
 	}
 	changes := []audit.Change{audit.Literal(audit.FieldPendingTokenPrefix, before, audit.TokenPrefix(rec.PendingPrefix))}
 	if rec.RotationStartedAt != nil {
-		changes = append(changes, audit.Literal(audit.Path("rotation_started_at"), nil, audit.Timestamp(*rec.RotationStartedAt)))
+		changes = append(changes, audit.Literal(audit.Path("rotation_started_at"), startedBefore, audit.Timestamp(*rec.RotationStartedAt)))
 	}
 	s.recordClientEffect(out, audit.ActionClientRotateStage, rec, changes)
 }

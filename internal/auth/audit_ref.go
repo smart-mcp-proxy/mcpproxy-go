@@ -5,6 +5,7 @@ import (
 	"encoding/base32"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Audit ref kinds (Spec 133 §Target): the three-letter prefix of an opaque
@@ -58,6 +59,8 @@ type ClientAuditFacts struct {
 	// active and the staged secret before the transaction.
 	PriorPrefix        string
 	PriorPendingPrefix string
+	// PriorRotationStartedAt is when the staged rotation it replaced began.
+	PriorRotationStartedAt *time.Time
 	// PriorRevoked is whether the record was already revoked.
 	PriorRevoked bool
 }

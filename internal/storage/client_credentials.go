@@ -643,6 +643,7 @@ func (m *Manager) forgetClientCredential(clientID string, restorePrior bool) (*a
 func clientAuditFacts(rec *auth.AgentToken) *auth.ClientAuditFacts {
 	return &auth.ClientAuditFacts{
 		PriorPrefix: rec.TokenPrefix, PriorPendingPrefix: rec.PendingPrefix, PriorRevoked: rec.Revoked,
+		PriorRotationStartedAt: rec.RotationStartedAt,
 	}
 }
 

@@ -970,7 +970,7 @@ type AddRequest struct {
 func (s *ClientsService) CredentialsServiceOver(tokens CredentialTokenStore) *CredentialsService {
 	return NewCredentialsService(CredentialsServiceDeps{
 		Tokens: tokens, Clients: s, HMACKey: s.hmacKey, Config: s.cfg, Guard: s.guard, Activity: s.activity,
-		Publish: s.publish, Now: s.now, Logger: s.logger,
+		Publish: s.publish, Now: s.now, Logger: s.logger, adminAudit: s.adminAudit,
 	})
 }
 

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -56,6 +57,34 @@ func TestClientAudit_UnknownOriginStaysUnknown(t *testing.T) {
 	// Nor does it after the key record is gone.
 	require.NoError(t, m.DeleteAgentToken("client-from-a-name"))
 	require.False(t, mintAudited(t, m, "from-a-name", true).ClientAudit.IDExplicit)
+}
+
+// A client from before audit refs has neither a client_audit entry nor a ref on
+// its record: the first change gives it one, and its id stays withheld.
+func TestClientAudit_PreUpgradeRecord(t *testing.T) {
+	m, cleanup := setupTestStorageForAgentTokens(t)
+	defer cleanup()
+	mintAudited(t, m, "old-laptop", true)
+	require.NoError(t, m.db.db.Update(func(tx *bbolt.Tx) error {
+		if err := tx.DeleteBucket([]byte(ClientAuditBucket)); err != nil {
+			return err
+		}
+		hash, tok, err := findClientTokenRecordLocked(tx, "old-laptop")
+		if err != nil {
+			return err
+		}
+		tok.AuditRef = ""
+		data, err := json.Marshal(tok)
+		if err != nil {
+			return err
+		}
+		return tx.Bucket([]byte(AgentTokensBucket)).Put(hash, data)
+	}))
+	revoked, err := m.ForgetClientCredential("old-laptop")
+	require.NoError(t, err)
+	require.True(t, auth.ValidAuditRef(revoked.AuditRef))
+	require.False(t, revoked.ClientAudit.IDExplicit)
+	require.Equal(t, revoked.AuditRef, mintAudited(t, m, "old-laptop", true).AuditRef)
 }
 
 func TestClientAudit_UnreadableEntryNeverBlocksARevoke(t *testing.T) {

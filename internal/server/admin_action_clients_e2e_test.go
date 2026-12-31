@@ -89,11 +89,16 @@ func TestAdminActionDoors_CustomClientLifecycle(t *testing.T) {
 	require.Equal(t, auth.TokenPrefix(second), ch["/pending_token_prefix"]["after"])
 	require.NotContains(t, ch["/pending_token_prefix"], "before")
 	require.NotContains(t, ch, "/token_prefix", "the active key did not change")
+	stagedAt := ch["/rotation_started_at"]["after"]
 
 	// Staging again replaces the pending secret.
 	code, body = e.rest(http.MethodPost, "/api/v1/clients/dev-laptop/rotate", "req-c3", nil)
 	l = one(code, body, "client.rotate_stage", "req-c3")
 	third := responseCredential(t, body)
+	restarted := auditChanges(l)["/rotation_started_at"]
+	require.NotEmpty(t, stagedAt)
+	require.Equal(t, stagedAt, restarted["before"], "restaging replaces the start time")
+	require.NotEqual(t, stagedAt, restarted["after"])
 	require.Equal(t, auth.TokenPrefix(second), auditChanges(l)["/pending_token_prefix"]["before"])
 
 	code, body = e.rest(http.MethodPost, "/api/v1/clients/dev-laptop/rotate/finalize", "req-c4", nil)
