@@ -1204,3 +1204,19 @@ func TestForScopedCaller_NoServiceName(t *testing.T) {
 		assert.Same(t, shared, WithoutSignIn(shared), "an administrator's MCP surface keeps the service name")
 	}
 }
+
+// Issue #2488: a logout leaves the server disconnected, with or without the
+// error of an earlier attempt. The way back is a sign-in.
+func TestCalculateHealth_UserLoggedOutDisconnected(t *testing.T) {
+	for _, lastError := range []string{"", "dial tcp 192.0.2.1:443: connect: connection refused"} {
+		result := CalculateHealth(HealthCalculatorInput{
+			Name: "test", Enabled: true, State: "disconnected", OAuthRequired: true, UserLoggedOut: true, LastError: lastError,
+		}, nil)
+		assert.Equal(t, "Logged out", result.Summary)
+		assert.Equal(t, ActionLogin, result.Action)
+		assert.Equal(t, StatusSignInRequired, result.Status)
+	}
+	// Without OAuth there is nothing to sign in to.
+	result := CalculateHealth(HealthCalculatorInput{Name: "test", Enabled: true, State: "disconnected", UserLoggedOut: true}, nil)
+	assert.Equal(t, ActionRestart, result.Action)
+}
