@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -276,6 +277,54 @@ type ScanJobMeta struct {
 	ScanPass    int       `json:"scan_pass"`
 	StartedAt   time.Time `json:"started_at"`
 	CompletedAt time.Time `json:"completed_at,omitempty"`
+	// DryRun marks a display-only job. It is meaningful only when
+	// IndexVersion is current: an entry written before the field existed, or
+	// by an older binary after a downgrade, does not carry it.
+	DryRun       bool `json:"dry_run,omitempty"`
+	IndexVersion int  `json:"index_version,omitempty"`
+}
+
+// ScanJobMetaVersion is the version of the index entries this binary writes.
+const ScanJobMetaVersion = 1
+
+// LatestDecisionMetas picks the newest Pass-1 and Pass-2 jobs that may decide
+// something about a server: approval, admission, review and the verdict shown
+// with them (Spec 137 FR-010). A dry run is display history and is never
+// picked. An index entry without the current version cannot say whether its job
+// was a dry run, so load is asked for the full job. A job that cannot be read
+// is picked, not skipped: skipping it could hide a newer real verdict, while
+// the caller's own load of it fails closed. Pass 0 is a legacy Pass-1 job.
+func LatestDecisionMetas(metas []*ScanJobMeta, load func(id string) (*ScanJob, error)) (pass1, pass2 *ScanJobMeta) {
+	sorted := make([]*ScanJobMeta, 0, len(metas))
+	for _, m := range metas {
+		if m != nil {
+			sorted = append(sorted, m)
+		}
+	}
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].StartedAt.After(sorted[j].StartedAt) })
+	for _, m := range sorted {
+		slot := &pass1
+		switch m.ScanPass {
+		case ScanPassSecurityScan, 0:
+		case ScanPassSupplyChainAudit:
+			slot = &pass2
+		default:
+			continue
+		}
+		if *slot != nil {
+			continue
+		}
+		dryRun := m.DryRun
+		if m.IndexVersion != ScanJobMetaVersion {
+			if job, err := load(m.ID); err == nil && job != nil {
+				dryRun = job.DryRun
+			}
+		}
+		if !dryRun {
+			*slot = m
+		}
+	}
+	return pass1, pass2
 }
 
 // ScanJobSummary is a lightweight view of a scan job for history listing
@@ -289,6 +338,8 @@ type ScanJobSummary struct {
 	FindingsCount int       `json:"findings_count"`
 	RiskScore     int       `json:"risk_score"`
 	Scanners      []string  `json:"scanners"`
+	// DryRun marks a run that never affects the server's verdict or approval.
+	DryRun bool `json:"dry_run,omitempty"`
 }
 
 // ScanContext describes what was scanned and how the source was resolved.

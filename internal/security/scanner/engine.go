@@ -166,7 +166,8 @@ type ScanRequest struct {
 	// longer matches this snapshot. Nil for callers that export nothing.
 	ToolDefinitions []byte
 	// ToolDefinitionsUnavailable marks a scan whose tool definitions could not
-	// be exported (Pass 2 only, Sol r4 P2): the source dir may hold a
+	// be exported (Pass 2, Sol r4 P2, or a dry run of a server with no
+	// stored definitions, Spec 137 FR-010): the source dir may hold a
 	// tools.json this pass did not write, so every scanner that may analyse
 	// it is failed, while scanners independent of tool metadata (supply-chain
 	// / CVE analysis) still run.

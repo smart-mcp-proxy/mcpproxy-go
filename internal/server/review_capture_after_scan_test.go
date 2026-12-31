@@ -34,16 +34,13 @@ func newReviewCaptureTestServer(t *testing.T, fn func(ctx context.Context, name 
 	return &Server{logger: zap.NewNop(), runtime: rt, reviewCaptureFn: fn}
 }
 
-// runSettledEvent feeds one security.scan_settled event through the real
-// server event loop and waits for the loop to return.
-func runSettledEvent(t *testing.T, s *Server, payload map[string]any, repeat int) {
+// runScanDecision hands completed scan jobs to the decision hook the scanner
+// calls.
+func runScanDecision(t *testing.T, s *Server, server, status string, repeat int) {
 	t.Helper()
-	ch := make(chan runtime.Event, repeat)
 	for i := 0; i < repeat; i++ {
-		ch <- runtime.Event{Type: runtime.EventTypeSecurityScanSettled, Payload: payload}
+		s.handleScanDecision(&scanner.ScanJob{ID: "job-1", ServerName: server, Status: status})
 	}
-	close(ch)
-	s.listenForRoutingModeRefresh(ch)
 }
 
 func TestReviewCaptureAfterScanSettled(t *testing.T) {
@@ -55,7 +52,7 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 			called <- name
 			return nil
 		})
-		runSettledEvent(t, s, map[string]any{"server_name": "srv", "status": "completed"}, 1)
+		runScanDecision(t, s, "srv", "completed", 1)
 		select {
 		case name := <-called:
 			assert.Equal(t, "srv", name)
@@ -76,7 +73,7 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 			<-release
 			return nil
 		})
-		runSettledEvent(t, s, map[string]any{"server_name": "srv", "status": "completed"}, 3)
+		runScanDecision(t, s, "srv", "completed", 3)
 		select {
 		case <-started:
 		case <-time.After(3 * time.Second):
@@ -100,7 +97,7 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 			calls.Add(1)
 			return nil
 		})
-		runSettledEvent(t, s, map[string]any{"server_name": "srv", "status": "failed"}, 1)
+		runScanDecision(t, s, "srv", "failed", 1)
 		time.Sleep(100 * time.Millisecond)
 		assert.Equal(t, int32(0), calls.Load())
 	})
@@ -111,7 +108,7 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 			calls.Add(1)
 			return nil
 		})
-		runSettledEvent(t, s, map[string]any{"server_name": "ghost", "status": "completed"}, 1)
+		runScanDecision(t, s, "ghost", "completed", 1)
 		time.Sleep(100 * time.Millisecond)
 		assert.Equal(t, int32(0), calls.Load())
 	})

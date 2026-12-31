@@ -335,6 +335,10 @@ type Service struct {
 	summaryCacheInc map[string]int64
 	summaryCacheMu  sync.RWMutex
 
+	// decisionHook is told about every completed job that may decide something
+	// about its server (SetScanDecisionHook).
+	decisionHook atomic.Pointer[func(*ScanJob)]
+
 	// approvalHooks are Spec 116 PR2 test seams (plan.md §Test seams), nil
 	// in production.
 	approvalHooks scannerApprovalHooks
@@ -385,6 +389,31 @@ func NewService(storage Storage, registry *Registry, docker *DockerRunner, dataD
 // SetEmitter sets the event emitter for the service.
 func (s *Service) SetEmitter(emitter EventEmitter) {
 	s.emitter.Store(&emitter)
+}
+
+// SetScanDecisionHook sets the function that acts on a completed scan:
+// first-admission approval and the review capture (Spec 137 FR-010). It is
+// driven by the finished job itself, not by the debounced settle event, which
+// keeps only the last run of a burst: a dry run finishing in the same window
+// would stand in for the real one. It never runs for a dry run. It runs on its
+// own goroutine after the job left the active set, so a verdict read from it
+// is final.
+func (s *Service) SetScanDecisionHook(hook func(job *ScanJob)) {
+	s.decisionHook.Store(&hook)
+}
+
+// noteScanDecision hands a completed job to the decision hook.
+func (s *Service) noteScanDecision(job *ScanJob) {
+	hook := s.decisionHook.Load()
+	if hook == nil || *hook == nil || job.DryRun {
+		return
+	}
+	go func() {
+		if done := job.Done(); done != nil {
+			<-done
+		}
+		(*hook)(job)
+	}()
 }
 
 // SetInstanceID scopes this service's Docker container-ownership lookups to
@@ -1428,6 +1457,7 @@ func (a *scanCallbackAdapter) OnScanCompleted(job *ScanJob, reports []*ScanRepor
 	}
 	// The severity may be scanner-provided text; as a key it is published.
 	a.service.emit().EmitSecurityScanCompleted(job.ServerName, bucketSeverityCounts(summary))
+	a.service.noteScanDecision(job)
 	// Anonymous telemetry (schema v8): one sample per real Pass-1 job, NOT per
 	// scanner and NOT for the Pass-2 deep audit.
 	if a.countsForTelemetry(job) {
@@ -1624,7 +1654,20 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 			}
 		}
 
-		if req.SourceDir != "" {
+		if dryRun {
+			// Spec 137 FR-010: a dry run reads the stored definitions only.
+			// Connecting, restarting or listing could trigger a discovery and
+			// with it a contract or title decision.
+			e := s.exportStoredDefinitions(serverName, req.SourceDir)
+			if e.Err != nil {
+				if resolvedCleanup != nil {
+					resolvedCleanup()
+				}
+				return nil, fmt.Errorf("cannot scan server %s: %w", serverName, e.Err)
+			}
+			e.applyTo(scanCtx)
+			req.ToolDefinitions = e.Data
+		} else if req.SourceDir != "" {
 			// exportInto applies a usable export to the scan context, or
 			// reports why nothing may be scanned.
 			var liveErr error
@@ -1702,6 +1745,13 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 		}
 	}
 
+	// A dry run with no stored definitions is recorded as an incomplete run: the
+	// scanners that read definitions fail, so it never reads as clean.
+	if dryRun && scanCtx.ToolsExported == 0 {
+		req.ToolDefinitions = nil
+		req.ToolDefinitionsUnavailable = true
+	}
+
 	// Abort scan if we have no source files AND no tool definitions to scan.
 	// This prevents running scanners on an empty directory (wasting time).
 	// Covers both:
@@ -1709,7 +1759,7 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 	//   - "url": HTTP/SSE servers where source is the URL (no local files)
 	noSourceFiles := scanCtx.SourceMethod == "tool_definitions_only" ||
 		(scanCtx.SourceMethod == "url" && scanCtx.TotalFiles == 0)
-	if noSourceFiles && scanCtx.ToolsExported == 0 {
+	if noSourceFiles && scanCtx.ToolsExported == 0 && !dryRun {
 		// Clean up the empty temp dir
 		if resolvedCleanup != nil {
 			resolvedCleanup()
@@ -1928,6 +1978,12 @@ func (s *Service) GetScanStatus(ctx context.Context, serverName string) (*ScanJo
 	// Check for active scan first
 	if active := s.engine.GetActiveJob(serverName); active != nil {
 		return active, nil
+	}
+
+	// A caller polling the dry run it started must find it, although no
+	// verdict is ever read from it.
+	if latest, err := s.storage.GetLatestScanJob(serverName); err == nil && latest != nil && latest.DryRun {
+		return latest, nil
 	}
 
 	// Prefer Pass 1 — it has the primary security scan results and scanner execution logs.
@@ -2158,6 +2214,7 @@ func (s *Service) ListScanHistory(ctx context.Context) ([]ScanJobSummary, error)
 			StartedAt:   job.StartedAt,
 			CompletedAt: job.CompletedAt,
 			Scanners:    job.Scanners,
+			DryRun:      job.DryRun,
 		}
 
 		// Use findings count from scanner statuses (already on the job — no extra DB reads)
@@ -2332,7 +2389,8 @@ func deduplicatePass2Findings(reports []*ScanReport) []*ScanReport {
 	return reports
 }
 
-// findLatestPassJobs finds the latest Pass 1 and Pass 2 jobs for a server.
+// findLatestPassJobs finds the latest Pass 1 and Pass 2 jobs for a server that
+// may decide something about it: dry runs are skipped (LatestDecisionMetas).
 // Returns (pass1Job, pass2Job, error). At least one must be non-nil on success.
 func (s *Service) findLatestPassJobs(serverName string) (*ScanJob, *ScanJob, error) {
 	// Read lightweight metadata rather than full job records so this scales with
@@ -2348,22 +2406,7 @@ func (s *Service) findLatestPassJobs(serverName string) (*ScanJob, *ScanJob, err
 		return nil, nil, fmt.Errorf("%w: %s", errNoScans, serverName)
 	}
 
-	// Pick the newest Pass-1 and Pass-2 job IDs by start time.
-	var pass1Meta, pass2Meta *ScanJobMeta
-	for _, m := range metas {
-		switch m.ScanPass {
-		case ScanPassSupplyChainAudit:
-			if pass2Meta == nil || m.StartedAt.After(pass2Meta.StartedAt) {
-				pass2Meta = m
-			}
-		case ScanPassSecurityScan, 0:
-			// ScanPass == 0 handles legacy jobs (before two-pass was added)
-			if pass1Meta == nil || m.StartedAt.After(pass1Meta.StartedAt) {
-				pass1Meta = m
-			}
-		}
-	}
-
+	pass1Meta, pass2Meta := LatestDecisionMetas(metas, s.storage.GetScanJob)
 	if pass1Meta == nil && pass2Meta == nil {
 		return nil, nil, fmt.Errorf("%w: %s", errNoScans, serverName)
 	}
@@ -2976,7 +3019,8 @@ func (s *Service) scanSummary(serverName string) *ScanSummary {
 
 	// Check for active scan (Pass 1 takes priority in status display)
 	if active := s.engine.GetActiveJob(serverName); active != nil {
-		if active.ScanPass == ScanPassSecurityScan {
+		// A dry run says nothing about the server, running or finished.
+		if active.ScanPass == ScanPassSecurityScan && !active.DryRun {
 			return &ScanSummary{
 				RiskScore: 0,
 				Status:    "scanning",
@@ -3385,6 +3429,33 @@ func (s *Service) exportToolDefinitionsFull(serverName, sourceDir string) toolEx
 		covered = scanned
 	}
 
+	return s.writeToolExport(serverName, sourceDir, covered, scanned)
+}
+
+// exportStoredDefinitions is the export of a dry run: the current definition of
+// every stored tool record, with no upstream call. A server with none, or a
+// provider that cannot list them, gives an empty export.
+func (s *Service) exportStoredDefinitions(serverName, sourceDir string) toolExport {
+	at := time.Now().UTC()
+	provider, ok := s.serverInfo.(currentToolContractsProvider)
+	if !ok || sourceDir == "" {
+		return toolExport{}
+	}
+	stored, err := provider.GetCurrentToolContracts(serverName)
+	if err != nil {
+		return toolExport{Err: fmt.Errorf("read the stored tool definitions of %s: %w", serverName, err)}
+	}
+	if len(stored) == 0 {
+		return toolExport{}
+	}
+	e := s.writeToolExport(serverName, sourceDir, stored, stored)
+	e.At = at
+	return e
+}
+
+// writeToolExport writes scanned as the source dir's tools.json and describes
+// the export; covered are the tools the scan's coverage is matched against.
+func (s *Service) writeToolExport(serverName, sourceDir string, covered, scanned []map[string]interface{}) toolExport {
 	// Always (re)write tools.json — also for an empty list — so a stale or
 	// planted file already in a source dir is never what gets scanned
 	// (Sol r3 P1). A write failure is fatal for the same reason.
@@ -3578,8 +3649,24 @@ func (s *Service) pruneOldScans(serverName string) {
 		return jobs[i].StartedAt.After(jobs[j].StartedAt)
 	})
 
-	// Delete jobs beyond the limit
-	for i := MaxScansPerServer; i < len(jobs); i++ {
+	// Dry runs never push out the scan the server's verdict rests on (Spec 137
+	// FR-010): the newest real job of each pass is kept.
+	keep := make(map[string]bool, 2)
+	seenPass := make(map[bool]bool, 2)
+	for _, job := range jobs {
+		deep := job.ScanPass == ScanPassSupplyChainAudit
+		if !job.DryRun && !seenPass[deep] {
+			seenPass[deep], keep[job.ID] = true, true
+		}
+	}
+
+	// Delete the oldest jobs beyond the limit
+	excess := len(jobs) - MaxScansPerServer
+	for i := len(jobs) - 1; i >= 0 && excess > 0; i-- {
+		if keep[jobs[i].ID] {
+			continue
+		}
+		excess--
 		// Delete associated reports
 		reports, _ := s.storage.ListScanReportsByJob(jobs[i].ID)
 		for _, r := range reports {
