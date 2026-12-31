@@ -217,3 +217,60 @@ func TestClassifyPromptGetError_KeepsConnectionUnlessTransportFails(t *testing.T
 		mc.connectionEpoch.Load())
 	assert.Equal(t, types.StateError, mc.StateManager.GetState())
 }
+
+// A client that gives up on a slow prompts/get says nothing about the
+// upstream's connection.
+func TestClient_GetPrompt_AbandonedByCallerKeepsConnection(t *testing.T) {
+	for name, abandon := range map[string]func() (context.Context, context.CancelFunc){
+		"cancelled": func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			time.AfterFunc(500*time.Millisecond, cancel)
+			return ctx, cancel
+		},
+		"deadline passed": func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 500*time.Millisecond)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			release, started := make(chan struct{}), make(chan struct{})
+			srv := mcpserver.NewMCPServer("up", "0", mcpserver.WithPromptCapabilities(true))
+			srv.AddPrompt(mcp.NewPrompt("slow"), func(ctx context.Context, _ mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+				close(started)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return &mcp.GetPromptResult{}, nil
+			})
+			fixture := servertest.NewTestStreamableHTTPServer(srv)
+			defer closeHTTPFixture(fixture)
+			defer close(release)
+			mc := connectedManagedTestClient(t, fixture.URL)
+
+			ctx, cancel := abandon()
+			defer cancel()
+			_, err := mc.GetPrompt(ctx, "slow", nil)
+			require.Error(t, err)
+			select {
+			case <-started:
+			default:
+				t.Fatal("the request never reached the server")
+			}
+			assert.True(t, mc.IsConnected(), "state: %s", mc.StateManager.GetState())
+		})
+	}
+}
+
+func TestClient_GetPrompt_ErrorAnswerKeepsConnection(t *testing.T) {
+	srv := mcpserver.NewMCPServer("up", "0", mcpserver.WithPromptCapabilities(true))
+	srv.AddPrompt(mcp.NewPrompt("report"), func(context.Context, mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+		return nil, errors.New("database timeout")
+	})
+	fixture := servertest.NewTestStreamableHTTPServer(srv)
+	defer closeHTTPFixture(fixture)
+	mc := connectedManagedTestClient(t, fixture.URL)
+
+	_, err := mc.GetPrompt(context.Background(), "report", nil)
+	require.ErrorContains(t, err, "database timeout")
+	assert.True(t, mc.IsConnected(), "state: %s", mc.StateManager.GetState())
+}
