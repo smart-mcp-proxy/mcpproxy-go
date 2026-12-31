@@ -451,6 +451,8 @@ func (e *Engine) runInProcessScanner(s *ScannerPlugin, req ScanRequest) (*ScanRe
 	ClassifyAllFindings(findings)
 	report.Findings = findings
 	report.RiskScore = CalculateRiskScore(findings)
+	// Never for the disk fallback: that file is not the verified export.
+	report.InputTitleFree = req.ToolDefinitions != nil && definitionsTitleFree(req.ToolDefinitions, req.PeerTools)
 
 	logs.Stdout = fmt.Sprintf("in-process tool-description scan: %d finding(s)", len(findings))
 	return report, logs, nil

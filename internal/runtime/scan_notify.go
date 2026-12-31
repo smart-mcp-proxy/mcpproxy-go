@@ -39,7 +39,17 @@ type pendingScan struct {
 	timer   *time.Timer
 	status  string         // "completed" | "failed"
 	summary map[string]int // findings-by-severity from the last completed scan
-	errMsg  string         // last error, when status == "failed"
+	err     scanError      // last error, when status == "failed"
+}
+
+// scanError is a scanner's error text with its provenance (Spec 137 FR-020a):
+// the job that produced it and whether the scanner had read only title-free
+// input. They travel together, so an error kept across a later completion is
+// never judged by that completion.
+type scanError struct {
+	text           string
+	jobID          string
+	inputTitleFree bool
 }
 
 func newScanNotifyDebouncer(rt *Runtime, interval time.Duration) *scanNotifyDebouncer {
@@ -54,7 +64,7 @@ func newScanNotifyDebouncer(rt *Runtime, interval time.Duration) *scanNotifyDebo
 // debounce timer. Non-nil summaries and non-empty statuses/errors overwrite the
 // prior state last-write-wins, so the eventual settled event reflects the most
 // recent scan in a storm.
-func (d *scanNotifyDebouncer) noteTerminal(server, status string, summary map[string]int, errMsg string) {
+func (d *scanNotifyDebouncer) noteTerminal(server, status string, summary map[string]int, scanErr scanError) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -69,8 +79,8 @@ func (d *scanNotifyDebouncer) noteTerminal(server, status string, summary map[st
 	if summary != nil {
 		p.summary = summary
 	}
-	if errMsg != "" {
-		p.errMsg = errMsg
+	if scanErr.text != "" {
+		p.err = scanErr
 	}
 
 	p.gen++
@@ -94,8 +104,8 @@ func (d *scanNotifyDebouncer) flush(server string, gen uint64) {
 	delete(d.pending, server)
 	status := p.status
 	summary := p.summary
-	errMsg := p.errMsg
+	scanErr := p.err
 	d.mu.Unlock()
 
-	d.rt.publishScanSettled(server, status, summary, errMsg)
+	d.rt.publishScanSettled(server, status, summary, scanErr)
 }

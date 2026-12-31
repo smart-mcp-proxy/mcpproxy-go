@@ -951,7 +951,9 @@ and the administrator-only activity rows `tool_title_approved` and
 `tool_title_withheld`. Agent tokens and every MCP caller of
 `quarantine_security` get the emitted titles and a `title_pending` flag, never
 the pending text, and no `current_hash` (it is a digest over the hidden title).
-Scanner input carries no titles.
+Scanner input carries no titles, and output of scanners that read other files
+is shown to agent tokens as counts and severities only (see
+[what an agent token reads](/features/security-scanner-plugins#scan-operations)).
 
 **History.** Stored copies are not a title source. Agent tokens and server
 edition users read activity rows, exports, live events, work-session timelines

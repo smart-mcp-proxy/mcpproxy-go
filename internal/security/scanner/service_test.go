@@ -292,12 +292,12 @@ func (e *mockEmitter) EmitSecurityScanCompleted(serverName string, findingsSumma
 	})
 }
 
-func (e *mockEmitter) EmitSecurityScanFailed(serverName, scannerID, errMsg string) {
+func (e *mockEmitter) EmitSecurityScanFailed(serverName, scannerID, jobID, errMsg string, inputTitleFree bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.events = append(e.events, mockEvent{
 		eventType: "scan_failed",
-		data:      map[string]interface{}{"server_name": serverName, "scanner_id": scannerID, "error": errMsg},
+		data:      map[string]interface{}{"server_name": serverName, "scanner_id": scannerID, "job_id": jobID, "error": errMsg, "input_title_free": inputTitleFree},
 	})
 }
 
@@ -1797,7 +1797,7 @@ func TestServiceNoopEmitterDefault(t *testing.T) {
 	em := svc.emit()
 	em.EmitSecurityScanStarted("test", []string{"s1"}, "j1")
 	em.EmitSecurityScanCompleted("test", map[string]int{"high": 1})
-	em.EmitSecurityScanFailed("test", "s1", "error")
+	em.EmitSecurityScanFailed("test", "s1", "job", "error", false)
 	em.EmitSecurityScanProgress("test", "s1", "running", 50)
 	em.EmitSecurityIntegrityAlert("test", "mismatch", "quarantine")
 	em.EmitSecurityScannerChanged("s1", "installed", "")

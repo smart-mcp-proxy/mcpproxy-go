@@ -15,6 +15,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/hash"
@@ -64,7 +65,10 @@ type EventEmitter interface {
 	EmitSecurityScanStarted(serverName string, scanners []string, jobID string)
 	EmitSecurityScanProgress(serverName, scannerID, status string, progress int)
 	EmitSecurityScanCompleted(serverName string, findingsSummary map[string]int)
-	EmitSecurityScanFailed(serverName, scannerID, errMsg string)
+	// EmitSecurityScanFailed carries the provenance of errMsg with it (Spec
+	// 137 FR-020a): the job that produced it and whether that scanner run is
+	// marked InputTitleFree.
+	EmitSecurityScanFailed(serverName, scannerID, jobID, errMsg string, inputTitleFree bool)
 	EmitSecurityIntegrityAlert(serverName, alertType, action string)
 	// EmitSecurityScannerChanged signals that a scanner plugin's state has
 	// changed (e.g., background pull started/finished/failed) so the web UI
@@ -90,7 +94,7 @@ type NoopEmitter struct{}
 func (n *NoopEmitter) EmitSecurityScanStarted(string, []string, string)     {}
 func (n *NoopEmitter) EmitSecurityScanProgress(string, string, string, int) {}
 func (n *NoopEmitter) EmitSecurityScanCompleted(string, map[string]int)     {}
-func (n *NoopEmitter) EmitSecurityScanFailed(string, string, string)        {}
+func (n *NoopEmitter) EmitSecurityScanFailed(_, _, _, _ string, _ bool)     {}
 func (n *NoopEmitter) EmitSecurityIntegrityAlert(string, string, string)    {}
 func (n *NoopEmitter) EmitSecurityScannerChanged(string, string, string)    {}
 func (n *NoopEmitter) EmitSecurityScanTelemetry(bool, map[string]int)       {}
@@ -627,7 +631,7 @@ func (s *Service) StartScanFromCachedContracts(ctx context.Context, serverName, 
 	// The stamp is taken before the contracts are digested, so a definition
 	// changing underneath is judged not covered rather than covered.
 	at := time.Now().UTC()
-	data, err := json.MarshalIndent(map[string]interface{}{"tools": contracts}, "", "  ")
+	data, err := json.MarshalIndent(map[string]interface{}{"tools": titleFreeToolDefinitions(contracts)}, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("serialize cached tool contracts for %s: %w", serverName, err)
 	}
@@ -662,7 +666,7 @@ func (s *Service) StartScanFromCachedContracts(ctx context.Context, serverName, 
 			peers := make(map[string][]map[string]interface{}, len(all))
 			for name, tools := range all {
 				if name != serverName && len(tools) > 0 {
-					peers[name] = tools
+					peers[name] = titleFreeToolDefinitions(tools)
 				}
 			}
 			if len(peers) > 0 {
@@ -1403,7 +1407,7 @@ func (a *scanCallbackAdapter) OnScannerCompleted(job *ScanJob, scannerID string,
 
 func (a *scanCallbackAdapter) OnScannerFailed(job *ScanJob, scannerID string, err error) {
 	a.service.saveJob(job)
-	a.service.emit().EmitSecurityScanFailed(job.ServerName, scannerID, err.Error())
+	a.service.emit().EmitSecurityScanFailed(job.ServerName, scannerID, job.ID, err.Error(), job.scannerInputTitleFree(scannerID))
 }
 
 func (a *scanCallbackAdapter) OnScanCompleted(job *ScanJob, reports []*ScanReport) {
@@ -1422,7 +1426,8 @@ func (a *scanCallbackAdapter) OnScanCompleted(job *ScanJob, reports []*ScanRepor
 			summary[f.Severity]++
 		}
 	}
-	a.service.emit().EmitSecurityScanCompleted(job.ServerName, summary)
+	// The severity may be scanner-provided text; as a key it is published.
+	a.service.emit().EmitSecurityScanCompleted(job.ServerName, bucketSeverityCounts(summary))
 	// Anonymous telemetry (schema v8): one sample per real Pass-1 job, NOT per
 	// scanner and NOT for the Pass-2 deep audit.
 	if a.countsForTelemetry(job) {
@@ -1509,7 +1514,7 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 			peers := make(map[string][]map[string]interface{}, len(all))
 			for name, tools := range all {
 				if name != serverName && len(tools) > 0 {
-					peers[name] = tools
+					peers[name] = titleFreeToolDefinitions(tools)
 				}
 			}
 			if len(peers) > 0 {
@@ -1971,7 +1976,12 @@ func (s *Service) GetScanStatusByPass(ctx context.Context, serverName string, pa
 }
 
 // GetScanReport returns the aggregated report for a server, merging both Pass 1 and Pass 2 results.
+// A caller that is not an administrator gets the scoped projection.
 func (s *Service) GetScanReport(ctx context.Context, serverName string) (*AggregatedReport, error) {
+	return s.scanReport(serverName, auth.IsScopedCaller(ctx))
+}
+
+func (s *Service) scanReport(serverName string, scoped bool) (*AggregatedReport, error) {
 	// Find the latest Pass 1 and Pass 2 jobs
 	pass1Job, pass2Job, err := s.findLatestPassJobs(serverName)
 	if err != nil {
@@ -2020,6 +2030,10 @@ func (s *Service) GetScanReport(ctx context.Context, serverName string) (*Aggreg
 	// Deduplicate Pass 2 findings that overlap with Pass 1 (e.g., trivy scanning same lockfiles)
 	allReports = deduplicatePass2Findings(allReports)
 
+	if scoped {
+		allReports = reportsForScopedReader(allReports)
+	}
+
 	agg := AggregateReportsWithJobStatus(primaryJob.ID, serverName, allReports, primaryJob)
 	if pass2Job != nil && pass2Job.Status == ScanJobStatusCompleted {
 		includeScanJobTimestamp(agg, pass2Job)
@@ -2044,6 +2058,9 @@ func (s *Service) GetScanReport(ctx context.Context, serverName string) (*Aggreg
 	// reports enabled=false (+ skipped scanners) while the layer is off.
 	agg.DeepScan = s.buildDeepScanDescriptor(pass1Job, pass2Job)
 
+	if scoped {
+		agg.withholdJobText()
+	}
 	return agg, nil
 }
 
@@ -2177,7 +2194,16 @@ func (s *Service) GetScanReportByJobID(ctx context.Context, jobID string) (*Aggr
 		}
 	}
 
-	agg := AggregateReportsWithJobStatus(job.ID, job.ServerName, reports, job)
+	// Projected before each merge, never after it: MergeFindings fills the
+	// empty fields of a finding from a duplicate of another scanner.
+	scoped := auth.IsScopedCaller(ctx)
+	aggregate := func(reports []*ScanReport) *AggregatedReport {
+		if scoped {
+			reports = reportsForScopedReader(reports)
+		}
+		return AggregateReportsWithJobStatus(job.ID, job.ServerName, reports, job)
+	}
+	agg := aggregate(reports)
 	agg.Pass1Complete = job.ScanPass == ScanPassSecurityScan && job.Status == ScanJobStatusCompleted
 	agg.Pass2Complete = job.ScanPass == ScanPassSupplyChainAudit && job.Status == ScanJobStatusCompleted
 
@@ -2196,7 +2222,7 @@ func (s *Service) GetScanReportByJobID(ctx context.Context, jobID string) (*Aggr
 				}
 				allMerged := append(reports, pass2Reports...)
 				allMerged = deduplicatePass2Findings(allMerged)
-				agg = AggregateReportsWithJobStatus(job.ID, job.ServerName, allMerged, job)
+				agg = aggregate(allMerged)
 				agg.Pass1Complete = true
 				agg.Pass2Complete = true
 			}
@@ -2228,6 +2254,9 @@ func (s *Service) GetScanReportByJobID(ctx context.Context, jobID string) (*Aggr
 	// scan is off.
 	agg.DeepScan = s.buildDeepScanDescriptor(job, companionPass2)
 
+	if scoped {
+		agg.withholdJobText()
+	}
 	return agg, nil
 }
 
@@ -2447,7 +2476,7 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 	}
 
 	// Get latest scan report
-	aggReport, err := s.GetScanReport(ctx, serverName)
+	aggReport, err := s.scanReport(serverName, false)
 	if err == nil && aggReport != nil && inc != 0 && !s.reportIsForIncarnation(aggReport, inc) {
 		// A scan of an earlier server with this name (FR-014a): it does not
 		// describe the server being approved.
@@ -2918,7 +2947,16 @@ type IntegrityViolation struct {
 // GetScanSummary returns a compact scan summary for a server (for the server list API).
 // Returns nil if no scans have been run for this server.
 // Considers both Pass 1 and Pass 2 results when computing status.
+// A caller that is not an administrator gets no scanner error text.
 func (s *Service) GetScanSummary(ctx context.Context, serverName string) *ScanSummary {
+	summary := s.scanSummary(serverName)
+	if auth.IsScopedCaller(ctx) {
+		return summary.forScopedReader()
+	}
+	return summary
+}
+
+func (s *Service) scanSummary(serverName string) *ScanSummary {
 	// The entry must belong to the server's current incarnation: a removed
 	// server's entry is dropped by the purge observer only after the commit,
 	// and a same-name re-add may already be live (review round 3).
@@ -3351,10 +3389,7 @@ func (s *Service) exportToolDefinitionsFull(serverName, sourceDir string) toolEx
 	// planted file already in a source dir is never what gets scanned
 	// (Sol r3 P1). A write failure is fatal for the same reason.
 	toolsData := map[string]interface{}{
-		"tools": scanned,
-	}
-	if scanned == nil {
-		toolsData["tools"] = []map[string]interface{}{}
+		"tools": titleFreeToolDefinitions(scanned),
 	}
 	data, err := json.MarshalIndent(toolsData, "", "  ")
 	if err != nil {

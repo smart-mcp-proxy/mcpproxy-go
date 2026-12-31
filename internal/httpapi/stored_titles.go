@@ -3,10 +3,12 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"maps"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 )
@@ -23,6 +25,8 @@ func activityWithoutTitles(stored *storage.ActivityRecord, record *contracts.Act
 		record.Response = toollisting.StoredBuiltinBody(stored.ToolName, builtinOperation(stored.Arguments), record.Response)
 	case storage.ActivityTypeToolQuarantineChange:
 		record.Metadata = toollisting.MetadataWithoutTitles(record.Metadata)
+	case storage.ActivityTypeSecurityScan:
+		record.Metadata, record.ErrorMessage = scanner.ScanOutcomeForScopedReader(record.Metadata, record.ErrorMessage)
 	}
 }
 
@@ -47,6 +51,15 @@ func withoutToolCallTitle(ctx context.Context, record *contracts.ToolCallRecord)
 func renderStoredTitlesForCaller(ctx context.Context, eventType internalRuntime.EventType, payload map[string]interface{}) map[string]interface{} {
 	if !auth.IsScopedCaller(ctx) {
 		return payload
+	}
+	if eventType == internalRuntime.EventTypeSecurityScanSettled {
+		text, _ := payload["error"].(string)
+		out, projected := scanner.ScanOutcomeForScopedReader(payload, text)
+		if projected != text {
+			out = maps.Clone(out)
+			out["error"] = projected
+		}
+		return out
 	}
 	var key string
 	var value interface{}
