@@ -858,13 +858,9 @@ func (s *Supervisor) executeAction(serverName string, planned plannedAction, con
 	}
 }
 
-// updateSnapshot updates the current state snapshot.
+// updateSnapshotWithStale updates the current state snapshot.
 // actualStates is pre-fetched from the manager OUTSIDE stateMu.Lock() to prevent lock ordering issues
 // and to ensure we always have the latest connection state (not dependent on event delivery).
-func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualStates map[string]*ServerState) {
-	s.updateSnapshotWithStale(configSnapshot, actualStates, nil)
-}
-
 func (s *Supervisor) updateSnapshotWithStale(configSnapshot *configsvc.Snapshot, actualStates map[string]*ServerState, staleServers map[string]bool) {
 	s.version++
 
@@ -906,7 +902,7 @@ func (s *Supervisor) updateSnapshotWithStale(configSnapshot *configsvc.Snapshot,
 		}
 
 		existing, ok := existingStates[srv.Name]
-		sameIncarnation := ok && !(existing.Incarnation != 0 && state.Incarnation != 0 && existing.Incarnation != state.Incarnation)
+		sameIncarnation := ok && (existing.Incarnation == 0 || state.Incarnation == 0 || existing.Incarnation == state.Incarnation)
 
 		// Use ACTUAL state from manager (authoritative, not dependent on events),
 		// unless a newer observation landed under stateMu for the same incarnation

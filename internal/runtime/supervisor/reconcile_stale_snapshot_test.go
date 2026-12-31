@@ -50,7 +50,7 @@ func newPausedReconcileUpstream() *pausedReconcileUpstream {
 }
 
 func (u *pausedReconcileUpstream) AddServerAt(name string, cfg *config.ServerConfig, _ int64) error {
-	if err := u.MockUpstreamAdapter.AddServer(name, cfg); err != nil {
+	if err := u.AddServer(name, cfg); err != nil {
 		return err
 	}
 	u.mu.Lock()
@@ -62,13 +62,13 @@ func (u *pausedReconcileUpstream) AddServerAt(name string, cfg *config.ServerCon
 }
 
 func (u *pausedReconcileUpstream) RemoveServerAt(name string, _ int64) error {
-	return u.MockUpstreamAdapter.RemoveServer(name)
+	return u.RemoveServer(name)
 }
 
 func (u *pausedReconcileUpstream) ConnectServerAt(ctx context.Context, name string, _ int64) error {
 	u.connectEnteredOnce.Do(func() { close(u.connectEntered) })
 	<-u.releaseConnect
-	if err := u.MockUpstreamAdapter.ConnectServer(ctx, name); err != nil {
+	if err := u.ConnectServer(ctx, name); err != nil {
 		return err
 	}
 	u.mu.Lock()
@@ -81,7 +81,7 @@ func (u *pausedReconcileUpstream) ConnectServerAt(ctx context.Context, name stri
 }
 
 func (u *pausedReconcileUpstream) DisconnectServerAt(name string, _ int64, _ managed.InstanceID) error {
-	return u.MockUpstreamAdapter.DisconnectServer(name)
+	return u.DisconnectServer(name)
 }
 
 func (u *pausedReconcileUpstream) IsUserLoggedOut(name string) bool {
