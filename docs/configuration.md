@@ -440,13 +440,26 @@ the error names the field.
 |-------|------|---------|-------------|
 | `debug_search` | boolean | `false` | Enable debug logging for search operations |
 | `enable_prompts` | boolean | `true` | Enable mcpproxy's built-in prompts (setup / troubleshoot workflows) and advertise the MCP `prompts` capability. Governs only the built-ins; upstream aggregation is controlled separately by `aggregate_upstream_prompts`. |
-| `aggregate_upstream_prompts` | boolean | `false` | **Opt-in.** When `true`, aggregate every connected upstream server's MCP prompts into mcpproxy's own `prompts/list` (exposed as `<server>__<prompt>`). Off by default so users are safe until they deliberately enable it. Requires `enable_prompts: true` (the default) to have any effect. Hot-reloadable. The per-server [`expose_prompts`](#per-server-settings) override further filters which servers contribute once this is on. |
+| `aggregate_upstream_prompts` | boolean | `false` | **Opt-in.** When `true`, aggregate every connected upstream server's MCP prompts into mcpproxy's own `prompts/list` (exposed as `<server>__<prompt>`). Off by default so users are safe until they deliberately enable it. Requires `enable_prompts: true` (the default) to have any effect. Hot-reloadable. The per-server [`expose_prompts`](#per-server-settings) override further filters which servers contribute once this is on. When it is on at startup, mcpproxy also announces the MCP `completions` capability and [completes prompt arguments](#prompt-argument-completion). |
 | `aggregate_upstream_resources` | boolean | `false` | **Opt-in.** When `true`, list every eligible upstream server's MCP resources and resource templates on mcpproxy's `/mcp` endpoint under `mcpproxy://upstream/<server>/<uri>` addresses and read them for the client, with quarantine, agent-token and profile reach, output policy, an 8 MiB response limit and a `resource_read` activity row. Hot-reloadable. See [Upstream Resources](features/upstream-resources.md). |
 | `enable_skills` | boolean | `true` (when omitted) | mcpproxy reads the skills that upstream servers expose through the MCP skills extension, holds them for approval by the server's trust mode, and offers the approved ones to agents (`retrieve_skills`, `load_skill`, `read_skill_file`). On when the key is omitted; `false` turns it off (also the **Skills over MCP** switch in Settings → General). On the first start of this version an existing install's `"enable_skills": false` (written by v0.74/v0.75 on every save) is turned on once; a marker in `config.db` records this, so a `false` set afterwards stays (see [Skills over MCP](features/skills.md)). Hot-reloadable. The per-server `expose_skills` override further filters which servers contribute once this is on. See [Skills over MCP](features/skills.md). |
 | `enable_client_features` | boolean | `true` | Kill switch for the per-server `client_features`. `false` offers the calling MCP client's elicitation, sampling and roots to no server. Takes effect after a restart. See [Upstream requests to the client](features/client-requests.md). |
 | `check_server_repo` | boolean | `true` | Enable repository detection for MCP servers (shows install commands) |
 
 ---
+
+### Prompt argument completion
+
+With `aggregate_upstream_prompts` on, mcpproxy answers MCP `completion/complete` requests for the arguments of aggregated prompts by asking the server that owns the prompt.
+
+- mcpproxy announces the `completions` capability only if the switch was on when it started. If you turn the switch on while mcpproxy is running, prompts appear at once, but completion needs a restart.
+- A client gets suggestions only for prompts it can fetch with `prompts/get`. A hidden, withheld or unknown prompt gives the same "not found" error.
+- The answer is an empty list when the server does not support completion or is not connected, and for mcpproxy's own prompts. mcpproxy does not reconnect a server for a suggestion.
+- [Output sanitisation](features/output-sanitisation.md) applies. A suggestion that the policy would redact or strip is left out instead of changed, and `block` refuses the whole answer. Suggestions are not wrapped in the untrusted-content markers.
+- One answer carries at most 100 suggestions of up to 4 KiB each. A server has 10 seconds to answer.
+- Clients may ask on every keystroke, so mcpproxy writes an activity row only when the policy withheld something.
+
+Resource template arguments, the `/mcp/s/<server>` endpoints and the remote address do not offer completion.
 
 ## Server Configuration
 

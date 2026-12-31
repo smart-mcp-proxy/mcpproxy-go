@@ -145,7 +145,7 @@ func TestFilterAggregatedPromptsForAuth(t *testing.T) {
 func aggregatedPromptForTest(server, prompt string) mcp.Prompt {
 	return mcp.Prompt{
 		Name: FormatDirectPromptName(server, prompt),
-		Meta: stampAggregatedPromptServer(nil, server),
+		Meta: stampAggregatedPromptServer(nil, server, prompt),
 	}
 }
 
@@ -211,7 +211,7 @@ func TestStripAggregatedPromptServer_PreservesUpstreamMeta(t *testing.T) {
 	for name, upstream := range cases {
 		t.Run(name, func(t *testing.T) {
 			asSent := mcp.Prompt{Name: "srv__p", Meta: upstream}
-			registered := mcp.Prompt{Name: "srv__p", Meta: stampAggregatedPromptServer(upstream, "srv")}
+			registered := mcp.Prompt{Name: "srv__p", Meta: stampAggregatedPromptServer(upstream, "srv", "p")}
 
 			owner, ok := aggregatedPromptServer(registered)
 			require.True(t, ok)
