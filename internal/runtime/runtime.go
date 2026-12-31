@@ -4803,6 +4803,15 @@ func (r *Runtime) ActivityRetentionState() (*storage.RetentionShortfall, time.Du
 	return r.activityService.RetentionShortfall()
 }
 
+// ActivityCompleteSince is the time after which retention has removed no
+// activity record; known is false before the first retention pass.
+func (r *Runtime) ActivityCompleteSince() (since time.Time, known bool, err error) {
+	if r.storageManager == nil {
+		return time.Time{}, false, nil
+	}
+	return r.storageManager.ActivityCompleteSince()
+}
+
 // Work-session reads (Spec 124). Thin pass-throughs to storage.
 
 // ListWorkSessionSummaries returns every work-session summary.
