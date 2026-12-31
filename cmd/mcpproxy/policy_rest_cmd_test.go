@@ -14,8 +14,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 )
 
 // policyFakeCore answers the /policy routes the CLI uses and records each
@@ -224,7 +222,7 @@ func TestYamlOrJSON_RefusesWhatItCannotReadExactly(t *testing.T) {
 // Inputs the command can refuse itself never reach the core (#2271).
 func TestPolicyREST_RefusesBadInputLocally(t *testing.T) {
 	big := filepath.Join(t.TempDir(), "args.json")
-	require.NoError(t, os.WriteFile(big, []byte(`{"a":"`+strings.Repeat("x", policy.MaxDocumentBytes)+`"}`), 0o600))
+	require.NoError(t, os.WriteFile(big, []byte(`{"a":"`+strings.Repeat("x", maxExplainArgsBytes)+`"}`), 0o600))
 	for name, args := range map[string][]string{
 		"suggest --apply 0":  {"suggest", "--from", "d1", "--apply", "0"},
 		"suggest --apply -1": {"suggest", "--from", "d1", "--apply", "-1"},

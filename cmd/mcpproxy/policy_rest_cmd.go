@@ -716,6 +716,10 @@ func newPolicyRuleShowCmd() *cobra.Command {
 
 // ---- explain / history / rollback / proposals / migrate --------------------
 
+// maxExplainArgsBytes bounds an --args file: the core reads no larger policy
+// request.
+const maxExplainArgsBytes = 2 << 20
+
 func newPolicyExplainCmd() *cobra.Command {
 	var subject, tool, candidate, sampleArgs string
 	cmd := &cobra.Command{
@@ -730,12 +734,12 @@ func newPolicyExplainCmd() *cobra.Command {
 			if sampleArgs != "" {
 				raw := []byte(sampleArgs)
 				if strings.HasPrefix(sampleArgs, "@") {
-					b, err := readLimited(strings.TrimPrefix(sampleArgs, "@"), policy.MaxDocumentBytes+1)
+					b, err := readLimited(strings.TrimPrefix(sampleArgs, "@"), maxExplainArgsBytes+1)
 					if err != nil {
 						return flagValidationError{fmt.Errorf("--args: %w", err)}
 					}
-					if len(b) > policy.MaxDocumentBytes {
-						return flagValidationError{fmt.Errorf("--args: the file is larger than %d bytes", policy.MaxDocumentBytes)}
+					if len(b) > maxExplainArgsBytes {
+						return flagValidationError{fmt.Errorf("--args: the file is larger than %d bytes", maxExplainArgsBytes)}
 					}
 					raw = b
 				}

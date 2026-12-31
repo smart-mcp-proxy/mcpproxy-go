@@ -614,6 +614,9 @@ func removeRule(doc *Document, profileName, id string) bool {
 // submits candidates through the write funnel instead; this is for tests
 // and for explaining a candidate.
 func ApplyCandidate(doc *Document, c Candidate) error {
+	if len(c.Ops) == 0 {
+		return nil
+	}
 	next, err := clone(doc)
 	if err != nil {
 		return err
