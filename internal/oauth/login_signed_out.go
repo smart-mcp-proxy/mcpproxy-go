@@ -10,6 +10,15 @@ import (
 // obtains afterwards may be stored.
 var ErrSignedOutDuringLogin = errors.New("the server was signed out while this sign-in was in progress; start the sign-in again")
 
+// CheckNotSignedOut returns ErrSignedOutDuringLogin when a logout ended the
+// sign-in ctx belongs to (see SignedOutDuringLogin).
+func CheckNotSignedOut(ctx context.Context) error {
+	if SignedOutDuringLogin(ctx) {
+		return ErrSignedOutDuringLogin
+	}
+	return nil
+}
+
 // SignedOutDuringLogin reports whether ctx belongs to a sign-in that a logout
 // ended. The logout cancels first and clears the stored state second, so a
 // write that checks this inside its storage transaction either commits before

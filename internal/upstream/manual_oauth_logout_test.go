@@ -3,6 +3,9 @@ package upstream
 import (
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +18,8 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 	"github.com/smart-mcp-proxy/mcpproxy-go/tests/oauthserver"
 )
 
@@ -110,6 +115,9 @@ func TestLogout_EndsSignInWaitingForTheBrowser(t *testing.T) {
 		t.Fatal("the logout left the sign-in waiting for its callback")
 	}
 	assert.Equal(t, http.StatusBadRequest, getStatus(t, callback), "the browser must not be told the sign-in succeeded")
+	client, ok := f.m.GetClient(name)
+	require.True(t, ok)
+	assert.NotEqual(t, types.StateError, client.GetState(), "finishing an ended sign-in is no failure of the server")
 	assert.Nil(t, f.record(t), "the ended sign-in must not write the registration or a token back")
 
 	// A sign-in started after the logout works as usual.
@@ -158,4 +166,73 @@ func TestLogout_DuringTokenSaveStoresNothing(t *testing.T) {
 		t.Fatal("the sign-in did not end")
 	}
 	assert.Nil(t, f.record(t), "a token saved after the logout signs the server in again")
+}
+
+// The user signs out while the sign-in is still registering its client: the
+// registration is not stored and no browser opens.
+func TestLogout_DuringClientRegistrationStoresNothing(t *testing.T) {
+	for entry, run := range map[string]func(*Manager, string) error{
+		"quick":  func(m *Manager, name string) error { _, err := m.StartManualOAuthQuick(name); return err },
+		"forced": func(m *Manager, name string) error { _, err := m.StartManualOAuthWithInfo(name, true); return err },
+	} {
+		t.Run(entry, func(t *testing.T) {
+			name := "logout-during-dcr-" + entry
+			f := newLogoutLoginFixture(t, name)
+			t.Setenv("HEADLESS", "")
+			var browsers atomic.Int64
+			t.Cleanup(core.SetBrowserStartForTest(func(*exec.Cmd) error { browsers.Add(1); return nil }))
+
+			parked, release := make(chan struct{}, 8), make(chan struct{})
+			t.Cleanup(oauth.SetBindingTestHooks(oauth.BindingTestHooks{BeforePersist: func(server string, _ commitview.CredentialBinding) {
+				if server == name {
+					parked <- struct{}{}
+					<-release
+				}
+			}}))
+			done := make(chan error, 1)
+			go func() { done <- run(f.m, name) }()
+			select {
+			case <-parked:
+			case err := <-done:
+				t.Fatalf("the sign-in ended before it stored its registration: %v", err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("the sign-in never stored its registration")
+			}
+			_, err := f.m.ClearOAuthTokenForLogout(name)
+			require.NoError(t, err)
+			close(release)
+
+			select {
+			case err = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the sign-in did not end")
+			}
+			require.ErrorIs(t, err, oauth.ErrSignedOutDuringLogin)
+			assert.Nil(t, f.record(t))
+			assert.Zero(t, browsers.Load())
+		})
+	}
+}
+
+// A sign-in a logout ended before it started the server's command must not
+// start it: nothing would stop that process.
+func TestLogout_EndedSignInStartsNoCommand(t *testing.T) {
+	var launches atomic.Int32
+	t.Cleanup(core.SetLaunchObserverForTest(func(string, string) { launches.Add(1) }))
+	m := NewManager(zap.NewNop(), &config.Config{}, nil, secret.NewTestWildcardResolver(), nil)
+	t.Cleanup(func() { m.shutdownCancel() })
+	const name = "logout-before-launch"
+	require.NoError(t, m.AddServerConfig(name, &config.ServerConfig{
+		Name: name, Protocol: "http", Enabled: true, URL: "http://127.0.0.1:9/mcp",
+		Command: os.Args[0], Args: []string{"-test.run=^$"},
+	}))
+
+	client, loginCtx, finish, err := m.beginManualLogin(name)
+	require.NoError(t, err)
+	defer finish()
+	_, err = m.ClearOAuthTokenForLogout(name)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, m.startLaunchedForLogin(loginCtx, client), oauth.ErrSignedOutDuringLogin)
+	assert.Zero(t, launches.Load())
 }

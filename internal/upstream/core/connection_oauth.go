@@ -1535,7 +1535,12 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 	// Until then the state is reserved, so another flow cannot replace this
 	// listener while the URL is being built.
 	callbackServer.ReserveState(state)
-	defer callbackServer.UnregisterState(state)
+	defer func() {
+		if oauth.SignedOutDuringLogin(ctx) {
+			callbackServer.InvalidateState(state, signedOutDuringLoginReason)
+		}
+		callbackServer.UnregisterState(state)
+	}()
 
 	// Check for existing credentials or attempt DCR
 	hasStaticCredentials := c.config.OAuth != nil && c.config.OAuth.ClientID != ""
@@ -1652,6 +1657,10 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 		zap.String("server", c.config.Name),
 		zap.String("auth_url", logSafeAuthURL(authURL)),
 		zap.String("correlation_id", result.CorrelationID))
+
+	if err := oauth.CheckNotSignedOut(ctx); err != nil {
+		return result, err
+	}
 
 	// Open the browser
 	if err := c.openBrowser(authURL); err != nil {
@@ -2659,7 +2668,7 @@ func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *up
 			c.logger.Info("OAuth sign-in ended: the server was signed out while it was waiting for the callback",
 				zap.String("server", c.config.Name),
 				zap.String("correlation_id", correlationID))
-			callbackServer.InvalidateState(state, "the server was signed out while the sign-in was in progress")
+			callbackServer.InvalidateState(state, signedOutDuringLoginReason)
 			return false
 		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -2738,6 +2747,10 @@ func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *up
 	tokenManager.MarkOAuthCompletedBound(c.config.Name, c.CredentialBinding())
 	return true
 }
+
+// signedOutDuringLoginReason is what the callback page says about a sign-in a
+// logout ended (issue #2488).
+const signedOutDuringLoginReason = "the server was signed out while the sign-in was in progress"
 
 // defaultOAuthCallbackWait bounds the background callback wait when the caller
 // supplied no deadline of its own. Manual logins come in with the manager's

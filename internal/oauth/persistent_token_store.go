@@ -353,7 +353,7 @@ func (p *PersistentTokenStore) SaveToken(ctx context.Context, token *client.Toke
 	flightGen, inFlight := FlightGeneration(ctx)
 	login, isLogin := loginClientFrom(ctx)
 	discarded := false
-	signedOut := false
+	loginEnded := false
 	// A successful token response is being stored: from here until the
 	// coordinator has been told (NoteTokenSavedFor below), it must not report
 	// the credential as transiently failing (GH #1929).
@@ -367,8 +367,10 @@ func (p *PersistentTokenStore) SaveToken(ctx context.Context, token *client.Toke
 	var savedRec *storage.OAuthTokenRecord
 	rtChanged := false
 	written, err := p.storage.UpdateOAuthTokenIfBound(p.serverKey, p.serverName, p.cb, func(rec *storage.OAuthTokenRecord) error {
-		if SignedOutDuringLogin(ctx) {
-			signedOut = true
+		// A sign-in whose own deadline passed first keeps that cause when
+		// the logout cancels it, so any ended sign-in is refused.
+		if SignedOutDuringLogin(ctx) || (isLogin && ctx.Err() != nil) {
+			loginEnded = true
 			return storage.ErrSkipOAuthTokenUpdate
 		}
 		if inFlight && !GenerationMatches(rec, flightGen) {
@@ -408,9 +410,9 @@ func (p *PersistentTokenStore) SaveToken(ctx context.Context, token *client.Toke
 		}
 		return fmt.Errorf("failed to save OAuth token: %w", err)
 	}
-	if signedOut {
+	if loginEnded {
 		LogTokenSave(ctx, p.saveLogger, p.serverName, TokenSaveCancelled, false)
-		return fmt.Errorf("failed to save OAuth token: %w", ErrSignedOutDuringLogin)
+		return fmt.Errorf("failed to save OAuth token: %w", context.Cause(ctx))
 	}
 	if discarded {
 		LogTokenSave(ctx, p.saveLogger, p.serverName, TokenSaveSuperseded, false)

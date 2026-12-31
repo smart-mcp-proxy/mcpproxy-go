@@ -3237,14 +3237,19 @@ func launchesLocally(cfg *config.ServerConfig) bool {
 // command is never started (core.Client.StartLauncherForSignIn). A command
 // that fails to start is the login's error: the login could not reach the
 // server otherwise, and "connection refused" would hide why.
-func (m *Manager) startLaunchedForLogin(client *managed.Client) error {
+func (m *Manager) startLaunchedForLogin(loginCtx context.Context, client *managed.Client) error {
 	cfg := client.GetConfig()
 	if !launchesLocally(cfg) {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(m.shutdownCtx, m.resolveConnectTimeout(cfg, client.DependsOnDocker()))
+	ctx, cancel := context.WithTimeout(loginCtx, m.resolveConnectTimeout(cfg, client.DependsOnDocker()))
 	defer cancel()
-	return client.StartLauncherForSignIn(ctx)
+	defer context.AfterFunc(m.shutdownCtx, cancel)()
+	err := client.StartLauncherForSignIn(ctx)
+	if signedOut := oauth.CheckNotSignedOut(loginCtx); signedOut != nil {
+		return signedOut
+	}
+	return err
 }
 
 // manualLogin is one login in progress; cancel ends its context.
@@ -3351,7 +3356,7 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 		return guardErr
 	}
 	// Only a login that may go ahead starts the server's command.
-	if err := m.startLaunchedForLogin(client); err != nil {
+	if err := m.startLaunchedForLogin(loginCtx, client); err != nil {
 		return err
 	}
 
@@ -3498,7 +3503,7 @@ func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.
 	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
 		return nil, guardErr
 	}
-	if err := m.startLaunchedForLogin(client); err != nil {
+	if err := m.startLaunchedForLogin(loginCtx, client); err != nil {
 		return nil, err
 	}
 	if qahooks.ParkLogin != nil {
@@ -3612,7 +3617,7 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
 		return nil, guardErr
 	}
-	if err := m.startLaunchedForLogin(client); err != nil {
+	if err := m.startLaunchedForLogin(loginCtx, client); err != nil {
 		return nil, err
 	}
 

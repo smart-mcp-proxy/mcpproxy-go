@@ -81,20 +81,14 @@ func (c *Client) persistDCRRegistration(ctx context.Context, clientID, clientSec
 		redirectURI = callbackServer.EffectiveRedirectURI()
 	}
 	oauth.BeforePersistHook(c.config.Name, c.CredentialBinding())
-	saved, err := c.storage.SaveOAuthClientIfBound(serverKey, c.config.Name, c.CredentialBinding(), storage.OAuthClientSaveIfUnsetOrSame, clientID, clientSecret, callbackPort, redirectURI)
+	// A registration made while a logout cleared the stored one is not kept.
+	saved, err := c.storage.SaveOAuthClientIfBoundAnd(serverKey, c.config.Name, c.CredentialBinding(), storage.OAuthClientSaveIfUnsetOrSame, clientID, clientSecret, callbackPort, redirectURI,
+		func() error { return oauth.CheckNotSignedOut(ctx) })
 	if err != nil {
 		return callbackPort, err
 	}
 	if !saved {
 		return callbackPort, errDCRRegistrationSuperseded
-	}
-	if oauth.SignedOutDuringLogin(ctx) {
-		// A logout cleared the stored registration while this one was being
-		// made; it may have run before the save above. Take it back.
-		if _, err := c.storage.ClearOAuthClientIfBoundAndClientID(serverKey, c.config.Name, c.CredentialBinding(), clientID); err != nil {
-			return callbackPort, err
-		}
-		return callbackPort, oauth.ErrSignedOutDuringLogin
 	}
 	return callbackPort, nil
 }
