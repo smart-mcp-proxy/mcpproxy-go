@@ -106,13 +106,12 @@ func TestGuidanceLine_PerChannel(t *testing.T) {
 			contains: []string{"installer", url},
 		},
 		{
-			name:    "docker points at pulling/rebuilding the image, no ghcr.io",
-			channel: ChannelDocker,
-			url:     url,
-			// No official image is published today; guidance must not
-			// reference a registry that does not exist.
-			contains: []string{"image", url},
-			excludes: []string{"ghcr.io", "docker pull"},
+			name:     "docker names the published images",
+			channel:  ChannelDocker,
+			url:      url,
+			contains: []string{"ghcr.io/smart-mcp-proxy/mcpproxy-personal", "ghcr.io/smart-mcp-proxy/mcpproxy-server", "rebuild", url},
+			// The deployment decides how an image is pulled: no command.
+			excludes: []string{"docker pull"},
 		},
 		{
 			name:     "tarball gets the generic releases line",

@@ -21,9 +21,8 @@ const (
 	// TokenSaveInstanceReplaced: the server instance was removed, replaced
 	// or reconfigured, so nothing was written.
 	TokenSaveInstanceReplaced TokenSaveResult = "instance_replaced"
-	// TokenSaveCancelled: the request's context ended (the flight's deadline,
-	// or the first attempt's with refresh_replay_enabled) before the token
-	// could be stored.
+	// TokenSaveCancelled: a sign-in ended before its token could be stored.
+	// A refresh flight's response is stored even past the flight's deadline.
 	TokenSaveCancelled TokenSaveResult = "cancelled"
 	// TokenSaveFailed: reading or writing the stored record failed.
 	TokenSaveFailed TokenSaveResult = "failed"

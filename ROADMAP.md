@@ -1752,7 +1752,7 @@ PR: #2128 #2135 #2141
 | Spec 148 tool-authoring quality report, kept apart from security | In review |  | — |  | #2223 |
 | MCP Router importer (E4) | In review |  | — |  | #1710 |
 | Candidate: Spec 152 configuration as code | In review |  | — |  | #2411 |
-| Spec 128 server outcomes on retrieve_tools and tools/list (unavailable servers in reach, fixed vocabulary) | Todo | P1 | — | [128-server-list-outcomes](./specs/128-server-list-outcomes/) |  |
+| Spec 128 server outcomes on retrieve_tools and tools/list (unavailable servers in reach, fixed vocabulary) | Todo | P1 | 0/28 (0%) | [128-server-list-outcomes](./specs/128-server-list-outcomes/) |  |
 | Spec 129 per-user upstream credentials (server edition): user slots, RFC 8693 / Entra OBO, injected oauth_connect | Todo | P1 | — | [129-per-user-upstream-credentials](./specs/129-per-user-upstream-credentials/) |  |
 | Windows native tray app `MCP-43` | Todo | P2 | — |  |  |
 | Remote access tunnel (feature-flagged MVP, spec 089) | Todo | P2 | — | [089-remote-access-tunnel](./specs/089-remote-access-tunnel/) |  |
@@ -1946,7 +1946,7 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [124-session-failure-timeline](./specs/124-session-failure-timeline/) | `in-flight` | 64/74 (86%) |
 | [125-skills-over-mcp](./specs/125-skills-over-mcp/) | `shipped` | 51/51 (100%) |
 | [127-profile-argument-rules](./specs/127-profile-argument-rules/) | — | — |
-| [128-server-list-outcomes](./specs/128-server-list-outcomes/) | — | — |
+| [128-server-list-outcomes](./specs/128-server-list-outcomes/) | `drafted` | 0/28 (0%) |
 | [129-per-user-upstream-credentials](./specs/129-per-user-upstream-credentials/) | — | — |
 | [130-skills-review-ux](./specs/130-skills-review-ux/) | `shipped` | 9/9 (100%) |
 | [131-skills-card-ux](./specs/131-skills-card-ux/) | `shipped` | 7/7 (100%) |

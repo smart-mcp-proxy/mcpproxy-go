@@ -116,9 +116,9 @@ here, so approving proves you are looking at the same request.`,
 				if !r.Eligible {
 					state = "blocked: " + r.BlockedBy
 				}
-				rows = append(rows, []string{r.RequestID, r.ClientID, r.Profile, r.RedirectHost, r.RequesterAddr, shortTime(r.ExpiresAt), state})
+				rows = append(rows, []string{r.RequestID, r.ClientID, remoteClientKind(r.Native), r.Profile, r.RedirectHost, r.RequesterAddr, shortTime(r.ExpiresAt), state})
 			}
-			return printTable([]string{"REQUEST", "CLIENT", "PROFILE", "RETURNS TO", "FROM", "EXPIRES", "STATE"}, rows)
+			return printTable([]string{"REQUEST", "CLIENT", "KIND", "PROFILE", "RETURNS TO", "FROM", "EXPIRES", "STATE"}, rows)
 		},
 	})
 	cmd.AddCommand(&cobra.Command{

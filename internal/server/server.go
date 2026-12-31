@@ -4526,6 +4526,15 @@ func (s *Server) GetTokenSavings() (*contracts.ServerTokenMetrics, error) {
 	return s.runtime.CalculateTokenSavings()
 }
 
+// ActivityCompleteSince lets the usage door say whether retention removed
+// records of the window it counts.
+func (s *Server) ActivityCompleteSince() (since time.Time, known bool, err error) {
+	if s.runtime == nil {
+		return time.Time{}, false, nil
+	}
+	return s.runtime.ActivityCompleteSince()
+}
+
 // DiscoveredToolNames provides the same catalog to REST as to servers.changed.
 func (s *Server) DiscoveredToolNames(name string) (map[string]bool, bool) {
 	if s.runtime == nil {
