@@ -8,6 +8,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
@@ -139,6 +140,7 @@ type OAuthLoginStore interface {
 	RotateOAuthRefresh(grantID, presentedSecretHash, newRefreshHash, newRefreshPrefix, newAccessHash string, now time.Time, accessTTL, refreshTTL time.Duration) (storage.RefreshOutcome, storage.OAuthGrant, error)
 	RevokeOAuthGrant(id, reason string, now time.Time) (bool, error)
 	RevokeOAuthGrantReport(id, reason string, now time.Time) (*storage.RevokedLogin, error)
+	ClientAuditName(clientID string) (ref string, idExplicit bool, err error)
 	TouchOAuthGrant(id string, lastUsedAt time.Time, observedName string) error
 	GetOAuthClientBinding(clientID string) (*storage.OAuthClientBinding, error)
 	ListOAuthClientBindings() (map[string]storage.OAuthClientBinding, error)
@@ -320,11 +322,12 @@ func (s *OAuthLoginService) cancelAllLocked(reason string) int {
 // CancelForClient cancels the pending and approved requests that target the
 // client, by address or by decision. Callers hold bindingWriteMu (revoke and
 // forget run under it), so an exchange either completed before them or finds
-// its request cancelled.
-func (s *OAuthLoginService) CancelForClient(clientID string) int {
+// its request cancelled. It returns the audit records (Spec 133) of the
+// approved requests among them; the caller writes them after its locks.
+func (s *OAuthLoginService) CancelForClient(clientID string) []AdminRecord {
 	reqs := s.existingRequests()
 	if reqs == nil {
-		return 0
+		return nil
 	}
 	var ids []string
 	for _, p := range reqs.ListPending() {
@@ -332,11 +335,15 @@ func (s *OAuthLoginService) CancelForClient(clientID string) int {
 			ids = append(ids, p.ID)
 		}
 	}
-	n := reqs.CancelForClient(clientID)
+	approved, _ := reqs.CancelForClientReport(clientID)
 	for _, id := range ids {
 		s.publishDecided(id, string(mcplogin.StatusCancelled))
 	}
-	return n
+	out := adminOutbox{}
+	for _, c := range approved {
+		s.recordLoginDecision(&out, audit.ActionLoginCancel, c.RequestID, c.ClientID, c.At)
+	}
+	return out.recs
 }
 
 func (s *OAuthLoginService) publishDecided(requestID, status string) {

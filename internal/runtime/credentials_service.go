@@ -1172,7 +1172,7 @@ func (s *CredentialsService) Revoke(ctx context.Context, a Actor, ref Credential
 		// also the HTTP token-service fallback) has nothing to cancel; whether the
 		// client has logins is read through the storage interface it does have.
 		if s.clients != nil {
-			s.clients.cancelLoginRequests(before.ClientID)
+			s.clients.cancelLoginRequests(before.ClientID, &out)
 		}
 		hasLogins, herr := s.hasLoginRecordsFor(before.ClientID)
 		if herr != nil {
@@ -1408,7 +1408,7 @@ func (s *CredentialsService) revokeClientLocked(ctx context.Context, a Actor, cl
 	// Cancel the client's pending AND approved sign-in requests before any
 	// idempotent early return: a revoke that changes nothing stored must still
 	// kill a login that was approved but not yet exchanged (Spec 132 R15).
-	s.clients.cancelLoginRequests(clientID)
+	s.clients.cancelLoginRequests(clientID, out)
 	all, err := s.clients.records()
 	if err != nil {
 		return nil, err

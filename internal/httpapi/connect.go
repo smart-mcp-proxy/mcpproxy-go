@@ -461,7 +461,7 @@ func (s *Server) revokeCredentialAfterDisconnect(r *http.Request, clientID strin
 	}
 	// Also for a client with no live credential: an approved sign-in would give
 	// it one.
-	svc.CancelSignIns(clientID)
+	svc.CancelSignIns(r.Context(), clientID)
 	cred, err := svc.Get(clientID)
 	if err != nil {
 		result.CredentialRevokeError = err.Error()

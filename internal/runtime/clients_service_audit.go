@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"time"
+
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
@@ -136,6 +138,26 @@ func recordLoginRevoke(out *adminOutbox, l *storage.RevokedLogin) {
 		At: l.CommittedAt, Action: audit.ActionLoginRevoke, Changes: changes,
 		Target: audit.LoginTarget(l.GrantID, l.ClientID, l.ClientRef, l.IDExplicit),
 	})
+}
+
+// recordLoginDecision adds one decision on a sign-in that has no grant yet.
+// clientID is empty when the request names no client.
+func (s *OAuthLoginService) recordLoginDecision(out *adminOutbox, action, requestID, clientID string, at time.Time) {
+	if !s.adminAudit.active() {
+		return
+	}
+	var ref string
+	var explicit bool
+	if clientID != "" {
+		var err error
+		if ref, explicit, err = s.store.ClientAuditName(clientID); err != nil {
+			audit.NoteBuildFailure()
+			s.logger.Warn("audit: cannot read the client's audit ref; admin_action line not written",
+				zap.String("action", action), zap.Error(err))
+			return
+		}
+	}
+	out.add(AdminRecord{At: at, Action: action, Target: audit.AuthorizationTarget(requestID, clientID, ref, explicit)})
 }
 
 // recordClientForget covers the key and the browser logins in one line. A

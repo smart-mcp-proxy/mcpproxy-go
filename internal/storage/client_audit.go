@@ -77,23 +77,45 @@ type RevokedLogin struct {
 
 // noteLoginRevokeTx names a grant this transaction revoked.
 func noteLoginRevokeTx(tx *bbolt.Tx, g *OAuthGrant) (*RevokedLogin, error) {
-	// The API-key record may already hold a ref the token doors named.
-	_, tok, err := findClientTokenRecordLocked(tx, g.Client)
+	ref, explicit, err := clientAuditNameTx(tx, g.Client)
 	if err != nil {
 		return nil, err
 	}
-	if tok == nil {
-		tok = &auth.AgentToken{Kind: auth.KindClient, ClientID: g.Client}
-	}
-	explicit, err := stampClientAuditTx(tx, g.Client, tok, false)
-	if err != nil {
-		return nil, err
-	}
-	l := &RevokedLogin{GrantID: g.GrantID, ClientID: g.Client, ClientRef: tok.AuditRef, IDExplicit: explicit}
+	l := &RevokedLogin{GrantID: g.GrantID, ClientID: g.Client, ClientRef: ref, IDExplicit: explicit}
 	if g.RevokedAt != nil {
 		l.RevokedAt = *g.RevokedAt
 	}
 	return l, nil
+}
+
+// clientAuditNameTx returns how audit lines name a client, creating its entry
+// on first use.
+func clientAuditNameTx(tx *bbolt.Tx, clientID string) (ref string, idExplicit bool, err error) {
+	// The API-key record may already hold a ref the token doors named.
+	_, tok, err := findClientTokenRecordLocked(tx, clientID)
+	if err != nil {
+		return "", false, err
+	}
+	if tok == nil {
+		tok = &auth.AgentToken{Kind: auth.KindClient, ClientID: clientID}
+	}
+	idExplicit, err = stampClientAuditTx(tx, clientID, tok, false)
+	return tok.AuditRef, idExplicit, err
+}
+
+// ClientAuditName returns the client's stable audit ref and whether its id may
+// be shown. A client named here for the first time (a sign-in approved before
+// anything is stored for it) gets its ref now, so its later lines join; the
+// origin of its id counts as unknown.
+func (m *Manager) ClientAuditName(clientID string) (ref string, idExplicit bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	err = m.db.db.Update(func(tx *bbolt.Tx) error {
+		var terr error
+		ref, idExplicit, terr = clientAuditNameTx(tx, clientID)
+		return terr
+	})
+	return ref, idExplicit, err
 }
 
 // noteClientChangeTx records on tok what the transaction read, with the

@@ -47,7 +47,7 @@ type ClientsService struct {
 
 	// cancelLogins cancels a client's pending and approved browser sign-in
 	// requests (Spec 132). Called under mu after a revoke or forget.
-	cancelLogins func(clientID string)
+	cancelLogins func(clientID string) []AdminRecord
 
 	// upgrade is the connect port behind the admin-key upgrade, observe the
 	// sink for on-demand credential classifications (Spec 108-f).
@@ -785,7 +785,7 @@ func (s *ClientsService) forgetRecordLocked(ctx context.Context, a Actor, client
 	// mutex the token exchange commits under, and whatever the storage call
 	// below answers: a client with nothing stored yet (no_client_credential)
 	// must not keep an approved first login alive (Spec 132 R15).
-	s.cancelLoginRequests(clientID)
+	s.cancelLoginRequests(clientID, out)
 	var revokedLogins []storage.RevokedLogin
 	forget := s.store.ForgetClientCredential
 	if restorePrior {

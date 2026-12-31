@@ -436,7 +436,7 @@ func (s *Server) handleForgetClient(w http.ResponseWriter, r *http.Request) {
 	}
 	// First, and whatever the read below answers: a client with nothing stored
 	// yet can still have an approved sign-in.
-	svc.CancelSignIns(clientID)
+	svc.CancelSignIns(r.Context(), clientID)
 	cred, err := svc.Get(clientID)
 	if err != nil {
 		s.writeClientBindingFailure(w, r, err)

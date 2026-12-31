@@ -43,27 +43,33 @@ func (s *ClientsService) oauthStore() oauthClientStore {
 // SetLoginCanceler installs the hook that cancels a client's pending and
 // approved sign-in requests; it runs under the service's mutex (the same one
 // the token exchange commits under) after a revoke or forget.
-func (s *ClientsService) SetLoginCanceler(fn func(clientID string)) {
-	s.cancelLogins = func(id string) {
-		if fn != nil {
-			fn(id)
-		}
-	}
+// fn returns the audit records of the approvals it cancelled.
+func (s *ClientsService) SetLoginCanceler(fn func(clientID string) []AdminRecord) {
+	s.cancelLogins = fn
 }
 
 // CancelSignIns cancels the client's pending and approved sign-in requests. A
 // door that cuts a client off calls it BEFORE it reads whether the client has a
 // credential: a sign-in being completed was then either stored already, and the
 // read sees it, or can no longer complete.
-func (s *ClientsService) CancelSignIns(clientID string) {
+func (s *ClientsService) CancelSignIns(ctx context.Context, clientID string) {
+	var out adminOutbox
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.cancelLoginRequests(clientID)
+	s.cancelLoginRequests(clientID, &out)
 }
 
-func (s *ClientsService) cancelLoginRequests(clientID string) {
-	if s.cancelLogins != nil {
-		s.cancelLogins(clientID)
+// cancelLoginRequests adds the cancelled approvals to out at once, so they are
+// written even when a later step of the caller fails. Connect passes no outbox.
+func (s *ClientsService) cancelLoginRequests(clientID string, out *adminOutbox) {
+	if s.cancelLogins == nil {
+		return
+	}
+	for _, rec := range s.cancelLogins(clientID) {
+		if out != nil {
+			out.add(rec)
+		}
 	}
 }
 
