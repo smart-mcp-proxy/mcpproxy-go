@@ -51,3 +51,30 @@ func TestOAuthIssuerMismatch_CatalogAndDocs(t *testing.T) {
 		t.Errorf("a bare mention of the code classified as the refusal")
 	}
 }
+
+// Spec 135 FR-006: the metadata refusal has the same catalog and docs entries.
+func TestOAuthMetadataIssuerMismatch_CatalogAndDocs(t *testing.T) {
+	code := string(OAuthMetadataIssuerMismatch)
+	if _, ok := Get(OAuthMetadataIssuerMismatch); !ok {
+		t.Fatalf("%s has no catalog entry", code)
+	}
+	if IsPermanent(OAuthMetadataIssuerMismatch) {
+		t.Errorf("the provider can correct its metadata; the server must keep retrying")
+	}
+	for _, f := range []struct{ path, want string }{
+		{"../../docs/errors/" + code + ".md", "id: " + code},
+		{"../../docs/errors/README.md", code + ".md"},
+		{"../../website/sidebars.js", "'errors/" + code + "'"},
+	} {
+		raw, err := os.ReadFile(f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), f.want) {
+			t.Errorf("%s lacks %q", f.path, f.want)
+		}
+	}
+	if got := Classify(errors.New("provider error (reference "+code+")"), ClassifierHints{}); got == OAuthMetadataIssuerMismatch {
+		t.Errorf("a bare mention of the code classified as the refusal")
+	}
+}
