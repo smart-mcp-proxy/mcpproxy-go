@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"maps"
+
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
@@ -74,4 +76,30 @@ func ServerQuarantineStats(server *contracts.Server, records []*storage.ToolAppr
 		}
 	}
 	return nil
+}
+
+// blockedCountBasis is what blocked_count is counted against for one server.
+type blockedCountBasis struct {
+	names   map[string]bool
+	current bool
+}
+
+func (r *Runtime) blockedCountBasis(serverName string) blockedCountBasis {
+	names, current := r.DiscoveredToolNames(serverName)
+	return blockedCountBasis{names: names, current: current}
+}
+
+// emitIfBlockedCountBasisChanged tells open clients about a discovery that
+// moved blocked_count or its stale mark without changing the index: an empty
+// list over retained tools, the same tools listed again, or the first list of
+// a new connection (#2490). It does not check that a tool is disabled: a
+// pinned caller could read from the event that one exists outside its pin.
+// Call it without the server's approval lock: an emit may build the payload
+// inline.
+func (r *Runtime) emitIfBlockedCountBasisChanged(serverName string, before blockedCountBasis) {
+	after := r.blockedCountBasis(serverName)
+	if before.current == after.current && maps.Equal(before.names, after.names) {
+		return
+	}
+	r.emitServersChanged(reasonToolCatalogChanged, map[string]any{"server": serverName})
 }

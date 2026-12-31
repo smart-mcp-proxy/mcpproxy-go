@@ -1275,6 +1275,9 @@ func (r *Runtime) commitDiscoveredToolsAt(ctx context.Context, serverName string
 // re-lists the current client.
 func (r *Runtime) commitInventoryAt(ctx context.Context, serverName string, tools []*config.ToolMetadata, instanceGen int64, capture *supervisor.DiscoveryCapture, inv inventoryRef) (eligible, published bool, err error) {
 	r.inventoryBeforeApply(serverName, inv.capture)
+	// Deferred before the lock, so it runs after the lock is released.
+	basis := r.blockedCountBasis(serverName)
+	defer func() { r.emitIfBlockedCountBasisChanged(serverName, basis) }()
 	defer r.lockCaptureSnap(serverName)()
 	if !r.serverEligibleForIndexing(serverName) {
 		if _, perr := r.persistToolDefinitionsLocked(serverName, tools, instanceGen, inv.capture); perr != nil {
@@ -1650,6 +1653,9 @@ func (r *Runtime) markServerZeroToolsDiscovered(serverName string, gen superviso
 // dropped (no re-list); one from a retired or reconnected client is re-listed.
 func (r *Runtime) markServerZeroToolsDiscoveredWith(serverName string, gens map[string]supervisor.DiscoveryCapture, instanceGen int64, inv managed.InventoryCapture) bool {
 	r.inventoryBeforeApply(serverName, inv)
+	// Deferred before the lock, so it runs after the lock is released.
+	basis := r.blockedCountBasis(serverName)
+	defer func() { r.emitIfBlockedCountBasisChanged(serverName, basis) }()
 	defer r.lockToolApprovals(serverName)()
 	switch r.discoveryVerdictHeld(serverName, instanceGen) {
 	case discoveryIneligible:
