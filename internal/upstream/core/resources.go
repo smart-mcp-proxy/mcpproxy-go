@@ -332,11 +332,16 @@ func (c *Client) acquireResourceSend(ctx context.Context, transportType, method 
 // ErrResourceReadRefused (nothing was sent), so the caller answers it like an
 // address that matches nothing. extra, when set, is the request's own check.
 // On success the caller sends on cl and then calls release.
-func (c *Client) admitResourceRequest(ctx context.Context, method string, extra func() error) (cl *client.Client, transportType string, release func(), err error) {
-	refuse := func(err error) (*client.Client, string, func(), error) {
-		if release != nil {
+func (c *Client) admitResourceRequest(ctx context.Context, method string, extra func() error) (*client.Client, string, func(), error) {
+	// Released on every way out but success, a panicking check included.
+	var release func()
+	admitted := false
+	defer func() {
+		if !admitted && release != nil {
 			release()
 		}
+	}()
+	refuse := func(err error) (*client.Client, string, func(), error) {
 		if !errors.Is(err, ErrResourceReadRefused) {
 			err = fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
 		}
@@ -381,6 +386,7 @@ func (c *Client) admitResourceRequest(ctx context.Context, method string, extra 
 	if c.retiredNow() {
 		return refuse(dialgate.ErrRetired)
 	}
+	admitted = true
 	return cl, transportType, release, nil
 }
 

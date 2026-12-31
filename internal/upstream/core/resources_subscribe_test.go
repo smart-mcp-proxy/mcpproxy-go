@@ -47,7 +47,7 @@ func TestSubscribeResource_RoundTrip(t *testing.T) {
 	})
 	waitFor(t, "the GET stream", func() bool { return up.open.Load() == 1 })
 	require.True(t, c.SupportsResourceSubscriptions())
-	require.NoError(t, c.SubscribeResource(context.Background(), "file:///a.md"))
+	require.NoError(t, c.SubscribeResource(context.Background(), "file:///a.md", nil))
 
 	// Two resources that change together are two updates.
 	up.pushUpdated("file:///a.md")
@@ -60,7 +60,7 @@ func TestSubscribeResource_RoundTrip(t *testing.T) {
 			t.Fatalf("no update for %s", want)
 		}
 	}
-	require.NoError(t, c.UnsubscribeResource(context.Background(), "file:///a.md"))
+	require.NoError(t, c.UnsubscribeResource(context.Background(), "file:///a.md", nil))
 	assert.Equal(t, []string{"sess-0001 resources/subscribe file:///a.md", "sess-0001 resources/unsubscribe file:///a.md"}, up.subRequests())
 }
 
@@ -102,7 +102,7 @@ func TestSubscribeResource_RefusedBeforeSending(t *testing.T) {
 			if tc.act != nil {
 				ctx = tc.act(ctx, c)
 			}
-			err := c.SubscribeResource(ctx, "file:///a.md")
+			err := c.SubscribeResource(ctx, "file:///a.md", nil)
 			require.ErrorIs(t, err, ErrResourceReadRefused)
 			if tc.is != nil {
 				require.ErrorIs(t, err, tc.is)
@@ -120,15 +120,15 @@ func TestUnsubscribeResource_AfterOptOutAndSessionChange(t *testing.T) {
 	ctx := WithSessionGeneration(context.Background(), c.SessionGeneration())
 	no := false
 	c.SetExposeResources(&no)
-	require.NoError(t, c.UnsubscribeResource(ctx, "file:///a.md"))
+	require.NoError(t, c.UnsubscribeResource(ctx, "file:///a.md", nil))
 	assert.Len(t, up.subRequests(), 1)
 
 	c.sessionGen.Add(1)
-	require.NoError(t, c.UnsubscribeResource(ctx, "file:///a.md"))
+	require.NoError(t, c.UnsubscribeResource(ctx, "file:///a.md", nil))
 	assert.Len(t, up.subRequests(), 1, "nothing is sent to the new session")
 
 	up.forget() // the upstream no longer knows the session
-	require.NoError(t, c.UnsubscribeResource(context.Background(), "file:///a.md"))
+	require.NoError(t, c.UnsubscribeResource(context.Background(), "file:///a.md", nil))
 }
 
 // An update is admitted only while the session it arrived on is current.
@@ -170,4 +170,35 @@ func TestNotificationQueue_ResourceUpdates(t *testing.T) {
 
 	q.push(updatedNotification("file:///0"))
 	assert.Len(t, q.take(), 1, "a taken URI can be queued again")
+
+	big := updatedNotification("file:///big")
+	big.Params.Meta = map[string]any{"pad": strings.Repeat("x", 1<<20)}
+	big.Params.AdditionalFields["pad"] = strings.Repeat("x", 1<<20)
+	q.push(big)
+	assert.Equal(t, []mcp.JSONRPCNotification{updatedNotification("file:///big")}, q.take(), "only the URI is kept")
+}
+
+// The caller's connection check decides on the connection the request would
+// use: a refusal sends nothing, and there is nothing to give up there.
+func TestSubscribeResource_OtherConnection(t *testing.T) {
+	up, url := subscribeUpstream(t)
+	c := connectListenClientWith(t, url, func(*Client) {})
+	moved := func() error { return ErrSessionChanged }
+	require.ErrorIs(t, c.SubscribeResource(context.Background(), "file:///a.md", moved), ErrSessionChanged)
+	require.NoError(t, c.UnsubscribeResource(context.Background(), "file:///a.md", moved))
+	assert.Empty(t, up.subRequests())
+}
+
+// A panicking admission check leaves neither the session gate nor the SSE
+// lock held.
+func TestResourceRequest_PanickingCheckReleases(t *testing.T) {
+	_, url := subscribeUpstream(t)
+	c := connectListenClientWith(t, url, func(*Client) {})
+	ctx := WithResourceSendCheck(context.Background(), func() error { panic("check") })
+	assert.Panics(t, func() { _, _ = c.ReadResource(ctx, "file:///a.md") })
+	gctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	release, err := c.sessionGate.acquireExclusive(gctx)
+	require.NoError(t, err)
+	release()
 }
