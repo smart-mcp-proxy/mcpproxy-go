@@ -21,6 +21,8 @@ type GeminiMCPGlobal struct {
 
 // GeminiServerConfig represents a single server in Gemini config.
 type GeminiServerConfig struct {
+	onOff
+
 	// Transport (httpUrl > url > command)
 	HTTPUrl string `json:"httpUrl,omitempty"` // HTTP streaming (priority)
 	URL     string `json:"url,omitempty"`     // SSE endpoint, unless Type says http
@@ -123,6 +125,7 @@ func (p *GeminiParser) Parse(content []byte) ([]*ParsedServer, error) {
 				"cwd":         serverCfg.Cwd,
 				"url":         url,
 				"headers":     serverCfg.Headers,
+				"enabled":     serverCfg.on(),
 				"protocol":    protocol,
 				"oauth":       oauthCfg,
 				"description": serverCfg.Description,
