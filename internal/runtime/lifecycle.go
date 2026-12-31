@@ -1840,6 +1840,8 @@ func (r *Runtime) applyInventoryGuarded(ctx context.Context, serverName string, 
 	if err := inventoryVerdictErr(r.admitInventoryHeld(serverName, inv)); err != nil {
 		return err
 	}
+	// Spec 128: complete() publishes before the profile indexes are rebuilt.
+	defer r.markFirstIndex(serverName)()
 	// Spec 137 FR-008: the title step has not run for this admitted capture.
 	r.toolApprovalServerState(serverName).titleStepRan = false
 	// FR-018: from here on a failure leaves the capture incomplete.

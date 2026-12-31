@@ -319,11 +319,11 @@ struct ScopeFilter: Equatable {
             } else {
                 switch view {
                 case .calls:
-                    // A call a profile refuses is persisted as a `policy_decision`
-                    // (status blocked), so a blocked filter on this view includes
-                    // that type, as the Web UI does (Spec 108-j).
-                    let types = status == "blocked" ? Self.callTypes + ["policy_decision"] : Self.callTypes
-                    add("type", types.joined(separator: ","))
+                    // One row per call attempt, as in the Web UI. A refused
+                    // attempt is stored as a `policy_decision`; `attempts` drops
+                    // the allow verdicts and companion decisions of that type.
+                    add("type", (Self.callTypes + ["policy_decision"]).joined(separator: ","))
+                    add("attempts", "true")
                 case .system: add("type", Self.systemTypes.joined(separator: ","))
                 case .all, .sessions: break
                 }

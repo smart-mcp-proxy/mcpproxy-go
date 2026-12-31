@@ -58,11 +58,8 @@ func TestGetAllServers_HeaderServerUndecryptableRowNoSignInNeedStaysHealthy(t *t
 // to probe the stored row and as the health input: two reads can disagree, and
 // then health offers login over a row that was never probed.
 func TestGetAllServers_ReadsCallTimeOAuthFlagOnce(t *testing.T) {
-	src, err := os.ReadFile("runtime.go")
+	src, err := os.ReadFile("server_health.go")
 	require.NoError(t, err)
-	start := strings.Index(string(src), "func (r *Runtime) GetAllServers()")
-	end := strings.Index(string(src), "func (r *Runtime) getAllServersLegacy()")
-	require.True(t, start >= 0 && end > start)
-	assert.Equal(t, 1, strings.Count(string(src)[start:end], "r.callTimeOAuthRequired("),
-		"GetAllServers must snapshot the call-time OAuth flag once per server")
+	assert.Equal(t, 1, strings.Count(string(src), "r.callTimeOAuthRequired("),
+		"serverHealth must snapshot the call-time OAuth flag once per server")
 }

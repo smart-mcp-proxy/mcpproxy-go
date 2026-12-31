@@ -134,6 +134,7 @@ func TestRetrieveToolsServerRespectsTokenAndPin(t *testing.T) {
 
 func TestRetrieveToolsServerFiltersAuxiliaryOutput(t *testing.T) {
 	proxy, rt, _ := buildMCPProxyWithActivation(t)
+	proxy.discoveryReady = func(string) bool { return true }
 	for _, server := range []string{"a", "b", "held"} {
 		require.NoError(t, proxy.storage.SaveUpstreamServer(&config.ServerConfig{
 			Name: server, Enabled: true, Quarantined: server == "held",
@@ -145,6 +146,7 @@ func TestRetrieveToolsServerFiltersAuxiliaryOutput(t *testing.T) {
 			}
 		}
 		rt.Supervisor().StateView().UpdateServer(server, func(s *stateview.ServerStatus) {
+			s.Name, s.Enabled, s.Quarantined = server, true, server == "held"
 			s.Connected = true
 			s.ToolsDiscovered = true
 			s.Tools = []stateview.ToolInfo{tool}
@@ -206,10 +208,13 @@ func TestRetrieveToolsServerFiltersAuxiliaryOutput(t *testing.T) {
 	args["query"] = "xyzzy"
 	args["server"] = "unknown"
 	empty := retrieveServerText(t, proxy, adminCtx(), args)
-	for _, server := range []string{"a", "b", "held"} {
+	for _, server := range []string{"a", "b"} {
 		args["server"] = server
 		assert.Equal(t, empty, retrieveServerText(t, proxy, adminCtx(), args))
 	}
+	// A selected server in reach that is not usable is named (Spec 128).
+	args["server"] = "held"
+	assert.Contains(t, retrieveServerText(t, proxy, adminCtx(), args), `{"unavailable_servers":[{"server":"held","status":"needs_review"`)
 }
 
 func TestRetrieveToolsServerRejectsNonString(t *testing.T) {

@@ -309,10 +309,11 @@ func TestPromptCompletion_OutputPolicy(t *testing.T) {
 	})
 }
 
-// A single-server endpoint serves no aggregated prompts, so it must not
-// announce completions either.
-func TestPromptCompletion_NotOnSingleServerOptions(t *testing.T) {
-	proxy := completionProxy(t, true, nil)
+// A single-server endpoint offers no completion, for prompts or templates.
+func TestCompletion_NotOnSingleServerOptions(t *testing.T) {
+	proxy, _ := createTestProxyWithRuntimeCfg(t, nil, func(cfg *config.Config) {
+		cfg.EnablePrompts, cfg.AggregateUpstreamPrompts, cfg.AggregateUpstreamResources = true, true, true
+	})
 	srv := mcpserver.NewMCPServer("s", "0", proxy.singleServerOpts...)
 	assert.NotContains(t, sendForCompletion(t, completionAdmin(), srv, "initialize", completionInitParams).Result.Capabilities, "completions")
 }

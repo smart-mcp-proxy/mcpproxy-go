@@ -261,16 +261,22 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 			undecryptable = ExtractOAuthTokenUndecryptable(input.LastError)
 		}
 	}
+	needsConfigSummary, needsConfigDetail := oauthTokenUndecryptableSummary, undecryptable
+	// Spec 135 FR-006: refused authorization server metadata. A login meets
+	// the same document, so the fix is the server or its configuration.
+	if !input.Connected && needsConfigDetail == "" && isOAuthMetadataRefusal(input.LastError) {
+		needsConfigSummary, needsConfigDetail = oauthMetadataRefusedSummary, input.LastError
+	}
 
 	if input.Quarantined {
 		state := strings.ToLower(input.State)
 
-		if undecryptable != "" {
+		if needsConfigDetail != "" {
 			return &contracts.HealthStatus{
 				Level:      LevelUnhealthy,
 				AdminState: StateQuarantined,
-				Summary:    oauthTokenUndecryptableSummary,
-				Detail:     undecryptable,
+				Summary:    needsConfigSummary,
+				Detail:     needsConfigDetail,
 				Action:     ActionConfigure,
 				Status:     StatusNeedsConfig,
 				Usable:     false,
@@ -384,12 +390,12 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 
 	// 3a. Undecryptable stored OAuth row (Spec 123 FR-031), ahead of the park
 	// and connection-state branches, which would offer restart or login.
-	if undecryptable != "" {
+	if needsConfigDetail != "" {
 		return &contracts.HealthStatus{
 			Level:      LevelUnhealthy,
 			AdminState: StateEnabled,
-			Summary:    oauthTokenUndecryptableSummary,
-			Detail:     undecryptable,
+			Summary:    needsConfigSummary,
+			Detail:     needsConfigDetail,
 			Action:     ActionConfigure,
 			Status:     StatusNeedsConfig,
 			Usable:     false,
@@ -1286,6 +1292,17 @@ func ExtractMissingSecret(lastError string) string {
 // oauthTokenUndecryptableSummary is the health summary of a server whose
 // stored OAuth row cannot be decrypted (Spec 123).
 const oauthTokenUndecryptableSummary = "Stored sign-in cannot be decrypted"
+
+// oauthMetadataRefusedSummary is the health summary of a server whose
+// authorization server metadata was refused.
+const oauthMetadataRefusedSummary = "Authorization server metadata refused"
+
+// isOAuthMetadataRefusal reports whether lastError is a
+// MCPX_OAUTH_METADATA_ISSUER_MISMATCH refusal (the producer's own sentence, so
+// a text that only mentions the code is not taken for one).
+func isOAuthMetadataRefusal(lastError string) bool {
+	return strings.Contains(lastError, "MCPX_OAUTH_METADATA_ISSUER_MISMATCH: the authorization server metadata could not be confirmed")
+}
 
 // IsOAuthTokenUndecryptable reports whether hs is the undecryptable-row outcome.
 func IsOAuthTokenUndecryptable(hs *contracts.HealthStatus) bool {

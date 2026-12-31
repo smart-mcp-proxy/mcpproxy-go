@@ -24,11 +24,23 @@ type TruncationResult struct {
 // Truncator handles truncating large tool responses
 type Truncator struct {
 	limit int
+	// protect is a length of the content that a preview, when it is long
+	// enough to hold it, is not cut back below.
+	protect int
 }
 
 // NewTruncator creates a new truncator with the specified character limit
 func NewTruncator(limit int) *Truncator {
 	return &Truncator{limit: limit}
+}
+
+// Protecting returns a copy that does not cut a preview back to a JSON break
+// point inside the first n bytes when the preview could hold all of them.
+func (t *Truncator) Protecting(n int) *Truncator {
+	if t == nil {
+		return nil
+	}
+	return &Truncator{limit: t.limit, protect: n}
 }
 
 // Limit returns the character limit this truncator applies. A nil truncator
@@ -604,11 +616,16 @@ func (t *Truncator) previewThenBanner(content, banner string) string {
 
 	// Try to find a good breaking point (end of JSON object/array)
 	if availableSize > 0 && availableSize < len(content) {
+		cut := len(truncated)
 		if lastBrace := strings.LastIndex(truncated, "}"); lastBrace > availableSize/2 {
-			truncated = truncated[:lastBrace+1]
+			cut = lastBrace + 1
 		} else if lastBracket := strings.LastIndex(truncated, "]"); lastBracket > availableSize/2 {
-			truncated = truncated[:lastBracket+1]
+			cut = lastBracket + 1
 		}
+		if t.protect <= len(truncated) {
+			cut = max(cut, t.protect)
+		}
+		truncated = truncated[:cut]
 	}
 
 	return truncated + banner

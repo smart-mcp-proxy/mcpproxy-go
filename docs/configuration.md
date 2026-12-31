@@ -441,7 +441,7 @@ the error names the field.
 | `debug_search` | boolean | `false` | Enable debug logging for search operations |
 | `enable_prompts` | boolean | `true` | Enable mcpproxy's built-in prompts (setup / troubleshoot workflows) and advertise the MCP `prompts` capability. Governs only the built-ins; upstream aggregation is controlled separately by `aggregate_upstream_prompts`. |
 | `aggregate_upstream_prompts` | boolean | `false` | **Opt-in.** When `true`, aggregate every connected upstream server's MCP prompts into mcpproxy's own `prompts/list` (exposed as `<server>__<prompt>`). Off by default so users are safe until they deliberately enable it. Requires `enable_prompts: true` (the default) to have any effect. Hot-reloadable. The per-server [`expose_prompts`](#per-server-settings) override further filters which servers contribute once this is on. When it is on at startup, mcpproxy also announces the MCP `completions` capability and [completes prompt arguments](#prompt-argument-completion). |
-| `aggregate_upstream_resources` | boolean | `false` | **Opt-in.** When `true`, list every eligible upstream server's MCP resources and resource templates on mcpproxy's `/mcp` endpoint under `mcpproxy://upstream/<server>/<uri>` addresses and read them for the client, with quarantine, agent-token and profile reach, output policy, an 8 MiB response limit and a `resource_read` activity row. Hot-reloadable. See [Upstream Resources](features/upstream-resources.md). |
+| `aggregate_upstream_resources` | boolean | `false` | **Opt-in.** When `true`, list every eligible upstream server's MCP resources and resource templates on mcpproxy's `/mcp` endpoint under `mcpproxy://upstream/<server>/<uri>` addresses and read them for the client, with quarantine, agent-token and profile reach, output policy, an 8 MiB response limit and a `resource_read` activity row. Hot-reloadable. When it is on at startup, mcpproxy also [completes resource template arguments](features/upstream-resources.md#template-argument-completion). See [Upstream Resources](features/upstream-resources.md). |
 | `enable_skills` | boolean | `true` (when omitted) | mcpproxy reads the skills that upstream servers expose through the MCP skills extension, holds them for approval by the server's trust mode, and offers the approved ones to agents (`retrieve_skills`, `load_skill`, `read_skill_file`). On when the key is omitted; `false` turns it off (also the **Skills over MCP** switch in Settings → General). On the first start of this version an existing install's `"enable_skills": false` (written by v0.74/v0.75 on every save) is turned on once; a marker in `config.db` records this, so a `false` set afterwards stays (see [Skills over MCP](features/skills.md)). Hot-reloadable. The per-server `expose_skills` override further filters which servers contribute once this is on. See [Skills over MCP](features/skills.md). |
 | `enable_client_features` | boolean | `true` | Kill switch for the per-server `client_features`. `false` offers the calling MCP client's elicitation, sampling and roots to no server. Takes effect after a restart. See [Upstream requests to the client](features/client-requests.md). |
 | `check_server_repo` | boolean | `true` | Enable repository detection for MCP servers (shows install commands) |
@@ -459,7 +459,7 @@ With `aggregate_upstream_prompts` on, mcpproxy answers MCP `completion/complete`
 - One answer carries at most 100 suggestions of up to 4 KiB each. A server has 10 seconds to answer.
 - Clients may ask on every keystroke, so mcpproxy writes an activity row only when the policy withheld something.
 
-Resource template arguments, the `/mcp/s/<server>` endpoints and the remote address do not offer completion.
+Arguments of aggregated resource templates are completed too, under their own switch: see [Template argument completion](features/upstream-resources.md#template-argument-completion). The `/mcp/s/<server>` endpoints and the remote address do not offer completion.
 
 ## Server Configuration
 
@@ -727,7 +727,7 @@ explicitly to one of `http`, `sse`, or `streamable-http`.
 | `authorization_endpoint` | string | No | Overrides the authorization endpoint the authorization server advertises (see [Overriding OAuth discovery](#overriding-oauth-discovery)) |
 | `token_endpoint` | string | No | Overrides the token endpoint |
 | `refresh_replay_enabled` | boolean | No | Disabled by default. Allows one bounded transport retry only for an explicit `token_endpoint` that supports idempotent refresh replay |
-| `skip_issuer_validation` | boolean | No | Disabled by default. Accepts a sign-in response whose RFC 9207 `iss` is wrong, or missing although the metadata advertises it, with a warning, for a provider known to misreport it. Such sign-ins are not mix-up protected; toggling it does not sign the server out. See [OAuth Authentication](features/oauth-authentication.md#which-authorization-server-answered-rfc-9207-iss) |
+| `skip_issuer_validation` | boolean | No | Disabled by default. Accepts a sign-in response whose RFC 9207 `iss` is wrong, or missing although the metadata advertises it, and authorization server metadata that names another issuer, with a warning, for a provider known to misreport it. Such sign-ins are not mix-up protected; toggling it does not sign the server out. See [OAuth Authentication](features/oauth-authentication.md#which-authorization-server-answered-rfc-9207-iss) |
 | `registration_endpoint` | string | No | Overrides the Dynamic Client Registration endpoint |
 | `auth_server_metadata_url` | string | No | Authorization server metadata URL to use instead of discovering one |
 
@@ -1801,6 +1801,7 @@ Whatever the base text, each connection also gets a per-caller **YOUR ACCESS** b
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `advertise_upstream_servers` | bool | `true` | Name the caller's reachable upstream servers in the initialize instructions and in the `retrieve_tools` description, so agents use proxied tools instead of shell CLIs. Names are always filtered to the caller's profile and agent-token scope. Set `false` to keep server names out of client context; operation limits are still stated. Read live. |
+| `agent_server_outcomes` | bool | `true` | Tell agents in `retrieve_tools` which servers in their reach are not usable now, and why (`unavailable_servers`). Has no effect while `advertise_upstream_servers` is `false`. Read live. Env `MCPPROXY_AGENT_SERVER_OUTCOMES=true\|false` overrides it for the process (never persisted). |
 
 **Warning:** the text is operator-published content, returned verbatim to **every** client that initializes — including [agent tokens](https://docs.mcpproxy.app/features/agent-tokens/#what-a-scoped-token-cannot-learn) scoped to a subset of servers. Do not put server names, hostnames, credentials or other secrets in it.
 
