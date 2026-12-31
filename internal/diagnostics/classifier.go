@@ -77,6 +77,8 @@ func classifyOAuth(err error, _ ClassifierHints) Code {
 	// merely mentions the code is not taken for the refusal.
 	case strings.Contains(msg, "mcpx_oauth_issuer_mismatch: the sign-in response could not be confirmed"):
 		return OAuthIssuerMismatch
+	case strings.Contains(msg, "mcpx_oauth_metadata_issuer_mismatch: the authorization server metadata could not be confirmed"):
+		return OAuthMetadataIssuerMismatch
 	// Re-auth (a previously-working stored token broke) is matched BEFORE the
 	// login-required backstop because "re-login available" contains the
 	// "login available" substring; the order of these two cases is load-bearing.

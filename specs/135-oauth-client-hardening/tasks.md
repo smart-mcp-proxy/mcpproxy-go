@@ -48,6 +48,21 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 > told apart from `discovered` (same accept/refuse outcome, the difference is only
 > the not-persisted `protected` flag). Later PR-2 slices: D0 (T015–T017), D3
 > (T023–T024, resolver skip branch), D4 (T025–T030), the other two codes.
+>
+> PR-2b ships D3 (T023–T024, the resolver's skip branch, and
+> `MCPX_OAUTH_METADATA_ISSUER_MISMATCH`) ahead of D0. The checks live in
+> `internal/oauth/discovery_issuer.go`; D0 folds them into its `Snapshot`.
+> Decisions: (1) with no issuer in PRM, a document found at a path form of the
+> MCP URL may name the MCP URL or its origin, because many servers answer
+> every well-known path with their origin's document; (2) the RFC 8414 suffix
+> form (`{path}/.well-known/oauth-authorization-server`) is kept for path
+> issuers, since it is derived from the whole issuer; (3) a document without
+> `authorization_endpoint` or `token_endpoint` is skipped, not refused; (4) the
+> scope lookup at the MCP origin discards a refused document and reads the
+> scopes from the checked document of the issuer PRM names, instead of ending
+> the sign-in: that origin is not the authorization server there. Still
+> with D0: when no document is found at all, mcp-go runs its own discovery and
+> origin fallback, as before.
 
 ## Phase 4: Enforcement core (PR-2, plan D0)
 
@@ -63,12 +78,12 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 - [x] T019 [US1] `IssuerSource`, `ExpectedIssuer`, `DecideAuthorizationResponseIssuer`, `IssuerMismatchError` (`internal/oauth/issuer.go`)
 - [x] T020 [US1] Waiter carries `{exp, skip}`; decision in the callback handler before the page; `CallbackResult.Err` (`internal/oauth/config.go`, `internal/oauth/callback_parse.go`); test `TestCallback_DecisionBeforePage`
 - [x] T021 [US1] `exchangeAuthorizationCode` repeats the decision and uses `ProcessAuthorizationCallback` for discovered/configured (`internal/upstream/core/connection_oauth.go`); tests `TestMixUp_HonestIssRefusedInHostileFlow`, `TestLogin_IssAbsentNotAdvertised_UnprotectedFlag`, `TestLogin_ErrorResponseWrongIss`, AST guard `TestOAuthIssuerChecks_AllExchangePaths`
-- [ ] T022 [US1] Codes `OAuthIssuerMismatch` (done in PR-2a, with its `docs/errors` page), `OAuthIssuerChanged`, `OAuthMetadataIssuerMismatch` + catalog (`internal/diagnostics/codes.go`)
+- [ ] T022 [US1] Codes `OAuthIssuerMismatch` (done in PR-2a, with its `docs/errors` page), `OAuthIssuerChanged`, `OAuthMetadataIssuerMismatch` (done in PR-2b, with its page) + catalog (`internal/diagnostics/codes.go`)
 
 ## Phase 6: User Story 4 — discovery issuer equality (PR-2, P2, FR-006–FR-008, plan D3)
 
-- [ ] T023 [US4] Tests `TestDiscovery_Issuer_*`, `TestDiscovery_EscapedPathSiblingNotAccepted`, `TestMetadata_CrossOriginRedirectRefused`, `TestDiscovery_PolicyPartition_*` (`internal/oauth/discovery_issuer_test.go`)
-- [ ] T024 [US4] `metadataCandidates` with issuer, equality in `findWorkingMetadataDoc`, `metadataCheckRedirect`, policy-keyed preflight cache, wrapper serves only its snapshot (`internal/oauth/discovery.go`, `internal/oauth/discovery_cache.go`, `internal/oauth/transport_wrapper.go`)
+- [x] T023 [US4] Tests `TestDiscovery_Issuer_*`, `TestDiscovery_EscapedPathSiblingNotAccepted`, `TestMetadata_CrossOriginRedirectRefused`, `TestDiscovery_PolicyPartition_*` (`internal/oauth/discovery_issuer_test.go`)
+- [x] T024 [US4] `metadataCandidates` with issuer, equality in `findWorkingMetadataDoc`, `metadataCheckRedirect`, policy-keyed preflight cache, wrapper serves only its snapshot (`internal/oauth/discovery.go`, `internal/oauth/discovery_cache.go`, `internal/oauth/transport_wrapper.go`)
 
 ## Phase 7: User Stories 2 and 3 — issuer-bound rows, upgrade without re-login (PR-2, P1, FR-009–FR-013, plan D4)
 

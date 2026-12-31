@@ -38,6 +38,17 @@ type discoveryOverrides struct {
 	authz, token, registration, metadataURL string
 }
 
+// preflightKey is the key of a server's metadataPreflight. The issuer policy is
+// part of it, so a strict refusal and an opted-out success never answer each
+// other (Spec 135 FR-007).
+func preflightKey(sc *config.ServerConfig, ov discoveryOverrides) discoveryKey {
+	policy := "strict"
+	if skipIssuerValidation(sc) {
+		policy = "skip"
+	}
+	return makeDiscoveryKey("metadata-url", sc.URL, ov, policy)
+}
+
 func overridesFromConfig(sc *config.ServerConfig) discoveryOverrides {
 	if sc == nil || sc.OAuth == nil {
 		return discoveryOverrides{}
@@ -301,11 +312,20 @@ func parseASMetadataDoc(raw []byte) (*asMetadataDoc, error) {
 	var keys map[string]json.RawMessage
 	if json.Unmarshal(raw, &keys) == nil {
 		_, m.grantTypesPresent = keys["grant_types_supported"]
+		// encoding/json matches names case-insensitively, so "ISSUER" would
+		// set the issuer too, and which one wins depends on their order.
+		n := 0
+		for k := range keys {
+			if strings.EqualFold(k, "issuer") {
+				n++
+			}
+		}
+		m.issuerRepeated = n > 1
 	}
 	return &asMetadataDoc{raw: raw, meta: &m}, nil
 }
 
-// httpFetchRaw GETs a metadata document with the OAuth redirect policy and a
+// httpFetchRaw GETs a metadata document, following same-origin redirects only, with a
 // size bound. Only a 200 is a success.
 func httpFetchRaw(env Env, metadataURL string, timeout time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -316,7 +336,7 @@ func httpFetchRaw(env Env, metadataURL string, timeout time.Duration) ([]byte, e
 	}
 	req.Header.Set("Accept", "application/json")
 	c := env.client(timeout)
-	c.CheckRedirect = oauthCheckRedirect
+	c.CheckRedirect = metadataCheckRedirect
 	resp, err := c.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch metadata: %w", err)

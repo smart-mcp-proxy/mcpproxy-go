@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -184,7 +185,7 @@ func TestDiscoverScopesFromAuthorizationServer(t *testing.T) {
 			name:         "Valid metadata with scopes",
 			responseCode: 200,
 			responseBody: `{
-				"issuer": "https://auth.example.com",
+				"issuer": "http://HOST",
 				"authorization_endpoint": "https://auth.example.com/authorize",
 				"token_endpoint": "https://auth.example.com/token",
 				"scopes_supported": ["openid", "email", "profile"],
@@ -197,7 +198,7 @@ func TestDiscoverScopesFromAuthorizationServer(t *testing.T) {
 			name:         "Valid metadata with empty scopes",
 			responseCode: 200,
 			responseBody: `{
-				"issuer": "https://auth.example.com",
+				"issuer": "http://HOST",
 				"authorization_endpoint": "https://auth.example.com/authorize",
 				"token_endpoint": "https://auth.example.com/token",
 				"scopes_supported": [],
@@ -233,7 +234,7 @@ func TestDiscoverScopesFromAuthorizationServer(t *testing.T) {
 					return
 				}
 				w.WriteHeader(tt.responseCode)
-				w.Write([]byte(tt.responseBody))
+				w.Write([]byte(strings.ReplaceAll(tt.responseBody, "HOST", r.Host)))
 			}))
 			defer server.Close()
 
@@ -434,7 +435,7 @@ func TestDiscoverProtectedResourceMetadata_Timeout(t *testing.T) {
 }
 
 // Test RFC 8414 URL building for authorization server metadata discovery
-func TestBuildRFC8414MetadataURLs(t *testing.T) {
+func TestMetadataCandidates_MCPServerURL(t *testing.T) {
 	tests := []struct {
 		name          string
 		authServerURL string
@@ -522,7 +523,7 @@ func TestBuildRFC8414MetadataURLs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			urls := BuildRFC8414MetadataURLs(tt.authServerURL)
+			urls := oauthForms(candidateURLs(tt.authServerURL, false))
 
 			if len(urls) != len(tt.expectedURLs) {
 				t.Errorf("URL count mismatch: got %d, want %d", len(urls), len(tt.expectedURLs))
@@ -541,7 +542,7 @@ func TestBuildRFC8414MetadataURLs(t *testing.T) {
 }
 
 // Test discovery with fallback - simulates Smithery server behavior
-func TestDiscoverAuthServerMetadataWithFallback_SmitheryStyle(t *testing.T) {
+func TestFindWorkingMetadataDoc_SmitheryStyle(t *testing.T) {
 	// Simulate Smithery's behavior: RFC 8414 path works, legacy path returns 404
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Smithery uses RFC 8414 compliant path
@@ -549,7 +550,7 @@ func TestDiscoverAuthServerMetadataWithFallback_SmitheryStyle(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(200)
 			w.Write([]byte(`{
-				"issuer": "https://auth.smithery.ai/googledrive",
+				"issuer": "http://` + r.Host + `/googledrive",
 				"authorization_endpoint": "https://auth.smithery.ai/googledrive/authorize",
 				"token_endpoint": "https://auth.smithery.ai/googledrive/token",
 				"registration_endpoint": "https://auth.smithery.ai/googledrive/register",
@@ -572,7 +573,8 @@ func TestDiscoverAuthServerMetadataWithFallback_SmitheryStyle(t *testing.T) {
 	// Use the server URL with path (simulating auth.smithery.ai/googledrive)
 	authServerURL := server.URL + "/googledrive"
 
-	metadata, discoveredURL, err := discoverAuthServerMetadataWithFallback(defaultEnv(), authServerURL, 5*time.Second)
+	discoveredURL, doc, _, err := findWorkingMetadataDoc(defaultEnv(), authServerURL, issuerPolicy{named: true}, 5*time.Second)
+	metadata := metaOf(doc)
 
 	if err != nil {
 		t.Fatalf("Expected success but got error: %v", err)
@@ -597,7 +599,7 @@ func TestDiscoverAuthServerMetadataWithFallback_SmitheryStyle(t *testing.T) {
 }
 
 // Test discovery with fallback - simulates legacy server behavior (current codebase test servers)
-func TestDiscoverAuthServerMetadataWithFallback_LegacyStyle(t *testing.T) {
+func TestFindWorkingMetadataDoc_LegacyStyle(t *testing.T) {
 	// Simulate legacy behavior: legacy path works, RFC 8414 path returns 404
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Legacy path (path/.well-known/oauth-authorization-server) works
@@ -605,7 +607,7 @@ func TestDiscoverAuthServerMetadataWithFallback_LegacyStyle(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(200)
 			w.Write([]byte(`{
-				"issuer": "https://legacy.example.com/myserver",
+				"issuer": "http://` + r.Host + `/myserver",
 				"authorization_endpoint": "https://legacy.example.com/myserver/authorize",
 				"token_endpoint": "https://legacy.example.com/myserver/token",
 				"response_types_supported": ["code"]
@@ -625,7 +627,8 @@ func TestDiscoverAuthServerMetadataWithFallback_LegacyStyle(t *testing.T) {
 
 	authServerURL := server.URL + "/myserver"
 
-	metadata, discoveredURL, err := discoverAuthServerMetadataWithFallback(defaultEnv(), authServerURL, 5*time.Second)
+	discoveredURL, doc, _, err := findWorkingMetadataDoc(defaultEnv(), authServerURL, issuerPolicy{named: true}, 5*time.Second)
+	metadata := metaOf(doc)
 
 	if err != nil {
 		t.Fatalf("Expected success but got error: %v", err)
@@ -646,7 +649,7 @@ func TestDiscoverAuthServerMetadataWithFallback_LegacyStyle(t *testing.T) {
 }
 
 // Test discovery with fallback - both paths fail
-func TestDiscoverAuthServerMetadataWithFallback_AllFail(t *testing.T) {
+func TestFindWorkingMetadataDoc_AllFail(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(404)
 		w.Write([]byte("Not found"))
@@ -655,7 +658,8 @@ func TestDiscoverAuthServerMetadataWithFallback_AllFail(t *testing.T) {
 
 	authServerURL := server.URL + "/myserver"
 
-	metadata, discoveredURL, err := discoverAuthServerMetadataWithFallback(defaultEnv(), authServerURL, 5*time.Second)
+	discoveredURL, doc, _, err := findWorkingMetadataDoc(defaultEnv(), authServerURL, issuerPolicy{named: true}, 5*time.Second)
+	metadata := metaOf(doc)
 
 	if err == nil {
 		t.Fatal("Expected error but got nil")
@@ -676,19 +680,20 @@ func TestDiscoverAuthServerMetadataWithFallback_AllFail(t *testing.T) {
 }
 
 // Test discovery with fallback - metadata is incomplete (missing required fields)
-func TestDiscoverAuthServerMetadataWithFallback_IncompleteMetadata(t *testing.T) {
+func TestFindWorkingMetadataDoc_IncompleteMetadata(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Return metadata missing required fields
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(200)
 		w.Write([]byte(`{
-			"issuer": "https://auth.example.com",
+			"issuer": "http://` + r.Host + `",
 			"response_types_supported": ["code"]
 		}`))
 	}))
 	defer server.Close()
 
-	metadata, _, err := discoverAuthServerMetadataWithFallback(defaultEnv(), server.URL, 5*time.Second)
+	_, doc, _, err := findWorkingMetadataDoc(defaultEnv(), server.URL, issuerPolicy{named: true}, 5*time.Second)
+	metadata := metaOf(doc)
 
 	if err == nil {
 		t.Fatal("Expected error for incomplete metadata but got nil")
@@ -705,13 +710,13 @@ func TestDiscoverAuthServerMetadataWithFallback_IncompleteMetadata(t *testing.T)
 }
 
 // Test discovery with simple base URL (no path)
-func TestDiscoverAuthServerMetadataWithFallback_SimpleURL(t *testing.T) {
+func TestFindWorkingMetadataDoc_SimpleURL(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/.well-known/oauth-authorization-server" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(200)
 			w.Write([]byte(`{
-				"issuer": "https://auth.example.com",
+				"issuer": "http://` + r.Host + `",
 				"authorization_endpoint": "https://auth.example.com/authorize",
 				"token_endpoint": "https://auth.example.com/token",
 				"response_types_supported": ["code"]
@@ -722,7 +727,8 @@ func TestDiscoverAuthServerMetadataWithFallback_SimpleURL(t *testing.T) {
 	}))
 	defer server.Close()
 
-	metadata, discoveredURL, err := discoverAuthServerMetadataWithFallback(defaultEnv(), server.URL, 5*time.Second)
+	discoveredURL, doc, _, err := findWorkingMetadataDoc(defaultEnv(), server.URL, issuerPolicy{named: true}, 5*time.Second)
+	metadata := metaOf(doc)
 
 	if err != nil {
 		t.Fatalf("Expected success but got error: %v", err)
@@ -736,6 +742,24 @@ func TestDiscoverAuthServerMetadataWithFallback_SimpleURL(t *testing.T) {
 	if discoveredURL != expectedURL {
 		t.Errorf("Discovered URL = %q, want %q", discoveredURL, expectedURL)
 	}
+}
+
+// oauthForms keeps the RFC 8414 URLs, in order (the OIDC forms have their own tests).
+func oauthForms(urls []string) []string {
+	var out []string
+	for _, u := range urls {
+		if strings.Contains(u, wellKnownASSuffix) {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func metaOf(doc *asMetadataDoc) *OAuthServerMetadata {
+	if doc == nil {
+		return nil
+	}
+	return doc.meta
 }
 
 func containsSubstring(s, substr string) bool {

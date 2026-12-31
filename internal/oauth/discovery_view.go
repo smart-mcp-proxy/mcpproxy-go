@@ -25,7 +25,12 @@ func LastDiscovery(sc *config.ServerConfig) map[string]interface{} {
 		if e := c.entries[asDocKey(sc.URL, ov, ov.metadataURL)]; e != nil && e.err == nil {
 			doc, _ = e.val.(*asMetadataDoc)
 		}
-	} else if e := c.entries[makeDiscoveryKey("metadata-url", sc.URL, ov)]; e != nil && e.err == nil {
+		if doc != nil {
+			if _, err := checkMetadataIssuer(doc.meta, nil, false); err != nil {
+				doc = nil // refused, so nothing was discovered (Spec 135 FR-006)
+			}
+		}
+	} else if e := c.entries[preflightKey(sc, ov)]; e != nil && e.err == nil {
 		if res, isPreflight := e.val.(metadataPreflight); isPreflight {
 			metadataURL, doc = res.url, res.doc
 		}

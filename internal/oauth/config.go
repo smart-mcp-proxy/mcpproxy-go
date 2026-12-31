@@ -1160,7 +1160,7 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 				zap.String("server", serverConfig.Name),
 				zap.String("base_url", logSafeURL(baseURL)))
 
-			discoveredScopes, err := discoverASScopesCached(env, serverConfig, ov, baseURL)
+			discoveredScopes, err := discoverASScopesCached(env, serverConfig, ov, baseURL, logger)
 			if err == nil && len(discoveredScopes) > 0 {
 				scopes = append([]string(nil), discoveredScopes...)
 				scopeSource = "as"
@@ -1366,6 +1366,73 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 		}
 	}
 
+	// The metadata is settled before the callback server starts, so a refused
+	// document leaves no listener behind (Spec 135 D0).
+	//
+	// Try to find a working metadata URL by validating multiple URL patterns
+	// Different servers use different URL formats:
+	// - Smithery: Uses separate domains (server.smithery.ai/x for MCP, auth.smithery.ai/x for OAuth)
+	//   OAuth metadata at: https://auth.smithery.ai/.well-known/oauth-authorization-server/googledrive
+	// - Cloudflare: Same domain for MCP and OAuth
+	//   OAuth metadata at: https://logs.mcp.cloudflare.com/.well-known/oauth-authorization-server
+	var authServerMetadataURL string
+	var asDoc *asMetadataDoc
+	issuerWaived := false
+	switch {
+	case ov.metadataURL != "":
+		// Spec 113 FR-024: an explicit auth_server_metadata_url replaces discovery.
+		authServerMetadataURL = ov.metadataURL
+		doc, err := configuredMetadataDoc(env, serverConfig, ov, 10*time.Second)
+		if asMetadataRefusal(err) != nil {
+			return nil, err
+		}
+		if err != nil {
+			logger.Warn("Configured oauth.auth_server_metadata_url could not be fetched",
+				zap.String("server", serverConfig.Name),
+				zap.String("metadata_url", logSafeURL(ov.metadataURL)),
+				logSafeErrorField(err))
+		} else {
+			asDoc = doc
+		}
+		logger.Info("Using configured OAuth metadata URL",
+			zap.String("server", serverConfig.Name),
+			zap.String("metadata_url", logSafeURL(ov.metadataURL)))
+	case serverConfig.URL != "":
+		// Spec 135 FR-006: a refused document stops here. No handler exists
+		// yet, so nothing is registered and no endpoint is guessed instead.
+		var refusal error
+		authServerMetadataURL, asDoc, issuerWaived, refusal = preflightMetadataURL(env, serverConfig, ov, logger)
+		if refusal != nil {
+			return nil, refusal
+		}
+	default:
+		logger.Info("Skipping OAuth metadata URL - no server URL configured",
+			zap.String("server", serverConfig.Name))
+	}
+
+	// FR-024: with any endpoint override mcp-go must always be given a metadata
+	// URL, otherwise it falls back to its in-memory /authorize, /token, /register
+	// defaults. The wrapper answers that URL (rewritten, or synthetic when unreachable).
+	snapshot := asDoc
+	var derivedIssuers []string
+	if authServerMetadataURL == "" {
+		authServerMetadataURL = derivedMetadataURL(ov)
+		if authServerMetadataURL != "" {
+			derivedIssuers = []string{strings.TrimSuffix(authServerMetadataURL, wellKnownASSuffix)}
+			logger.Info("Using RFC 8414 metadata URL derived from the endpoint override origin",
+				zap.String("server", serverConfig.Name),
+				zap.String("metadata_url", logSafeURL(authServerMetadataURL)))
+			doc, waived, err := derivedMetadataDoc(env, serverConfig, ov, authServerMetadataURL, derivedIssuers, 5*time.Second)
+			if err != nil {
+				return nil, err
+			}
+			if waived {
+				warnMetadataIssuerWaived(logger, serverConfig.Name, derivedIssuers[0], authServerMetadataURL, doc.meta.Issuer)
+			}
+			snapshot, issuerWaived = doc, waived
+		}
+	}
+
 	// Start callback server first to get the exact port (as documented in successful approach)
 	logger.Info("🔧 Starting OAuth callback server",
 		zap.String("server", serverConfig.Name),
@@ -1461,51 +1528,6 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 		zap.String("redirect_uri", redirectURI),
 		zap.Int("port", callbackServer.Port))
 
-	// Try to find a working metadata URL by validating multiple URL patterns
-	// Different servers use different URL formats:
-	// - Smithery: Uses separate domains (server.smithery.ai/x for MCP, auth.smithery.ai/x for OAuth)
-	//   OAuth metadata at: https://auth.smithery.ai/.well-known/oauth-authorization-server/googledrive
-	// - Cloudflare: Same domain for MCP and OAuth
-	//   OAuth metadata at: https://logs.mcp.cloudflare.com/.well-known/oauth-authorization-server
-	var authServerMetadataURL string
-	var asDoc *asMetadataDoc
-	switch {
-	case ov.metadataURL != "":
-		// Spec 113 FR-024: an explicit auth_server_metadata_url replaces discovery.
-		authServerMetadataURL = ov.metadataURL
-		doc, err := cachedASMetadataDoc(globalDiscoveryCache, serverConfig.URL, ov, ov.metadataURL, func() ([]byte, error) {
-			return httpFetchRaw(env, ov.metadataURL, 10*time.Second)
-		})
-		if err != nil {
-			logger.Warn("Configured oauth.auth_server_metadata_url could not be fetched",
-				zap.String("server", serverConfig.Name),
-				zap.String("metadata_url", logSafeURL(ov.metadataURL)),
-				logSafeErrorField(err))
-		} else {
-			asDoc = doc
-		}
-		logger.Info("Using configured OAuth metadata URL",
-			zap.String("server", serverConfig.Name),
-			zap.String("metadata_url", logSafeURL(ov.metadataURL)))
-	case serverConfig.URL != "":
-		authServerMetadataURL, asDoc = preflightMetadataURL(env, serverConfig, ov, logger)
-	default:
-		logger.Info("Skipping OAuth metadata URL - no server URL configured",
-			zap.String("server", serverConfig.Name))
-	}
-
-	// FR-024: with any endpoint override mcp-go must always be given a metadata
-	// URL, otherwise it falls back to its in-memory /authorize, /token, /register
-	// defaults. The wrapper answers that URL (rewritten, or synthetic when unreachable).
-	if authServerMetadataURL == "" {
-		authServerMetadataURL = derivedMetadataURL(ov)
-		if authServerMetadataURL != "" {
-			logger.Info("Using RFC 8414 metadata URL derived from the endpoint override origin",
-				zap.String("server", serverConfig.Name),
-				zap.String("metadata_url", logSafeURL(authServerMetadataURL)))
-		}
-	}
-
 	// FR-020: the PRM-derived scope list gains offline_access when the AS
 	// advertises it; explicit oauth.scopes and AS-derived scopes are never touched.
 	if asDoc != nil {
@@ -1566,7 +1588,11 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 		overrides:   ov,
 		metadataURL: authServerMetadataURL,
 		cache:       globalDiscoveryCache,
+		snapshot:    snapshot,
+		issuers:     derivedIssuers,
+		skipIssuer:  skipIssuerValidation(serverConfig),
 	})
+	wrapper.issuerWaived.Store(issuerWaived)
 	httpClient := &http.Client{
 		Transport:     wrapper,
 		Timeout:       30 * time.Second,
@@ -2558,30 +2584,44 @@ func preflightPRMScopes(env Env, serverConfig *config.ServerConfig, ov discovery
 
 // discoverASScopesCached is the RFC 8414 scope fallback, read through the cache.
 // With an explicit auth_server_metadata_url that document is the source.
-func discoverASScopesCached(env Env, serverConfig *config.ServerConfig, ov discoveryOverrides, baseURL string) ([]string, error) {
+func discoverASScopesCached(env Env, serverConfig *config.ServerConfig, ov discoveryOverrides, baseURL string, logger *zap.Logger) ([]string, error) {
 	if ov.metadataURL != "" {
-		doc, err := cachedASMetadataDoc(globalDiscoveryCache, serverConfig.URL, ov, ov.metadataURL, func() ([]byte, error) {
-			return httpFetchRaw(env, ov.metadataURL, 5*time.Second)
-		})
+		doc, err := configuredMetadataDoc(env, serverConfig, ov, 5*time.Second)
 		if err != nil {
 			return nil, err
 		}
 		return doc.meta.ScopesSupported, nil
 	}
-	return cachedDiscover(globalDiscoveryCache, makeDiscoveryKey("as-scopes", serverConfig.URL, ov, baseURL), serverConfig.URL,
-		func() ([]string, error) { return discoverScopesFromAuthorizationServer(env, baseURL, 5*time.Second) })
+	skip := skipIssuerValidation(serverConfig)
+	scopes, err := cachedDiscover(globalDiscoveryCache, makeDiscoveryKey("as-scopes", serverConfig.URL, ov, baseURL, strconv.FormatBool(skip)), serverConfig.URL,
+		func() ([]string, error) {
+			return discoverScopesFromAuthorizationServer(env, baseURL, skip, 5*time.Second)
+		})
+	if asMetadataRefusal(err) == nil {
+		return scopes, err
+	}
+	// The MCP origin serves another issuer's document, often a copy of the one
+	// its Protected Resource Metadata names: read the scopes from that issuer.
+	_, doc, _, refusal := preflightMetadataURL(env, serverConfig, ov, logger)
+	if refusal != nil || doc == nil {
+		return nil, err
+	}
+	return doc.meta.ScopesSupported, nil
 }
 
 // metadataPreflight is the cached result of auth-server + metadata URL discovery.
 type metadataPreflight struct {
-	url string
-	doc *asMetadataDoc
+	url    string
+	doc    *asMetadataDoc
+	waived bool // the issuer comparison was waived by the opt-out
 }
 
 // preflightMetadataURL finds the working AS metadata URL (and its document) for
-// the configured server, once per cache key.
-func preflightMetadataURL(env Env, serverConfig *config.ServerConfig, ov discoveryOverrides, logger *zap.Logger) (string, *asMetadataDoc) {
-	key := makeDiscoveryKey("metadata-url", serverConfig.URL, ov)
+// the configured server, once per cache key. The error is set only for a
+// refused document (*MetadataIssuerMismatchError); a server without a usable
+// document yields an empty URL and no error.
+func preflightMetadataURL(env Env, serverConfig *config.ServerConfig, ov discoveryOverrides, logger *zap.Logger) (string, *asMetadataDoc, bool, error) {
+	key := preflightKey(serverConfig, ov)
 	v, err := globalDiscoveryCache.doWith(key, serverConfig.URL, func() (any, time.Duration, []discoverySeed, error) {
 		// First, try to discover the auth server URL from Protected Resource Metadata
 		// This is necessary for servers like Smithery that use separate domains
@@ -2610,13 +2650,24 @@ func preflightMetadataURL(env Env, serverConfig *config.ServerConfig, ov discove
 		}
 
 		// Now find the working metadata URL using the auth server URL (or server URL as fallback)
-		workingURL, doc, err := findWorkingMetadataDoc(env, urlToUse, 10*time.Second)
+		policy := issuerPolicy{named: authServerURL != "", skip: skipIssuerValidation(serverConfig)}
+		workingURL, doc, waived, err := findWorkingMetadataDoc(env, urlToUse, policy, 10*time.Second)
+		if asMetadataRefusal(err) != nil {
+			logger.Warn("Authorization server metadata refused",
+				zap.String("server", serverConfig.Name),
+				zap.String("url_tried", logSafeURL(urlToUse)),
+				logSafeErrorField(err))
+			return nil, 0, nil, err
+		}
 		if err != nil {
 			logger.Warn("Could not find working OAuth metadata URL, will rely on auto-discovery",
 				zap.String("server", serverConfig.Name),
 				zap.String("url_tried", logSafeURL(urlToUse)),
 				logSafeErrorField(err))
 			return nil, 0, nil, err
+		}
+		if waived {
+			warnMetadataIssuerWaived(logger, serverConfig.Name, urlToUse, workingURL, doc.meta.Issuer)
 		}
 		logger.Info("Using validated OAuth metadata URL",
 			zap.String("server", serverConfig.Name),
@@ -2632,13 +2683,16 @@ func preflightMetadataURL(env Env, serverConfig *config.ServerConfig, ov discove
 		// transport wrapper) needs no second request. Stored atomically with this
 		// result, so an invalidation that raced the fetch discards both.
 		seeds := []discoverySeed{{key: asDocKey(serverConfig.URL, ov, workingURL), val: doc}}
-		return metadataPreflight{url: workingURL, doc: doc}, ttl, seeds, nil
+		return metadataPreflight{url: workingURL, doc: doc, waived: waived}, ttl, seeds, nil
 	})
+	if asMetadataRefusal(err) != nil {
+		return "", nil, false, err
+	}
 	if err != nil {
-		return "", nil
+		return "", nil, false, nil
 	}
 	res, _ := v.(metadataPreflight)
-	return res.url, res.doc
+	return res.url, res.doc, res.waived, nil
 }
 
 // derivedMetadataURL builds the RFC 8414 well-known URL from the origin of the

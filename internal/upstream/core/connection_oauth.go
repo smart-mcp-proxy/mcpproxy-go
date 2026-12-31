@@ -1817,6 +1817,7 @@ func (c *Client) armIssuerCheck(ctx context.Context, h *uptransport.OAuthHandler
 			configuredURL, meta.AuthorizationEndpoint, meta.TokenEndpoint, meta.RegistrationEndpoint),
 		Skip: c.config.OAuth != nil && c.config.OAuth.SkipIssuerValidation != nil && *c.config.OAuth.SkipIssuerValidation,
 	}
+	exp.Expected.MetadataWaived = oauth.MetadataIssuerWaived(oauthConfig)
 	var ch <-chan oauth.CallbackResult
 	if cb != nil {
 		ch = cb.RegisterArmedState(state, exp)
