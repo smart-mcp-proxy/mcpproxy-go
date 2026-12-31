@@ -31,7 +31,7 @@ func TestDiscovery_ZeroToolServerIsStampedDiscoveredOnLenientAndSweepPaths(t *te
 		return &mcp.GetPromptResult{}, nil
 	})
 	httpSrv := servertest.NewTestStreamableHTTPServer(upstream)
-	t.Cleanup(httpSrv.Close)
+	t.Cleanup(func() { closeHTTPFixture(httpSrv) })
 
 	serverCfg := &config.ServerConfig{Name: "a", URL: httpSrv.URL, Protocol: "streamable-http", Enabled: true}
 	rt, err := New(&config.Config{
