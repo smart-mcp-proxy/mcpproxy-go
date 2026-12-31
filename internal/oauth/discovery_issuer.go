@@ -103,7 +103,7 @@ func metadataCandidates(issuerURL string, named bool) ([]metadataCandidate, erro
 	origin := u.Scheme + "://" + u.Host
 	path := strings.TrimSuffix(u.EscapedPath(), "/")
 	ambiguous := ambiguousIssuerPath(path)
-	if named && ambiguousIssuer(u) {
+	if named && ambiguousIssuer(issuerURL, u) {
 		return nil, metadataRefusal(issuerURL, "the issuer URL is ambiguous "+ambiguousIssuerDetail)
 	}
 
@@ -145,8 +145,9 @@ func metadataCandidates(issuerURL string, named bool) ([]metadataCandidate, erro
 const ambiguousIssuerDetail = "(it has a query, a fragment, an encoded slash, a dot segment or a .well-known segment)"
 
 // ambiguousIssuer reports an issuer URL that FR-006 refuses in every mode.
-func ambiguousIssuer(u *url.URL) bool {
-	return u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || ambiguousIssuerPath(u.EscapedPath())
+// It reads raw for the query and fragment, since url.Parse drops an empty "#".
+func ambiguousIssuer(raw string, u *url.URL) bool {
+	return strings.ContainsAny(raw, "?#") || ambiguousIssuerPath(u.EscapedPath())
 }
 
 // ambiguousIssuerPath reports an escaped path that another issuer's
@@ -194,7 +195,7 @@ func checkMetadataIssuer(meta *OAuthServerMetadata, issuers []string, skip bool)
 	if perr != nil || u.Scheme == "" || u.Host == "" {
 		return false, metadataRefusal(expected, "the metadata declares an issuer that is not an absolute URL")
 	}
-	if ambiguousIssuer(u) {
+	if ambiguousIssuer(declared, u) {
 		return false, metadataRefusal(expected, "the metadata declares an ambiguous issuer "+ambiguousIssuerDetail)
 	}
 	if issuers == nil {

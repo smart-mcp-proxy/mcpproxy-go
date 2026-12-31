@@ -391,15 +391,18 @@ func TestValidateOAuthMetadata_IssuerMismatch(t *testing.T) {
 func TestDiscovery_RepeatedIssuerRefused(t *testing.T) {
 	f := newIssuerFixture(t)
 	f.prmAS = f.srv.URL
-	f.docs[wkAS] = fmt.Sprintf(`"issuer":"https://evil.example","ISSUER":%q`, f.srv.URL)
-	_, _, err := f.build(t, "iss-repeated", nil)
-	requireMetadataMismatch(t, err, false)
+	for _, name := range []string{"ISSUER", "issuer"} {
+		InvalidateDiscovery(f.srv.URL + "/mcp")
+		f.docs[wkAS] = fmt.Sprintf(`"issuer":"https://evil.example",%q:%q`, name, f.srv.URL)
+		_, _, err := f.build(t, "iss-repeated", nil)
+		requireMetadataMismatch(t, err, false)
+	}
 }
 
 // An ambiguous declared issuer is refused for a configured URL and under the opt-out.
 func TestDiscovery_AmbiguousDeclaredIssuerRefused(t *testing.T) {
 	skip := true
-	for _, declared := range []string{"https://idp.example/a%2Fb", "https://idp.example/a?x=1", "not-a-url"} {
+	for _, declared := range []string{"https://idp.example/a%2Fb", "https://idp.example/a?x=1", "https://idp.example/a#", "not-a-url"} {
 		f := newIssuerFixture(t)
 		f.prmAS = f.srv.URL
 		f.docs[wkAS] = declared

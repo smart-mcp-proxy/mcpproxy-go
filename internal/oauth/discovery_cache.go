@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"bytes"
 	"container/list"
 	"context"
 	"crypto/sha256"
@@ -314,13 +315,7 @@ func parseASMetadataDoc(raw []byte) (*asMetadataDoc, error) {
 		_, m.grantTypesPresent = keys["grant_types_supported"]
 		// encoding/json matches names case-insensitively, so "ISSUER" would
 		// set the issuer too, and which one wins depends on their order.
-		n := 0
-		for k := range keys {
-			if strings.EqualFold(k, "issuer") {
-				n++
-			}
-		}
-		m.issuerRepeated = n > 1
+		m.issuerRepeated = countIssuerMembers(raw) > 1
 	}
 	return &asMetadataDoc{raw: raw, meta: &m}, nil
 }
@@ -415,4 +410,28 @@ func originKey(u *url.URL) string {
 		}
 	}
 	return scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
+}
+
+// countIssuerMembers counts the top-level members of a JSON object that decode
+// as the issuer. It reads tokens, because a map keeps one of several equal names.
+func countIssuerMembers(raw []byte) int {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return 0
+	}
+	n := 0
+	for dec.More() {
+		name, err := dec.Token()
+		if err != nil {
+			return n
+		}
+		if k, ok := name.(string); ok && strings.EqualFold(k, "issuer") {
+			n++
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return n
+		}
+	}
+	return n
 }

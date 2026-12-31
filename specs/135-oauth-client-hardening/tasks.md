@@ -60,7 +60,10 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 > `authorization_endpoint` or `token_endpoint` is skipped, not refused; (4) the
 > scope lookup at the MCP origin discards a refused document and reads the
 > scopes from the checked document of the issuer PRM names, instead of ending
-> the sign-in: that origin is not the authorization server there. Still
+> the sign-in: that origin is not the authorization server there; (5) when the
+> URL derived from endpoint overrides is unreachable at config build, the
+> wrapper serves the synthetic document and may later serve the real one, as
+> before; that one is issuer-checked too, and D0's `Snapshot` ends the switch. Still
 > with D0: when no document is found at all, mcp-go runs its own discovery and
 > origin fallback, as before.
 
