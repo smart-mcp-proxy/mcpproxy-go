@@ -149,6 +149,10 @@ type Runtime struct {
 	selfWriteMu      sync.Mutex
 	recentSelfWrites []selfWriteEntry
 
+	// fileBudgetSeen is the context budget last seen in the config file while
+	// the environment overrides it (noteFileBudget).
+	fileBudgetSeen atomic.Pointer[int]
+
 	// preFixReported holds the servers the "predate the config-load admission
 	// gate" advisory has already named in this process, so the gate passes at
 	// startup and on every later publish do not repeat it.
