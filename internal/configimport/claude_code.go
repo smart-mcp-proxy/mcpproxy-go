@@ -14,6 +14,8 @@ type ClaudeCodeConfig struct {
 
 // ClaudeCodeServerConfig represents a single server in Claude Code config.
 type ClaudeCodeServerConfig struct {
+	onOff
+
 	Type    lenientString     `json:"type,omitempty"` // stdio, http, sse, websocket
 	Command string            `json:"command,omitempty"`
 	Args    []string          `json:"args,omitempty"`
@@ -118,6 +120,7 @@ func (p *ClaudeCodeParser) Parse(content []byte) ([]*ParsedServer, error) {
 				"cwd":      string(serverCfg.Cwd),
 				"url":      serverCfg.URL,
 				"headers":  serverCfg.Headers,
+				"enabled":  serverCfg.on(),
 				"protocol": protocol,
 				"oauth":    oauth,
 			},
