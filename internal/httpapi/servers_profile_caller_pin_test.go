@@ -304,3 +304,33 @@ func TestServersQuarantineCountsHeldToCallerPin(t *testing.T) {
 		assert.Equal(t, 2, shared[0].ToolCount)
 	})
 }
+
+// Only a pin narrows the counts: an administrator and an unpinned --servers
+// token read the same numbers as before, on REST and in the embed.
+func TestServersQuarantineCountsUnchangedWithoutPin(t *testing.T) {
+	f := pinBoundaryServer(t, true)
+	f.ctrl.approvals = []*storage.ToolApprovalRecord{
+		{ServerName: "github", ToolName: "read_issue", Disabled: true, Status: storage.ToolApprovalStatusApproved},
+		{ServerName: "github", ToolName: "write_issue", Disabled: true, Status: storage.ToolApprovalStatusChanged},
+		{ServerName: "github", ToolName: "write_new", Status: storage.ToolApprovalStatusPending},
+	}
+	for name, key := range map[string]string{"admin": scopeAdminAPIKey, "unpinned token": f.legacy} {
+		row := callerPinGet(t, f.srv, "/api/v1/servers", key)["servers"].([]interface{})[0].(map[string]interface{})
+		require.Equal(t, "github", row["name"], name)
+		assert.Equal(t, 2.0, row["tool_count"], name)
+		assert.Equal(t, map[string]interface{}{"pending_count": 1.0, "changed_count": 1.0, "blocked_count": 2.0}, row["quarantine"], name)
+	}
+
+	embed := []contracts.Server{{
+		Name: "github", Enabled: true, Connected: true, ToolCount: 2,
+		Quarantine: &contracts.QuarantineStats{PendingCount: 1, ChangedCount: 1, BlockedCount: 2},
+	}}
+	evt := internalRuntime.Event{Type: internalRuntime.EventTypeServersChanged, Payload: map[string]any{"servers": embed}}
+	for name, ac := range map[string]*auth.AuthContext{
+		"admin":          auth.AdminContext(),
+		"unpinned token": {Type: auth.AuthTypeAgent, AgentName: "legacy", AllowedServers: []string{"github"}, Permissions: []string{auth.PermRead}},
+	} {
+		out := f.srv.renderEventPayloadForCaller(auth.WithAuthContext(context.Background(), ac), evt)
+		assert.Equal(t, embed, out["servers"], name)
+	}
+}
