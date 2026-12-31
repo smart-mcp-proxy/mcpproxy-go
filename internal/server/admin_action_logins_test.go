@@ -217,4 +217,33 @@ func TestAdminActionDoors_LoginDecisions(t *testing.T) {
 	require.Equal(t, target["client_ref"], lines[1]["target"].(map[string]interface{})["ref"])
 	require.Equal(t, "req-f1", lines[0]["request_id"])
 	require.Equal(t, "req-f1", lines[1]["request_id"])
+
+	// Forgetting a client that has nothing stored: refused, and the cancelled
+	// approval is the only change.
+	s = beginSignIn(t, e, reg, "/mcp/oauth")
+	code = approve(s, "", newClient("box-d"))
+	_, target = one("login.approve", s.request)
+	status, raw = e.rest(http.MethodDelete, "/api/v1/clients/box-d", "req-f2", nil)
+	require.Equal(t, http.StatusConflict, status, string(raw))
+	l, cancelled := one("login.cancel", s.request)
+	require.Equal(t, target["client_ref"], cancelled["client_ref"])
+	require.Equal(t, "req-f2", l["request_id"])
+	require.Equal(t, http.StatusBadRequest, s.exchangeStatus(t, e, code))
+	status, _ = e.rest(http.MethodDelete, "/api/v1/clients/box-d", "", nil)
+	require.Equal(t, http.StatusConflict, status)
+	require.Empty(t, e.adminLines(&seen), "nothing left to cancel")
+
+	// Disconnecting a client whose key is already revoked.
+	status, raw = e.rest(http.MethodPost, "/api/v1/connect/cursor", "", map[string]any{})
+	require.Less(t, status, 300, string(raw))
+	status, raw = e.rest(http.MethodDelete, "/api/v1/clients/cursor/api-key", "", nil)
+	require.Less(t, status, 300, string(raw))
+	e.adminLines(&seen)
+	s = beginSignIn(t, e, reg, "/mcp/oauth/cursor")
+	approve(s, "", map[string]any{"binding_revision": revision("cursor")})
+	one("login.approve", s.request)
+	status, raw = e.rest(http.MethodDelete, "/api/v1/connect/cursor", "req-c1", nil)
+	require.Less(t, status, 300, string(raw))
+	l, _ = one("login.cancel", s.request)
+	require.Equal(t, "req-c1", l["request_id"])
 }

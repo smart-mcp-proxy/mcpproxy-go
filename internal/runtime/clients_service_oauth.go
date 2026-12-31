@@ -48,6 +48,18 @@ func (s *ClientsService) SetLoginCanceler(fn func(clientID string) []AdminRecord
 	s.cancelLogins = fn
 }
 
+// CancelSignIns cancels the client's pending and approved sign-in requests. A
+// door that cuts a client off calls it BEFORE it reads whether the client has a
+// credential: a sign-in being completed was then either stored already, and the
+// read sees it, or can no longer complete.
+func (s *ClientsService) CancelSignIns(ctx context.Context, clientID string) {
+	var out adminOutbox
+	defer out.flush(ctx, s.adminAudit)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cancelLoginRequests(clientID, &out)
+}
+
 // cancelLoginRequests adds the cancelled approvals to out at once, so they are
 // written even when a later step of the caller fails. Connect passes no outbox.
 func (s *ClientsService) cancelLoginRequests(clientID string, out *adminOutbox) {
