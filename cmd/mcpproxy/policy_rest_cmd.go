@@ -13,9 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 
@@ -448,8 +448,8 @@ func parseCLIArgValue(kind, value string) (any, error) {
 		return strings.Split(value, ","), nil
 	case "min", "max":
 		n, err := strconv.ParseFloat(value, 64)
-		if err != nil {
-			return nil, fmt.Errorf("%s needs a number", kind)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return nil, fmt.Errorf("%s needs a finite number", kind)
 		}
 		return n, nil
 	case "min_length", "max_length":
@@ -730,9 +730,12 @@ func newPolicyExplainCmd() *cobra.Command {
 			if sampleArgs != "" {
 				raw := []byte(sampleArgs)
 				if strings.HasPrefix(sampleArgs, "@") {
-					b, err := os.ReadFile(strings.TrimPrefix(sampleArgs, "@"))
+					b, err := readLimited(strings.TrimPrefix(sampleArgs, "@"), policy.MaxDocumentBytes+1)
 					if err != nil {
 						return flagValidationError{fmt.Errorf("--args: %w", err)}
+					}
+					if len(b) > policy.MaxDocumentBytes {
+						return flagValidationError{fmt.Errorf("--args: the file is larger than %d bytes", policy.MaxDocumentBytes)}
 					}
 					raw = b
 				}
@@ -1077,6 +1080,9 @@ func newPolicySuggestCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if from == "" {
 				return flagValidationError{errors.New("--from is required")}
+			}
+			if cmd.Flags().Changed("apply") && apply < 1 {
+				return flagValidationError{fmt.Errorf("--apply %d: candidates are numbered from 1", apply)}
 			}
 			sess, err := policySession()
 			if err != nil {

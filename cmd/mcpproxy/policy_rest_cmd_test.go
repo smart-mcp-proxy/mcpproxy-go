@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 )
 
 // policyFakeCore answers the /policy routes the CLI uses and records each
@@ -216,5 +218,28 @@ func TestYamlOrJSON_RefusesWhatItCannotReadExactly(t *testing.T) {
 		if err := yamlOrJSON([]byte(in), &got); err == nil {
 			t.Errorf("%s: accepted %+v", name, got)
 		}
+	}
+}
+
+// Inputs the command can refuse itself never reach the core (#2271).
+func TestPolicyREST_RefusesBadInputLocally(t *testing.T) {
+	big := filepath.Join(t.TempDir(), "args.json")
+	require.NoError(t, os.WriteFile(big, []byte(`{"a":"`+strings.Repeat("x", policy.MaxDocumentBytes)+`"}`), 0o600))
+	for name, args := range map[string][]string{
+		"suggest --apply 0":  {"suggest", "--from", "d1", "--apply", "0"},
+		"suggest --apply -1": {"suggest", "--from", "d1", "--apply", "-1"},
+		"explain big file":   {"explain", "--tool", "a:b", "--args", "@" + big},
+		"rule min nan":       {"rule", "add", "ro", "--id", "r", "--effect", "allow", "--tools", "a:*", "--arg", "n=min:nan"},
+		"rule max inf":       {"rule", "add", "ro", "--id", "r", "--effect", "allow", "--tools", "a:*", "--arg", "n=max:inf"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPolicyFakeCore(t)
+			_, err := runPolicyREST(t, args...)
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "unexpected end of JSON input")
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			require.Empty(t, f.requests)
+		})
 	}
 }
