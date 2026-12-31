@@ -148,7 +148,7 @@ func (r *Runtime) serverHealth(serverStatus *stateview.ServerStatus, oauthExpiry
 	// Check for OAuth error in last_error - this indicates OAuth autodiscovery detected
 	// an OAuth-required server that has no token (user needs to authenticate)
 	if oauthStatus != string(oauth.OAuthStatusExpired) && serverStatus.LastError != "" {
-		if oauth.IsOAuthError(serverStatus.LastError) {
+		if oauth.IsOAuthError(serverStatus.LastError) && !health.IsConnectionFailure(serverStatus.LastError) {
 			// Not known as an OAuth server yet: an autodiscovery server that needs OAuth
 			if !oauthRequired {
 				oauthRequired = true
@@ -159,6 +159,15 @@ func (r *Runtime) serverHealth(serverStatus *stateview.ServerStatus, oauthExpiry
 				oauthStatus = string(oauth.OAuthStatusError)
 			}
 		}
+	}
+
+	// A logout deletes the record that identified an autodiscovered OAuth
+	// server, and the server is not dialed again to rediscover it. It
+	// still needs a sign-in, so keep reporting it as an OAuth server
+	// (issue #2488).
+	if !oauthRequired && r.signedOutOfDiscoveredOAuth(serverStatus.Name) {
+		oauthRequired = true
+		oauthStatus = string(oauth.OAuthStatusNone)
 	}
 
 	// Audit F12: mcp-go's streamable-HTTP transport wraps a send failure with

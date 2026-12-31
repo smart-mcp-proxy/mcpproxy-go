@@ -309,9 +309,14 @@ func (p *PersistentTokenStore) SaveToken(ctx context.Context, token *client.Toke
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := ctx.Err(); err != nil {
-		// The flight's deadline passed (or its caller went away) after the
-		// response arrived: the pair is not stored (GH #1827).
+	// A refresh flight's response is stored even when the flight's deadline
+	// passed right after it was read: the provider has already rotated the
+	// grant, so dropping the pair would leave only the consumed refresh token
+	// (GH #1827). The generation check below still refuses it once a sign-in,
+	// a logout or another flight changed the stored grant.
+	flightGen, inFlight := FlightGeneration(ctx)
+	if err := ctx.Err(); err != nil && !inFlight {
+		// The request ended (a cancelled sign-in) after the response arrived.
 		LogTokenSave(ctx, p.saveLogger, p.serverName, TokenSaveCancelled, false)
 		return err
 	}
@@ -350,9 +355,9 @@ func (p *PersistentTokenStore) SaveToken(ctx context.Context, token *client.Toke
 	// config change) whose code exchange or refresh was already past its
 	// network round-trip writes nothing: the removal purge or the OAuth
 	// clear raised the row's binding in the same transaction as the delete.
-	flightGen, inFlight := FlightGeneration(ctx)
 	login, isLogin := loginClientFrom(ctx)
 	discarded := false
+	loginEnded := false
 	// A successful token response is being stored: from here until the
 	// coordinator has been told (NoteTokenSavedFor below), it must not report
 	// the credential as transiently failing (GH #1929).
@@ -366,6 +371,12 @@ func (p *PersistentTokenStore) SaveToken(ctx context.Context, token *client.Toke
 	var savedRec *storage.OAuthTokenRecord
 	rtChanged := false
 	written, err := p.storage.UpdateOAuthTokenIfBound(p.serverKey, p.serverName, p.cb, func(rec *storage.OAuthTokenRecord) error {
+		// A sign-in whose own deadline passed first keeps that cause when
+		// the logout cancels it, so any ended sign-in is refused.
+		if SignedOutDuringLogin(ctx) || (isLogin && ctx.Err() != nil) {
+			loginEnded = true
+			return storage.ErrSkipOAuthTokenUpdate
+		}
 		if inFlight && !GenerationMatches(rec, flightGen) {
 			discarded = true
 			return storage.ErrSkipOAuthTokenUpdate
@@ -402,6 +413,10 @@ func (p *PersistentTokenStore) SaveToken(ctx context.Context, token *client.Toke
 			return fmt.Errorf("failed to save OAuth token: %w", TokenUndecryptableError(p.serverName, err))
 		}
 		return fmt.Errorf("failed to save OAuth token: %w", err)
+	}
+	if loginEnded {
+		LogTokenSave(ctx, p.saveLogger, p.serverName, TokenSaveCancelled, false)
+		return fmt.Errorf("failed to save OAuth token: %w", context.Cause(ctx))
 	}
 	if discarded {
 		LogTokenSave(ctx, p.saveLogger, p.serverName, TokenSaveSuperseded, false)

@@ -204,7 +204,13 @@ func remoteReportWarnings(cfg *config.Config, probe RemoteIngressProbe, enabled 
 	}
 	// (6) also after remote mode was switched off within the hour.
 	if capHits > 0 {
-		add(contracts.RemoteOAuthWarnPendingCap, fmt.Sprintf("%d remote sign-in request(s) were refused in the last hour because too many were waiting for approval.", capHits), false)
+		// Only the last remoteCapHitsKept refusals are remembered, so a full
+		// list is a lower bound.
+		atLeast := ""
+		if capHits >= remoteCapHitsKept {
+			atLeast = "At least "
+		}
+		add(contracts.RemoteOAuthWarnPendingCap, fmt.Sprintf("%s%d remote sign-in request(s) were refused in the last hour because too many were waiting for approval.", atLeast, capHits), false)
 	}
 	// (7)
 	if !enabled && probe.MarkerPresent {
