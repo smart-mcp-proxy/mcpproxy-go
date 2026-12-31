@@ -3326,7 +3326,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		// Check for OAuth error in last_error - this indicates OAuth autodiscovery detected
 		// an OAuth-required server that has no token (user needs to authenticate)
 		if oauthStatus != string(oauth.OAuthStatusExpired) && serverStatus.LastError != "" {
-			if oauth.IsOAuthError(serverStatus.LastError) {
+			if oauth.IsOAuthError(serverStatus.LastError) && !health.IsConnectionFailure(serverStatus.LastError) {
 				// If we have no oauthConfig yet, this is an autodiscovery server that needs OAuth
 				if oauthConfig == nil {
 					oauthConfig = map[string]interface{}{
@@ -3339,6 +3339,15 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 					oauthStatus = string(oauth.OAuthStatusError)
 				}
 			}
+		}
+
+		// A logout deletes the record that identified an autodiscovered OAuth
+		// server, and the server is not dialed again to rediscover it. It
+		// still needs a sign-in, so keep reporting it as an OAuth server
+		// (issue #2488).
+		if oauthConfig == nil && r.signedOutOfDiscoveredOAuth(serverStatus.Name) {
+			oauthConfig = map[string]interface{}{"autodiscovery": true}
+			oauthStatus = string(oauth.OAuthStatusNone)
 		}
 
 		// Read-only OAuth state next to the configured block: the client a
@@ -4090,6 +4099,16 @@ func (r *Runtime) StoredOAuthTokenInPlay(name string, cfg *config.ServerConfig) 
 	return r.serverConnectedWithOAuth(name)
 }
 
+// signedOutOfDiscoveredOAuth reports whether the live instance of name is
+// logged out by the user and that logout removed a stored OAuth record.
+func (r *Runtime) signedOutOfDiscoveredOAuth(name string) bool {
+	if r.upstreamManager == nil {
+		return false
+	}
+	client, exists := r.upstreamManager.GetClient(name)
+	return exists && client != nil && client.IsUserLoggedOut() && client.OAuthRecordForgotten()
+}
+
 func (r *Runtime) statusOAuthServerKey(name, url string) string {
 	if r.upstreamManager != nil {
 		return r.upstreamManager.OAuthServerKeyForStatus(name, url)
@@ -4223,8 +4242,13 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocat
 	// the revocation below uses (#2292): a replacement installed meanwhile
 	// with another URL has its token deleted, never sent to this provider.
 	var logoutInstance *managed.Client
+	// A record left by an earlier login of a server that authenticates with a
+	// static header says nothing about that server (GH #1172). Read now: the
+	// disconnect below ends the connection this looks at.
+	recordInPlay := false
 	if hasClient {
 		logoutInstance = client
+		recordInPlay = r.StoredOAuthTokenInPlay(serverName, client.GetConfig())
 	}
 	taken, err := r.upstreamManager.ClearOAuthTokenForLogoutOf(serverName, logoutInstance)
 	if err != nil {
@@ -4235,6 +4259,10 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocat
 			client.SetUserLoggedOut(false)
 		}
 		return nil, fmt.Errorf("failed to clear OAuth token: %w", err)
+	}
+
+	if recordInPlay && (taken.Record != nil || taken.Unreadable) {
+		client.NoteOAuthRecordForgotten()
 	}
 
 	// GH #1172: the refresh schedule rides on the token that was just removed.
