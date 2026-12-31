@@ -341,8 +341,10 @@ type instructionsOutcome struct {
 
 func instructionsOutcomeOf(decision *contracts.InstructionsDecisionResponse, err error) instructionsOutcome {
 	var refusal cliRefusalError
+	var apiErr *cliclient.APIError
 	switch {
-	case errors.As(err, &refusal):
+	case errors.As(err, &refusal),
+		errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500:
 		return instructionsOutcome{Status: "not_approved", Error: err.Error()}
 	case err != nil:
 		return instructionsOutcome{Status: "unknown", Error: err.Error()}

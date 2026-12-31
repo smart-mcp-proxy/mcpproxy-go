@@ -29,6 +29,8 @@ type bindingDaemon struct {
 	requests []reviewRequest
 	// instructions answers GET …/instructions (Spec 146), by server.
 	instructions map[string]string
+	// noInstructions refuses POST …/instructions/approve with 422.
+	noInstructions bool
 	// staleInstructions refuses POST …/instructions/approve as out of date.
 	staleInstructions bool
 }
@@ -85,8 +87,13 @@ func (d *bindingDaemon) start(t *testing.T) {
 		}
 		if len(parts) > 1 && parts[1] == "instructions" {
 			d.mu.Lock()
-			instr, stale := d.instructions[server], d.staleInstructions
+			instr, stale, none := d.instructions[server], d.staleInstructions, d.noInstructions
 			d.mu.Unlock()
+			if r.Method != http.MethodGet && none {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"success":false,"error":"the server sends no instructions"}`))
+				return
+			}
 			if r.Method != http.MethodGet && stale {
 				w.WriteHeader(http.StatusConflict)
 				_, _ = w.Write([]byte(`{"success":false,"error":"review_out_of_date: x","error_code":"review_out_of_date","stale":{"instructions":"changed"}}`))
@@ -376,4 +383,13 @@ func TestReviewApproveBinding_ApproveInstructionsStructuredOutput(t *testing.T) 
 	assert.Equal(t, "approved", got.Status, "the tools were approved")
 	assert.Equal(t, "not_approved", got.Instructions.Status)
 	assert.Contains(t, got.Instructions.Error, "changed after they were shown")
+
+	d.mu.Lock()
+	d.noInstructions = true
+	d.mu.Unlock()
+	out, err = runReviewApprove(t, "json", nil, "t", "--approve-instructions", "--yes")
+	require.Error(t, err)
+	got = doc{}
+	require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+	assert.Equal(t, "not_approved", got.Instructions.Status, "a 422 is a refusal, not an unknown outcome")
 }
