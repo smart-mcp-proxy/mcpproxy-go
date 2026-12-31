@@ -2,8 +2,10 @@ package managed
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.uber.org/zap"
 )
@@ -43,11 +45,7 @@ func (mc *Client) GetPrompt(ctx context.Context, name string, args map[string]st
 		return e
 	})
 	if err != nil {
-		if mc.isConnectionError(err) {
-			// Guarded: concurrent failures on one dead transport mark it
-			// once, and never a connection Disconnect already replaced.
-			mc.setErrorIfCurrentConnection(err, promptEpoch)
-		}
+		mc.classifyPromptGetError(ctx, err, promptEpoch)
 		mc.logger.Error("GetPrompt failed",
 			zap.String("server", mc.GetConfig().Name),
 			zap.String("prompt", name),
@@ -56,4 +54,26 @@ func (mc *Client) GetPrompt(ctx context.Context, name string, args map[string]st
 	}
 
 	return result, nil
+}
+
+// classifyPromptGetError decides what a failed prompts/get says about the
+// connection, as on the tool-call (GH #965) and resources/read paths: a
+// caller that canceled or hit its own deadline is not a dead server, and an
+// ambiguous cancellation is probed, not trusted. Only an error the
+// transport itself raised can mark the server unhealthy: a JSON-RPC error
+// the server answered with (whatever its message says, e.g. a "timeout"
+// word) means the connection works.
+func (mc *Client) classifyPromptGetError(ctx context.Context, err error, epoch int64) {
+	var transportErr *transport.Error
+	switch {
+	case ctx.Err() != nil:
+	case !errors.As(err, &transportErr) && !isDeadTransportError(err):
+	case !mc.isConnectionError(err):
+	case isAmbiguousCancellationError(err):
+		mc.probeAfterAmbiguousCallError(err)
+	default:
+		// Guarded: concurrent failures on one dead transport mark it
+		// once, and never a connection Disconnect already replaced.
+		mc.setErrorIfCurrentConnection(err, epoch)
+	}
 }

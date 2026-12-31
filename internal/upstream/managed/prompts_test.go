@@ -2,9 +2,12 @@ package managed
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	servertest "github.com/mark3labs/mcp-go/server/servertest"
@@ -170,4 +173,47 @@ func TestClient_GetPrompt_UpstreamError(t *testing.T) {
 	result, err := mc.GetPrompt(context.Background(), "greeting", nil)
 	require.Error(t, err)
 	assert.Nil(t, result)
+}
+
+// A cancelled prompts/get, or a server error whose text mentions a
+// timeout, must not mark a healthy upstream as disconnected; only a
+// transport-raised connection error may.
+func TestClassifyPromptGetError_KeepsConnectionUnlessTransportFails(t *testing.T) {
+	// Caller canceled: never touch server state, no probe.
+	mc := newTestClientForHealth(t)
+	prober := newRecordingProber(nil)
+	mc.healthProbe = prober
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	mc.classifyPromptGetError(ctx,
+		fmt.Errorf("GetPrompt failed for 'greeting': %w", transport.NewError(context.Canceled)),
+		mc.connectionEpoch.Load())
+	assert.Equal(t, types.StateReady, mc.StateManager.GetState())
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, 0, prober.pingCount())
+
+	// Server-answered error mentioning a timeout: connection works.
+	mc = newTestClientForHealth(t)
+	mc.classifyPromptGetError(context.Background(),
+		fmt.Errorf("GetPrompt failed for 'greeting': %w", errors.New("rendering timeout after 30s")),
+		mc.connectionEpoch.Load())
+	assert.Equal(t, types.StateReady, mc.StateManager.GetState())
+
+	// Ambiguous cancellation with a live caller context: probe, stay Ready.
+	mc = newTestClientForHealth(t)
+	prober = newRecordingProber(nil)
+	mc.healthProbe = prober
+	mc.classifyPromptGetError(context.Background(),
+		fmt.Errorf("GetPrompt failed for 'greeting': %w", transport.NewError(context.DeadlineExceeded)),
+		mc.connectionEpoch.Load())
+	prober.waitForPing(t)
+	assert.Equal(t, types.StateReady, mc.StateManager.GetState())
+
+	// Hard transport failure still marks the server unhealthy.
+	mc = newTestClientForHealth(t)
+	mc.classifyPromptGetError(context.Background(),
+		fmt.Errorf("GetPrompt failed for 'greeting': %w",
+			transport.NewError(errors.New("dial tcp 127.0.0.1:1: connect: connection refused"))),
+		mc.connectionEpoch.Load())
+	assert.Equal(t, types.StateError, mc.StateManager.GetState())
 }
