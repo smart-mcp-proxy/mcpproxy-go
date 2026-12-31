@@ -59,15 +59,15 @@ func (env *TestEnvironment) CreateMockImageServer(name string) *MockUpstreamServ
 	// Start HTTP server on random port
 	streamableServer := mcpserver.NewStreamableHTTPServer(mcpServer)
 
-	ln, err := net.Listen("tcp", ":0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(env.t, err)
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 
-	mockServer.addr = fmt.Sprintf("http://localhost:%d", port)
+	mockServer.addr = fmt.Sprintf("http://127.0.0.1:%d", port)
 
 	httpServer := &http.Server{
-		Addr:              fmt.Sprintf(":%d", port),
+		Addr:              fmt.Sprintf("127.0.0.1:%d", port),
 		Handler:           streamableServer,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
