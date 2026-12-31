@@ -17,6 +17,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
 
@@ -318,15 +319,18 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request, svc *runtime
 		Origin: mcplogin.Origin(r), Code: f.Get("code"), RedirectURI: f.Get("redirect_uri"), ClientID: f.Get("client_id"),
 		CodeVerifier: f.Get("code_verifier"), RefreshToken: f.Get("refresh_token"), Resource: f.Get("resource"),
 	}
+	// Outside the REST chain nothing gave the request an id yet; its activity
+	// rows and audit lines share this one (Spec 133).
+	ctx := reqcontext.WithRequestID(r.Context(), mintCorrelationID("oauth-token"))
 	var (
 		res  runtime.TokenResult
 		terr *runtime.TokenError
 	)
 	switch f.Get("grant_type") {
 	case "authorization_code":
-		res, terr = svc.Exchange(in)
+		res, terr = svc.Exchange(ctx, in)
 	case "refresh_token":
-		res, terr = svc.Refresh(in)
+		res, terr = svc.Refresh(ctx, in)
 	default:
 		oauthJSONError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code and refresh_token are supported")
 		return

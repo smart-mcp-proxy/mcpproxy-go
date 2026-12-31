@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -63,7 +64,7 @@ func TestOAuthDescribe_PreviousLoginsPerClient(t *testing.T) {
 		rev, _ := fx.sm.ClientBindingRevision(client)
 		redirect, err := fx.svc.Approve(fx.ctx(), id, ApprovalChoice{BindingRevision: rev})
 		require.NoError(t, err)
-		_, terr := fx.svc.Exchange(fx.tokenInput(reg, oauthCodeOf(t, redirect)))
+		_, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, oauthCodeOf(t, redirect)))
 		require.Nil(t, terr)
 	}
 	login("cursor") // older

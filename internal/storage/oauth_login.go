@@ -535,6 +535,17 @@ type CommitLoginInput struct {
 	ReplaceGrantID string
 	// Now stamps the binding entry and the ever-used marker.
 	Now time.Time
+	// Report, when set, is filled after the transaction committed.
+	Report *CommitLoginReport
+}
+
+// CommitLoginReport is what a committed login changed besides storing the
+// grant (Spec 133).
+type CommitLoginReport struct {
+	// ReplacedGrantID is the login this one revoked; empty when there was none
+	// or it was already revoked.
+	ReplacedGrantID string
+	CommittedAt     time.Time
 }
 
 // CommitOAuthLogin stores a browser login in ONE transaction (research R15):
@@ -569,6 +580,7 @@ func (m *Manager) CommitOAuthLogin(in CommitLoginInput) (OAuthGrant, error) {
 	defer m.mu.Unlock()
 
 	var stored OAuthGrant
+	replaced := ""
 	err := m.db.db.Update(func(tx *bbolt.Tx) error {
 		// (1) the registration must still exist.
 		var reg OAuthRegistration
@@ -673,8 +685,12 @@ func (m *Manager) CommitOAuthLogin(in CommitLoginInput) (OAuthGrant, error) {
 				return err
 			}
 			if old != nil && old.Client == in.Client {
-				if _, err := revokeGrantTx(tx, old, OAuthRevokeReplaced, now); err != nil {
+				changed, err := revokeGrantTx(tx, old, OAuthRevokeReplaced, now)
+				if err != nil {
 					return err
+				}
+				if changed {
+					replaced = old.GrantID
 				}
 			}
 		}
@@ -694,6 +710,9 @@ func (m *Manager) CommitOAuthLogin(in CommitLoginInput) (OAuthGrant, error) {
 	})
 	if err != nil {
 		return OAuthGrant{}, err
+	}
+	if in.Report != nil {
+		*in.Report = CommitLoginReport{ReplacedGrantID: replaced, CommittedAt: time.Now().UTC()}
 	}
 	return stored, nil
 }
