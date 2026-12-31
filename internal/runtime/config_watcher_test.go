@@ -662,7 +662,8 @@ func TestConfigWatcher_PendingDataDirSameContentNotReloaded(t *testing.T) {
 			rt.reloadFromDiskIfChanged(cfgPath)
 			assert.Equal(t, 4321, rt.ConfigSnapshot().Config.ToolResponseLimit)
 
-			require.NoError(t, os.WriteFile(cfgPath, file("WATCH_OLD_DIR", oldDir), 0o600))
+			reverted := bytes.Replace(file("WATCH_OLD_DIR", oldDir), []byte("{"), []byte(`{"tool_response_limit":4321,`), 1)
+			require.NoError(t, os.WriteFile(cfgPath, reverted, 0o600))
 			rt.reloadFromDiskIfChanged(cfgPath)
 			desired, err = rt.GetDesiredConfig()
 			require.NoError(t, err)
