@@ -172,6 +172,7 @@ func TestNotificationQueue_ResourceUpdates(t *testing.T) {
 	assert.Len(t, q.take(), 1, "a taken URI can be queued again")
 
 	big := updatedNotification("file:///big")
+	big.JSONRPC = strings.Repeat("2", 1<<20)
 	big.Params.Meta = map[string]any{"pad": strings.Repeat("x", 1<<20)}
 	big.Params.AdditionalFields["pad"] = strings.Repeat("x", 1<<20)
 	q.push(big)

@@ -116,7 +116,7 @@ func (q *notificationQueue) push(n mcp.JSONRPCNotification) {
 		if n.Method == mcp.MethodNotificationResourceUpdated {
 			// Only the URI is kept: whatever else the upstream attached
 			// (_meta) is not bounded by the queue's limits.
-			n = mcp.JSONRPCNotification{JSONRPC: n.JSONRPC, Notification: mcp.Notification{Method: n.Method,
+			n = mcp.JSONRPCNotification{JSONRPC: mcp.JSONRPC_VERSION, Notification: mcp.Notification{Method: n.Method,
 				Params: mcp.NotificationParams{AdditionalFields: map[string]any{"uri": updatedResourceURI(n)}}}}
 		}
 		q.pending = append(q.pending, n)
