@@ -66,11 +66,52 @@ it already holds until it re-lists or reconnects. `retrieve_tools` results and
 tool calls always follow the new profile.
 :::
 
+### Which servers are not usable now
+
+When a server the caller can reach is not usable, every `retrieve_tools` answer
+says so, before the tools it found:
+
+```json
+{
+  "unavailable_servers": [
+    {
+      "server": "jira",
+      "status": "sign_in_required",
+      "message": "Ask the user to sign in to this server in MCPProxy."
+    }
+  ]
+}
+```
+
+| Status | Meaning |
+|---|---|
+| `connecting` | Still connecting, or its tools are not searchable yet. Worth a retry in a few seconds |
+| `sign_in_required` | The user has to sign in |
+| `needs_review` | The server is quarantined until the user approves it |
+| `needs_secret` | A secret the server needs is missing |
+| `needs_config` | The server's configuration has to be fixed |
+| `error` | The server does not work |
+| `disabled` | The user turned the server off |
+
+- The list covers only servers in the caller's profile and agent-token scope.
+  With the `server` argument it covers only that server.
+- Servers the user can fix come first. At most 20 are listed;
+  `unavailable_servers_more` counts the rest.
+- The messages are fixed text. An upstream's own error is never passed on.
+- When nothing was found, `usage_instructions` starts by telling the agent to
+  report the status instead of rephrasing the query.
+- When every server is ready, the answer is the same as without this feature.
+
+A disabled server stays on the list. If you keep many of them, each search costs
+a few hundred extra tokens: give the client a profile without those servers, or
+set `"agent_server_outcomes": false`
+([Configuration](/configuration/config-file#tool-discovery-settings)).
+
 ### Turning server names off
 
 Set `"advertise_upstream_servers": false` to keep server names out of client
 context. You might want this if your LLM provider must not see your internal
-server names. The operation limits and the "use `retrieve_tools` first"
+server names. `unavailable_servers` is then left out as well. The operation limits and the "use `retrieve_tools` first"
 guidance stay. See [Configuration](/configuration/config-file#tool-discovery-settings).
 
 Custom [`instructions`](/configuration/config-file#tool-discovery-settings) replace the built-in

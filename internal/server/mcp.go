@@ -175,6 +175,8 @@ type MCPProxyServer struct {
 	// instructionsSource replaces Runtime.ApprovedInstructions (Spec 146);
 	// tests only.
 	instructionsSource func(server string) (text, hash string, ok bool)
+	// discoveryReady replaces Runtime.DiscoveryReady (Spec 128); tests only.
+	discoveryReady func(server string) bool
 	// titleSource replaces the runtime's title projection (Spec 137 FR-008);
 	// tests only. nil means mainServer.runtime.EmittedToolTitles.
 	titleSource func(serverName, rawName string) (top, ann string)
@@ -2967,6 +2969,14 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 			"INTENT TRACKING: Always provide intent_reason (why you're calling this tool) and intent_data_sensitivity (public/internal/private/unknown) to enable activity auditing."
 	}
 
+	// Spec 128: which servers in this caller's reach are not usable now.
+	outcomes, moreOutcomes := p.serverOutcomes(serverDiscoverable)
+	outcomeNote := ""
+	if len(outcomes) > 0 && len(results) == 0 {
+		outcomeNote = zeroResultOutcomeNote
+		usageInstructions = outcomeNote + usageInstructions
+	}
+
 	response := map[string]interface{}{
 		"tools":              mcpTools,
 		"query":              query,
@@ -3172,14 +3182,22 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 	// tool_response_limit in between would otherwise cut the instructions
 	// instead of dropping them.
 	responseTruncator := p.truncatorForProfile(profileIdx, profileName)
-	jsonResult, err := json.Marshal(response)
+	marshalResponse := func() ([]byte, error) { return json.Marshal(response) }
+	if len(outcomes) > 0 {
+		response = withOutcomes(response, outcomes, moreOutcomes)
+		marshalResponse = func() ([]byte, error) {
+			text, _, err := marshalWithOutcomes(response, outcomeNote)
+			return text, err
+		}
+	}
+	jsonResult, err := marshalResponse()
 	// server_instructions sorts before "tools", and truncation keeps a prefix:
 	// over the response limit, the tools the agent searched for come first.
 	if _, ok := response["server_instructions"]; ok && err == nil && routingMode != config.RoutingModeCodeExecution {
 		if responseTruncator != nil && responseTruncator.ShouldTruncate(string(jsonResult)) {
 			delete(response, "server_instructions")
 			response["usage_instructions"] = usageInstructions
-			jsonResult, err = json.Marshal(response)
+			jsonResult, err = marshalResponse()
 		}
 	}
 	if err != nil {
@@ -3204,16 +3222,21 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 		// The code-execution surface does not register read_cache (see
 		// buildCodeExecModeTools), so a banner there would point the agent
 		// at an unavailable tool — the same reasoning that pins it to full mode.
-		text, wasTruncated = maybeTruncateAndCacheTextPinned(
-			text,
-			"retrieve_tools",
-			args,
-			len(mcpTools),
-			"tools",
-			responseTruncator,
-			p.cacheListingStoreAs(producer, p.listingPageInfo(responseMode == config.ToolResponseModeCompact, resultServers)),
-			p.logger,
-		)
+		truncator := responseTruncator
+		cut := func(text string, tr *truncate.Truncator, store CacheStore) (string, bool) {
+			return maybeTruncateAndCacheTextPinned(text, "retrieve_tools", args, len(mcpTools), "tools", tr, store, p.logger)
+		}
+		if len(outcomes) > 0 {
+			fitted, protect, ferr := fitOutcomes(response, outcomeNote, truncator, func(text string, tr *truncate.Truncator) string {
+				delivered, _ := cut(text, tr, nil)
+				return delivered
+			})
+			if ferr == nil {
+				text = string(fitted)
+				truncator = truncator.Protecting(protect)
+			}
+		}
+		text, wasTruncated = cut(text, truncator, p.cacheListingStoreAs(producer, p.listingPageInfo(responseMode == config.ToolResponseModeCompact, resultServers)))
 	}
 	// Recorded only once the instructions are certain to go out whole.
 	if si, ok := response["server_instructions"].(map[string]string); ok && !wasTruncated {

@@ -73,6 +73,12 @@ func createTestProxyWithRuntimeCfg(t testing.TB, servers []*config.ServerConfig,
 	// code_execution tool even when no profile applies.
 	mainSrv.profileIndexes.warmCurrent(rt.Config())
 	proxy := NewMCPProxyServer(sm, idx, um, cm, func() *truncate.Truncator { return tr }, logger, mainSrv, false, cfg, rt.SignatureCache())
+	// The fixture's upstreams connect through um, not the runtime's manager, so
+	// the runtime cannot tie a discovery to a live connection.
+	proxy.discoveryReady = func(name string) bool {
+		st, ok := rt.Supervisor().StateView().GetServer(name)
+		return ok && st.Connected
+	}
 	return proxy, rt
 }
 
