@@ -51,6 +51,16 @@ func (s *ClientsService) SetLoginCanceler(fn func(clientID string)) {
 	}
 }
 
+// CancelSignIns cancels the client's pending and approved sign-in requests. A
+// door that cuts a client off calls it BEFORE it reads whether the client has a
+// credential: a sign-in being completed was then either stored already, and the
+// read sees it, or can no longer complete.
+func (s *ClientsService) CancelSignIns(clientID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cancelLoginRequests(clientID)
+}
+
 func (s *ClientsService) cancelLoginRequests(clientID string) {
 	if s.cancelLogins != nil {
 		s.cancelLogins(clientID)
