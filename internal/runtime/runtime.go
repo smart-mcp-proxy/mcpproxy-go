@@ -3152,10 +3152,6 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			continue
 		}
 		serverStatus = committed.pairStatus(serverStatus)
-		// Read once per server (after the nil guard above): concurrent tool
-		// calls set this flag, and the stored-row probe and the health input
-		// below must see the same value.
-		callTimeOAuthRequired := r.callTimeOAuthRequired(serverStatus.Name)
 		// Convert StateView ServerStatus to API response format
 		connected := serverStatus.Connected
 		connecting := strings.EqualFold(serverStatus.State, "connecting")
@@ -3175,27 +3171,27 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			}
 		}
 
-		// Extract created time and config fields
+		facts := r.serverHealth(serverStatus, oauthExpiryWarningHours)
+		registration := facts.registration
+		oauthUndecryptable := facts.oauthUndecryptable
+		if facts.authenticated {
+			r.logger.Info("OAuth token found for server",
+				zap.String("server", serverStatus.Name),
+				zap.Time("expires_at", facts.tokenExpiresAt),
+				zap.Bool("has_refresh_token", facts.hasRefreshToken))
+		}
+
 		var created time.Time
 		var url, command, protocol string
-		var oauthServerKey string
-		var oauthConfig map[string]interface{}
-		var authenticated bool
-		var oauthStatus string // OAuth status: "authenticated", "expired", "error", "none"
-		var tokenExpiresAt time.Time
-		var hasRefreshToken bool
-		// registration is the server's stored OAuth record (a sign-in, or a
-		// dynamic client registration without one), nil otherwise.
-		var registration *storage.OAuthTokenRecord
-		// oauthUndecryptable is the coded error for a stored OAuth row the
-		// configured key cannot decrypt (Spec 123 FR-031), nil otherwise.
-		var oauthUndecryptable error
 		if serverStatus.Config != nil {
 			created = serverStatus.Config.Created
 			url = serverStatus.Config.URL
 			command = serverStatus.Config.Command
 			protocol = serverStatus.Config.Protocol
+		}
 
+		var oauthConfig map[string]interface{}
+		if serverStatus.Config != nil {
 			// Serialize OAuth config if present (explicit config)
 			if serverStatus.Config.OAuth != nil {
 				oauthConfig = map[string]interface{}{
@@ -3220,125 +3216,16 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 					oauthConfig["skip_issuer_validation"] = *skip
 				}
 			}
-
-			// GH #1172: a token record left behind by an earlier OAuth login
-			// is not evidence about a server that now authenticates with a
-			// static Authorization header — see StoredOAuthTokenInPlay.
-			tokenInPlay := r.StoredOAuthTokenInPlay(serverStatus.Name, serverStatus.Config)
-
-			// Check if server has valid OAuth token in storage
-			// IMPORTANT: This runs for ALL servers with a URL, including autodiscovery servers
-			// PersistentTokenStore uses serverKey (name + URL hash), not just server name
-			// We need to generate the same key format: "servername_hash16"
-			if shouldProbeStoredOAuthRow(url, r.storageManager != nil, tokenInPlay, callTimeOAuthRequired) {
-				r.logger.Debug("Checking OAuth token in storage",
-					zap.String("server", serverStatus.Name),
-					// #1158: the configured upstream URL routinely carries a
-					// `?token=` credential; the host and path stay readable.
-					zap.String("url", oauth.AuditRedaction.URLValue(url)),
-					zap.Bool("has_explicit_oauth_config", serverStatus.Config.OAuth != nil))
-
-				// Generate server key matching PersistentTokenStore format.
-				// The token is stored under the URL with references resolved, so
-				// prefer the manager's URL-matched resolved key (live or
-				// remembered for disabled servers when env/file references still
-				// match) over one built from the configured text (issues #2445, #2461, #2477).
-				// Reuse this key for refresh-health below so each server resolves at most once per list.
-				oauthServerKey = r.statusOAuthServerKey(serverStatus.Name, url)
-				serverKey := oauthServerKey
-
-				r.logger.Debug("Generated OAuth token lookup key",
-					zap.String("server", serverStatus.Name),
-					zap.String("server_key", serverKey))
-
-				token, err := r.storageManager.GetOAuthToken(serverKey)
-				r.logger.Debug("OAuth token lookup result",
-					zap.String("server", serverStatus.Name),
-					zap.String("server_key", serverKey),
-					zap.Bool("token_nil", token == nil),
-					zap.Error(err))
-
-				// Spec 123 FR-031: a row the configured key cannot decrypt is
-				// present but unusable. It identifies an OAuth server, it is
-				// not authenticated, and its reason goes to the health detail
-				// and the diagnostics code instead of a "log in" status.
-				if oauth.IsTokenUndecryptable(err) {
-					oauthUndecryptable = oauth.TokenUndecryptableError(serverStatus.Name, err)
-					if oauthConfig == nil {
-						oauthConfig = map[string]interface{}{"autodiscovery": true}
-					}
-					oauthStatus = string(oauth.OAuthStatusError)
-				} else if !tokenInPlay {
-					// Probed only for the undecryptable outcome (a call-time
-					// sign-in need on a static-header server): a readable
-					// leftover row is still not evidence about this server.
-				} else if err == nil && token != nil && token.AccessToken != "" {
-					authenticated = true
-					tokenExpiresAt = token.ExpiresAt
-					hasRefreshToken = token.RefreshToken != ""
-					registration = token
-					r.logger.Info("OAuth token found for server",
-						zap.String("server", serverStatus.Name),
-						zap.String("server_key", serverKey),
-						zap.Time("expires_at", token.ExpiresAt),
-						zap.Bool("has_refresh_token", hasRefreshToken))
-
-					// For autodiscovery servers (no explicit OAuth config), create minimal oauthConfig
-					if oauthConfig == nil {
-						oauthConfig = map[string]interface{}{
-							"autodiscovery": true,
-						}
-					}
-
-					// Add token expiration info to oauth config
-					if !token.ExpiresAt.IsZero() {
-						oauthConfig["token_expires_at"] = token.ExpiresAt.Format(time.RFC3339)
-						// Check if token is expired
-						isValid := time.Now().Before(token.ExpiresAt)
-						oauthConfig["token_valid"] = isValid
-						if isValid {
-							oauthStatus = string(oauth.OAuthStatusAuthenticated)
-						} else {
-							oauthStatus = string(oauth.OAuthStatusExpired)
-						}
-					} else {
-						// No expiration means token is valid indefinitely
-						oauthConfig["token_valid"] = true
-						oauthStatus = string(oauth.OAuthStatusAuthenticated)
-					}
-				} else {
-					// A DCR-only record still identifies an autodiscovered OAuth
-					// server, but is not evidence of a completed login.
-					if err == nil && token != nil && oauthConfig == nil {
-						oauthConfig = map[string]interface{}{"autodiscovery": true}
-					}
-					if err == nil && token != nil {
-						registration = token
-					}
-					// No access token - check if OAuth config exists to determine status
-					if oauthConfig != nil {
-						oauthStatus = string(oauth.OAuthStatusNone)
-					}
-				}
-			}
 		}
-
-		// Check for OAuth error in last_error - this indicates OAuth autodiscovery detected
-		// an OAuth-required server that has no token (user needs to authenticate)
-		if oauthStatus != string(oauth.OAuthStatusExpired) && serverStatus.LastError != "" {
-			if oauth.IsOAuthError(serverStatus.LastError) {
-				// If we have no oauthConfig yet, this is an autodiscovery server that needs OAuth
-				if oauthConfig == nil {
-					oauthConfig = map[string]interface{}{
-						"autodiscovery": true,
-					}
-					// Set status to "none" - user hasn't authenticated yet
-					oauthStatus = string(oauth.OAuthStatusNone)
-				} else {
-					// Has config but error - token might be invalid
-					oauthStatus = string(oauth.OAuthStatusError)
-				}
+		// An autodiscovery server has no configured block.
+		if oauthConfig == nil && facts.oauthRequired {
+			oauthConfig = map[string]interface{}{"autodiscovery": true}
+		}
+		if facts.authenticated {
+			if !facts.tokenExpiresAt.IsZero() {
+				oauthConfig["token_expires_at"] = facts.tokenExpiresAt.Format(time.RFC3339)
 			}
+			oauthConfig["token_valid"] = facts.tokenValid
 		}
 
 		// Read-only OAuth state next to the configured block: the client a
@@ -3353,29 +3240,12 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 				oauthConfig["registered_client_id"] = registration.ClientID
 				oauthConfig["registered_redirect_uri"] = registration.RedirectURI
 			}
-			if hasRefreshToken {
+			if facts.hasRefreshToken {
 				oauthConfig["has_refresh_token"] = true
 			}
 			if d := lastOAuthDiscovery(serverStatus.Config); d != nil {
 				oauthConfig["discovery"] = d
 			}
-		}
-
-		// Audit F12: mcp-go's streamable-HTTP transport wraps a send failure with
-		// the same "failed to send request" text at two nesting levels, so the
-		// error the UI shows repeats itself. Collapse adjacent duplicate wrappers
-		// once, here, so every consumer (Web UI, tray, CLI) gets the clean chain.
-		lastError := stringutil.CollapseRepeatedErrorWrappers(serverStatus.LastError)
-
-		// #1064: a quarantined server's tools are not available to an agent --
-		// every dispatch is refused and the search index is purged (#1061) --
-		// but the stale pre-quarantine count survives in the StateView because
-		// the supervisor re-sticks it on reconcile and AddServer re-dials the
-		// server for inspection. Zero it here, at the wire boundary, so every
-		// consumer of this projection agrees with the index.
-		availableToolCount := serverStatus.ToolCount
-		if serverStatus.Quarantined {
-			availableToolCount = 0
 		}
 
 		serverMap := map[string]interface{}{
@@ -3389,14 +3259,14 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			"created":         created,
 			"connected":       connected,
 			"connecting":      connecting,
-			"tool_count":      availableToolCount,
-			"last_error":      lastError,
+			"tool_count":      facts.availableToolCount,
+			"last_error":      facts.lastError,
 			"status":          status,
 			"should_retry":    false,
 			"retry_count":     serverStatus.RetryCount,
 			"last_retry_time": nil,
 			"oauth":           oauthConfig,
-			"authenticated":   authenticated,
+			"authenticated":   facts.authenticated,
 		}
 
 		// Expose config fields the UI needs for edit mode (args, working
@@ -3558,90 +3428,15 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		}
 
 		// Add OAuth status fields if available
-		if oauthStatus != "" {
-			serverMap["oauth_status"] = oauthStatus
+		if facts.oauthStatus != "" {
+			serverMap["oauth_status"] = facts.oauthStatus
 		}
-		if !tokenExpiresAt.IsZero() {
-			serverMap["token_expires_at"] = tokenExpiresAt
-		}
-
-		// Add user_logged_out flag from managed client
-		// This indicates if the user explicitly logged out, which prevents auto-reconnection
-		var userLoggedOut bool
-		var signInURL, signInMessage string
-		// MCP-2084: call-time OAuth requirement — set when an anonymously-connected
-		// server rejected a tools/call with "authorization required". Drives a
-		// proactive Sign-in CTA even though the server looks connected.
-		// (callTimeOAuthRequired was read once at the top of this iteration.)
-		if r.upstreamManager != nil {
-			if client, exists := r.upstreamManager.GetClient(serverStatus.Name); exists && client != nil {
-				userLoggedOut = client.IsUserLoggedOut()
-				signInURL, signInMessage = client.PendingURLSignIn()
-			}
-		}
-		serverMap["user_logged_out"] = userLoggedOut
-
-		// Calculate unified health status
-		healthConfig := health.DefaultHealthConfig()
-		if oauthExpiryWarningHours > 0 {
-			healthConfig.ExpiryWarningDuration = time.Duration(oauthExpiryWarningHours * float64(time.Hour))
+		if !facts.tokenExpiresAt.IsZero() {
+			serverMap["token_expires_at"] = facts.tokenExpiresAt
 		}
 
-		healthInput := health.HealthCalculatorInput{
-			Name:        serverStatus.Name,
-			Enabled:     serverStatus.Enabled,
-			Quarantined: serverStatus.Quarantined,
-			State:       serverStatus.State,
-			Connected:   connected,
-			LastError:   lastError,
-			// Only a URL-addressed server has an endpoint the user can edit; a
-			// stdio server's own network failures must not offer "Edit URL".
-			HasEndpointURL:        url != "",
-			OAuthRequired:         oauthConfig != nil,
-			OAuthStatus:           oauthStatus,
-			HasRefreshToken:       hasRefreshToken,
-			UserLoggedOut:         userLoggedOut,
-			CallTimeOAuthRequired: callTimeOAuthRequired,
-			SignInURL:             signInURL,
-			SignInMessage:         signInMessage,
-			ToolCount:             availableToolCount,
-			MissingSecret:         health.ExtractMissingSecret(lastError),
-			OAuthConfigErr:        health.ExtractOAuthConfigError(lastError),
-			// GH #1145: a permanently parked server must not render as a
-			// generic "Connection error" that looks like it is still retrying.
-			RetryStopped:       serverStatus.RetryStopped,
-			RetryStoppedCode:   serverStatus.RetryStoppedCode,
-			RetryStoppedReason: serverStatus.RetryStoppedReason,
-			RetryCount:         serverStatus.RetryCount,
-		}
-		healthInput.NetworkFailure, healthInput.NetworkGaveUp, healthInput.NextRetryAt = r.NetworkRetryState(serverStatus.Name)
-		if oauthUndecryptable != nil {
-			healthInput.OAuthTokenUndecryptable = oauth.TokenUndecryptableDetail(oauthUndecryptable)
-		}
-		// Spec 113-d: rolling tool-call failure rate (same source at all sites).
-		if r.upstreamManager != nil {
-			healthInput.CallsInWindow, healthInput.CallFailuresInWindow, healthInput.DominantCallFailureKind =
-				r.upstreamManager.CallStats(serverStatus.Name)
-		}
-		if !tokenExpiresAt.IsZero() {
-			healthInput.TokenExpiresAt = &tokenExpiresAt
-		}
-
-		// T032: Wire refresh state into health calculation (Spec 023)
-		if refreshState := r.healthRefreshStateWithKey(serverStatus.Name, serverStatus.Config, oauthServerKey); refreshState != nil {
-			healthInput.RefreshState = health.RefreshState(refreshState.State)
-			healthInput.RefreshRetryCount = refreshState.RetryCount
-			healthInput.RefreshLastError = refreshState.LastError
-			healthInput.RefreshNextAttempt = refreshState.NextAttempt
-		}
-
-		if r.upstreamManager != nil {
-			if w := r.upstreamManager.ServiceWait(serverStatus.Name); w != nil {
-				healthInput.WaitingForService, healthInput.ServiceWaitDetail, healthInput.ServiceWaitProblem = w.Service, w.Detail, w.Problem
-			}
-		}
-
-		healthStatus := health.CalculateHealth(healthInput, healthConfig)
+		serverMap["user_logged_out"] = facts.userLoggedOut
+		healthStatus := facts.health
 		serverMap["health"] = healthStatus
 		// Spec 123 FR-031: a connected server whose sign-in need met the
 		// undecryptable row reports the same diagnostic a disconnected one does
