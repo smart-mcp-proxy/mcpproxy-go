@@ -229,9 +229,12 @@ func runDoctorClientMode(ctx context.Context, client *cliclient.Client, logger *
 		if !doctorMachineOutput() {
 			return err
 		}
-		// A socket file left by a crash is found without being asked.
+		// A socket file left by a crash is found without being asked. The probe
+		// has its own deadline: slow diagnostics have used up that of ctx.
+		probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), daemonProbeTimeout)
+		defer cancel()
 		state := "Running"
-		if _, isDaemon, probeErr := client.Probe(ctx); probeErr != nil || !isDaemon {
+		if _, isDaemon, probeErr := client.Probe(probeCtx); probeErr != nil || !isDaemon {
 			state = "Not running"
 		}
 		out := map[string]interface{}{"state": state, "error": redactDoctorString(err.Error())}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 	"gopkg.in/yaml.v3"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
@@ -339,6 +340,27 @@ func TestDoctor_FailureMasksTheKeyOfTheEnvironment(t *testing.T) {
 	out, _, _ := runDoctorCLI(t, "json")
 	assert.Equal(t, "Running", parseObject(t, out)["state"])
 	assert.NotContains(t, out, routingTestKey)
+}
+
+// Diagnostics that outlast doctor's deadline come from a daemon that runs.
+func TestDoctor_SlowDiagnosticsAreNoMissingDaemon(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(reqcontext.RequestIDHeader, "r1")
+		if r.URL.Path == "/api/v1/diagnostics" {
+			<-r.Context().Done()
+			return
+		}
+		fmt.Fprint(w, `{"success":true,"data":{"running":true}}`)
+	}))
+	t.Cleanup(srv.Close)
+	prev := doctorOutput
+	doctorOutput = "json"
+	t.Cleanup(func() { doctorOutput = prev })
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	client := cliclient.NewClientWithAPIKey(srv.URL, routingTestKey, nil)
+	out, _ := captureStd(func() { assert.Error(t, runDoctorClientMode(ctx, client, zap.NewNop(), nil)) })
+	assert.Equal(t, "Running", parseObject(t, out)["state"])
 }
 
 func TestDoctor_AStaleSocketIsNoRunningDaemon(t *testing.T) {
