@@ -98,17 +98,6 @@ type nativeSkillsRequest struct {
 	raw []byte // the whole body, as received
 }
 
-// parseNativeSkillsRequest returns the request when body is one JSON-RPC
-// request (not a notification, not a batch) for one of the three methods.
-// A body that repeats a member at the top level or directly in params is
-// left to the transport: the SDK decodes repeats into struct fields (merging
-// a repeated "params", stopping at a malformed "_meta" even when a later one
-// is valid), while a raw read keeps only the last, so the two could disagree
-// on the request's protocol era or params.
-func parseNativeSkillsRequest(body []byte) (*nativeSkillsRequest, bool) {
-	return parseGatedRequest(body, isNativeSkillsMethod)
-}
-
 func isNativeSkillsMethod(method string) bool {
 	switch method {
 	case nativeMethodList, nativeMethodGet, nativeMethodRead:
@@ -118,7 +107,13 @@ func isNativeSkillsMethod(method string) bool {
 	}
 }
 
-// parseGatedRequest is parseNativeSkillsRequest for the methods wanted says.
+// parseGatedRequest returns the request when body is one JSON-RPC
+// request (not a notification, not a batch) for a method wanted accepts.
+// A body that repeats a member at the top level or directly in params is
+// left to the transport: the SDK decodes repeats into struct fields (merging
+// a repeated "params", stopping at a malformed "_meta" even when a later one
+// is valid), while a raw read keeps only the last, so the two could disagree
+// on the request's protocol era or params.
 func parseGatedRequest(body []byte, wanted func(method string) bool) (*nativeSkillsRequest, bool) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' || hasRepeatedTopLevelMember(trimmed) {
@@ -233,7 +228,7 @@ func probeBody(body []byte, method mcp.MCPMethod) ([]byte, error) {
 		return nil, err
 	}
 	// Members are matched as encoding/json matches them (no name repeats,
-	// case-insensitively: parseNativeSkillsRequest refused any repeat).
+	// case-insensitively: parseGatedRequest refused any repeat).
 	var params json.RawMessage
 	for k, raw := range obj {
 		switch {
