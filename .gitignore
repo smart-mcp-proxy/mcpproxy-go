@@ -167,6 +167,8 @@ scripts/demo/node_modules
 
 # Transient work artifacts (brainstorm logs, editor backups)
 *.bak
+# BSD sed -i -E leaves <file>-E behind
+*.go-E
 **/execution_log.md
 
 # Subagent-driven-development scratch workspace (ledger, briefs, review packages)
