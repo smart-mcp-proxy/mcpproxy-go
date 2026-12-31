@@ -216,10 +216,12 @@ func scrubJSONCopy[T any](v T, out headerfwd.Snapshot, fallback T) T {
 }
 
 // scrubSplitValues masks forwarded values that are split between the records
-// of a read_cache page: text chunks are cut at fixed offsets. Records that are
-// not all strings are elements of a list, never cuts of one text. page itself
-// is not changed.
+// of a read_cache page: text chunks are cut at fixed offsets. The records of
+// any other page stand on their own. page itself is not changed.
 func scrubSplitValues(page *cache.ReadCacheResponse, out headerfwd.Snapshot) *cache.ReadCacheResponse {
+	if page.Meta.RecordPath != cache.TextChunksRecordPath {
+		return page
+	}
 	chunks := make([]string, len(page.Records))
 	for i, r := range page.Records {
 		chunk, ok := r.(string)

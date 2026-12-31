@@ -111,3 +111,37 @@ func TestScrubChunks(t *testing.T) {
 		t.Errorf("got %q for no chunks", got)
 	}
 }
+
+// Matches are found in the uncut text, before anything is masked.
+func TestScrubChunks_OverlapsAndShortValues(t *testing.T) {
+	for name, tc := range map[string]struct {
+		headers map[string]string
+		chunks  []string
+		gone    []string
+	}{
+		"overlapping matches": {
+			map[string]string{"X-Token": "abcdSECRET-abcd"},
+			[]string{"abcdSECRET-abcd", "SECRET-abcd rest"}, []string{"SECRET"},
+		},
+		"short value behind its name": {
+			map[string]string{"X-Pin": "123"},
+			[]string{"X-Pin: 1", "23 rest"}, []string{"1", "23"},
+		},
+		"name that is a value itself": {
+			map[string]string{"X-Field": "X-Pin", "X-Pin": "123"},
+			[]string{"X-Pin: 123 rest", " more"}, []string{"123"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := strings.Join(ScrubChunks(tc.chunks, newSnapshot(tc.headers)), "|")
+			for _, g := range tc.gone {
+				if strings.Contains(got, g) {
+					t.Errorf("%q still has %q", got, g)
+				}
+			}
+			if !strings.Contains(got, " rest") {
+				t.Errorf("text behind the value is gone: %q", got)
+			}
+		})
+	}
+}

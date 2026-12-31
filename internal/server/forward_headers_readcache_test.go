@@ -165,3 +165,13 @@ func TestReadCache_ActivityCopyOfSplitValueIsScrubbed(t *testing.T) {
 		assert.True(t, strings.HasPrefix(page.Records[len(page.Records)-1].(string), tail), "the page itself is unchanged")
 	}
 }
+
+// The strings of a list are records of their own, not cuts of one text.
+func TestReadCache_ActivityCopyKeepsUnrelatedStringRecords(t *testing.T) {
+	out, ok := headerfwd.SnapshotFrom(edgeCtxWith(t, "tenant-secret-42"))
+	require.True(t, ok)
+	page := &cache.ReadCacheResponse{Records: []interface{}{"tenant", "-secret-42"}}
+	rec, err := json.Marshal(scrubResultForRecord(page, out))
+	require.NoError(t, err)
+	assert.Contains(t, string(rec), `["tenant","-secret-42"]`)
+}

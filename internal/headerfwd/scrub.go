@@ -101,8 +101,19 @@ func ScrubChunks(chunks []string, s Snapshot) []string {
 		}
 	}
 	for n, name := range names {
+		// Name-anchored forms first, as in Scrub: they catch short values.
+		qn := regexp.QuoteMeta(name)
+		for _, v := range uniq(s.h[name], jsonEscaped(s.h[name])) {
+			if v == "" {
+				continue
+			}
+			re := regexp.MustCompile(`(?i)(?:"` + qn + `"|` + qn + `)\s*[:=]\s*"?(` + regexp.QuoteMeta(v) + `)`)
+			for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+				mark(n, m[2], m[3])
+			}
+		}
 		if len(s.h[name]) < 4 {
-			continue // as in Scrub: too short to tell from ordinary text
+			continue // too short to tell from ordinary text
 		}
 		for _, v := range uniq(s.h[name], jsonEscaped(s.h[name])) {
 			for from := 0; ; {
@@ -111,7 +122,7 @@ func ScrubChunks(chunks []string, s Snapshot) []string {
 					break
 				}
 				mark(n, from+i, from+i+len(v))
-				from += i + len(v)
+				from += i + 1 // matches can overlap
 			}
 			if len(text) >= minTruncatedPrefix && len(text) < len(v) && strings.Contains(v, text) {
 				mark(n, 0, len(text))
