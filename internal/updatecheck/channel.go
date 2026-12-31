@@ -177,9 +177,9 @@ func (d *channelDetector) detect() string {
 
 	// (2) macOS DMG install, ahead of the container signals: a variable in the
 	// user's environment must not hide it, and the CLI (insideAppBundle in
-	// cmd/mcpproxy) reports dmg for these paths too. Three shapes, because the
-	// tray stages the bundled core out of the app bundle before running it
-	// (cmd/mcpproxy-tray stageBundledCore):
+	// cmd/mcpproxy) reports dmg for MCPProxy.app and the staged core. Three
+	// shapes, because the tray stages the bundled core out of the app bundle
+	// before running it (cmd/mcpproxy-tray ensureManagedCoreBinary):
 	//   - .app/Contents/MacOS       — the tray itself / direct bundle exec
 	//   - .app/Contents/Resources/bin — the bundled core run in place
 	//   - ~/Library/Application Support/mcpproxy/bin/mcpproxy — the staged

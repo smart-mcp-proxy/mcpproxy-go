@@ -494,6 +494,7 @@ func TestDetectChannel_ContainerSignals(t *testing.T) {
 // nothing: `mcpproxy update` reports dmg from the path, and the daemon must agree.
 func TestDetectChannel_DMGBeatsContainerEnv(t *testing.T) {
 	for _, path := range []string{
+		"/Applications/mcpproxy.app/Contents/MacOS/mcpproxy",
 		"/Applications/mcpproxy.app/Contents/Resources/bin/mcpproxy",
 		"/Users/u/Library/Application Support/mcpproxy/bin/mcpproxy",
 	} {

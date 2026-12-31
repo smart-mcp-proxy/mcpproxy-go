@@ -76,7 +76,7 @@ func GuidanceLine(channel, releaseURL string) string {
 	case ChannelDocker:
 		// No command: how an image is pulled belongs to the deployment. Both
 		// editions are named because the caller may only know the channel.
-		return fmt.Sprintf("Pull the newer image (ghcr.io/smart-mcp-proxy/mcpproxy-personal or ghcr.io/smart-mcp-proxy/mcpproxy-server) or rebuild your own, then recreate the container (see %s)", target)
+		return fmt.Sprintf("Pull the newer image (stable releases: ghcr.io/smart-mcp-proxy/mcpproxy-personal or ghcr.io/smart-mcp-proxy/mcpproxy-server) or rebuild your own (see %s)", target)
 	default: // tarball, unknown, prerelease-suppressed command channels, anything unrecognized
 		return fmt.Sprintf("Download the latest release from %s", target)
 	}

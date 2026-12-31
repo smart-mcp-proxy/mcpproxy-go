@@ -266,7 +266,7 @@ writability is not ownership.
 | `go-install` | `go install github.com/smart-mcp-proxy/mcpproxy-go/cmd/mcpproxy@latest` | — |
 | `dmg` | — | Download the latest DMG (release page is deep-linked) |
 | `windows-installer` | — | Download the latest Windows installer |
-| `docker` | — | Pull the newer image (`ghcr.io/smart-mcp-proxy/mcpproxy-personal` or `ghcr.io/smart-mcp-proxy/mcpproxy-server`) or rebuild your own, then recreate the container |
+| `docker` | — | Pull the newer image (stable releases: `ghcr.io/smart-mcp-proxy/mcpproxy-personal` or `ghcr.io/smart-mcp-proxy/mcpproxy-server`) or rebuild your own |
 | `tarball` | `mcpproxy update` | — |
 | `unknown` | — | Download the latest release from the releases page |
 
