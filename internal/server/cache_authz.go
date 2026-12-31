@@ -15,6 +15,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cache"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/headerfwd"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 )
 
 // cacheAuthorization derives the authorization a request acts under, in the
@@ -169,13 +170,20 @@ type producerCacheStore struct {
 	// of that set so it is redeemable only by a request that forwards the same.
 	fwdDigest string
 	fwdServer string
+	// page is the entry's provenance (Spec 137 FR-013b).
+	page *cache.PageInfo
 }
 
 func (s producerCacheStore) Store(key, toolName string, args map[string]interface{}, content, recordPath string, totalRecords int) error {
-	if s.fwdDigest != "" {
-		return s.store.StoreAsForwarded(key, toolName, args, content, recordPath, totalRecords, s.producer, s.fwdDigest, s.fwdServer)
+	return s.store.StorePage(key, toolName, args, content, recordPath, totalRecords, s.producer, s.fwdDigest, s.fwdServer, s.page)
+}
+
+// cacheListingStoreAs is cacheStoreAs for a retrieve_tools listing.
+func (p *MCPProxyServer) cacheListingStoreAs(producer cache.Authorization, page *cache.PageInfo) CacheStore {
+	if p.cacheManager == nil {
+		return nil
 	}
-	return s.store.StoreAs(key, toolName, args, content, recordPath, totalRecords, s.producer)
+	return producerCacheStore{store: p.cacheManager, producer: producer, page: page}
 }
 
 // cacheStoreAs returns the CacheStore a handler must write truncated payloads
@@ -189,7 +197,7 @@ func (p *MCPProxyServer) cacheStoreAs(producer cache.Authorization) CacheStore {
 	if p.cacheManager == nil {
 		return nil
 	}
-	return producerCacheStore{store: p.cacheManager, producer: producer}
+	return producerCacheStore{store: p.cacheManager, producer: producer, page: &cache.PageInfo{Type: toollisting.PageToolResult}}
 }
 
 // cacheStoreAsForwarded is cacheStoreAs for a result produced by a call that
@@ -201,7 +209,7 @@ func (p *MCPProxyServer) cacheStoreAsForwarded(producer cache.Authorization, out
 	if p.cacheManager == nil {
 		return nil
 	}
-	return producerCacheStore{store: p.cacheManager, producer: producer, fwdDigest: headerfwd.Digest(out), fwdServer: server}
+	return producerCacheStore{store: p.cacheManager, producer: producer, fwdDigest: headerfwd.Digest(out), fwdServer: server, page: &cache.PageInfo{Type: toollisting.PageToolResult}}
 }
 
 // cacheStoreAsChildPage is cacheStoreAs for a recursively re-truncated
@@ -215,6 +223,7 @@ func (p *MCPProxyServer) cacheStoreAsChildPage(producer cache.Authorization, par
 	s := producerCacheStore{store: p.cacheManager, producer: producer}
 	if parent != nil {
 		s.fwdDigest, s.fwdServer = parent.ForwardedDigest, parent.ForwardedServer
+		s.page = parent.Page
 	}
 	return s
 }

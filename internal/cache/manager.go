@@ -146,14 +146,14 @@ var lastKeyNano atomic.Int64
 // tests that seed pre-feature records; production callers stamp the producer
 // via StoreAs.
 func (m *Manager) Store(key, toolName string, args map[string]interface{}, content, recordPath string, totalRecords int) error {
-	return m.storeRecord(key, toolName, args, content, recordPath, totalRecords, nil, "", "")
+	return m.storeRecord(key, toolName, args, content, recordPath, totalRecords, nil, "", "", nil)
 }
 
 // StoreAs saves a tool response to cache stamped with the authorization it was
 // produced under and the current RecordVersion. GetRecordsAs refuses readers
 // that could not have produced it.
 func (m *Manager) StoreAs(key, toolName string, args map[string]interface{}, content, recordPath string, totalRecords int, producer Authorization) error {
-	return m.storeRecord(key, toolName, args, content, recordPath, totalRecords, &producer, "", "")
+	return m.storeRecord(key, toolName, args, content, recordPath, totalRecords, &producer, "", "", nil)
 }
 
 // StoreAsForwarded is StoreAs for a result produced by a call that forwarded
@@ -161,11 +161,18 @@ func (m *Manager) StoreAs(key, toolName string, args map[string]interface{}, con
 // forwardedDigest (Digest of the forwarded set) and forwardedServer (the
 // upstream it went to). Empty digest is equivalent to StoreAs.
 func (m *Manager) StoreAsForwarded(key, toolName string, args map[string]interface{}, content, recordPath string, totalRecords int, producer Authorization, forwardedDigest, forwardedServer string) error {
-	return m.storeRecord(key, toolName, args, content, recordPath, totalRecords, &producer, forwardedDigest, forwardedServer)
+	return m.StorePage(key, toolName, args, content, recordPath, totalRecords, producer, forwardedDigest, forwardedServer, nil)
 }
 
-func (m *Manager) storeRecord(key, toolName string, args map[string]interface{}, content, recordPath string, totalRecords int, producer *Authorization, forwardedDigest, forwardedServer string) error {
+// StorePage is StoreAsForwarded for a payload read_cache may page, with its
+// provenance (Spec 137 FR-013b).
+func (m *Manager) StorePage(key, toolName string, args map[string]interface{}, content, recordPath string, totalRecords int, producer Authorization, forwardedDigest, forwardedServer string, page *PageInfo) error {
+	return m.storeRecord(key, toolName, args, content, recordPath, totalRecords, &producer, forwardedDigest, forwardedServer, page)
+}
+
+func (m *Manager) storeRecord(key, toolName string, args map[string]interface{}, content, recordPath string, totalRecords int, producer *Authorization, forwardedDigest, forwardedServer string, page *PageInfo) error {
 	record := &Record{
+		Page:            page,
 		Producer:        producer,
 		ForwardedDigest: forwardedDigest,
 		ForwardedServer: forwardedServer,
@@ -543,6 +550,7 @@ func (m *Manager) getRecords(key string, offset, limit int, guard func(header re
 		Producer:        record.Producer,
 		ForwardedDigest: record.ForwardedDigest,
 		ForwardedServer: record.ForwardedServer,
+		Page:            record.Page,
 		Meta: Meta{
 			Key:          key,
 			TotalRecords: totalRecords,
