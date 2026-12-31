@@ -290,14 +290,13 @@ func revocationEndpoint(env Env, serverConfig *config.ServerConfig, logger *zap.
 	ov := overridesFromConfig(serverConfig)
 	var doc *asMetadataDoc
 	if ov.metadataURL != "" {
-		d, err := cachedASMetadataDoc(globalDiscoveryCache, serverConfig.URL, ov, ov.metadataURL, func() ([]byte, error) {
-			return httpFetchRaw(env, ov.metadataURL, 5*time.Second)
-		})
+		d, err := configuredMetadataDoc(env, serverConfig, ov, 5*time.Second)
 		if err == nil {
 			doc = d
 		}
 	} else if serverConfig.URL != "" {
-		_, doc = preflightMetadataURL(env, serverConfig, ov, logger)
+		// A refused document leaves doc nil: no token goes to an endpoint it names.
+		_, doc, _, _ = preflightMetadataURL(env, serverConfig, ov, logger)
 	}
 	if doc == nil || doc.meta == nil {
 		return "", nil, false
