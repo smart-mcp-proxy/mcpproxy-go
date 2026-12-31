@@ -17,6 +17,8 @@ func TestWithoutStoredTitles(t *testing.T) {
 	const marker = "UNREVIEWED"
 	for name, row := range map[string]*storage.ActivityRecord{
 		"listing": {Type: storage.ActivityTypeInternalToolCall, ToolName: "retrieve_tools", Response: `{"tools":[{"title":"UNREVIEWED"}]}`},
+		"failed scan call": {Type: storage.ActivityTypeInternalToolCall, ToolName: "quarantine_security", ErrorMessage: marker,
+			Arguments: map[string]interface{}{"operation": "scan_server"}},
 		"scan": {Type: storage.ActivityTypeSecurityScan, ErrorMessage: "stderr " + marker,
 			Metadata: map[string]interface{}{"findings_summary": map[string]interface{}{marker: float64(1)}}},
 	} {

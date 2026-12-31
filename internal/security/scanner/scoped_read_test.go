@@ -264,6 +264,8 @@ func TestScanOutcomeForScopedReader(t *testing.T) {
 
 	_, msg = ScanOutcomeForScopedReader(map[string]interface{}{"input_title_free": true}, "kept")
 	assert.Equal(t, "kept", msg)
+	got, _ = ScanOutcomeForScopedReader(map[string]interface{}{"findings_summary": map[string]int(nil)}, "x")
+	assert.Nil(t, got["findings_summary"], "a missing rollup is not turned into an empty one")
 	_, msg = ScanOutcomeForScopedReader(nil, "")
 	assert.Empty(t, msg, "no error is not turned into one")
 }

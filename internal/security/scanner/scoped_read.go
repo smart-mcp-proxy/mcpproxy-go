@@ -24,8 +24,10 @@ func titleFreeToolDefinitions(tools []map[string]interface{}) []map[string]inter
 	out := make([]map[string]interface{}, len(tools))
 	for i, tool := range tools {
 		out[i] = withoutTitleKey(tool)
-		if a, ok := out[i]["annotations"]; ok && a != nil {
-			out[i]["annotations"] = titleFreeAnnotations(a)
+		for k, v := range out[i] {
+			if strings.EqualFold(k, "annotations") && v != nil {
+				out[i][k] = titleFreeAnnotations(v)
+			}
 		}
 	}
 	return out
@@ -251,9 +253,9 @@ func withheldError(text string, inputTitleFree bool) string {
 func ScanOutcomeForScopedReader(metadata map[string]interface{}, errText string) (map[string]interface{}, string) {
 	titleFree, _ := metadata["input_title_free"].(bool)
 	errText = withheldError(errText, titleFree)
-	raw, ok := metadata["findings_summary"]
-	if !ok || raw == nil {
-		return metadata, errText
+	raw := metadata["findings_summary"]
+	if m, ok := raw.(map[string]int); raw == nil || (ok && m == nil) {
+		return metadata, errText // no rollup, which is not an empty one
 	}
 	out := maps.Clone(metadata)
 	counts := map[string]int{}

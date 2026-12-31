@@ -23,11 +23,25 @@ func activityWithoutTitles(stored *storage.ActivityRecord, record *contracts.Act
 	switch stored.Type {
 	case storage.ActivityTypeInternalToolCall:
 		record.Response = toollisting.StoredBuiltinBody(stored.ToolName, builtinOperation(stored.Arguments), record.Response)
+		record.ErrorMessage = errorTextForScopedCaller(stored, record.ErrorMessage)
 	case storage.ActivityTypeToolQuarantineChange:
 		record.Metadata = toollisting.MetadataWithoutTitles(record.Metadata)
 	case storage.ActivityTypeSecurityScan:
 		record.Metadata, record.ErrorMessage = scanner.ScanOutcomeForScopedReader(record.Metadata, record.ErrorMessage)
 	}
+}
+
+// errorTextForScopedCaller is text, the error text of the row stored as a
+// reader is about to get it, as a scoped caller reads it: for the projections
+// above and for the CSV export, which prints the stored row (Spec 137 FR-020a).
+func errorTextForScopedCaller(stored *storage.ActivityRecord, text string) string {
+	switch stored.Type {
+	case storage.ActivityTypeInternalToolCall:
+		return toollisting.StoredBuiltinError(stored.ToolName, builtinOperation(stored.Arguments), text, stored.ErrorClass == "proxy_policy")
+	case storage.ActivityTypeSecurityScan:
+		_, text = scanner.ScanOutcomeForScopedReader(stored.Metadata, text)
+	}
+	return text
 }
 
 func builtinOperation(arguments map[string]interface{}) string {
@@ -77,6 +91,14 @@ func renderStoredTitlesForCaller(ctx context.Context, eventType internalRuntime.
 			}
 		}
 	case internalRuntime.EventTypeActivityInternalToolCall:
+		if text, _ := payload["error_message"].(string); text != "" {
+			tool, _ := payload["internal_tool_name"].(string)
+			arguments, _ := payload["arguments"].(map[string]interface{})
+			if projected := toollisting.StoredBuiltinError(tool, builtinOperation(arguments), text, false); projected != text {
+				payload = maps.Clone(payload)
+				payload["error_message"] = projected
+			}
+		}
 		key = "response"
 		response := payload[key]
 		if response == nil {

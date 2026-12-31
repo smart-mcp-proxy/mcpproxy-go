@@ -243,6 +243,7 @@ func withoutStoredTitles(c *storage.ActivityRecord) {
 	case storage.ActivityTypeInternalToolCall:
 		operation, _ := c.Arguments["operation"].(string)
 		c.Response = toollisting.StoredBuiltinBody(c.ToolName, operation, c.Response)
+		c.ErrorMessage = toollisting.StoredBuiltinError(c.ToolName, operation, c.ErrorMessage, c.ErrorClass == "proxy_policy")
 	case storage.ActivityTypeToolQuarantineChange:
 		c.Metadata = toollisting.MetadataWithoutTitles(c.Metadata)
 	case storage.ActivityTypeSecurityScan:

@@ -134,3 +134,49 @@ func TestServerRows_ScopedCallerGetsNoScannerErrorText(t *testing.T) {
 	}
 	assert.Equal(t, marker, row.SecurityScan.DeepScan.ScannersFailed[0].Reason, "the shared summary is not modified")
 }
+
+// The error text of a row has its own column and field, beside the body.
+func TestScanErrors_ScopedCaller(t *testing.T) {
+	const marker = "UNREVIEWED"
+	call := func(errorClass string) *storage.ActivityRecord {
+		return &storage.ActivityRecord{Type: storage.ActivityTypeInternalToolCall, ToolName: "quarantine_security", ServerName: "alpha",
+			Arguments: map[string]interface{}{"operation": "scan_server"}, Status: "error", ErrorMessage: marker, ErrorClass: errorClass}
+	}
+	scan := &storage.ActivityRecord{Type: storage.ActivityTypeSecurityScan, ServerName: "alpha", ErrorMessage: marker}
+	scoped := agentCtxFor("a", "p")
+	for name, tc := range map[string]struct {
+		row     *storage.ActivityRecord
+		visible bool
+	}{
+		"failed scan call": {call(""), false},
+		"own refusal":      {call("proxy_policy"), true},
+		"scan row":         {scan, false},
+	} {
+		record := storageToContractActivity(tc.row)
+		redactForeignIdentity(scoped, tc.row, &record)
+		assert.Equal(t, tc.visible, record.ErrorMessage == marker, name)
+	}
+
+	masked := storageToContractActivity(call("proxy_policy"))
+	masked.ErrorMessage = "***"
+	redactForeignIdentity(scoped, call("proxy_policy"), &masked)
+	assert.Equal(t, "***", masked.ErrorMessage, "the stored text does not come back over a masked one")
+
+	ctrl := &scopeParamsController{records: []*storage.ActivityRecord{call(""), scan}}
+	agent, token := scopedAgentServer(t, ctrl, []string{"alpha"})
+	for _, format := range []string{"csv", "json"} {
+		path := "/api/v1/activity/export?format=" + format
+		got := scopeGet(t, agent, path, token).Body.String()
+		assert.NotContains(t, got, marker, format)
+		assert.Contains(t, got, scanner.WithheldScannerError, format)
+		assert.Contains(t, got, "quarantine_security", format)
+		assert.Contains(t, scopeGet(t, scopeParamsAdminServer(t, ctrl), path, scopeAdminAPIKey).Body.String(), marker, format)
+	}
+
+	evt := internalRuntime.Event{Type: internalRuntime.EventTypeActivityInternalToolCall, Payload: map[string]interface{}{
+		"target_server": "alpha", "internal_tool_name": "quarantine_security", "error_message": marker, "arguments": map[string]interface{}{"operation": "scan_server"}}}
+	srv := &Server{}
+	assert.NotEqual(t, marker, srv.renderEventPayloadForCaller(scoped, evt)["error_message"])
+	assert.Equal(t, marker, evt.Payload["error_message"], "the shared payload is not modified")
+	assert.Equal(t, marker, srv.renderEventPayloadForCaller(context.Background(), evt)["error_message"])
+}
