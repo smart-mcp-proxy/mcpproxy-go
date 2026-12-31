@@ -368,12 +368,18 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 		// serve flag or MCPPROXY_* env override on the pending field,
 		// PersistableConfig takes that field from the file, so mcpproxy's own
 		// restart-required save matches memory too and must stay suppressed.
-		if pending := r.pendingAwareDiskConfig(snapCfg); holdsMemory && pending != nil {
+		//
+		// A file that holds the running config plus the pending change is
+		// already loaded: reading it again would only reconnect every server.
+		alreadyPending := false
+		if pending := r.pendingAwareDiskConfig(snapCfg); pending != nil {
 			withPending, perr := json.Marshal(config.PersistableConfig(pending, absPath))
-			cancelsPending = perr == nil && !config.FileHoldsConfig(trimmedDisk, withPending)
+			holdsPending := perr == nil && config.FileHoldsConfig(trimmedDisk, withPending)
+			cancelsPending = holdsMemory && perr == nil && !holdsPending
+			alreadyPending = holdsPending && !config.FileEditsRestoredFields(trimmedDisk, pending)
 		}
-		if holdsMemory && !cancelsPending {
-			// The file now matches memory. If that content matches none of
+		if alreadyPending || holdsMemory && !cancelsPending {
+			// The file matches memory. If that content matches none of
 			// the recorded self-writes, the file has moved past our saves —
 			// drop the stale markers so a later external re-write of those
 			// old self-saved bytes still reloads.
