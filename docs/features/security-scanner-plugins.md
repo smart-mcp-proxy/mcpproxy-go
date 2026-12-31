@@ -221,7 +221,9 @@ built-in scanner's text. Administrators read everything as written.
 A scan started with `"dry_run": true` is history only. It analyses the tool
 definitions MCPProxy already stored and never connects, restarts or lists the
 server. It does not change the server's scan verdict, its report or its review,
-and it cannot approve anything. Read its result from `scan/status` or by job id.
+and it cannot approve anything. Read its result by the job id the start call
+returned (`/security/scans/{jobId}/report`). It is refused while another scan of
+the server runs.
 A server with no stored definitions gives a failed run, never a clean one.
 
 ### Approval workflow

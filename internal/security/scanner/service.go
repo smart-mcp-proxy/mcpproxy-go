@@ -1506,6 +1506,13 @@ func (a *scanCallbackAdapter) OnScanFailed(job *ScanJob, err error) {
 // StartScan triggers a security scan for a server (Pass 1: fast security scan).
 // After Pass 1 completes, Pass 2 (supply chain audit) is auto-started in the background.
 func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool, scannerIDs []string, sourceDir string) (*ScanJob, error) {
+	if dryRun {
+		// Refused before anything is written: a dry run given the source dir of
+		// a running scan would replace the tools.json that scan is reading.
+		if active := s.engine.GetActiveJob(serverName); active != nil {
+			return nil, fmt.Errorf("%w for server %s (job %s)", ErrScanInProgress, serverName, active.ID)
+		}
+	}
 	inc, err := s.scanIncarnation(serverName)
 	if err != nil {
 		return nil, err
@@ -1745,8 +1752,9 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 		}
 	}
 
-	// A dry run with no stored definitions is recorded as an incomplete run: the
-	// scanners that read definitions fail, so it never reads as clean.
+	// A dry run with no stored definitions is recorded as a failed run (see
+	// Engine.executeScan), whatever its other scanners found, so it never
+	// reads as clean.
 	if dryRun && scanCtx.ToolsExported == 0 {
 		req.ToolDefinitions = nil
 		req.ToolDefinitionsUnavailable = true
@@ -1978,12 +1986,6 @@ func (s *Service) GetScanStatus(ctx context.Context, serverName string) (*ScanJo
 	// Check for active scan first
 	if active := s.engine.GetActiveJob(serverName); active != nil {
 		return active, nil
-	}
-
-	// A caller polling the dry run it started must find it, although no
-	// verdict is ever read from it.
-	if latest, err := s.storage.GetLatestScanJob(serverName); err == nil && latest != nil && latest.DryRun {
-		return latest, nil
 	}
 
 	// Prefer Pass 1 — it has the primary security scan results and scanner execution logs.

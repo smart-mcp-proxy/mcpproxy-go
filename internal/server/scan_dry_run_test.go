@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -80,4 +81,43 @@ func TestScanSettledEvent_DrivesNoDecision(t *testing.T) {
 
 	s.handleScanDecision(&scanner.ScanJob{ID: "real", ServerName: "srv", Status: scanner.ScanJobStatusCompleted})
 	assert.Equal(t, []string{"srv"}, fake.approvedServers())
+}
+
+// A decision stuck on one server must not hold up another server's, and none
+// starts once Shutdown began.
+func TestScanDecision_IsolatedPerServerAndStopsAtShutdown(t *testing.T) {
+	fake := newFakeSecurityScanner()
+	s := newAdmissionTestServer(t, fake, scanModeServer("stuck", true), scanModeServer("srv", true))
+	fake.mu.Lock()
+	fake.summaries["srv"] = &scanner.ScanSummary{Status: "clean"}
+	fake.summaries["stuck"] = &scanner.ScanSummary{Status: "clean"}
+	fake.mu.Unlock()
+	held := &sync.Mutex{}
+	held.Lock()
+	s.scanDecisionLocks.Store("stuck", held)
+	stuckDone := make(chan struct{})
+	go func() {
+		defer close(stuckDone)
+		s.handleScanDecision(&scanner.ScanJob{ServerName: "stuck", Status: scanner.ScanJobStatusCompleted})
+	}()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.handleScanDecision(&scanner.ScanJob{ServerName: "srv", Status: scanner.ScanJobStatusCompleted})
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("another server's decision is blocked")
+	}
+	assert.Equal(t, []string{"srv"}, fake.approvedServers())
+	held.Unlock()
+	<-stuckDone
+
+	s.mu.Lock()
+	s.shutdown = true
+	s.mu.Unlock()
+	s.handleScanDecision(&scanner.ScanJob{ServerName: "srv", Status: scanner.ScanJobStatusCompleted})
+	assert.Len(t, fake.approvedServers(), 2, "only the two decisions made before shutdown")
 }

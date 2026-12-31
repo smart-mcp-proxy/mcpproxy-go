@@ -111,10 +111,11 @@ func TestDryRun_NeverDisplacesARealScan(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "real", report.JobID)
 
-	// A caller that polls the run it started still finds it.
+	// The status carries the source context shown above the report, so both
+	// come from the same scan. The dry run is read by its job id.
 	status, err := svc.GetScanStatus(ctx, "srv")
 	require.NoError(t, err)
-	assert.Equal(t, "dry", status.ID)
+	assert.Equal(t, "real", status.ID)
 	dry, err := svc.GetScanReportByJobID(ctx, "dry")
 	require.NoError(t, err)
 	assert.Equal(t, "dry", dry.JobID)
@@ -229,4 +230,35 @@ func TestDryRun_ActiveDoesNotReadAsScanning(t *testing.T) {
 	svc.engine.mu.Unlock()
 
 	assert.Equal(t, "dangerous", svc.GetScanSummary(context.Background(), "srv").Status)
+}
+
+// With deep scanning on, a dependency scanner can succeed without any tool
+// definitions. That must not turn the dry run into a completed, clean one.
+func TestDryRun_WithoutStoredDefinitionsFailsWhateverElseRan(t *testing.T) {
+	svc, store, _ := newCachedScanService(t, &cachedScanProvider{info: &ServerInfo{Name: "srv"}})
+	run := func(id string, unavailable bool) *ScanJob {
+		job := &ScanJob{ID: id, ServerName: "srv", ScanPass: ScanPassSecurityScan, DryRun: true,
+			ScannerStatuses: []ScannerJobStatus{{ScannerID: "trivy-mcp", Status: ScanJobStatusCompleted}}}
+		svc.engine.executeScan(context.Background(), job, nil,
+			ScanRequest{ServerName: "srv", DryRun: true, ToolDefinitionsUnavailable: unavailable},
+			&scanCallbackAdapter{service: svc, scanPass: ScanPassSecurityScan})
+		return waitDryRunJob(t, store, id)
+	}
+	got := run("dry", true)
+	assert.Equal(t, ScanJobStatusFailed, got.Status)
+	assert.Contains(t, got.Error, "no stored tool definitions")
+	assert.Equal(t, ScanJobStatusCompleted, run("control", false).Status)
+}
+
+func TestDryRun_RefusedWhileAScanRuns(t *testing.T) {
+	provider := &cachedScanProvider{info: &ServerInfo{Name: "srv"}, approved: approvedPair()}
+	svc, _, _ := newCachedScanService(t, provider)
+	svc.engine.mu.Lock()
+	svc.engine.activeScans["srv"] = &ScanJob{ID: "real", ServerName: "srv", ScanPass: ScanPassSecurityScan, Status: ScanJobStatusRunning}
+	svc.engine.mu.Unlock()
+	dir := t.TempDir()
+
+	_, err := svc.StartScan(context.Background(), "srv", true, nil, dir)
+	require.ErrorIs(t, err, ErrScanInProgress)
+	assert.NoFileExists(t, filepath.Join(dir, "tools.json"))
 }

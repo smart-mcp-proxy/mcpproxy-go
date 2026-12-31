@@ -240,8 +240,10 @@ type Server struct {
 	// reviewCaptureInFlight is the per-server single-flight guard.
 	reviewCaptureFn       func(ctx context.Context, serverName string) error
 	reviewCaptureInFlight sync.Map
-	// scanDecisionMu serializes handleScanDecision.
-	scanDecisionMu sync.Mutex
+	// scanDecisionLocks (server name to *sync.Mutex) serializes
+	// handleScanDecision per server; scanDecisionWG lets Shutdown join it.
+	scanDecisionLocks sync.Map
+	scanDecisionWG    sync.WaitGroup
 
 	// Informational Pass-1 baseline scanning (see scan_informational.go).
 	// infoScanKnown holds every server name observed since process start, so a
@@ -1171,18 +1173,38 @@ func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
 	}
 }
 
+// scanDecisionTimeout bounds one decision, whose approval asks Docker for the
+// server's image digest.
+const scanDecisionTimeout = 2 * time.Minute
+
 // handleScanDecision acts on one completed, non-dry-run scan job: first the
 // scan-mode admission gate (spec 086 FR-011: a clean baseline unquarantines a
 // new server, anything else leaves it quarantined), then the capture of a
 // still-quarantined server's definitions for review. The scanner calls it once
-// per job (SetScanDecisionHook); decisions run one at a time.
+// per job (SetScanDecisionHook). Decisions of one server run one at a time; a
+// stuck one (Docker not answering) never holds up another server.
 func (s *Server) handleScanDecision(job *scanner.ScanJob) {
 	if job == nil || job.DryRun {
 		return
 	}
-	s.scanDecisionMu.Lock()
-	defer s.scanDecisionMu.Unlock()
-	s.maybeAutoApproveScanSettled(context.Background(), job.ServerName)
+	// Counted under the lock that sets the shutdown flag, so Shutdown either
+	// waits for this decision or it does not start.
+	s.mu.RLock()
+	if s.shutdown {
+		s.mu.RUnlock()
+		return
+	}
+	s.scanDecisionWG.Add(1)
+	s.mu.RUnlock()
+	defer s.scanDecisionWG.Done()
+
+	v, _ := s.scanDecisionLocks.LoadOrStore(job.ServerName, &sync.Mutex{})
+	lock := v.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), scanDecisionTimeout)
+	defer cancel()
+	s.maybeAutoApproveScanSettled(ctx, job.ServerName)
 	s.maybeCaptureReviewDefinitions(job.ServerName, job.Status)
 }
 
@@ -1737,6 +1759,17 @@ func (s *Server) Shutdown() error {
 		case <-time.After(10 * time.Second):
 			s.logger.Warn("Routing-mode listener did not stop within 10s of shutdown")
 		}
+	}
+	// The same boundary for a decision a finished scan is making.
+	decisionsDone := make(chan struct{})
+	go func() {
+		s.scanDecisionWG.Wait()
+		close(decisionsDone)
+	}()
+	select {
+	case <-decisionsDone:
+	case <-time.After(10 * time.Second):
+		s.logger.Warn("A scan admission decision did not finish within 10s of shutdown")
 	}
 	if s.listenersDone != nil {
 		close(s.listenersDone)

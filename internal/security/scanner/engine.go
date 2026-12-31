@@ -769,9 +769,14 @@ func (e *Engine) executeScan(ctx context.Context, job *ScanJob, scanners []resol
 		}
 	}
 	failed := allFailed && len(scanners) > 0
+	reason := "all scanners failed"
+	if req.DryRun && req.ToolDefinitionsUnavailable {
+		// A dependency scan alone says nothing about the server's tools.
+		failed, reason = true, "incomplete dry run: the server has no stored tool definitions"
+	}
 	if failed {
 		job.Status = ScanJobStatusFailed
-		job.Error = "all scanners failed"
+		job.Error = reason
 	} else {
 		job.Status = ScanJobStatusCompleted
 	}
@@ -780,7 +785,7 @@ func (e *Engine) executeScan(ctx context.Context, job *ScanJob, scanners []resol
 	e.mu.Unlock()
 
 	if failed {
-		callback.OnScanFailed(final, fmt.Errorf("all scanners failed"))
+		callback.OnScanFailed(final, errors.New(reason))
 		return
 	}
 	callback.OnScanCompleted(final, reports)
