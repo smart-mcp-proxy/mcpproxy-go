@@ -5199,7 +5199,7 @@ func (s *Server) renderEventPayloadForCaller(ctx context.Context, evt internalRu
 	payload := renderActivityAttributionForCaller(ctx, evt.Type, renderPolicyRuleForCaller(ctx, evt.Type, evt.Payload))
 	// activity.config_change carries a depends_on edit's service names.
 	payload = withoutServiceNames(ctx, payload)
-	payload = renderStoredTitlesForCaller(ctx, evt.Type, payload)
+	payload = renderStoredTitlesForCaller(ctx, evt, payload)
 	if evt.Type == internalRuntime.EventTypeAttentionChanged {
 		return renderAttentionChangedForCaller(ctx, payload)
 	}

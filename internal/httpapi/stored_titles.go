@@ -61,12 +61,13 @@ func withoutToolCallTitle(ctx context.Context, record *contracts.ToolCallRecord)
 }
 
 // renderStoredTitlesForCaller is activityWithoutTitles for the live event that
-// announces a row. payload is shared with other subscribers and not modified.
-func renderStoredTitlesForCaller(ctx context.Context, eventType internalRuntime.EventType, payload map[string]interface{}) map[string]interface{} {
+// announces a row. payload is evt.Payload after earlier projections, which strip
+// the refusal mark; it is shared with other subscribers and not modified.
+func renderStoredTitlesForCaller(ctx context.Context, evt internalRuntime.Event, payload map[string]interface{}) map[string]interface{} {
 	if !auth.IsScopedCaller(ctx) {
 		return payload
 	}
-	if eventType == internalRuntime.EventTypeSecurityScanSettled {
+	if evt.Type == internalRuntime.EventTypeSecurityScanSettled {
 		text, _ := payload["error"].(string)
 		out, projected := scanner.ScanOutcomeForScopedReader(payload, text)
 		if projected != text {
@@ -77,7 +78,7 @@ func renderStoredTitlesForCaller(ctx context.Context, eventType internalRuntime.
 	}
 	var key string
 	var value interface{}
-	switch eventType {
+	switch evt.Type {
 	case internalRuntime.EventTypeActivityToolQuarantineChange:
 		key = "metadata"
 		text, _ := payload[key].(string)
@@ -94,7 +95,8 @@ func renderStoredTitlesForCaller(ctx context.Context, eventType internalRuntime.
 		if text, _ := payload["error_message"].(string); text != "" {
 			tool, _ := payload["internal_tool_name"].(string)
 			arguments, _ := payload["arguments"].(map[string]interface{})
-			if projected := toollisting.StoredBuiltinError(tool, builtinOperation(arguments), text, false); projected != text {
+			attribution, _ := evt.Payload["attribution"].(map[string]interface{})
+			if projected := toollisting.StoredBuiltinError(tool, builtinOperation(arguments), text, attribution["_policy_refusal"] == true); projected != text {
 				payload = maps.Clone(payload)
 				payload["error_message"] = projected
 			}

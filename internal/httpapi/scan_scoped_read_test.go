@@ -179,4 +179,7 @@ func TestScanErrors_ScopedCaller(t *testing.T) {
 	assert.NotEqual(t, marker, srv.renderEventPayloadForCaller(scoped, evt)["error_message"])
 	assert.Equal(t, marker, evt.Payload["error_message"], "the shared payload is not modified")
 	assert.Equal(t, marker, srv.renderEventPayloadForCaller(context.Background(), evt)["error_message"])
+
+	evt.Payload["attribution"] = map[string]interface{}{"_policy_refusal": true}
+	assert.Equal(t, marker, srv.renderEventPayloadForCaller(scoped, evt)["error_message"], "MCPProxy's own refusal stays readable")
 }
