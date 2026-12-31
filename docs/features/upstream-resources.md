@@ -75,6 +75,19 @@ Skill files ([Skills over MCP](skills.md)) are also resources on many servers. T
 - **Addresses that cannot be namespaced** (an upstream URI with an IPv6 authority such as `https://[::1]/doc`, spaces or non-ASCII bytes) are not shown.
 - **Sensitive-data detection** runs on the recorded response, as for tool calls.
 
+## Template argument completion
+
+MCP clients can ask for suggestions while a user fills in a template (`completion/complete`). MCPProxy passes the request to the server that owns the template, under the template's own pattern.
+
+- MCPProxy announces the `completions` capability only if `aggregate_upstream_resources` was on when it started. If you turn it on while MCPProxy is running, templates appear at once, but their completion needs a restart. Turning it off works at once.
+- The caller must be able to read through the template. A hidden, withheld or unknown template gives one "not found" error, and the server is not asked. A disconnected server counts as not found, as for a read.
+- The answer is an empty list when the server does not support completion or the template has no such argument.
+- [Output sanitisation](output-sanitisation.md) applies. A suggestion that the policy would redact or strip is left out instead of changed, and `block` refuses the whole answer. Suggestions are not wrapped in the untrusted-content markers.
+- One answer carries at most 100 suggestions of up to 4 KiB each. A server has 10 seconds to answer.
+- Clients may ask on every keystroke, so MCPProxy writes an activity row only when the policy withheld something.
+
+A suggestion is only a value: the read of the filled-in address is checked as usual, so a server can suggest a value whose address is then refused. The `/mcp/s/<server>` endpoints and the remote address do not offer completion.
+
 ## Change notifications
 
 MCPProxy announces `listChanged` in the resources capability. When the resources an MCP client sees change, the client gets one `notifications/resources/list_changed` and can list again. This happens when:

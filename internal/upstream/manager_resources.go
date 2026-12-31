@@ -433,3 +433,13 @@ func resourceAdmissionFrom(ctx context.Context) func(string) error {
 	f, _ := ctx.Value(resourceAdmissionKey{}).(func(string) error)
 	return f
 }
+
+// CompleteResourceArgument asks the named server for suggestions for one
+// argument of its resource template pattern, under ReadResource's guards.
+func (m *Manager) CompleteResourceArgument(ctx context.Context, serverName, pattern string, arg mcp.CompleteArgument, cc mcp.CompleteContext) (*mcp.Completion, error) {
+	target, err := m.resourceClient(serverName)
+	if err != nil {
+		return nil, err
+	}
+	return target.CompleteResourceArgument(ctx, pattern, arg, cc)
+}

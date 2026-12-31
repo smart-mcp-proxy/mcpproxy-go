@@ -21,29 +21,37 @@ const (
 	// maxCompletionValueBytes is long enough for a file path. A longer value
 	// is dropped, not cut: a cut suggestion is a wrong value.
 	maxCompletionValueBytes = 4096
-	// promptCompletionTimeout bounds one upstream request. A client asks while
+	// completionTimeout bounds one upstream request. A client asks while
 	// the user types, so a slow answer is of no use.
-	promptCompletionTimeout = 10 * time.Second
+	completionTimeout = 10 * time.Second
 )
 
 var (
-	errPromptCompletionFailed  = errors.New("the upstream server could not complete this argument")
-	errPromptCompletionBlocked = errors.New("prompt argument suggestions blocked by sanitisation policy")
+	errCompletionFailed  = errors.New("the upstream server could not complete this argument")
+	errCompletionBlocked = errors.New("argument suggestions blocked by sanitisation policy")
 )
 
-// promptCompletionOptions announces completion/complete and answers it for
-// aggregated prompts (#1970). It is empty unless upstream prompts are
-// aggregated at construction: mcp-go fixes the capability then, so with the
-// opt-in off the handshake and the "not supported" answer are unchanged, and
-// switching it on later needs a restart to offer completion.
-func (p *MCPProxyServer) promptCompletionOptions() []mcpserver.ServerOption {
-	if p.config == nil || !p.config.EnablePrompts || !p.config.AggregateUpstreamPrompts {
+// completionOptions announces completion/complete and answers it for
+// aggregated prompts and for aggregated resource templates (#1970), each only
+// when its aggregation is on at construction: mcp-go fixes the capability
+// then, so with both opt-ins off the handshake and the "not supported" answer
+// are unchanged, and switching one on later needs a restart to offer its
+// completion.
+func (p *MCPProxyServer) completionOptions() []mcpserver.ServerOption {
+	if p.config == nil {
 		return nil
 	}
-	return []mcpserver.ServerOption{
-		mcpserver.WithCompletions(),
-		mcpserver.WithPromptCompletionProvider(promptCompleter{p}),
+	var opts []mcpserver.ServerOption
+	if p.config.EnablePrompts && p.config.AggregateUpstreamPrompts {
+		opts = append(opts, mcpserver.WithPromptCompletionProvider(promptCompleter{p}))
 	}
+	if p.config.AggregateUpstreamResources {
+		opts = append(opts, mcpserver.WithResourceCompletionProvider(resourceTemplateCompleter{p}))
+	}
+	if len(opts) > 0 {
+		opts = append(opts, mcpserver.WithCompletions())
+	}
+	return opts
 }
 
 type promptCompleter struct{ p *MCPProxyServer }
@@ -76,7 +84,7 @@ func (c promptCompleter) CompletePromptArgument(ctx context.Context, name string
 		return &mcp.Completion{}, nil
 	}
 
-	upstreamCtx, cancel := context.WithTimeout(ctx, promptCompletionTimeout)
+	upstreamCtx, cancel := context.WithTimeout(ctx, completionTimeout)
 	defer cancel()
 	answer, err := p.upstreamManager.CompletePromptArgument(upstreamCtx, stamp.server, stamp.prompt, arg, cc)
 	if err != nil {
@@ -84,12 +92,14 @@ func (c promptCompleter) CompletePromptArgument(ctx context.Context, name string
 		// stays in the log.
 		p.logger.Debug("prompt argument completion failed",
 			zap.String("server", stamp.server), zap.String("prompt", stamp.prompt), zap.Error(err))
-		return nil, errPromptCompletionFailed
+		return nil, errCompletionFailed
 	}
 	if answer == nil {
 		return &mcp.Completion{}, nil
 	}
-	return p.applyCompletionPolicy(ctx, stamp.server, stamp.prompt, boundCompletion(answer))
+	out, record, err := p.applyCompletionPolicy(ctx, stamp.server, stamp.prompt, "prompt", boundCompletion(answer))
+	record()
+	return out, err
 }
 
 // boundCompletion holds an upstream answer to the protocol's limits.
@@ -115,27 +125,31 @@ func boundCompletion(in *mcp.Completion) *mcp.Completion {
 // applyCompletionPolicy runs the output policy over the suggestions. A client
 // inserts a suggestion as typed, so one the policy would rewrite is withheld
 // rather than changed, and none is wrapped in the untrusted-content frame.
-// Only an intervention leaves an activity row: clients ask on every keystroke.
-func (p *MCPProxyServer) applyCompletionPolicy(ctx context.Context, server, prompt string, answer *mcp.Completion) (*mcp.Completion, error) {
+// Only an intervention leaves an activity row, since clients ask on every
+// keystroke; the returned func writes it. target is what the row names (the
+// prompt or the scrubbed template), kind the word for it.
+func (p *MCPProxyServer) applyCompletionPolicy(ctx context.Context, server, target, kind string, answer *mcp.Completion) (*mcp.Completion, func(), error) {
+	none := func() {}
 	pol := p.skillPolicy() // the live policy, with its own detector
 	critical := pol.cfg.IsBlock() &&
 		slices.ContainsFunc(answer.Values, func(v string) bool { return hasCriticalDetection(pol.detector, v) })
 	d := pol.decide(critical)
 
-	record := func(action, reason string) {
-		requestID := reqcontext.GetRequestID(ctx)
-		if requestID == "" {
-			requestID = mintCorrelationID("completion_complete", server, prompt)
+	record := func(action, reason string) func() {
+		return func() {
+			requestID := reqcontext.GetRequestID(ctx)
+			if requestID == "" {
+				requestID = mintCorrelationID("completion_complete", server, target)
+			}
+			p.emitActivityPolicyDecision(ctx, server, target, sessionIDFromContext(ctx), requestID,
+				action, reason, telemetry.BlockReasonOutputSanitisation)
 		}
-		p.emitActivityPolicyDecision(ctx, server, prompt, sessionIDFromContext(ctx), requestID,
-			action, reason, telemetry.BlockReasonOutputSanitisation)
 	}
 	if d.block {
-		record("blocked", "critical sensitive data detected in prompt argument suggestions")
-		return nil, errPromptCompletionBlocked
+		return nil, record("blocked", "critical sensitive data detected in "+kind+" argument suggestions"), errCompletionBlocked
 	}
 	if !d.redact && !d.strip {
-		return answer, nil
+		return answer, none, nil
 	}
 
 	redacted, cats, classes := 0, map[string]struct{}{}, map[string]struct{}{}
@@ -149,8 +163,8 @@ func (p *MCPProxyServer) applyCompletionPolicy(ctx context.Context, server, prom
 	}
 	if withheld := len(answer.Values) - len(kept); withheld > 0 {
 		action, reason := summariseSanitisation(redacted, cats, classes)
-		record(action, fmt.Sprintf("withheld %d prompt argument suggestion(s): %s", withheld, reason))
 		answer.Values, answer.Total = kept, 0
+		return answer, record(action, fmt.Sprintf("withheld %d %s argument suggestion(s): %s", withheld, kind, reason)), nil
 	}
-	return answer, nil
+	return answer, none, nil
 }
