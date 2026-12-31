@@ -541,7 +541,7 @@ func TestAutoRouting_InvalidLocalConfig(t *testing.T) {
 		check()
 	})
 	t.Run("the finding shows no key", func(t *testing.T) {
-		got := redactConfigError(fmt.Errorf("bad http://h/ui/?apikey=abc123secret and %s", routingTestKey), &config.Config{APIKey: routingTestKey})
+		got := redactConfigError(fmt.Errorf("bad http://h/ui/?apikey=abc123secret and %s", routingTestKey), routingTestKey)
 		assert.NotContains(t, got, "abc123secret")
 		assert.NotContains(t, got, routingTestKey)
 	})

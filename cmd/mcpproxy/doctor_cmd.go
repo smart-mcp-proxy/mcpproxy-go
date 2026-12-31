@@ -143,7 +143,7 @@ func reportNoDiagnostics(daemon daemonDiscovery, cfg *config.Config, invalid err
 	}
 	out := map[string]interface{}{}
 	if invalid != nil {
-		out["config_error"] = redactConfigError(invalid, cfg)
+		out["config_error"] = redactConfigError(invalid, cfg.APIKey)
 	}
 	var err error
 	switch daemon.state {
@@ -179,14 +179,13 @@ func reportUnusableConfig(err error) error {
 	}
 	// The address says where a daemon was looked for, and holds the key an
 	// error may quote. Without one, whether a daemon runs is not known.
-	address := daemonAddressOf(doctorConfigPath)
 	out := map[string]interface{}{}
-	if address != nil {
+	apiKey := ""
+	if address := daemonAddressOf(doctorConfigPath); address != nil {
 		out["state"] = "Not running"
-	} else {
-		address = &config.Config{}
+		apiKey = address.APIKey
 	}
-	out["config_error"] = redactConfigError(err, address)
+	out["config_error"] = redactConfigError(err, apiKey)
 	return printDoctorFailure(out, err)
 }
 

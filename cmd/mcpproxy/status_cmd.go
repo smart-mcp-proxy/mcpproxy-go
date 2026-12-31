@@ -200,7 +200,7 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 	// Collect status info. An error comes with what there is to show.
 	info, statusErr := collectStatus(cfg, daemon, configPath)
 	if invalid != nil {
-		info.ConfigError = redactConfigError(invalid, cfg)
+		info.ConfigError = redactConfigError(invalid, cfg.APIKey)
 	}
 	if statusResetKey {
 		// The running daemon keeps its old key until it restarts.
