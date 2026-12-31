@@ -3,6 +3,8 @@ package detect
 import (
 	"fmt"
 	"sort"
+	"strings"
+	"unicode/utf8"
 )
 
 // Severity levels — string values mirror internal/security/scanner so a Finding
@@ -114,7 +116,7 @@ func aggregate(tool ToolView, signals []Signal, scannerID string) (Finding, bool
 		Location:    fmt.Sprintf("%s:%s", tool.Server, tool.Name),
 		Title:       findingTitle(primary, tool),
 		Description: primary.Detail,
-		Evidence:    primary.Evidence,
+		Evidence:    maskSecretsIn(primary.Evidence, signals),
 		Confidence:  ClampConfidence(confSum),
 		Signals:     ids,
 		Spans:       unionSpans(signals),
@@ -132,6 +134,118 @@ func aggregate(tool ToolView, signals []Signal, scannerID string) (Finding, bool
 		f.Severity = softSeverity(len(distinctSoft))
 	}
 	return f, true
+}
+
+// maskSecretsIn masks every credential any check reported (Signal.Secrets) in
+// evidence, whichever check wrote it (#2202). A credential cut by the evidence
+// cap is masked from its start.
+func maskSecretsIn(evidence string, signals []Signal) string {
+	var secrets []string
+	for _, s := range signals {
+		for _, v := range s.Secrets {
+			secrets = append(secrets, v)
+			// Evidence is escaped (CapEvidence), so a credential holding a
+			// control or format character reads differently there.
+			if esc := escapeEvidence(v); esc != v {
+				secrets = append(secrets, esc)
+			}
+		}
+	}
+	if len(secrets) == 0 || evidence == "" {
+		return evidence
+	}
+	body, capped := strings.CutSuffix(evidence, "…")
+	ranges := SecretRanges(body, secrets)
+	if capped {
+		if n := cutSecretTail(body, secrets); n > 0 {
+			ranges = mergeRanges(append(ranges, [2]int{len(body) - n, len(body)}))
+		}
+	}
+	var b strings.Builder
+	last := 0
+	for _, r := range ranges {
+		b.WriteString(body[last:r[0]])
+		b.WriteString(MaskSpanSnippet(body[r[0]:r[1]]))
+		last = r[1]
+	}
+	b.WriteString(body[last:])
+	if capped {
+		b.WriteString("…")
+	}
+	return b.String()
+}
+
+// cutSecretTail returns how many bytes at the end of body are the start of a
+// credential the evidence cap cut: the longest such start, when it shows more
+// than a mask would.
+func cutSecretTail(body string, secrets []string) int {
+	best := 0
+	for _, v := range secrets {
+		for n := min(len(v)-1, len(body)); n > max(best, maskVisibleRunes); n-- {
+			if utf8.RuneStart(body[len(body)-n]) && asciiEqualFold(body[len(body)-n:], v[:n]) {
+				best = n
+				break
+			}
+		}
+	}
+	return best
+}
+
+// SecretRanges returns the byte ranges of text that hold any of secrets,
+// sorted, with overlapping ones merged. ASCII letter case is ignored: some
+// evidence quotes the lower-cased text.
+func SecretRanges(text string, secrets []string) [][2]int {
+	byFirst := map[byte][]string{}
+	for _, v := range secrets {
+		if v != "" {
+			byFirst[asciiLower(v[0])] = append(byFirst[asciiLower(v[0])], v)
+		}
+	}
+	var out [][2]int
+	for i := 0; i < len(text) && len(byFirst) > 0; i++ {
+		end := 0
+		for _, v := range byFirst[asciiLower(text[i])] {
+			if i+len(v) <= len(text) && i+len(v) > end && asciiEqualFold(text[i:i+len(v)], v) {
+				end = i + len(v)
+			}
+		}
+		if end > 0 {
+			out = append(out, [2]int{i, end})
+		}
+	}
+	return mergeRanges(out)
+}
+
+// mergeRanges joins overlapping ranges; in is sorted by start except for a
+// range appended last.
+func mergeRanges(in [][2]int) [][2]int {
+	sort.SliceStable(in, func(i, j int) bool { return in[i][0] < in[j][0] })
+	out := in[:0]
+	for _, r := range in {
+		if n := len(out); n > 0 && r[0] < out[n-1][1] {
+			out[n-1][1] = max(out[n-1][1], r[1])
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func asciiLower(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
+
+// asciiEqualFold compares two strings of equal length, ignoring ASCII case.
+func asciiEqualFold(a, b string) bool {
+	for i := 0; i < len(a); i++ {
+		if asciiLower(a[i]) != asciiLower(b[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // dropSpansOverlappingMasks removes every unmasked span that overlaps a masked

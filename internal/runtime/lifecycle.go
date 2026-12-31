@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -1275,6 +1276,9 @@ func (r *Runtime) commitDiscoveredToolsAt(ctx context.Context, serverName string
 // re-lists the current client.
 func (r *Runtime) commitInventoryAt(ctx context.Context, serverName string, tools []*config.ToolMetadata, instanceGen int64, capture *supervisor.DiscoveryCapture, inv inventoryRef) (eligible, published bool, err error) {
 	r.inventoryBeforeApply(serverName, inv.capture)
+	// Deferred before the lock, so it runs after the lock is released.
+	basis := r.blockedCountBasis(serverName)
+	defer func() { r.emitIfBlockedCountBasisChanged(serverName, basis) }()
 	defer r.lockCaptureSnap(serverName)()
 	if !r.serverEligibleForIndexing(serverName) {
 		if _, perr := r.persistToolDefinitionsLocked(serverName, tools, instanceGen, inv.capture); perr != nil {
@@ -1650,6 +1654,9 @@ func (r *Runtime) markServerZeroToolsDiscovered(serverName string, gen superviso
 // dropped (no re-list); one from a retired or reconnected client is re-listed.
 func (r *Runtime) markServerZeroToolsDiscoveredWith(serverName string, gens map[string]supervisor.DiscoveryCapture, instanceGen int64, inv managed.InventoryCapture) bool {
 	r.inventoryBeforeApply(serverName, inv)
+	// Deferred before the lock, so it runs after the lock is released.
+	basis := r.blockedCountBasis(serverName)
+	defer func() { r.emitIfBlockedCountBasisChanged(serverName, basis) }()
 	defer r.lockToolApprovals(serverName)()
 	switch r.discoveryVerdictHeld(serverName, instanceGen) {
 	case discoveryIneligible:
@@ -2408,7 +2415,7 @@ func (r *Runtime) ReloadConfiguration() error {
 		if path == "" {
 			return fmt.Errorf("failed to reload config: no configuration file path set")
 		}
-		budgetBefore := oldCfg.ContextBudgetInFile()
+		budgetBefore := oldCfg.ContextBudgetInFile() // the load below replaces it
 		loaded, loadErr := config.LoadFromFile(path)
 		if loadErr != nil {
 			return fmt.Errorf("failed to reload config: failed to load config from %s: %w", path, loadErr)
@@ -2418,9 +2425,10 @@ func (r *Runtime) ReloadConfiguration() error {
 		// once per successful reload, with the logger the reload path has.
 		config.LogLoadDiagnostics(loaded, r.logger)
 		fileCfg = loaded
-		if budget, ok := config.ContextBudgetFromEnvironment(); ok && loaded.ContextBudgetInFile() != budgetBefore {
-			r.logger.Warn("context_budget_tokens in the config file has no effect; the environment sets it",
-				zap.Int("effective_value", budget))
+		// Read from the text: the loaded config does not tell a file that holds
+		// the environment's value from one that was not edited.
+		if text, readErr := os.ReadFile(path); readErr == nil {
+			r.noteFileBudget(budgetBefore, text, true)
 		}
 
 		// A hand-edited restart-gated field cannot be adopted any more than an

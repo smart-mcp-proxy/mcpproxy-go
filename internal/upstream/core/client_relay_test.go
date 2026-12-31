@@ -33,7 +33,10 @@ func relayUpstream() *mcpserver.MCPServer {
 	var seenMu sync.Mutex
 	fetches, seen := 0, ""
 	srv.AddNotificationHandler(string(mcp.MethodNotificationRootsListChanged), func(ctx context.Context, _ mcp.JSONRPCNotification) {
-		ctx = context.WithoutCancel(ctx)
+		// Not the notification's own ctx: while its POST is open, mcp-go would
+		// write the request on that response, which the client does not read,
+		// and the request would be lost.
+		ctx = srv.WithContext(context.Background(), mcpserver.ClientSessionFromContext(ctx))
 		go func() {
 			res, err := srv.RequestRoots(ctx, mcp.ListRootsRequest{})
 			got := "error"

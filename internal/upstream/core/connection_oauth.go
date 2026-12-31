@@ -605,11 +605,13 @@ func (c *Client) tryOAuthAuth(ctx context.Context) (oauthErr error) {
 
 			c.logger.Info("✅ MCP initialization successful after OAuth authorization",
 				zap.String("server", c.config.Name))
-		} else if c.isServerSideError(err) && !skipBrowserFlow {
+		} else if c.isServerSideError(err) && !errors.Is(err, oauth.ErrTokenRefreshTransient) && !skipBrowserFlow {
 			// Server returned 5xx (e.g., 500) during MCP initialize.
 			// Some servers (e.g., Cloudflare Workers) crash with 500 instead of returning
 			// 401 when they receive an invalid/revoked/stale token. Clear the stored token
-			// and attempt a fresh browser OAuth flow.
+			// and attempt a fresh browser OAuth flow. A 5xx from the token endpoint
+			// during a refresh says nothing about the sign-in and is excluded above:
+			// it stays stored and the next reconnect refreshes it.
 			c.logger.Warn("⚠️ Server returned 5xx during MCP init - stored token may be invalid, attempting fresh OAuth",
 				zap.String("server", c.config.Name),
 				logSafeErrorField(err))
@@ -1220,7 +1222,7 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 			clientID := oauthHandler.GetClientID()
 			clientSecret := oauthHandler.GetClientSecret()
 			if c.storage != nil && clientID != "" {
-				if callbackPort, err := c.persistDCRRegistration(clientID, clientSecret); errors.Is(err, errDCRRegistrationSuperseded) {
+				if callbackPort, err := c.persistDCRRegistration(ctx, clientID, clientSecret); errors.Is(err, errDCRRegistrationSuperseded) {
 					return c.supersededDCRFlowError("")
 				} else if err != nil {
 					c.logger.Warn("Failed to persist DCR credentials - token refresh may fail later",
@@ -1535,7 +1537,12 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 	// Until then the state is reserved, so another flow cannot replace this
 	// listener while the URL is being built.
 	callbackServer.ReserveState(state)
-	defer callbackServer.UnregisterState(state)
+	defer func() {
+		if oauth.SignedOutDuringLogin(ctx) {
+			callbackServer.InvalidateState(state, signedOutDuringLoginReason)
+		}
+		callbackServer.UnregisterState(state)
+	}()
 
 	// Check for existing credentials or attempt DCR
 	hasStaticCredentials := c.config.OAuth != nil && c.config.OAuth.ClientID != ""
@@ -1575,7 +1582,7 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 				zap.String("client_id", clientID))
 			// Persist DCR credentials and callback port for future use (Spec 022)
 			if c.storage != nil && clientID != "" {
-				if _, saveErr := c.persistDCRRegistration(clientID, clientSecret); errors.Is(saveErr, errDCRRegistrationSuperseded) {
+				if _, saveErr := c.persistDCRRegistration(ctx, clientID, clientSecret); errors.Is(saveErr, errDCRRegistrationSuperseded) {
 					return nil, c.supersededDCRFlowError("")
 				} else if saveErr != nil {
 					c.logger.Warn("Failed to persist DCR credentials",
@@ -1652,6 +1659,10 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 		zap.String("server", c.config.Name),
 		zap.String("auth_url", logSafeAuthURL(authURL)),
 		zap.String("correlation_id", result.CorrelationID))
+
+	if err := oauth.CheckNotSignedOut(ctx); err != nil {
+		return result, err
+	}
 
 	// Open the browser
 	if err := c.openBrowser(authURL); err != nil {
@@ -2393,7 +2404,7 @@ func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *clie
 			// Persist DCR credentials and callback port (Spec 022)
 			clientID := oauthHandler.GetClientID()
 			clientSecret := oauthHandler.GetClientSecret()
-			if _, saveErr := c.persistDCRRegistration(clientID, clientSecret); errors.Is(saveErr, errDCRRegistrationSuperseded) {
+			if _, saveErr := c.persistDCRRegistration(ctx, clientID, clientSecret); errors.Is(saveErr, errDCRRegistrationSuperseded) {
 				return "", nil, "", "", nil, c.supersededDCRFlowError(correlationID)
 			} else if saveErr != nil {
 				c.logger.Warn("Failed to persist DCR credentials",
@@ -2472,6 +2483,10 @@ func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *clie
 	// sign-in finishing meanwhile stops the shared listener and drops its
 	// waiters. Hand out the URL only while this waiter is still parked on
 	// the listener the server's callbacks reach now.
+	if oauth.SignedOutDuringLogin(ctx) {
+		dropWaiter()
+		return "", nil, "", "", nil, oauth.ErrSignedOutDuringLogin
+	}
 	if !waiterStillCurrent(c.config.Name, waiter, state) {
 		dropWaiter()
 		return "", nil, "", "", nil, fmt.Errorf("the OAuth callback listener for %s changed while the sign-in was being prepared; start the sign-in again", c.config.Name)
@@ -2651,6 +2666,13 @@ func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *up
 		return false
 
 	case <-ctx.Done():
+		if oauth.SignedOutDuringLogin(ctx) {
+			c.logger.Info("OAuth sign-in ended: the server was signed out while it was waiting for the callback",
+				zap.String("server", c.config.Name),
+				zap.String("correlation_id", correlationID))
+			callbackServer.InvalidateState(state, signedOutDuringLoginReason)
+			return false
+		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			c.logger.Warn("⏱️ OAuth authorization timeout",
 				zap.String("server", c.config.Name),
@@ -2702,6 +2724,13 @@ func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *up
 
 	// Exchange the authorization code for a token
 	clientStored, err := c.exchangeAuthorizationCode(ctx, oauthHandler, callbackServer, params.Query, waiter.issuer, codeVerifier)
+	if oauth.SignedOutDuringLogin(ctx) {
+		// Not a failure to show on the server: the user signed it out.
+		c.logger.Info("OAuth sign-in ended: the server was signed out during the code exchange",
+			zap.String("server", c.config.Name),
+			zap.String("correlation_id", correlationID))
+		return false
+	}
 	if err != nil {
 		c.logger.Error("❌ Failed to exchange authorization code",
 			zap.String("server", c.config.Name),
@@ -2720,6 +2749,10 @@ func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *up
 	tokenManager.MarkOAuthCompletedBound(c.config.Name, c.CredentialBinding())
 	return true
 }
+
+// signedOutDuringLoginReason is what the callback page says about a sign-in a
+// logout ended (issue #2488).
+const signedOutDuringLoginReason = "the server was signed out while the sign-in was in progress"
 
 // defaultOAuthCallbackWait bounds the background callback wait when the caller
 // supplied no deadline of its own. Manual logins come in with the manager's

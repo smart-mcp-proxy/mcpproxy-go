@@ -73,6 +73,10 @@ type InstructionsScan struct {
 	Signals        []string              `json:"signals,omitempty"`
 	Findings       []InstructionsFinding `json:"findings,omitempty"`
 	ScannedAt      time.Time             `json:"scanned_at"`
+	// CheckSeq orders the served-copy checks of one process (CheckBootID) by
+	// when they read their inputs.
+	CheckSeq    uint64 `json:"check_seq,omitempty"`
+	CheckBootID string `json:"check_boot_id,omitempty"`
 }
 
 // CleanAndComplete reports whether the scan says clean with full coverage.

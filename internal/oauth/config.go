@@ -2227,14 +2227,18 @@ func (c *CallbackServer) handleParsedCallback(w http.ResponseWriter, query url.V
 			// reported (Spec 135 FR-005), only its presence.
 			zap.Bool("error_present", params.Get("error") != ""))
 
-		// Surface it to the operator instead of burying it in the log (issue #975).
-		if notifyFailure {
+		// Surface it to the operator instead of burying it in the log (issue
+		// #975). A sign-in mcpproxy ended itself (the server was signed out,
+		// restarted or replaced) is no failure of the server: only the page
+		// below explains it.
+		why := c.invalidationReason(state)
+		if notifyFailure && why == "" {
 			GetTokenStoreManager().RecordOAuthFailure(c.ServerName, reason)
 		}
 
 		message := fmt.Sprintf("mcpproxy is not waiting for this sign-in (unknown or expired state). "+
 			"Nothing was signed in. Start the login again from mcpproxy for '%s'.", c.ServerName)
-		if why := c.invalidationReason(state); why != "" {
+		if why != "" {
 			message = fmt.Sprintf("This sign-in was invalidated before it could finish: %s. "+
 				"Nothing was signed in. Start the login again from mcpproxy for '%s'.", why, c.ServerName)
 		}

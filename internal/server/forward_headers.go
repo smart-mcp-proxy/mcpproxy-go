@@ -8,6 +8,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cache"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/headerfwd"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
@@ -90,6 +91,9 @@ func scrubResultForRecord(result interface{}, out headerfwd.Snapshot) interface{
 		return result // typed nil: keep it, callers distinguish it from nil
 	}
 	if !ok {
+		if page, isPage := result.(*cache.ReadCacheResponse); isPage && page != nil {
+			result = scrubSplitValues(page, out)
+		}
 		b, err := json.Marshal(result)
 		if err != nil {
 			return result
@@ -209,4 +213,26 @@ func scrubJSONCopy[T any](v T, out headerfwd.Snapshot, fallback T) T {
 		return fallback
 	}
 	return res
+}
+
+// scrubSplitValues masks forwarded values that are split between the records
+// of a read_cache page: text chunks are cut at fixed offsets. A page that
+// was cut and cached again holds chunks under another record path, so every
+// page of strings is taken for one text: at worst the activity copy masks two
+// list elements that together spell the value. page itself is not changed.
+func scrubSplitValues(page *cache.ReadCacheResponse, out headerfwd.Snapshot) *cache.ReadCacheResponse {
+	chunks := make([]string, len(page.Records))
+	for i, r := range page.Records {
+		chunk, ok := r.(string)
+		if !ok {
+			return page
+		}
+		chunks[i] = chunk
+	}
+	cp := *page
+	cp.Records = make([]interface{}, len(chunks))
+	for i, chunk := range headerfwd.ScrubChunks(chunks, out) {
+		cp.Records[i] = chunk
+	}
+	return &cp
 }

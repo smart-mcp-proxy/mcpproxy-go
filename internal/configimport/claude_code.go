@@ -14,10 +14,13 @@ type ClaudeCodeConfig struct {
 
 // ClaudeCodeServerConfig represents a single server in Claude Code config.
 type ClaudeCodeServerConfig struct {
+	onOff
+
 	Type    lenientString     `json:"type,omitempty"` // stdio, http, sse, websocket
 	Command string            `json:"command,omitempty"`
 	Args    []string          `json:"args,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
+	Cwd     lenientString     `json:"cwd,omitempty"` // not a Claude Code key, but Cursor and Gemini CLI files can be detected as Claude Code
 	URL     string            `json:"url,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
 	// Raw so that a malformed block costs only this server its OAuth settings.
@@ -114,8 +117,10 @@ func (p *ClaudeCodeParser) Parse(content []byte) ([]*ParsedServer, error) {
 				"command":  serverCfg.Command,
 				"args":     serverCfg.Args,
 				"env":      serverCfg.Env,
+				"cwd":      string(serverCfg.Cwd),
 				"url":      serverCfg.URL,
 				"headers":  serverCfg.Headers,
+				"enabled":  serverCfg.on(),
 				"protocol": protocol,
 				"oauth":    oauth,
 			},

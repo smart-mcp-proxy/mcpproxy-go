@@ -163,12 +163,19 @@ func AgentTokenTarget(name, ref, ownerUserID string) AdminTarget {
 	return AdminTarget{kind: "agent_token", name: name, ref: ref, ownerUserID: ownerUserID}
 }
 
+// ClientTarget names a client by its stable audit ref and, only when an
+// administrator chose the id, by its id. Any other id is withheld: it may be
+// derived from text a caller supplied.
+func ClientTarget(id, ref string, idExplicit bool) AdminTarget {
+	return AdminTarget{kind: "client", name: id, ref: ref, withheldName: !idExplicit}
+}
+
 // IsZero reports whether no target was set.
 func (t AdminTarget) IsZero() bool { return t.kind == "" }
 
 func (t AdminTarget) build() (map[string]interface{}, error) {
 	switch t.kind {
-	case "agent_token":
+	case "agent_token", "client":
 	default:
 		return nil, fmt.Errorf("audit.NewAdminAction: unsupported target kind %q", t.kind)
 	}
@@ -309,6 +316,9 @@ func NewAdminAction(in AdminActionInput) (Line, error) {
 	clientRecordDelete := in.Action == ActionTokenDelete && in.Target.kind == "client"
 	if strings.HasPrefix(in.Action, "token.") && in.Target.kind != "agent_token" && !clientRecordDelete {
 		return Line{}, fmt.Errorf("audit.NewAdminAction: %s requires an agent_token target", in.Action)
+	}
+	if strings.HasPrefix(in.Action, "client.") && in.Target.kind != "client" {
+		return Line{}, fmt.Errorf("audit.NewAdminAction: %s requires a client target", in.Action)
 	}
 	if err := checkRequiredPrefixes(in.Action, in.Changes); err != nil {
 		return Line{}, err
@@ -629,6 +639,14 @@ func checkRequiredPrefixes(action string, changes []Change) error {
 	}
 	if n > 1 {
 		return fmt.Errorf("audit.NewAdminAction: at most one /token_prefix entry")
+	}
+	if action == ActionClientRotateStage {
+		for _, c := range changes {
+			if c.path.sortKey() == FieldPendingTokenPrefix.sortKey() && c.withheld == "" && c.after != nil {
+				return nil
+			}
+		}
+		return fmt.Errorf("audit.NewAdminAction: %s requires its /pending_token_prefix entry with the staged prefix", action)
 	}
 	want, ok := requiredPrefixSides[action]
 	if !ok {

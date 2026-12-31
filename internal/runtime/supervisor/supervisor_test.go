@@ -1569,6 +1569,42 @@ func TestSupervisor_RetainedAfterEmptyList(t *testing.T) {
 	require.False(t, status("s").ToolsDiscovered)
 }
 
+// The retained mark belongs to one incarnation: a same-name replacement starts
+// without it.
+func TestSupervisor_RetainedAfterEmptyListResetsWithIncarnation(t *testing.T) {
+	sup, upstream, cfg, status := markerFixture(t)
+	require.NoError(t, upstream.ConnectServer(context.Background(), "s"))
+	settledReconcile(sup, cfg)
+	gens := sup.DiscoveryGenerations()
+	_, err := sup.RefreshToolsFromDiscovery([]*config.ToolMetadata{{Name: "last", ServerName: "s"}}, gens)
+	require.NoError(t, err)
+	sup.MarkServersToolsDiscovered([]string{"s"}, gens)
+	require.True(t, status("s").RetainedAfterEmptyList)
+
+	state := *sup.snapshot.Load().(*ServerStateSnapshot).Servers["s"]
+	sup.updateStateView("s", &state)
+	require.True(t, status("s").RetainedAfterEmptyList, "the same incarnation keeps the mark")
+	state.Incarnation++
+	sup.updateStateView("s", &state)
+	require.False(t, status("s").RetainedAfterEmptyList)
+}
+
+// An empty list from another connection epoch says nothing about the retained
+// tools, even when the connection generation still matches.
+func TestSupervisor_RetainedAfterEmptyListNeedsTheSameEpoch(t *testing.T) {
+	sup, upstream, cfg, status := markerFixture(t)
+	require.NoError(t, upstream.ConnectServer(context.Background(), "s"))
+	settledReconcile(sup, cfg)
+	gens := sup.DiscoveryGenerations()
+	_, err := sup.RefreshToolsFromDiscovery([]*config.ToolMetadata{{Name: "last", ServerName: "s"}}, gens)
+	require.NoError(t, err)
+	other := gens["s"]
+	other.Epoch++
+	sup.MarkServersToolsDiscovered([]string{"s"}, map[string]DiscoveryCapture{"s": other})
+	require.False(t, status("s").RetainedAfterEmptyList)
+	require.Equal(t, gens["s"].Epoch, status("s").DiscoveryEpoch)
+}
+
 // connectionEvent is a delivered connect / disconnect event for name.
 func connectionEvent(name string, connected bool) Event {
 	typ := EventServerConnected

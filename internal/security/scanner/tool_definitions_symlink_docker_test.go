@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
 // rt06DockerImage is a small image the real-Docker RT-06 tests run as the
@@ -216,7 +218,7 @@ func TestRT06_ToolsJSONSwappedAndRestoredDuringRun_Discarded(t *testing.T) {
 		"symlink then the original file renamed back": func(t *testing.T, source, toolsPath string, _ []byte) {
 			aside := filepath.Join(source, "aside.json")
 			require.NoError(t, os.WriteFile(filepath.Join(source, "clean.json"), []byte(staleCleanToolsJSON), 0o644))
-			require.NoError(t, os.Rename(toolsPath, aside))
+			require.NoError(t, config.RenameReplacing(toolsPath, aside))
 			require.NoError(t, os.Symlink("clean.json", toolsPath))
 			time.Sleep(10 * toolDefinitionsWatchInterval)
 			require.NoError(t, os.Remove(toolsPath))
@@ -225,7 +227,9 @@ func TestRT06_ToolsJSONSwappedAndRestoredDuringRun_Discarded(t *testing.T) {
 		"another file with the same bytes": func(t *testing.T, source, toolsPath string, snapshot []byte) {
 			other := filepath.Join(source, "other.json")
 			require.NoError(t, os.WriteFile(other, snapshot, 0o644))
-			require.NoError(t, os.Rename(other, toolsPath))
+			// The watcher polls toolsPath at this moment, and Windows refuses to
+			// replace a file that is open.
+			require.NoError(t, config.RenameReplacing(other, toolsPath))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

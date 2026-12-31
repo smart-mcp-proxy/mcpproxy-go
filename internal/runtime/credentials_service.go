@@ -930,6 +930,9 @@ func (s *CredentialsService) IssueClient(ctx context.Context, a Actor, req Issue
 	if s == nil || s.clients == nil {
 		return nil, ErrCredentialsUnavailable
 	}
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	mcp := req.RequireProfile
@@ -963,7 +966,7 @@ func (s *CredentialsService) IssueClient(ctx context.Context, a Actor, req Issue
 		now = s.now().UTC()
 	}
 	if mcp {
-		return s.issueClientMCP(ctx, a, req, now)
+		return s.issueClientMCP(ctx, a, req, now, &out)
 	}
 
 	// REST: POST /clients' existing rules, with the expiry parse after the screen.
@@ -993,10 +996,10 @@ func (s *CredentialsService) IssueClient(ctx context.Context, a Actor, req Issue
 		expiresAt = parsed
 	}
 	profileArg := req.Profile
-	return s.mintClientLocked(ctx, a, req, &profileArg, req.Mode, expiresAt)
+	return s.mintClientLocked(ctx, a, req, &profileArg, req.Mode, expiresAt, &out)
 }
 
-func (s *CredentialsService) issueClientMCP(ctx context.Context, a Actor, req IssueClientRequest, now time.Time) (*IssuedCredentialResult, error) {
+func (s *CredentialsService) issueClientMCP(ctx context.Context, a Actor, req IssueClientRequest, now time.Time, out *adminOutbox) (*IssuedCredentialResult, error) {
 	// 3. Id syntax, then a connect-registry id.
 	if req.ID == "" {
 		return nil, credErr(profile.CredentialErrorCodeMissingArgument, "client", `create_client: missing required argument "client"`, 400)
@@ -1075,14 +1078,14 @@ func (s *CredentialsService) issueClientMCP(ctx context.Context, a Actor, req Is
 			Msg: fmt.Sprintf("client %s already exists (browser_login); choose a new id", req.ID)}
 	}
 	profileArg := req.Profile
-	return s.mintClientLocked(ctx, a, req, &profileArg, &mode, expiresAt)
+	return s.mintClientLocked(ctx, a, req, &profileArg, &mode, expiresAt, out)
 }
 
 // mintClientLocked runs the client issue path (guard + mint) and the
 // post-commit effects (s.mu held).
-func (s *CredentialsService) mintClientLocked(ctx context.Context, a Actor, req IssueClientRequest, profileArg, mode *string, expiresAt time.Time) (*IssuedCredentialResult, error) {
+func (s *CredentialsService) mintClientLocked(ctx context.Context, a Actor, req IssueClientRequest, profileArg, mode *string, expiresAt time.Time, out *adminOutbox) (*IssuedCredentialResult, error) {
 	issued, rec, err := s.clients.issueLockedRecord(req.ID, profileArg, mode, false, issueOptions{
-		expiresAt: expiresAt, displayName: req.DisplayName, issuer: issuerOf(a), purpose: req.Purpose,
+		expiresAt: expiresAt, displayName: req.DisplayName, issuer: issuerOf(a), purpose: req.Purpose, idTyped: true,
 	})
 	if err != nil {
 		if req.RequireProfile && errors.Is(err, storage.ErrAgentTokenLimitReached) {
@@ -1094,6 +1097,7 @@ func (s *CredentialsService) mintClientLocked(ctx context.Context, a Actor, req 
 	// Post-commit: nothing below can fail the call (FR-007, T015a).
 	view := ViewOf(rec, s.cfg(), s.now())
 	s.writeLifecycle(ctx, a, profile.ChangeIssue, view, nil)
+	s.clients.recordClientCreate(out, rec)
 	if s.publish != nil {
 		s.publish(newEvent(EventTypeClientBindingChanged, map[string]any{
 			"client_id": req.ID, "token_name": issued.TokenName, "profile": issued.Profile,

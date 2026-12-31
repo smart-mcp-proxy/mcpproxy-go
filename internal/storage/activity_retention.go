@@ -537,6 +537,9 @@ func deleteRowTx(tx *bbolt.Tx, sums *txSummaries, key, value []byte) (freed int6
 			}
 		}
 	}
+	if err := noteActivityRemovedTx(tx, key); err != nil {
+		return 0, false, err
+	}
 	return freed, inSession, acts.Delete(key)
 }
 
@@ -545,6 +548,9 @@ func (m *Manager) RunActivityRetention(p RetentionPolicy) (RetentionResult, erro
 	var res RetentionResult
 	if p.Now.IsZero() {
 		p.Now = time.Now().UTC()
+	}
+	if err := m.startRemovalTracking(p.Now); err != nil {
+		return res, err
 	}
 	windowStart := time.Time{}
 	if p.SessionWindow > 0 {
@@ -817,6 +823,9 @@ func (m *Manager) dropSession(id, mode string, expireBefore time.Time, st *reten
 						if st != nil {
 							st.rows--
 							st.bytes -= int64(len(ak) + len(v))
+						}
+						if err := noteActivityRemovedTx(tx, ak); err != nil {
+							return err
 						}
 						if err := acts.Delete(ak); err != nil {
 							return err

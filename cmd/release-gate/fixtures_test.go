@@ -200,12 +200,15 @@ func TestStripQueryFromError_UnquotedURLWithQuoteAndBareCR(t *testing.T) {
 		}
 	})
 
-	t.Run("newline resets mid-token quote state for following quoted URL", func(t *testing.T) {
-		msg := "Location: http://localhost/cb\"x \"y?a=b\"&code=FAKE\x7f\nparse \"http://127.0.0.1:1/ok?k=SECRET\": err"
-		got := stripQueryFromError(msg)
-		want := "Location: http://localhost/cb\"x \"y?<redacted>\nparse \"http://127.0.0.1:1/ok?<redacted>\": err"
-		if got != want {
-			t.Fatalf("got %q, want %q", got, want)
+	t.Run("mixed quoting redacts to the end of the message", func(t *testing.T) {
+		for msg, want := range map[string]string{
+			"Location: /cb\"x\"y \"/next?a=b\n&code=FAKE\"":                "Location: /cb\"x\"y \"/next?<redacted>",
+			"Location: /cb\"x\"y \"/next\n/more?a=b\n&code=FAKE\"":         "Location: /cb\"x\"y \"/next\n/more?<redacted>",
+			"Location: /cb\"x \"y?a=b\"&code=FAKE\nparse \"/ok?k=S\": err": "Location: /cb\"x \"y?<redacted>",
+		} {
+			if got := stripQueryFromError(msg); got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
 		}
 	})
 }

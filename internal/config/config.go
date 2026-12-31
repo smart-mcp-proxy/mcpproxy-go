@@ -94,6 +94,16 @@ func (c *Config) ContextBudgetInFile() int {
 	return c.ConfiguredContextBudgetTokens()
 }
 
+// ContextBudgetInFileBytes is the budget the configuration text data holds,
+// ok=false when it cannot be read as a configuration.
+func ContextBudgetInFileBytes(data []byte) (tokens int, ok bool) {
+	cfg := DefaultConfig()
+	if err := loadConfigBytes(data, cfg); err != nil {
+		return 0, false
+	}
+	return cfg.ConfiguredContextBudgetTokens(), true
+}
+
 // ConfiguredContextBudgetTokens is the budget this configuration holds.
 func (c *Config) ConfiguredContextBudgetTokens() int {
 	if c == nil || c.ContextBudgetTokens == nil {
