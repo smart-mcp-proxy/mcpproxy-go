@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -2424,7 +2425,11 @@ func (r *Runtime) ReloadConfiguration() error {
 		// once per successful reload, with the logger the reload path has.
 		config.LogLoadDiagnostics(loaded, r.logger)
 		fileCfg = loaded
-		r.noteOverriddenFileBudget(budgetBefore, loaded.ContextBudgetInFile(), true)
+		// Read from the text: the loaded config does not tell a file that holds
+		// the environment's value from one that was not edited.
+		if text, readErr := os.ReadFile(path); readErr == nil {
+			r.noteFileBudget(budgetBefore, text, true)
+		}
 
 		// A hand-edited restart-gated field cannot be adopted any more than an
 		// API-applied one can: /mcp stays bound to the mode it registered at

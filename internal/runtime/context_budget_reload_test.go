@@ -66,6 +66,18 @@ func TestConfigWatcher_NamesABudgetEditTheEnvironmentOverrides(t *testing.T) {
 		assert.Equal(t, wantWarnings, warnings(), msg)
 	}
 
+	write(777, "")
+	step(0, "the value the environment sets, first")
+	require.NoError(t, os.WriteFile(cfgPath, []byte(fmt.Sprintf(
+		`{"listen":"127.0.0.1:0","data_dir":%q,"context_budget_tokens":777,"tools_limit":7}`, filepath.Dir(cfgPath))), 0o600))
+	step(0, "an edit of another field")
+	require.Equal(t, 1, reloads(), "premise: that edit reloads")
+	require.Equal(t, 7, rt.Config().ToolsLimit)
+	write(12000, "")
+	step(1, "back to the first value")
+	rt.fileBudgetSeen.Store(nil)
+	logs.TakeAll()
+
 	write(9000, "")
 	step(1, "a new value")
 	step(1, "the same file again")

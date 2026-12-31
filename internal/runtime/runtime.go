@@ -150,7 +150,7 @@ type Runtime struct {
 	recentSelfWrites []selfWriteEntry
 
 	// fileBudgetSeen is the context budget last seen in the config file while
-	// the environment overrides it (noteOverriddenFileBudget).
+	// the environment overrides it (noteFileBudget).
 	fileBudgetSeen atomic.Pointer[int]
 
 	// preFixReported holds the servers the "predate the config-load admission
