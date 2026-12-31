@@ -5126,7 +5126,7 @@ components:
         outcomes:
           $ref: '#/components/schemas/contracts.UsageOutcomes'
         records_matched:
-          description: activity records read for this response, of every type
+          description: call records read for this response
           type: integer
         tool_calls:
           description: |-

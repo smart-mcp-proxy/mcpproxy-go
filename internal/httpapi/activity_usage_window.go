@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/management"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
@@ -34,6 +33,14 @@ func (s *Server) windowUsageResponse(ctx context.Context, p usageParams, now tim
 	filter.Server = p.server
 	filter.Tool = p.tool
 	filter.Limit = usageWindowMaxRecords + 1
+	filter.EndTime = now
+	// The three types Apply counts. The others carry no call, and an upstream
+	// event can be hidden from the caller, so none may show in a count.
+	filter.Types = []string{
+		string(storage.ActivityTypeToolCall),
+		string(storage.ActivityTypeInternalToolCall),
+		string(storage.ActivityTypePolicyDecision),
+	}
 
 	scanCtx, cancel := context.WithTimeout(ctx, usageWindowTimeLimit)
 	defer cancel()
@@ -91,7 +98,7 @@ func (s *Server) windowUsageResponse(ctx context.Context, p usageParams, now tim
 		oldest := window.Oldest
 		stats.CoveredFrom = &oldest
 	}
-	retention, known := s.usageRetentionGap(start, bounded, now)
+	retention, known := s.usageRetentionGap(start)
 	if retention {
 		stats.CoverageReasons = append(stats.CoverageReasons, contracts.UsageCoverageRetention)
 	}
@@ -107,28 +114,24 @@ func (s *Server) windowUsageResponse(ctx context.Context, p usageParams, now tim
 	return resp, true
 }
 
-// usageRetentionGap reports whether retention may have removed records of the
-// window. known is false when the retention state cannot be read.
-//
-// Only a removal after the window started can have taken one of its records. A
-// removal is on record only for sessions inside the session retention window,
-// so a longer window, and `all`, can never be shown to be whole.
-func (s *Server) usageRetentionGap(start time.Time, bounded bool, now time.Time) (gap, known bool) {
-	if !bounded {
-		return true, true
-	}
-	src, ok := s.controller.(management.ActivityRetentionOperations)
+// activityCompleteness is implemented by the server: the time after which
+// retention has removed no activity record.
+type activityCompleteness interface {
+	ActivityCompleteSince() (since time.Time, known bool, err error)
+}
+
+// usageRetentionGap reports whether retention may have removed records newer
+// than start (zero for window=all). known is false when that cannot be read.
+func (s *Server) usageRetentionGap(start time.Time) (gap, known bool) {
+	src, ok := s.controller.(activityCompleteness)
 	if !ok {
 		return false, false
 	}
-	shortfall, kept, err := src.ActivityRetentionState()
-	if err != nil {
+	since, known, err := src.ActivityCompleteSince()
+	if err != nil || !known {
 		return false, false
 	}
-	if kept < now.Sub(start) {
-		return true, true
-	}
-	return shortfall != nil && shortfall.LastInWindowRemovalAt.After(start), true
+	return since.After(start), true
 }
 
 // usageScanFilter selects the records of the requested window the caller may

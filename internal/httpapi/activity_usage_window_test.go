@@ -22,9 +22,9 @@ import (
 // filter's limit honoured) and reports a retention state.
 type usageWindowController struct {
 	scopeParamsController
-	shortfall *storage.RetentionShortfall
-	kept      time.Duration
-	stateErr  error
+	completeSince time.Time
+	untracked     bool
+	stateErr      error
 	// stall keeps the stream open until the scan gives up.
 	stall bool
 }
@@ -56,8 +56,8 @@ func (c *usageWindowController) StreamActivities(ctx context.Context, f storage.
 	return ch
 }
 
-func (c *usageWindowController) ActivityRetentionState() (*storage.RetentionShortfall, time.Duration, error) {
-	return c.shortfall, c.kept, c.stateErr
+func (c *usageWindowController) ActivityCompleteSince() (time.Time, bool, error) {
+	return c.completeSince, !c.untracked, c.stateErr
 }
 
 func newUsageWindowController(records ...*storage.ActivityRecord) *usageWindowController {
@@ -67,7 +67,6 @@ func newUsageWindowController(records ...*storage.ActivityRecord) *usageWindowCo
 	}
 	return &usageWindowController{
 		scopeParamsController: scopeParamsController{records: records, lifetime: lifetime},
-		kept:                  7 * 24 * time.Hour,
 	}
 }
 
@@ -127,7 +126,7 @@ func TestUsageWindowBasis_CountsOnlyTheWindow(t *testing.T) {
 	all := getUsage(t, ctrl, "window=all&basis=window")
 	assert.EqualValues(t, 13, all.Tools[0].Calls)
 	assert.Nil(t, all.WindowStats.WindowStart)
-	assert.Equal(t, []string{contracts.UsageCoverageRetention}, all.WindowStats.CoverageReasons, "all is what is still stored")
+	assert.Equal(t, contracts.UsageCoverageComplete, all.WindowStats.Coverage, "nothing was ever removed")
 }
 
 // A call in the first, partly covered hour is in the tool row, so it must be in
@@ -243,15 +242,15 @@ func TestUsageWindowBasis_Coverage(t *testing.T) {
 
 	t.Run("retention", func(t *testing.T) {
 		ctrl := recent()
-		ctrl.shortfall = &storage.RetentionShortfall{LastInWindowRemovalAt: time.Now().Add(-48 * time.Hour)}
+		ctrl.completeSince = time.Now().Add(-48 * time.Hour)
 		assert.Equal(t, contracts.UsageCoverageComplete, getUsage(t, ctrl, "window=24h&basis=window").WindowStats.Coverage,
 			"a removal before the window took none of its records")
 		assert.Equal(t, []string{contracts.UsageCoverageRetention}, getUsage(t, ctrl, "window=7d&basis=window").WindowStats.CoverageReasons)
+		assert.Equal(t, contracts.UsageCoveragePartial, getUsage(t, ctrl, "window=all&basis=window").WindowStats.Coverage)
 
 		ctrl = recent()
-		ctrl.kept = 24 * time.Hour
-		assert.Equal(t, contracts.UsageCoveragePartial, getUsage(t, ctrl, "window=7d&basis=window").WindowStats.Coverage,
-			"sessions are not kept for the whole window")
+		ctrl.untracked = true
+		assert.Equal(t, contracts.UsageCoverageUnknown, getUsage(t, ctrl, "basis=window").WindowStats.Coverage)
 
 		ctrl = recent()
 		ctrl.stateErr = fmt.Errorf("closed")
@@ -320,4 +319,22 @@ func TestUsageWindowBasis_Params(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "invalid basis")
 	assert.NotEqual(t, usageParams{basis: "lifetime"}.cacheKey(), usageParams{basis: "window"}.cacheKey())
+}
+
+// Another user's credential event names a server the caller can reach, and the
+// activity list hides it: no figure may move when it is written.
+func TestUsageWindowBasis_HiddenEventsAreNotCounted(t *testing.T) {
+	ctrl := newUsageWindowController(
+		usageRec("alpha", "echo", time.Minute, nil),
+		usageRec("alpha", "", 2*time.Minute, func(r *storage.ActivityRecord) {
+			r.Type, r.UserID = storage.ActivityTypeUpstreamEvent, "someone-else"
+		}),
+	)
+	assert.EqualValues(t, 1, getUsage(t, ctrl, "basis=window&server=alpha").WindowStats.RecordsMatched)
+}
+
+func TestUsageWindowBasis_PercentileIsAnUpperBound(t *testing.T) {
+	us := int64(1900)
+	ctrl := newUsageWindowController(usageRec("alpha", "echo", time.Minute, func(r *storage.ActivityRecord) { r.DurationMs, r.DurationUs = 1, &us }))
+	assert.EqualValues(t, 2, getUsage(t, ctrl, "basis=window").Tools[0].P95Ms)
 }

@@ -2598,13 +2598,13 @@ Calls, errors, response sizes and latency per tool, with a timeline.
 | `tools[].outcomes` | The tool's call attempts by how they ended: `success`, `upstream_error`, `proxy_error`, `client_error` (such as invalid arguments), `cancelled`, `unclassified` (failed, recorded without a cause), `blocked` (refused by a policy), `rejected` (over a concurrency limit). Each attempt is counted once. The fields add up to `calls` + `blocked` + `rejected` of the row |
 | `tools[].latency_samples` | Calls with a measured run time. `p50_ms` and `p95_ms` use only these; with 0 samples they mean "not measured" |
 | `window_stats.window_start`, `window_end` | The time covered. `window_start` is left out for `window=all` |
-| `window_stats.coverage` | `complete`, `partial`, or `unknown` when the retention state cannot be read |
+| `window_stats.coverage` | `complete`, `partial`, or `unknown` when it is not known what retention removed |
 | `window_stats.coverage_reasons` | Why the figures are partial: `scan_limit` (more than 200,000 matching records), `time_limit` (the read took over 10 seconds), `retention` (old records of the window may have been removed) |
 | `window_stats.covered_from` | With `scan_limit` or `time_limit`: the oldest record counted. The figures cover the time from here to `window_end` |
-| `window_stats.records_matched` | Activity records read, of every type |
+| `window_stats.records_matched` | Call records read: `tool_call`, `internal_tool_call` and `policy_decision` rows |
 | `window_stats.tool_calls`, `latency_samples`, `outcomes` | Totals over all tools, the ones in `other` included |
 
-`total_calls` also counts MCPProxy's own tools and refused attempts, so for an administrator it can be higher than `window_stats.tool_calls`. Partial figures are a lower bound: a missing call does not mean there was none. `window=all` is always `partial`, because it covers only what is still stored. So is a window longer than `session_retention_days`.
+`total_calls` also counts MCPProxy's own tools and refused attempts, so for an administrator it can be higher than `window_stats.tool_calls`. In a partial response the counts and sums are a lower bound: a missing call does not mean there was none. Rates, averages and percentiles describe only the calls that were read. After an upgrade from a version without `basis=window`, a window that starts before the upgrade is `partial`, because earlier removals were not tracked.
 
 An agent token gets figures for the servers it can reach only, and no timeline.
 

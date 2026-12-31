@@ -711,7 +711,8 @@ const (
 )
 
 // UsageWindowStats says what a basis=window response counted and how much of
-// the window it covers. A partial response is a lower bound, never zero traffic.
+// the window it covers. The counts of a partial
+// response are a lower bound, never proof of no traffic.
 type UsageWindowStats struct {
 	WindowStart *time.Time `json:"window_start,omitempty"` // absent for window=all
 	WindowEnd   time.Time  `json:"window_end"`
@@ -721,7 +722,7 @@ type UsageWindowStats struct {
 	// CoveredFrom is the oldest record counted when a scan or time limit cut
 	// the read: the figures are for this time to window_end.
 	CoveredFrom    *time.Time `json:"covered_from,omitempty"`
-	RecordsMatched int64      `json:"records_matched"` // activity records read for this response, of every type
+	RecordsMatched int64      `json:"records_matched"` // call records read for this response
 	// ToolCalls is the sum of calls over every tool, the ones folded into
 	// `other` included. total_calls also counts MCPProxy's own tools and
 	// refused attempts for an administrator.

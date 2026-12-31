@@ -87,11 +87,13 @@ func (w *UsageWindow) Apply(rec *storage.ActivityRecord) {
 	switch {
 	case executed:
 		s.Outcomes.addExecuted(rec)
-		if measuredRunTime(rec) {
+		// Apply files the call by its whole milliseconds, rounded down, and
+		// one with no run time under the fastest bucket. Here a bucket is a
+		// true upper bound and holds measured calls only.
+		tu.LatencyBuckets[latencyBucketIndex(rec.DurationMs)]--
+		if ms, ok := measuredMs(rec); ok {
 			s.Measured++
-		} else {
-			// Apply files a call with no run time under the fastest bucket.
-			tu.LatencyBuckets[latencyBucketIndex(rec.DurationMs)]--
+			tu.LatencyBuckets[latencyBucketIndex(ms)]++
 		}
 	case rejected:
 		s.Outcomes.Rejected++
@@ -100,10 +102,14 @@ func (w *UsageWindow) Apply(rec *storage.ActivityRecord) {
 	}
 }
 
-// measuredRunTime reports whether the record carries a run time. Rows stored
-// before duration_us existed have one only when it reached a millisecond.
-func measuredRunTime(rec *storage.ActivityRecord) bool {
-	return rec.DurationUs != nil || rec.DurationMs > 0
+// measuredMs is the record's run time in milliseconds, rounded up; ok is false
+// when it has none. Rows stored before duration_us existed have one only when
+// it reached a millisecond.
+func measuredMs(rec *storage.ActivityRecord) (ms int64, ok bool) {
+	if rec.DurationUs != nil {
+		return (*rec.DurationUs + 999) / 1000, true
+	}
+	return rec.DurationMs, rec.DurationMs > 0
 }
 
 // addExecuted files a tool_call row that is neither blocked nor rejected.
