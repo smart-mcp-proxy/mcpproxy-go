@@ -80,3 +80,77 @@ func ScrubRecord(text string, s Snapshot) string {
 	}
 	return text
 }
+
+// ScrubChunks masks forwarded values in consecutive cuts of one text, where a
+// value can be split between chunks and neither part matches on its own. The
+// text may itself be a cut of a longer one, so a value that starts before the
+// first chunk or ends after the last one is masked too, from
+// minTruncatedPrefix bytes on. The number of chunks stays the same.
+func ScrubChunks(chunks []string, s Snapshot) []string {
+	text := strings.Join(chunks, "")
+	if text == "" || s.IsEmpty() {
+		return chunks
+	}
+	names := s.Names()
+	owner := make([]int, len(text)) // 1 + the index of the name whose value covers the byte
+	found := false
+	mark := func(name, from, to int) {
+		found = true
+		for i := from; i < to; i++ {
+			owner[i] = name + 1
+		}
+	}
+	for n, name := range names {
+		if len(s.h[name]) < 4 {
+			continue // as in Scrub: too short to tell from ordinary text
+		}
+		for _, v := range uniq(s.h[name], jsonEscaped(s.h[name])) {
+			for from := 0; ; {
+				i := strings.Index(text[from:], v)
+				if i < 0 {
+					break
+				}
+				mark(n, from+i, from+i+len(v))
+				from += i + len(v)
+			}
+			if len(text) >= minTruncatedPrefix && len(text) < len(v) && strings.Contains(v, text) {
+				mark(n, 0, len(text))
+			}
+			for k := min(len(v)-1, len(text)); k >= minTruncatedPrefix; k-- {
+				if strings.HasPrefix(text, v[len(v)-k:]) {
+					mark(n, 0, k)
+					break
+				}
+			}
+			for k := min(len(v)-1, len(text)); k >= minTruncatedPrefix; k-- {
+				if strings.HasSuffix(text, v[:k]) {
+					mark(n, len(text)-k, len(text))
+					break
+				}
+			}
+		}
+	}
+	if !found {
+		return chunks
+	}
+	out := make([]string, len(chunks))
+	at := 0
+	for c, chunk := range chunks {
+		var b strings.Builder
+		for i := 0; i < len(chunk); {
+			end := i + 1
+			for end < len(chunk) && owner[at+end] == owner[at+i] {
+				end++
+			}
+			if o := owner[at+i]; o == 0 {
+				b.WriteString(chunk[i:end])
+			} else {
+				b.WriteString("[forwarded:" + names[o-1] + "]")
+			}
+			i = end
+		}
+		out[c] = b.String()
+		at += len(chunk)
+	}
+	return out
+}
