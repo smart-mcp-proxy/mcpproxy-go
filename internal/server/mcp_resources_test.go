@@ -479,7 +479,9 @@ func TestResources_OneActivityRowPerOutcome(t *testing.T) {
 				return
 			}
 			assert.Contains(t, row["error_message"], tc.message)
-			assert.NotContains(t, fmt.Sprint(row), awsKeyFixture)
+			for _, secret := range []string{awsKeyFixture, "AKIAIOSFODNN7EXAMPLE"} { // the body's and the upstream error's
+				assert.NotContains(t, fmt.Sprint(row), secret)
+			}
 			for _, key := range []string{"content_count", "content_bytes", "mime_types", "response"} {
 				assert.NotContains(t, row, key)
 			}
