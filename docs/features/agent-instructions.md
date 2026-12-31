@@ -109,6 +109,8 @@ as `app.mcpproxy/unavailable_servers` and
 `app.mcpproxy/unavailable_servers_more`. The `tools` array does not change.
 There a `set_profile` choice does not change which servers are covered, as it
 does not change the listing. Clients that ignore `_meta` do not see the entries.
+`auto` routing does not count them against `context_budget_tokens`, so that a
+server that is down for a moment does not change the surface a client gets.
 
 A disabled server stays on the list. If you keep many of them, each search costs
 a few hundred extra tokens: give the client a profile without those servers, or

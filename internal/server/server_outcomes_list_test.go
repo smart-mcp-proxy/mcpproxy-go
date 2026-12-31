@@ -191,3 +191,24 @@ func TestListOutcomes_StayInReach(t *testing.T) {
 		rt.Supervisor().StateView().UpdateServer(broken, func(s *stateview.ServerStatus) { *s = saved })
 	}
 }
+
+// The overflow count is about the caller's servers only.
+func TestListOutcomes_OverflowCountsOnlyServersInReach(t *testing.T) {
+	var servers []*config.ServerConfig
+	var granted []string
+	for i := range 30 {
+		name := fmt.Sprintf("srv%02d", i)
+		servers = append(servers, &config.ServerConfig{Name: name, Enabled: true})
+		if i < 22 {
+			granted = append(granted, name)
+		}
+	}
+	proxy, rt := createTestProxyWithRuntimeCfg(t, servers, nil)
+	for _, s := range servers {
+		breakServer(rt, s.Name, signInError)
+	}
+	got := listOn(t, agentCtx(granted, []string{auth.PermRead}, ""), proxy.directServer, `{}`)
+	assert.Equal(t, granted[:20], got.names(t))
+	assert.Equal(t, "2", string(got.meta["app.mcpproxy/unavailable_servers_more"]))
+	assert.Equal(t, "10", string(listOn(t, adminCtx(), proxy.directServer, `{}`).meta["app.mcpproxy/unavailable_servers_more"]))
+}
