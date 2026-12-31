@@ -91,7 +91,7 @@ depending on severity:
   `needs_secret`, `needs_config`, and a `sign_in_required` re-auth/expired-token case
 
 **Tool-hold overlay (GH #938):** independent of the emoji rules above, a
-server with tools pending approval, changed (rug-pull), or blocked never
+server with tools pending approval, changed (rug-pull), or disabled never
 renders a bare ✅ — even when it is otherwise `ready`/healthy. STATUS gets a
 `· N held` suffix (e.g. `Online · 2 pending held`) and the emoji downgrades
 one step to ⚠️, so a hold is never hidden behind an all-clear green. ACTION
