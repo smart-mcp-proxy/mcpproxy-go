@@ -94,6 +94,8 @@ A client can subscribe to one resource and be told when it changes (`resources/s
 
 **When an update arrives.** The checks run again for each subscriber before it is told, with its credential validated afresh. A client that may no longer read the resource is unsubscribed and told nothing.
 
+**One session, one credential.** While the feature is on, a session belongs to the credential that initialized it. A request that names the session under another credential gets `404 Session not found`, because the session's stream carries its owner's resource addresses. A client whose key changed initializes again.
+
 **When a subscription ends.**
 
 - The client unsubscribes, or its session ends. A closed notification stream does not end the session: the client can open it again. A session with no requests for 30 minutes ends, and its subscriptions with it, even while its stream is open.

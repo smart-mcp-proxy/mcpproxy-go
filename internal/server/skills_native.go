@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -270,6 +271,49 @@ func newBufferedResponse() *bufferedResponse {
 	return &bufferedResponse{header: http.Header{}}
 }
 
+// Flush makes the transport treat the probe as a stream. Without it the
+// notifications queued on the session, which the transport hands to whichever
+// request comes next, would be thrown away (deliverQueued passes them on).
+func (b *bufferedResponse) Flush() {}
+
+// split separates an event-stream answer into the events ahead of the answer
+// and the answer itself; a plain answer has no events.
+func (b *bufferedResponse) split() (events, answer []byte) {
+	body := b.body.Bytes()
+	if !strings.HasPrefix(b.header.Get("Content-Type"), "text/event-stream") {
+		return nil, body
+	}
+	last := bytes.TrimRight(body, "\n")
+	start := 0
+	if i := bytes.LastIndex(last, []byte("\n\n")); i >= 0 {
+		start = i + 2
+	}
+	for _, line := range bytes.Split(last[start:], []byte("\n")) {
+		if data, ok := bytes.CutPrefix(line, []byte("data: ")); ok {
+			answer = data
+		}
+	}
+	return body[:start], answer
+}
+
+// deliverQueued sends the notifications the probe took off the session at
+// once, on an event stream, and returns the writer for the answer that follows
+// them, with a function that ends it. Without any, the answer is w's own.
+func (b *bufferedResponse) deliverQueued(w http.ResponseWriter) (http.ResponseWriter, func()) {
+	events, _ := b.split()
+	if len(events) == 0 {
+		return w, func() {}
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(events)
+	_ = http.NewResponseController(w).Flush()
+	answer := newBufferedResponse()
+	return answer, func() {
+		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", bytes.TrimSpace(answer.body.Bytes()))
+	}
+}
+
 func (b *bufferedResponse) Header() http.Header { return b.header }
 func (b *bufferedResponse) Write(p []byte) (int, error) {
 	if b.status == 0 {
@@ -293,7 +337,8 @@ func (b *bufferedResponse) accepted() bool {
 		Result json.RawMessage `json:"result"`
 		Error  json.RawMessage `json:"error"`
 	}
-	if err := json.Unmarshal(b.body.Bytes(), &msg); err != nil {
+	_, answer := b.split()
+	if err := json.Unmarshal(answer, &msg); err != nil {
 		return false
 	}
 	return len(msg.Result) > 0 && len(msg.Error) == 0
@@ -308,7 +353,8 @@ func (b *bufferedResponse) refusedWith(code int, message string) bool {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if err := json.Unmarshal(b.body.Bytes(), &msg); err != nil || msg.Error == nil {
+	_, answer := b.split()
+	if err := json.Unmarshal(answer, &msg); err != nil || msg.Error == nil {
 		return false
 	}
 	return msg.Error.Code == code && msg.Error.Message == message
@@ -543,7 +589,9 @@ func probeGate(next http.Handler, wanted func(method string) bool, claims func(*
 			writeNativeHeaderMismatch(w, req.ID, headerErr)
 			return
 		}
-		answer(w, r, req)
+		aw, done := rec.deliverQueued(w)
+		answer(aw, r, req)
+		done()
 	})
 }
 

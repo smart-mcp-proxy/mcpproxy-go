@@ -152,11 +152,16 @@ func (p *MCPProxyServer) subscriptionStatus(ctx context.Context, server, uri str
 }
 
 // subscriptionOffer is how the published generation answers uri of server
-// while the server is on cur: pending when that session is not the listed one.
+// while the server is on cur: pending when that session is not the listed one
+// or was not listed whole.
 func (a *resourceAggregation) subscriptionOffer(server, uri string, cur upstream.ResourceStamp) subscriptionStatus {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	if !a.currentLocked(server, cur) {
+		return subscriptionPending
+	}
+	if !a.complete[server] {
+		// Its listings failed or were cut: that says nothing about uri.
 		return subscriptionPending
 	}
 	if a.withheldLocked(server, uri) {
@@ -185,6 +190,21 @@ func (p *MCPProxyServer) subscriberStatus(s *resourceSub) (subscriptionStatus, u
 		return subscriptionDenied, upstream.ResourceStamp{}
 	}
 	return p.subscriptionStatus(ctx, s.key.server, s.key.uri)
+}
+
+// resourceSessionOfAnother reports whether a live session with this id was
+// initialized by another principal than the caller in ctx.
+func (p *MCPProxyServer) resourceSessionOfAnother(ctx context.Context, id string) bool {
+	principal := resourcePrincipalKeyFor(ctx)
+	reg := &p.resourceListeners
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	for sess, owner := range reg.owner {
+		if owner != principal && sess.SessionID() == id {
+			return true
+		}
+	}
+	return false
 }
 
 // ownsLiveResourceSession reports whether sess is live and belongs to
@@ -248,17 +268,21 @@ func (p *MCPProxyServer) subscribeResource(ctx context.Context, srv *mcpserver.M
 	if !p.upstreamManager.ServerSupportsResourceSubscriptions(s.key.server) {
 		return errSubscriptionUnsupported
 	}
-	s, up, err := p.attachResourceSub(s)
+	s, up, added, err := p.attachResourceSub(s)
 	if err != nil {
 		return err
 	}
-	if err = p.settleResourceSub(ctx, up, false); err == nil && !p.resourceSubAttached(s) {
+	err = p.settleResourceSub(ctx, up, false)
+	if !errors.Is(err, errSubscriptionUnsupported) && !p.resourceSubAttached(s) {
 		err = errResourceDenied // reach was lost meanwhile
 	}
 	if err == nil {
 		return nil
 	}
-	p.endResourceSubs(func(k resourceSubKey) bool { return k == s.key })
+	// A repeated subscribe that fails takes nothing away from the first.
+	if added {
+		p.endResourceSubs(func(k resourceSubKey) bool { return k == s.key })
+	}
 	switch {
 	case errors.Is(err, errSubscriptionUnsupported):
 		return errSubscriptionUnsupported
@@ -283,27 +307,28 @@ func (p *MCPProxyServer) unsubscribeResource(ctx context.Context, srv *mcpserver
 }
 
 // attachResourceSub registers s and returns the registered subscription (an
-// existing one when the client subscribes twice) with its upstream entry.
+// existing one, added false, when the client subscribes twice) with its
+// upstream entry.
 // The session is checked under the registry lock: a session that ends either
 // sees the entry (endResourceSubs) or refuses it here.
-func (p *MCPProxyServer) attachResourceSub(s *resourceSub) (*resourceSub, *resourceUpstreamSub, error) {
+func (p *MCPProxyServer) attachResourceSub(s *resourceSub) (sub *resourceSub, up *resourceUpstreamSub, added bool, err error) {
 	reg := &p.resourceSubs
 	sess := s.key.listener.sess
 	reg.mu.Lock()
 	defer reg.mu.Unlock()
 	if reg.closed {
-		return nil, nil, errSubscriptionsClosed
+		return nil, nil, false, errSubscriptionsClosed
 	}
 	if sess == nil || !p.ownsLiveResourceSession(sess, s.key.listener.principal) {
-		return nil, nil, errSubscriptionSession
+		return nil, nil, false, errSubscriptionSession
 	}
 	uk := resourceUpstreamKey{server: s.key.server, uri: s.key.uri}
-	up := reg.upstreams[uk]
+	up = reg.upstreams[uk]
 	if up != nil && up.subs[s.key] != nil {
-		return up.subs[s.key], up, nil
+		return up.subs[s.key], up, false, nil
 	}
 	if reg.perSession[sess] >= maxResourceSubsPerSession {
-		return nil, nil, errSubscriptionLimit
+		return nil, nil, false, errSubscriptionLimit
 	}
 	if up == nil {
 		up = &resourceUpstreamSub{key: uk, lock: make(chan struct{}, 1), subs: map[resourceSubKey]*resourceSub{}}
@@ -317,7 +342,7 @@ func (p *MCPProxyServer) attachResourceSub(s *resourceSub) (*resourceSub, *resou
 	up.subs[s.key] = s
 	reg.perSession[sess]++
 	p.armResourceSubSweepLocked()
-	return s, up, nil
+	return s, up, true, nil
 }
 
 // detachLocked forgets s if it is still the registered one.
@@ -403,7 +428,8 @@ func (p *MCPProxyServer) settleResourceSub(ctx context.Context, up *resourceUpst
 			up.state = upstreamSubHeld
 		case errors.Is(err, core.ErrResourceSubscriptionsUnsupported):
 			p.dropSubscribers(up)
-			err = errSubscriptionUnsupported
+			_ = p.releaseUpstreamSub(up)
+			return errSubscriptionUnsupported
 		case !errors.Is(err, core.ErrResourceReadRefused) && !errors.Is(err, core.ErrSessionChanged) &&
 			!errors.Is(err, upstream.ErrResourceServerUnavailable):
 			up.state = upstreamSubUnknown
@@ -413,8 +439,7 @@ func (p *MCPProxyServer) settleResourceSub(ctx context.Context, up *resourceUpst
 		}
 		// The last one left while the request ran: release it below.
 	}
-	p.releaseUpstreamSub(up)
-	return nil
+	return p.releaseUpstreamSub(up)
 }
 
 // admittedSubscribers drops up's refused subscribers. wanted: some remain;
@@ -468,10 +493,10 @@ func (p *MCPProxyServer) hasSubscribers(up *resourceUpstreamSub) bool {
 // forgets the entry, unless a subscriber joined meanwhile (whose own settle
 // waits for the entry's lock). The caller holds that lock. The request is not
 // bound to whoever noticed: a client that hung up still releases it.
-func (p *MCPProxyServer) releaseUpstreamSub(up *resourceUpstreamSub) {
+func (p *MCPProxyServer) releaseUpstreamSub(up *resourceUpstreamSub) (err error) {
 	if up.state != upstreamSubNone {
 		ctx, cancel := context.WithTimeout(p.resourceAgg.lifeContext(), resourceSubTimeout)
-		if err := p.upstreamManager.UnsubscribeResource(ctx, up.key.server, up.key.uri, up.stamp); err != nil && p.logger != nil {
+		if err = p.upstreamManager.UnsubscribeResource(ctx, up.key.server, up.key.uri, up.stamp); err != nil && p.logger != nil {
 			// Its updates, should any still come, have no subscriber.
 			p.logger.Debug("upstream resource subscription not released",
 				zap.String("server", up.key.server), zap.Error(err))
@@ -485,6 +510,7 @@ func (p *MCPProxyServer) releaseUpstreamSub(up *resourceUpstreamSub) {
 	if len(up.subs) == 0 && reg.upstreams[up.key] == up {
 		delete(reg.upstreams, up.key)
 	}
+	return err
 }
 
 // settleResourceSubs settles every subscription in the background, one pass

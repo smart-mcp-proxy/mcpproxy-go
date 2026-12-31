@@ -71,6 +71,14 @@ func (p *MCPProxyServer) resourceSubscriptions(next http.Handler, exposed func()
 		return probeMethod(req) == mcp.MethodPing && exposed()
 	}, p.answerResourceSubscription)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Whoever sends a request with a session's id reads what is queued on
+		// that session, and updates name its owner's resources: another
+		// credential is answered as if the session did not exist. A client
+		// that changed its credential initializes again.
+		if id := r.Header.Get(mcpserver.HeaderKeySessionID); id != "" && exposed() && p.resourceSessionOfAnother(r.Context(), id) {
+			http.Error(w, "Session not found", http.StatusNotFound)
+			return
+		}
 		gate.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), resourceDispatchKey{}, &resourceDispatch{})))
 	})
 }

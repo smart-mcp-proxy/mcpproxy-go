@@ -394,3 +394,105 @@ func TestResourceSubs_EveryEndpointWired(t *testing.T) {
 	}
 	assert.Equal(t, 1, bare)
 }
+
+const initParams = `{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"0"}}`
+
+func (c *subHTTP) raw(method, sid, body string) (int, string) {
+	c.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, method, c.url, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set(mcpserver.HeaderKeySessionID, sid)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(c.t, err)
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body) // a stream ends with the timeout
+	return resp.StatusCode, string(b)
+}
+
+// A notification queued while no stream is open goes out with the answer to
+// the next request, a subscription request included.
+func TestResourceSubs_QueuedNotificationSurvivesTheProbe(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "sub:alpha")
+	p := env.proxy
+	c := newSubHTTP(t, adminCtx(), (&Server{mcpProxy: p}).withResourceSubscriptions(
+		mcpserver.NewStreamableHTTPServer(p.server, clientFacingStreamableOptions(nil)...)))
+	_, h, _ := c.post("", "initialize", json.RawMessage(initParams))
+	sid := h.Get(mcpserver.HeaderKeySessionID)
+	_, _, ok := c.post(sid, "resources/subscribe", map[string]any{"uri": subProxy})
+	require.Nil(t, ok["error"])
+	p.server.SendNotificationToAllClients(mcp.MethodNotificationToolsListChanged, nil)
+
+	status, body := c.raw(http.MethodPost, sid,
+		`{"jsonrpc":"2.0","id":9,"method":"resources/unsubscribe","params":{"uri":"mcpproxy://upstream/alpha/file:///other"}}`)
+	assert.Equal(t, http.StatusOK, status)
+	assert.Contains(t, body, mcp.MethodNotificationToolsListChanged)
+	events := strings.Split(strings.TrimSpace(body), "\n\n")
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":9,"result":{}}`, strings.TrimPrefix(events[len(events)-1], "event: message\ndata: "))
+}
+
+// A session's stream carries its owner's resource addresses, so another
+// credential that knows the session id gets none of it, whatever it sends.
+func TestResourceSubs_SessionOfAnotherCredential(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "sub:alpha")
+	h := (&Server{mcpProxy: env.proxy}).withResourceSubscriptions(
+		mcpserver.NewStreamableHTTPServer(env.proxy.server, clientFacingStreamableOptions(nil)...))
+	owner := newSubHTTP(t, adminCtx(), h)
+	other := newSubHTTP(t, resTokenCtx(t, env, "beta"), h)
+	_, hdr, _ := owner.post("", "initialize", json.RawMessage(initParams))
+	sid := hdr.Get(mcpserver.HeaderKeySessionID)
+	_, _, ok := owner.post(sid, "resources/subscribe", map[string]any{"uri": subProxy})
+	require.Nil(t, ok["error"])
+
+	for _, tc := range [][2]string{
+		{http.MethodGet, ""}, {http.MethodDelete, ""},
+		{http.MethodPost, `{"jsonrpc":"2.0","id":1,"method":"ping"}`},
+		{http.MethodPost, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":` + initParams + `}`},
+	} {
+		status, _ := other.raw(tc[0], sid, tc[1])
+		assert.Equal(t, http.StatusNotFound, status, tc)
+	}
+	status, _ := owner.raw(http.MethodPost, sid, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+	assert.Equal(t, http.StatusOK, status)
+	_, n := subCount(env.proxy)
+	assert.Equal(t, 1, n)
+}
+
+// A generation that could not list the server whole says nothing about its
+// addresses: the subscription waits for the next one.
+func TestResourceSubs_IncompleteListingKeepsThem(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "sub:alpha")
+	p := env.proxy
+	l := newSubClient(t, env, p.server, adminCtx(), "l")
+	require.NoError(t, p.subscribeResource(l.ctx, p.server, subProxy))
+	agg := &p.resourceAgg
+	agg.mu.Lock()
+	agg.exact, agg.templates, agg.complete = nil, nil, map[string]bool{}
+	agg.mu.Unlock()
+	cur, _ := p.currentResourceStamp("alpha")
+	assert.Equal(t, subscriptionPending, agg.subscriptionOffer("alpha", subURI, cur))
+	p.settleResourceSubs(false)
+	time.Sleep(50 * time.Millisecond)
+	_, n := subCount(p)
+	assert.Equal(t, 1, n)
+}
+
+// A repeated subscribe that fails takes nothing away.
+func TestResourceSubs_FailedRepeatKeepsTheFirst(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "sub:alpha")
+	p := env.proxy
+	l := newSubClient(t, env, p.server, adminCtx(), "l")
+	require.NoError(t, p.subscribeResource(l.ctx, p.server, subProxy))
+	p.resourceSubs.mu.Lock()
+	up := p.resourceSubs.upstreams[resourceUpstreamKey{server: "alpha", uri: subURI}]
+	p.resourceSubs.mu.Unlock()
+	up.lock <- struct{}{}
+	ctx, cancel := context.WithTimeout(l.ctx, 50*time.Millisecond)
+	defer cancel()
+	assert.Error(t, p.subscribeResource(ctx, p.server, subProxy))
+	<-up.lock
+	_, n := subCount(p)
+	assert.Equal(t, 1, n)
+}
