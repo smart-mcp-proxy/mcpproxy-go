@@ -1742,7 +1742,7 @@ PR: #2128 #2135 #2141
 | Planning/docs truth automation | In progress | P2 | — |  |  |
 | Spec 137 preserve the new tool listing fields (titles, icons, output schema) with review and withholding | In progress | P2 | — | [137-tool-listing-fields](./specs/137-tool-listing-fields/) |  |
 | Discovery-quality eval harness (Spec 065 second half) | In progress | P3 | — | [065-evaluation-foundation](./specs/065-evaluation-foundation/) |  |
-| Spec 139 upstream resources on /mcp | In progress |  | 25/31 (81%) | [139-upstream-resources](./specs/139-upstream-resources/) |  |
+| Spec 139 upstream resources on /mcp | In progress |  | 28/31 (90%) | [139-upstream-resources](./specs/139-upstream-resources/) |  |
 | Spec 138 long-running tool calls through MCP tasks | In progress |  | 9/32 (28%) | [138-tasks-extension](./specs/138-tasks-extension/) |  |
 | Spec 126 day-two activation (E3) | In progress |  | — |  | #1712 |
 | Spec 114 typed pending-call outcome + call correlation for long-running stdio tool calls | In review | P2 | — |  | #1536 |
@@ -1957,7 +1957,7 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [136-tool-labels](./specs/136-tool-labels/) | — | — |
 | [137-tool-listing-fields](./specs/137-tool-listing-fields/) | — | — |
 | [138-tasks-extension](./specs/138-tasks-extension/) | `in-flight` | 9/32 (28%) |
-| [139-upstream-resources](./specs/139-upstream-resources/) | `in-flight` | 25/31 (81%) |
+| [139-upstream-resources](./specs/139-upstream-resources/) | `in-flight` | 28/31 (90%) |
 | [140-delegated-review](./specs/140-delegated-review/) | — | — |
 | [141-stdio-command](./specs/141-stdio-command/) | `in-flight` | 4/56 (7%) |
 | [145-remote-oauth-tunnel](./specs/145-remote-oauth-tunnel/) | — | — |
