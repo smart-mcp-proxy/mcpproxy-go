@@ -894,7 +894,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Logger:           logger,
 		ConfigCommitLock: &rt.configCommitMu,
 	})
-	rt.clientsService.SetLoginCanceler(func(clientID string) { rt.oauthLoginService.CancelForClient(clientID) })
+	rt.clientsService.SetLoginCanceler(rt.oauthLoginService.CancelForClient)
 	rt.credentialsService.SetOAuthLogin(rt.oauthLoginService)
 	rt.repairOAuthBindings()
 

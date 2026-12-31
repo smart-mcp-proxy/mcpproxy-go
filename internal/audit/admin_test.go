@@ -988,3 +988,37 @@ func TestLoginTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthorizationTarget(t *testing.T) {
+	in := tokenRotateInput()
+	in.Changes = nil
+	known := audit.AuthorizationTarget("req1", "dev-laptop", "cli_7q2m9x4kab", true)
+	unknown := audit.AuthorizationTarget("req1", "", "", false)
+	in.Action, in.Target = audit.ActionLoginApprove, known
+	_, obj := mustAdmin(t, in)
+	if tgt := obj["target"].(map[string]interface{}); len(tgt) != 4 || tgt["authorization_id"] != "req1" ||
+		tgt["client_id"] != "dev-laptop" || tgt["client_ref"] != "cli_7q2m9x4kab" {
+		t.Fatalf("authorization target: %v", tgt)
+	}
+	in.Action, in.Target = audit.ActionLoginDeny, unknown
+	_, obj = mustAdmin(t, in)
+	if tgt := obj["target"].(map[string]interface{}); len(tgt) != 2 || tgt["authorization_id"] != "req1" {
+		t.Fatalf("no resolved client: %v", tgt)
+	}
+	for _, bad := range []struct {
+		action string
+		target audit.AdminTarget
+	}{
+		{audit.ActionLoginApprove, unknown},
+		{audit.ActionLoginCancel, unknown},
+		{audit.ActionLoginRevoke, known},
+		{audit.ActionLoginCancel, audit.LoginTarget("grant-1", "dev-laptop", "cli_7q2m9x4kab", true)},
+		{audit.ActionLoginDeny, audit.AuthorizationTarget("req1", "dev-laptop", "", true)},
+		{audit.ActionLoginDeny, audit.AuthorizationTarget("", "", "", true)},
+	} {
+		in.Action, in.Target = bad.action, bad.target
+		if _, err := audit.NewAdminAction(in); err == nil {
+			t.Fatalf("%s with %+v must be rejected", bad.action, bad.target)
+		}
+	}
+}

@@ -12,6 +12,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/connect"
@@ -1023,11 +1024,14 @@ func (s *OAuthLoginService) Preview(ctx context.Context, requestID string, c App
 // Approve records the administrator's decision on the in-memory request and
 // returns the redirect carrying the single-use code. It stores NO registration,
 // login, binding or marker: the login is stored by the token exchange. It
-// writes the `approve` activity row (the one thing it persists), naming the
-// request's actor with the request id, and publishes
-// oauth.authorization_decided. It runs under bindingWriteMu, so no binding
-// write interleaves between the revision check and the decision.
+// persists the `approve` activity row, naming the request's actor with the
+// request id, and, while the audit file is on, the client's audit ref; it
+// publishes oauth.authorization_decided. It runs under bindingWriteMu, so no
+// binding write interleaves between the revision check and the decision.
 func (s *OAuthLoginService) Approve(ctx context.Context, requestID string, c ApprovalChoice) (string, error) {
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	req, reqs, err := s.pendingRequestForDecision(requestID)
@@ -1058,6 +1062,8 @@ func (s *OAuthLoginService) Approve(ctx context.Context, requestID string, c App
 	if err != nil {
 		return "", mapRequestStoreError(err)
 	}
+	// The approval is the effect, also when a switch-off cancels it below.
+	s.recordLoginDecision(&out, audit.ActionLoginApprove, requestID, rc.clientID, s.now())
 	if h := s.testHookApproveAfterStore; h != nil {
 		h()
 	}
@@ -1092,6 +1098,8 @@ func (s *OAuthLoginService) Approve(ctx context.Context, requestID string, c App
 
 // Deny refuses the request: the redirect carries error=access_denied.
 func (s *OAuthLoginService) Deny(ctx context.Context, requestID string) (string, error) {
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	req, reqs, err := s.pendingRequestForDecision(requestID)
@@ -1101,6 +1109,7 @@ func (s *OAuthLoginService) Deny(ctx context.Context, requestID string) (string,
 	if err := reqs.Deny(requestID); err != nil {
 		return "", mapRequestStoreError(err)
 	}
+	s.recordLoginDecision(&out, audit.ActionLoginDeny, requestID, req.PathClient, s.now())
 	actor, _ := RequestActor(ctx)
 	if actor.Surface == "" {
 		actor.Surface = profile.SurfaceAPI

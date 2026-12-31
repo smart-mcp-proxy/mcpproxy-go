@@ -40,7 +40,7 @@ func newOAuthHarness(t *testing.T, on bool) *oauthHarness {
 		Activity: h.sm.SaveActivity,
 	})
 	h.srv.SetOAuthLoginService(svc)
-	h.svc.SetLoginCanceler(func(id string) { svc.CancelForClient(id) })
+	h.svc.SetLoginCanceler(svc.CancelForClient)
 	return &oauthHarness{bindingHarness: h, svc: svc}
 }
 
