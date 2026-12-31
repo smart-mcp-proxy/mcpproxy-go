@@ -15,9 +15,9 @@ type ClaudeDesktopConfig struct {
 type ClaudeDesktopServerConfig struct {
 	onOff
 
-	Command string            `json:"command"`
-	Args    []string          `json:"args"`
-	Env     map[string]string `json:"env,omitempty"`
+	Command string     `json:"command"`
+	Args    []string   `json:"args"`
+	Env     lenientMap `json:"env,omitempty"`
 	// Not a Claude Desktop key, but any file with only stdio servers is detected
 	// as Claude Desktop, and Cursor and Gemini CLI both have it.
 	Cwd lenientString `json:"cwd,omitempty"`
@@ -56,13 +56,14 @@ func (p *ClaudeDesktopParser) Parse(content []byte) ([]*ParsedServer, error) {
 			Fields: map[string]interface{}{
 				"command":  serverCfg.Command,
 				"args":     serverCfg.Args,
-				"env":      serverCfg.Env,
+				"env":      serverCfg.Env.values,
 				"cwd":      string(serverCfg.Cwd),
 				"enabled":  serverCfg.on(),
 				"protocol": "stdio", // Claude Desktop only supports stdio
 			},
 			Warnings: []string{},
 		}
+		parsed.Warnings = append(parsed.Warnings, serverCfg.Env.warnings("env")...)
 
 		// Validate required fields
 		if serverCfg.Command == "" {

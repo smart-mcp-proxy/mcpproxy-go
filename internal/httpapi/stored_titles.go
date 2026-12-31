@@ -3,10 +3,12 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"maps"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 )
@@ -21,9 +23,25 @@ func activityWithoutTitles(stored *storage.ActivityRecord, record *contracts.Act
 	switch stored.Type {
 	case storage.ActivityTypeInternalToolCall:
 		record.Response = toollisting.StoredBuiltinBody(stored.ToolName, builtinOperation(stored.Arguments), record.Response)
+		record.ErrorMessage = errorTextForScopedCaller(stored, record.ErrorMessage)
 	case storage.ActivityTypeToolQuarantineChange:
 		record.Metadata = toollisting.MetadataWithoutTitles(record.Metadata)
+	case storage.ActivityTypeSecurityScan:
+		record.Metadata, record.ErrorMessage = scanner.ScanOutcomeForScopedReader(record.Metadata, record.ErrorMessage)
 	}
+}
+
+// errorTextForScopedCaller is text, the error text of the row stored as a
+// reader is about to get it, as a scoped caller reads it: for the projections
+// above and for the CSV export, which prints the stored row (Spec 137 FR-020a).
+func errorTextForScopedCaller(stored *storage.ActivityRecord, text string) string {
+	switch stored.Type {
+	case storage.ActivityTypeInternalToolCall:
+		return toollisting.StoredBuiltinError(stored.ToolName, builtinOperation(stored.Arguments), text, stored.ErrorClass == "proxy_policy")
+	case storage.ActivityTypeSecurityScan:
+		_, text = scanner.ScanOutcomeForScopedReader(stored.Metadata, text)
+	}
+	return text
 }
 
 func builtinOperation(arguments map[string]interface{}) string {
@@ -43,14 +61,24 @@ func withoutToolCallTitle(ctx context.Context, record *contracts.ToolCallRecord)
 }
 
 // renderStoredTitlesForCaller is activityWithoutTitles for the live event that
-// announces a row. payload is shared with other subscribers and not modified.
-func renderStoredTitlesForCaller(ctx context.Context, eventType internalRuntime.EventType, payload map[string]interface{}) map[string]interface{} {
+// announces a row. payload is evt.Payload after earlier projections, which strip
+// the refusal mark; it is shared with other subscribers and not modified.
+func renderStoredTitlesForCaller(ctx context.Context, evt internalRuntime.Event, payload map[string]interface{}) map[string]interface{} {
 	if !auth.IsScopedCaller(ctx) {
 		return payload
 	}
+	if evt.Type == internalRuntime.EventTypeSecurityScanSettled {
+		text, _ := payload["error"].(string)
+		out, projected := scanner.ScanOutcomeForScopedReader(payload, text)
+		if projected != text {
+			out = maps.Clone(out)
+			out["error"] = projected
+		}
+		return out
+	}
 	var key string
 	var value interface{}
-	switch eventType {
+	switch evt.Type {
 	case internalRuntime.EventTypeActivityToolQuarantineChange:
 		key = "metadata"
 		text, _ := payload[key].(string)
@@ -64,6 +92,15 @@ func renderStoredTitlesForCaller(ctx context.Context, eventType internalRuntime.
 			}
 		}
 	case internalRuntime.EventTypeActivityInternalToolCall:
+		if text, _ := payload["error_message"].(string); text != "" {
+			tool, _ := payload["internal_tool_name"].(string)
+			arguments, _ := payload["arguments"].(map[string]interface{})
+			attribution, _ := evt.Payload["attribution"].(map[string]interface{})
+			if projected := toollisting.StoredBuiltinError(tool, builtinOperation(arguments), text, attribution["_policy_refusal"] == true); projected != text {
+				payload = maps.Clone(payload)
+				payload["error_message"] = projected
+			}
+		}
 		key = "response"
 		response := payload[key]
 		if response == nil {

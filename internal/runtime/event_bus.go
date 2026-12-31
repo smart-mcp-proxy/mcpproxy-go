@@ -1003,23 +1003,24 @@ func (r *Runtime) EmitSecurityScanProgress(_, _, _ string, _ int) {}
 // which publishes exactly one settled event per server per scan (Spec 077 US4).
 func (r *Runtime) EmitSecurityScanCompleted(serverName string, findingsSummary map[string]int) {
 	if r.scanNotify != nil {
-		r.scanNotify.noteTerminal(serverName, "completed", findingsSummary, "")
+		r.scanNotify.noteTerminal(serverName, "completed", findingsSummary, scanError{})
 		return
 	}
 	// Fallback (no debouncer wired, e.g. some tests): publish directly so the
 	// terminal result is not silently lost.
-	r.publishScanSettled(serverName, "completed", findingsSummary, "")
+	r.publishScanSettled(serverName, "completed", findingsSummary, scanError{})
 }
 
 // EmitSecurityScanFailed records a terminal failure for the debouncer. Under
 // Spec 077 the baseline verdict is derived elsewhere; here we only ensure the
 // storm still collapses to a single settled event (Spec 077 US4).
-func (r *Runtime) EmitSecurityScanFailed(serverName, _, errMsg string) {
+func (r *Runtime) EmitSecurityScanFailed(serverName, _, jobID, errMsg string, inputTitleFree bool) {
+	scanErr := scanError{text: errMsg, jobID: jobID, inputTitleFree: inputTitleFree}
 	if r.scanNotify != nil {
-		r.scanNotify.noteTerminal(serverName, "failed", nil, errMsg)
+		r.scanNotify.noteTerminal(serverName, "failed", nil, scanErr)
 		return
 	}
-	r.publishScanSettled(serverName, "failed", nil, errMsg)
+	r.publishScanSettled(serverName, "failed", nil, scanErr)
 }
 
 // EmitSecurityScanTelemetry is the sole producer of the schema-v8 TPA scanner
@@ -1041,14 +1042,16 @@ func (r *Runtime) EmitSecurityScanTelemetry(completed bool, findingsBySeverity m
 }
 
 // publishScanSettled emits the single debounced terminal scan event.
-func (r *Runtime) publishScanSettled(serverName, status string, findingsSummary map[string]int, errMsg string) {
+func (r *Runtime) publishScanSettled(serverName, status string, findingsSummary map[string]int, scanErr scanError) {
 	payload := map[string]any{
 		"server_name":      serverName,
 		"status":           status,
 		"findings_summary": findingsSummary,
 	}
-	if errMsg != "" {
-		payload["error"] = errMsg
+	if scanErr.text != "" {
+		payload["error"] = scanErr.text
+		payload["job_id"] = scanErr.jobID
+		payload["input_title_free"] = scanErr.inputTitleFree
 	}
 	r.publishEvent(newEvent(EventTypeSecurityScanSettled, payload))
 }

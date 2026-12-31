@@ -373,8 +373,8 @@ func TestStatelessList_DirectToolsListIgnoresSessionSelection(t *testing.T) {
 func TestStatelessList_PromptsListIgnoresSessionSelection(t *testing.T) {
 	proxy := statelessListProxy(t)
 	prompts := []mcp.Prompt{
-		{Name: FormatDirectPromptName("research-srv", "summarize"), Meta: stampAggregatedPromptServer(nil, "research-srv")},
-		{Name: FormatDirectPromptName("deploy-srv", "plan_rollout"), Meta: stampAggregatedPromptServer(nil, "deploy-srv")},
+		{Name: FormatDirectPromptName("research-srv", "summarize"), Meta: stampAggregatedPromptServer(nil, "research-srv", "summarize")},
+		{Name: FormatDirectPromptName("deploy-srv", "plan_rollout"), Meta: stampAggregatedPromptServer(nil, "deploy-srv", "plan_rollout")},
 	}
 
 	proxy.sessionStore.SetActiveProfile("sess-selected", "research")

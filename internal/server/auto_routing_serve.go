@@ -105,6 +105,7 @@ func (r *autoRouter) newSurface(rung autoroute.Rung) *mcpserver.MCPServer {
 		mcpserver.WithToolCapabilities(false),
 		mcpserver.WithPromptCapabilities(false),
 	)
+	opts = append(opts, r.p.promptCompletionOptions()...)
 	srv := mcpserver.NewMCPServer("mcpproxy-go", mcpServerVersion(), opts...)
 	watchClientRoots(srv, r.p.upstreamManager)
 	return srv

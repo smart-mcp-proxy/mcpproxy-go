@@ -762,6 +762,9 @@ func parsePackageFromMessage(msg string) (pkg, installed, fixed string) {
 // ClassifyThreat assigns user-facing threat_type and threat_level to a finding
 // based on rule ID, category, description, and severity.
 func ClassifyThreat(f *ScanFinding) {
+	if f.withheld {
+		return
+	}
 	// Spec 077 (T022): guarantee every finding leaves classification with a
 	// user-readable severity. External/legacy SARIF findings sometimes arrive
 	// with no severity; backfill it from the classified threat level so the

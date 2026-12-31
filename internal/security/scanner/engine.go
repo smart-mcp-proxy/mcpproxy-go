@@ -738,6 +738,9 @@ func (e *Engine) executeScan(ctx context.Context, job *ScanJob, scanners []resol
 			reports = append(reports, report)
 			mu.Unlock()
 
+			if report.InputTitleFree {
+				e.markInputTitleFree(job, scanner.ID)
+			}
 			e.updateScannerStatus(job, scanner.ID, ScanJobStatusCompleted, time.Time{}, time.Now(), "", countRiskFindings(report.Findings))
 			e.setScannerLogs(job, scanner.ID, scanLogs)
 			callback.OnScannerCompleted(e.snapshotJob(job), scanner.ID, report)
@@ -1173,6 +1176,18 @@ func (e *Engine) setScannerLogs(job *ScanJob, scannerID string, logs scannerLogs
 			job.ScannerStatuses[i].Stdout = truncate(logs.Stdout, MaxLogBytes)
 			job.ScannerStatuses[i].Stderr = truncate(logs.Stderr, MaxLogBytes)
 			job.ScannerStatuses[i].ExitCode = logs.ExitCode
+			return
+		}
+	}
+}
+
+// markInputTitleFree sets ScannerJobStatus.InputTitleFree.
+func (e *Engine) markInputTitleFree(job *ScanJob, scannerID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := range job.ScannerStatuses {
+		if job.ScannerStatuses[i].ScannerID == scannerID {
+			job.ScannerStatuses[i].InputTitleFree = true
 			return
 		}
 	}
