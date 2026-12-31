@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/configsvc"
@@ -609,6 +611,65 @@ func TestConfigWatcher_ExpandedDataDirEditRequiresRestart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, newDir, desired.DataDir, "the reference edit must be picked up for the next restart")
 	assert.Equal(t, oldDir, rt.ConfigSnapshot().Config.DataDir, "the running database stays put")
+}
+
+// While a data_dir change waits for a restart, saving the same content again
+// must not reload: a reload reconnects every upstream server. An edit of
+// another setting still loads.
+func TestConfigWatcher_PendingDataDirSameContentNotReloaded(t *testing.T) {
+	for name, format := range map[string]string{
+		"reference": `{"listen":"127.0.0.1:0","data_dir":"${env:%s}"}`,
+		"literal":   `{"listen":"127.0.0.1:0","data_dir":%s}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			config.ResetProcessOverrides()
+			t.Cleanup(config.ResetProcessOverrides)
+			oldDir, newDir := t.TempDir(), t.TempDir()
+			t.Setenv("WATCH_OLD_DIR", oldDir)
+			t.Setenv("WATCH_NEW_DIR", newDir)
+			t.Setenv(config.EnvDataDir, "")
+			t.Setenv(config.EnvDataDirLegacy, "")
+			file := func(varName, dir string) []byte {
+				if name == "literal" {
+					return fmt.Appendf(nil, format, strconv.Quote(dir))
+				}
+				return fmt.Appendf(nil, format, varName)
+			}
+
+			cfgPath := filepath.Join(t.TempDir(), "mcp_config.json")
+			require.NoError(t, os.WriteFile(cfgPath, file("WATCH_OLD_DIR", oldDir), 0o600))
+			cfg, err := config.LoadFromFile(cfgPath)
+			require.NoError(t, err)
+			core, logs := observer.New(zap.InfoLevel)
+			rt, err := New(cfg, cfgPath, zap.New(core))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = rt.Close() })
+
+			edited := file("WATCH_NEW_DIR", newDir)
+			require.NoError(t, os.WriteFile(cfgPath, edited, 0o600))
+			rt.reloadFromDiskIfChanged(cfgPath)
+			desired, err := rt.GetDesiredConfig()
+			require.NoError(t, err)
+			require.Equal(t, newDir, desired.DataDir)
+			reloads := func() int { return logs.FilterMessage("Reloading configuration from disk").Len() }
+			require.Equal(t, 1, reloads())
+
+			rt.reloadFromDiskIfChanged(cfgPath)
+			assert.Equal(t, 1, reloads(), "the pending file is already loaded")
+
+			other := bytes.Replace(edited, []byte("{"), []byte(`{"tool_response_limit":4321,`), 1)
+			require.NoError(t, os.WriteFile(cfgPath, other, 0o600))
+			rt.reloadFromDiskIfChanged(cfgPath)
+			assert.Equal(t, 4321, rt.ConfigSnapshot().Config.ToolResponseLimit)
+
+			reverted := bytes.Replace(file("WATCH_OLD_DIR", oldDir), []byte("{"), []byte(`{"tool_response_limit":4321,`), 1)
+			require.NoError(t, os.WriteFile(cfgPath, reverted, 0o600))
+			rt.reloadFromDiskIfChanged(cfgPath)
+			desired, err = rt.GetDesiredConfig()
+			require.NoError(t, err)
+			assert.Equal(t, oldDir, desired.DataDir, "putting the old directory back cancels the pending change")
+		})
+	}
 }
 
 // A reference to a directory that cannot be created fails the reload; a later
