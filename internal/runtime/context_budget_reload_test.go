@@ -43,12 +43,12 @@ func TestConfigWatcher_NamesABudgetEditTheEnvironmentOverrides(t *testing.T) {
 	t.Cleanup(config.ResetProcessOverrides)
 	t.Setenv("MCPPROXY_CONTEXT_BUDGET_TOKENS", "777")
 	cfgPath := filepath.Join(t.TempDir(), "mcp_config.json")
-	write := func(budget int) {
+	write := func(budget int, comment string) {
 		t.Helper()
-		text := fmt.Sprintf(`{"listen":"127.0.0.1:0","data_dir":%q,"context_budget_tokens":%d}`, filepath.Dir(cfgPath), budget)
+		text := fmt.Sprintf(`{"listen":"127.0.0.1:0","data_dir":%q,"context_budget_tokens":%d}%s`, filepath.Dir(cfgPath), budget, comment)
 		require.NoError(t, os.WriteFile(cfgPath, []byte(text), 0o600))
 	}
-	write(12000)
+	write(12000, "")
 	cfg, err := config.LoadFromFile(cfgPath)
 	require.NoError(t, err)
 	core, logs := observer.New(zap.InfoLevel)
@@ -60,14 +60,26 @@ func TestConfigWatcher_NamesABudgetEditTheEnvironmentOverrides(t *testing.T) {
 	}
 	reloads := func() int { return logs.FilterMessage("Reloading configuration from disk").Len() }
 
-	write(9000)
-	rt.reloadFromDiskIfChanged(cfgPath)
-	assert.Equal(t, 1, warnings())
-	rt.reloadFromDiskIfChanged(cfgPath)
-	assert.Equal(t, 1, warnings(), "nothing changed")
-	assert.Equal(t, 1, reloads())
+	step := func(wantWarnings int, msg string) {
+		t.Helper()
+		rt.reloadFromDiskIfChanged(cfgPath)
+		assert.Equal(t, wantWarnings, warnings(), msg)
+	}
 
-	// A budget saved through the API is mcpproxy's own write: no reload.
+	write(9000, "")
+	step(1, "a new value")
+	step(1, "the same file again")
+	assert.Zero(t, reloads(), "an edit without effect reconnects nothing")
+	write(9000, " // note")
+	step(1, "a comment")
+	write(777, "")
+	step(1, "the value the environment sets")
+	write(777, " // note")
+	step(1, "a comment beside it")
+	write(5000, "")
+	step(2, "another new value")
+
+	// A budget saved through the API is mcpproxy's own write.
 	desired, err := rt.GetDesiredConfig()
 	require.NoError(t, err)
 	next := *desired
@@ -78,6 +90,8 @@ func TestConfigWatcher_NamesABudgetEditTheEnvironmentOverrides(t *testing.T) {
 	onDisk, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
 	require.Contains(t, string(onDisk), "8000", "premise: the save reached the file")
-	rt.reloadFromDiskIfChanged(cfgPath)
-	assert.Equal(t, 1, reloads(), "an own save is not reloaded")
+	step(2, "an own save")
+	rt.clearSelfWrites()
+	require.NoError(t, os.WriteFile(cfgPath, append(onDisk, []byte("// note\n")...), 0o600))
+	step(2, "a comment after an own save")
 }
