@@ -171,3 +171,30 @@ func TestClient_GetPrompt_UpstreamError(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, result)
 }
+
+type stalledCompletions struct{ release chan struct{} }
+
+func (s stalledCompletions) CompletePromptArgument(ctx context.Context, _ string, _ mcp.CompleteArgument, _ mcp.CompleteContext) (*mcp.Completion, error) {
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+	}
+	return &mcp.Completion{}, nil
+}
+
+// Clients drop a completion request whenever the user types on, so an
+// abandoned one must not count as a broken connection.
+func TestManagedClient_AbandonedCompletionKeepsConnection(t *testing.T) {
+	stalled := stalledCompletions{release: make(chan struct{})}
+	fixture := servertest.NewTestStreamableHTTPServer(mcpserver.NewMCPServer("up", "0",
+		mcpserver.WithPromptCapabilities(true), mcpserver.WithCompletions(), mcpserver.WithPromptCompletionProvider(stalled)))
+	defer closeHTTPFixture(fixture)
+	defer close(stalled.release)
+	c := connectedManagedTestClient(t, fixture.URL)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err := c.CompletePromptArgument(ctx, "greeting", mcp.CompleteArgument{Name: "who"}, mcp.CompleteContext{})
+	require.Error(t, err)
+	assert.True(t, c.IsConnected(), "state: %s", c.StateManager.GetState())
+}

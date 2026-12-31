@@ -172,3 +172,49 @@ func (c *Client) GetPrompt(ctx context.Context, name string, args map[string]str
 
 	return result, nil
 }
+
+// CompletePromptArgument asks the upstream for suggestions for one argument of
+// a prompt, by its unqualified name. It returns (nil, nil) when the upstream
+// does not advertise completions.
+func (c *Client) CompletePromptArgument(ctx context.Context, name string, arg mcp.CompleteArgument, cc mcp.CompleteContext) (*mcp.Completion, error) {
+	c.mu.RLock()
+	upstreamClient := c.client
+	serverInfo := c.serverInfo
+	transportType := c.transportType
+	c.mu.RUnlock()
+
+	if !c.IsConnected() || upstreamClient == nil {
+		return nil, fmt.Errorf("client not connected")
+	}
+	if serverInfo == nil {
+		return nil, fmt.Errorf("server info not available")
+	}
+	if v := c.exposePrompts.Load(); v != nil && !*v {
+		return nil, fmt.Errorf("prompts not exposed for server %s", c.config.Name)
+	}
+	if serverInfo.Capabilities.Prompts == nil || serverInfo.Capabilities.Completions == nil {
+		return nil, nil
+	}
+
+	// SSE transport requires request serialization to prevent concurrent request issues
+	if transportType == "sse" {
+		c.sseRequestMu.Lock()
+		defer c.sseRequestMu.Unlock()
+	}
+
+	request := mcp.CompleteRequest{Params: mcp.CompleteParams{
+		Ref:      mcp.PromptReference{Type: "ref/prompt", Name: name},
+		Argument: arg,
+		Context:  cc,
+	}}
+	release, err := c.beginRequest(ctx, string(mcp.MethodCompletionComplete))
+	if err != nil {
+		return nil, err
+	}
+	result, err := upstreamClient.Complete(ctx, request)
+	release()
+	if err = c.scrubSecretHeaders(err); err != nil {
+		return nil, fmt.Errorf("completion failed for prompt '%s': %w", name, err)
+	}
+	return &result.Completion, nil
+}

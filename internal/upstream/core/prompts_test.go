@@ -385,3 +385,50 @@ func TestClient_HandlePromptsListChanged_NilCallbackNoPanic(t *testing.T) {
 	c := connectedTestClient(t, testServer.URL, nil)
 	c.handlePromptsListChangedNotification() // must not panic
 }
+
+type fixedCompletions struct{ calls int }
+
+func (f *fixedCompletions) CompletePromptArgument(_ context.Context, name string, arg mcp.CompleteArgument, _ mcp.CompleteContext) (*mcp.Completion, error) {
+	f.calls++
+	return &mcp.Completion{Values: []string{name + ":" + arg.Name + ":" + arg.Value}}, nil
+}
+
+func TestClient_CompletePromptArgument(t *testing.T) {
+	arg := mcp.CompleteArgument{Name: "who", Value: "al"}
+	no := false
+	for name, tc := range map[string]struct {
+		advertise bool
+		expose    *bool
+		want      []string
+		wantErr   bool
+	}{
+		"forwarded":                  {advertise: true, want: []string{"greeting:who:al"}},
+		"no completions capability":  {},
+		"prompts opted out, no call": {advertise: true, expose: &no, wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := &fixedCompletions{}
+			opts := []mcpserver.ServerOption{mcpserver.WithPromptCapabilities(true), mcpserver.WithPromptCompletionProvider(provider)}
+			if tc.advertise {
+				opts = append(opts, mcpserver.WithCompletions())
+			}
+			fixture := servertest.NewTestStreamableHTTPServer(mcpserver.NewMCPServer("up", "0", opts...))
+			defer closeHTTPFixture(fixture)
+			c := connectedTestClient(t, fixture.URL, tc.expose)
+
+			got, err := c.CompletePromptArgument(context.Background(), "greeting", arg, mcp.CompleteContext{})
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.Zero(t, provider.calls)
+				return
+			}
+			require.NoError(t, err)
+			if tc.want == nil {
+				assert.Nil(t, got)
+				return
+			}
+			require.NotNil(t, got)
+			assert.Equal(t, tc.want, got.Values)
+		})
+	}
+}
