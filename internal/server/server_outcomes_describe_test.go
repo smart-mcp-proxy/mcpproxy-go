@@ -325,3 +325,25 @@ func TestSingleServerDescribe_OversizedBatchIsNotResolved(t *testing.T) {
 		}
 	}
 }
+
+// check mode takes more ids than a definition batch; each is still read as
+// this server's tool.
+func TestSingleServerDescribe_CheckTakesMoreThanADefinitionBatch(t *testing.T) {
+	proxy, _ := newDescribeOutcomeFixture(t, nil)
+	verdicts := func(ids ...any) []any {
+		text := describeText(t, adminCtx(), proxy.singleServerDescribeHandler("github"), map[string]any{"tool_ids": ids, "check": true})
+		var resp map[string]any
+		require.NoError(t, json.Unmarshal([]byte(text), &resp))
+		out, ok := resp["results"].([]any)
+		require.True(t, ok, text)
+		require.Len(t, out, len(ids), text)
+		return out
+	}
+	names := []any{"list_issues", "create_issue", "Create_issue", "no_such_1", "no_such_2", "no_such_3"}
+	require.Greater(t, len(names), maxDescribeToolIDs)
+	var single []any
+	for _, name := range names {
+		single = append(single, verdicts(name)...)
+	}
+	assert.Equal(t, single, verdicts(names...))
+}
