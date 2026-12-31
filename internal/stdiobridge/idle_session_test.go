@@ -880,7 +880,6 @@ func TestReopen_WaitsForTheEarlierCleanupDelete(t *testing.T) {
 	deleteStarted := make(chan string, 4)
 	releaseDelete := make(chan struct{})
 	release := sync.OnceFunc(func() { close(releaseDelete) })
-	defer release()
 
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
@@ -932,6 +931,7 @@ func TestReopen_WaitsForTheEarlierCleanupDelete(t *testing.T) {
 		_, _ = io.Copy(w, resp.Body)
 	}))
 	defer proxy.Close()
+	defer release() // before Close, which waits for the DELETE handler
 
 	o := defaultOptions(Candidate{Kind: KindExplicit, URL: proxy.URL})
 	o.ReopenInterval = time.Nanosecond
@@ -957,9 +957,14 @@ func TestReopen_WaitsForTheEarlierCleanupDelete(t *testing.T) {
 	h.send(echoCall("4", "second"))
 	h.recvID(4)
 	h.send(echoCall("5", "after-second-reopen"))
+	waitFor(t, "the second re-open to start", func() bool {
+		h.b.mu.Lock()
+		defer h.b.mu.Unlock()
+		return h.b.sess.id == ""
+	})
 	assert.Never(t, func() bool { return len(c.inits()) > 2 }, 300*time.Millisecond, 5*time.Millisecond,
 		"a newer re-open initialized while the DELETE of the old session was in flight")
 	release()
-	h.recvID(5)
+	assert.Nil(t, h.recvID(5)["error"], "the session with the reused id must work")
 	assert.Len(t, c.inits(), 3)
 }
