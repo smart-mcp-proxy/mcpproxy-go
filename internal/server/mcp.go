@@ -282,6 +282,8 @@ type MCPProxyServer struct {
 	// plain resource path (Spec 139 PR-2, mcp_resources_listeners.go).
 	resourceListeners       resourceListenerRegistry
 	resourceSingleInstances sync.Map // *mcpserver.MCPServer -> struct{}
+	// resourceSubs are the clients' resource subscriptions (mcp_resources_subs.go).
+	resourceSubs resourceSubRegistry
 
 	// directCatalogPtr holds the immutable directCatalog snapshot (Spec 102
 	// FR-017): the single source for direct-surface listing, describe_tool

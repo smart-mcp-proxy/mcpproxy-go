@@ -147,3 +147,11 @@ func (c *Client) handleResourceUpdated(n mcp.JSONRPCNotification, stamp notifica
 		zap.String("server", c.config.Name))
 	callback(uri, stamp.gen, func() bool { return c.stampCurrent(stamp) })
 }
+
+// DeclinesResources reports whether the connected server is known to offer
+// no resources: it does not announce them, is opted out or has skills. After
+// a failed session re-initialize it is not known, and the answer is false.
+func (c *Client) DeclinesResources() bool {
+	_, _, ok, err := c.resourcesClient()
+	return err == nil && !ok && !c.capsUnknown.Load()
+}

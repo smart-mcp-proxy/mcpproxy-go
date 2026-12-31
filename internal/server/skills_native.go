@@ -105,6 +105,20 @@ type nativeSkillsRequest struct {
 // is valid), while a raw read keeps only the last, so the two could disagree
 // on the request's protocol era or params.
 func parseNativeSkillsRequest(body []byte) (*nativeSkillsRequest, bool) {
+	return parseGatedRequest(body, isNativeSkillsMethod)
+}
+
+func isNativeSkillsMethod(method string) bool {
+	switch method {
+	case nativeMethodList, nativeMethodGet, nativeMethodRead:
+		return true
+	default:
+		return false
+	}
+}
+
+// parseGatedRequest is parseNativeSkillsRequest for the methods wanted says.
+func parseGatedRequest(body []byte, wanted func(method string) bool) (*nativeSkillsRequest, bool) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' || hasRepeatedTopLevelMember(trimmed) {
 		return nil, false
@@ -113,9 +127,7 @@ func parseNativeSkillsRequest(body []byte) (*nativeSkillsRequest, bool) {
 	if err := json.Unmarshal(trimmed, &req); err != nil {
 		return nil, false
 	}
-	switch req.Method {
-	case nativeMethodList, nativeMethodGet, nativeMethodRead:
-	default:
+	if !wanted(req.Method) {
 		return nil, false
 	}
 	if id := bytes.TrimSpace(req.ID); len(id) == 0 || bytes.Equal(id, []byte("null")) {
@@ -453,6 +465,12 @@ func writeNativeHeaderMismatch(w http.ResponseWriter, id json.RawMessage, err er
 // then the standard headers against the original method).
 func nativeProbeGate(next http.Handler, claims func(*nativeSkillsRequest) bool,
 	answer func(http.ResponseWriter, *http.Request, *nativeSkillsRequest)) http.Handler {
+	return probeGate(next, isNativeSkillsMethod, claims, answer)
+}
+
+// probeGate is nativeProbeGate for the methods wanted says.
+func probeGate(next http.Handler, wanted func(method string) bool, claims func(*nativeSkillsRequest) bool,
+	answer func(http.ResponseWriter, *http.Request, *nativeSkillsRequest)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.Body == nil {
 			next.ServeHTTP(w, r)
@@ -466,7 +484,7 @@ func nativeProbeGate(next http.Handler, claims func(*nativeSkillsRequest) bool,
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		req, ok := parseNativeSkillsRequest(body)
+		req, ok := parseGatedRequest(body, wanted)
 		if !ok || !claims(req) {
 			next.ServeHTTP(w, r)
 			return

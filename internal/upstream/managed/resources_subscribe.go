@@ -94,3 +94,8 @@ func (mc *Client) onResourceUpdated(uri string, session uint64, current func() b
 		callback(uri, epoch, session)
 	}
 }
+
+// DeclinesResources is core.Client.DeclinesResources while connected.
+func (mc *Client) DeclinesResources() bool {
+	return mc.IsConnected() && mc.coreClient != nil && mc.coreClient.DeclinesResources()
+}

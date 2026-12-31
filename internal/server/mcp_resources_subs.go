@@ -210,7 +210,7 @@ func (p *MCPProxyServer) resourceSubFor(ctx context.Context, srv *mcpserver.MCPS
 		server, ok = p.singleServerNameFor(ctx, srv)
 		uri = address
 		if ep := singleServerEndpointFrom(ctx); ep != nil {
-			ctx = context.WithValue(ctx, resourceRetiredKey{}, ep.retired)
+			ctx = context.WithValue(ctx, resourceRetiredKey{}, (<-chan struct{})(ep.retired))
 		}
 	}
 	if !ok {
@@ -412,7 +412,6 @@ func (p *MCPProxyServer) settleResourceSub(ctx context.Context, up *resourceUpst
 			return err
 		}
 		// The last one left while the request ran: release it below.
-		defer func(err error) { _ = err }(err)
 	}
 	p.releaseUpstreamSub(up)
 	return nil
