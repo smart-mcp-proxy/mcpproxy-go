@@ -149,6 +149,9 @@ type Runtime struct {
 	selfWriteMu      sync.Mutex
 	recentSelfWrites []selfWriteEntry
 
+	// firstIndex backs DiscoveryReady (Spec 128).
+	firstIndex firstIndexMarks
+
 	// preFixReported holds the servers the "predate the config-load admission
 	// gate" advisory has already named in this process, so the gate passes at
 	// startup and on every later publish do not repeat it.

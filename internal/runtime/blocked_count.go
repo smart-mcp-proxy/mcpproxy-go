@@ -15,20 +15,9 @@ type DiscoveredToolProvider interface {
 // DiscoveredToolNames returns the cached catalog before policy filtering.
 // Avoid building schemas or contacting upstreams on the server list path.
 func (r *Runtime) DiscoveredToolNames(name string) (map[string]bool, bool) {
-	inc, ok := r.ServerIncarnation(name)
-	if !ok || r.Supervisor() == nil {
+	status, ok := r.currentDiscovery(name)
+	if !ok {
 		return nil, false
-	}
-	status, ok := r.Supervisor().StateView().GetServer(name)
-	if !ok || status == nil || !status.Connected || !status.ToolsDiscovered || status.Incarnation != inc {
-		return nil, false
-	}
-	// A connection edit can retire a client before StateView catches up.
-	if r.upstreamManager != nil {
-		client, found := r.upstreamManager.GetClient(name)
-		if !found || client == nil || !client.IsConnected() || client.ConnectionEpoch() != status.DiscoveryEpoch {
-			return nil, false
-		}
 	}
 	if status.RetainedAfterEmptyList {
 		return map[string]bool{}, true
