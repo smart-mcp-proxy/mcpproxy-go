@@ -60,6 +60,36 @@ func TestReadCache_ListingTitlesAreCheckedAgain(t *testing.T) {
 	assert.NotContains(t, page, "Newer title")
 }
 
+// A listing page that is cached again stays a listing page: same provenance,
+// paged by its records, and its titles are checked on redemption.
+func TestReadCache_ListingChildPage(t *testing.T) {
+	proxy := createTestMCPProxyServer(t)
+	seedEntryBuilderFixture(t, proxy)
+	proxy.config.QuarantineEnabled = new(bool)
+	emitted := "Approved title"
+	proxy.titleSource = func(string, string) (string, string) { return "", emitted }
+	ctx := context.Background()
+	key := cachedListing(t, proxy, ctx)
+
+	setTruncateLimit(proxy, 1500)
+	text := resultText(t, readCachePage(t, proxy, ctx, key, 0, 50))
+	m := cacheKeyRE.FindStringSubmatch(text)
+	require.Len(t, m, 2, "premise: the page was cached again: %s", text)
+	child, ok := proxy.cacheManager.Peek(m[1])
+	require.True(t, ok)
+	parent, ok := proxy.cacheManager.Peek(key)
+	require.True(t, ok)
+	assert.Equal(t, parent.Page, child.Page)
+	assert.Equal(t, "records", child.RecordPath)
+	require.Contains(t, child.FullContent, "Approved title")
+
+	emitted = ""
+	setTruncateLimit(proxy, 1_000_000)
+	page := resultText(t, readCachePage(t, proxy, ctx, m[1], 0, 50))
+	assert.NotContains(t, page, "Approved title")
+	assert.Contains(t, page, "github:create_issue")
+}
+
 func TestListingPageWithLiveTitles(t *testing.T) {
 	proxy := createTestMCPProxyServer(t)
 	seedEntryBuilderFixture(t, proxy)

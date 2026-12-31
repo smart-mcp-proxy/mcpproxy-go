@@ -187,10 +187,13 @@ func (p *MCPProxyServer) listingPageWithLiveTitles(ctx context.Context, records 
 		if !ok {
 			continue
 		}
+		top, ann = p.emittedToolTitlesLive(server, tool, top, ann)
+		if top == "" && ann == "" {
+			continue
+		}
 		if visible, _ := p.toolVisibleToSession(ctx, server, tool); !visible {
 			continue
 		}
-		top, ann = p.emittedToolTitlesLive(server, tool, top, ann)
 		kept := out[i].(map[string]interface{})
 		if top != "" {
 			kept["title"] = top

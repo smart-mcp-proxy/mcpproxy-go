@@ -80,6 +80,11 @@ func TestStoredTitles_LiveEvents(t *testing.T) {
 			assert.NotContains(t, string(raw), "UNREVIEWED")
 			assert.Contains(t, string(raw), `"p"`)
 
+			if name == "inspect" {
+				_, walkable := srv.renderEventPayloadForCaller(scoped, evt)["response"].(map[string]interface{})
+				assert.True(t, walkable, "the sensitive-data masker walks values, not raw JSON")
+			}
+
 			raw, err = json.Marshal(srv.renderEventPayloadForCaller(context.Background(), evt))
 			require.NoError(t, err)
 			assert.Contains(t, string(raw), "UNREVIEWED", "an administrator gets the event as published")
@@ -99,4 +104,3 @@ func TestStoredTitles_ToolCallHistory(t *testing.T) {
 	got = srv.convertToolCallPointers(context.Background(), []*contracts.ToolCallRecord{call})
 	assert.Equal(t, "UNREVIEWED", got[0].Annotations.Title)
 }
-

@@ -133,6 +133,11 @@ func IsListingPage(pageType string) bool {
 	return pageType == PageRetrieveToolsFull || pageType == PageRetrieveToolsCompact
 }
 
+// KnownPage reports whether pageType is one this version writes.
+func KnownPage(pageType string) bool {
+	return pageType == PageToolResult || IsListingPage(pageType)
+}
+
 // OmittedBody replaces a stored body that is withheld from a scoped caller.
 func OmittedBody(reason string) string {
 	raw, _ := marshalPlain(map[string]string{"omitted": reason})

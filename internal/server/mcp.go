@@ -7494,9 +7494,9 @@ func (p *MCPProxyServer) handleReadCache(ctx context.Context, request mcp.CallTo
 		return readCacheRefusal(cache.ErrForwardedMismatch, reader), nil
 	}
 
-	// Spec 137 FR-013b: an entry of an earlier version does not say what its
+	// Spec 137 FR-013b: an entry of another version does not say what its
 	// payload is, so its titles could not be checked.
-	if response.Page == nil {
+	if response.Page == nil || !toollisting.KnownPage(response.Page.Type) {
 		if invErr := p.cacheManager.Invalidate(key); invErr != nil {
 			p.logger.Warn("Failed to drop a read_cache entry without a page type", zap.Error(invErr))
 		}

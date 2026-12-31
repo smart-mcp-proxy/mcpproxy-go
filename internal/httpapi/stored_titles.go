@@ -83,8 +83,13 @@ func renderStoredTitlesForCaller(ctx context.Context, eventType internalRuntime.
 			return payload
 		}
 		value = projected
-		if !isText && projected != "" {
-			value = json.RawMessage(projected)
+		if !isText {
+			// Decoded again: the sensitive-data masker walks values, not raw
+			// JSON.
+			var decoded interface{}
+			if json.Unmarshal([]byte(projected), &decoded) == nil {
+				value = decoded
+			}
 		}
 	default:
 		return payload
