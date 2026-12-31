@@ -493,7 +493,9 @@ func TestForgetAndDisconnect_CancelAnApprovedSignIn(t *testing.T) {
 		delete(a, "request_id")
 		delete(b, "request_id")
 		require.Equal(t, a, b, "the refusal does not reveal the sign-in")
-		require.NotNil(t, exchange(), "the approved code stopped working")
+		terr := exchange()
+		require.NotNil(t, terr, "the approved code stopped working")
+		require.Equal(t, "invalid_grant", terr.Code)
 	})
 
 	t.Run("disconnect", func(t *testing.T) {
