@@ -3,12 +3,16 @@ package cliclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 )
+
+// ErrUnauthorized indicates that the daemon rejected the request with HTTP 401.
+var ErrUnauthorized = errors.New("unauthorized")
 
 // RoutingInfo is the part of GET /api/v1/routing the CLI renders.
 type RoutingInfo struct {
@@ -26,6 +30,9 @@ func (c *Client) GetRouting(ctx context.Context) (*RoutingInfo, error) {
 		return nil, fmt.Errorf("failed to call routing API: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("%w: routing API returned status %d", ErrUnauthorized, resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("routing API returned status %d", resp.StatusCode)
 	}
