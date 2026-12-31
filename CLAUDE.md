@@ -146,7 +146,6 @@ tail -f ~/Library/Logs/mcpproxy/main.log  # main log (macOS; Linux: ~/.mcpproxy/
 - **Windows installer**: [docs/github-actions-windows-wix-research.md](docs/github-actions-windows-wix-research.md). **Prerelease** (`next` branch + `v*-rc.*` tags, opt-in, off stable channels): [docs/prerelease-builds.md](docs/prerelease-builds.md).
 
 ## Recent Changes
-- 128-server-list-outcomes (slice 1): `retrieve_tools` names unusable servers in the caller's reach (`unavailable_servers`; `internal/server/server_outcomes*.go`, `Runtime.ServerStatuses`/`DiscoveryReady`, `health.AgentMessages`). Config `agent_server_outcomes`. Docs: `docs/features/agent-instructions.md`.
 - 145 client address: `client_address.go`
 - 149-policy-language (slice 5b): Web UI — Activity refusals name their rule (`RuleReference.vue`) and offer a checked fix (`FixFromRefusalDialog.vue`); helpers `utils/policyActivity.ts`. Docs: `docs/web-ui/policy-editor.md`. Allowed calls: `policy_admission`.
 - 149-policy-language (slice 4): `args`/`cel` rules decided at every dispatching door by `decideCallPolicy` (`internal/server/policy_decide.go`, inventory test); refusals name rule, revision, decision row; scoped rule hiding `internal/httpapi/policy_activity_view.go`; `policy suggest`, explain `--args`. Docs: `docs/features/policy.md`.
