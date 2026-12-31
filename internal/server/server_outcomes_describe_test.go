@@ -293,3 +293,35 @@ func TestDescribeOutcome_HiddenPrefixedNameIsReadAsUnknown(t *testing.T) {
 	}
 	assert.Equal(t, ask(false), ask(true))
 }
+
+// A batch over the limit is refused before any per-id work: the recorded ids
+// are still the ones the caller sent, not qualified with the server's name.
+func TestSingleServerDescribe_OversizedBatchIsNotResolved(t *testing.T) {
+	proxy, rt := newDescribeOutcomeFixture(t, nil)
+	events := rt.SubscribeEvents()
+	defer rt.UnsubscribeEvents(events)
+	ids := make([]any, maxDescribeToolIDs+1)
+	for i := range ids {
+		ids[i] = "list_issues"
+	}
+	req := mcp.CallToolRequest{}
+	req.Params.Arguments = map[string]any{"tool_ids": ids}
+	result, err := proxy.singleServerDescribeHandler("github")(adminCtx(), req)
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	for {
+		select {
+		case evt := <-events:
+			if evt.Type != runtime.EventTypeActivityInternalToolCall {
+				continue
+			}
+			row, err := json.Marshal(evt.Payload)
+			require.NoError(t, err)
+			assert.Contains(t, string(row), "list_issues")
+			assert.NotContains(t, string(row), "github:list_issues")
+			return
+		default:
+			t.Fatal("no activity event for the refused batch")
+		}
+	}
+}

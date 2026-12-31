@@ -609,7 +609,8 @@ func (p *MCPProxyServer) singleServerDescribeHandler(name string) mcpserver.Tool
 	prefix := name + "__"
 	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if args, ok := request.Params.Arguments.(map[string]any); ok {
-			if ids, ok := args["tool_ids"].([]any); ok {
+			// A batch over the limit is refused by the handler: no lookups for it.
+			if ids, ok := args["tool_ids"].([]any); ok && len(ids) <= maxDescribeToolIDs {
 				cat := p.loadDirectCatalog()
 				check, _ := args["check"].(bool)
 				confinedCtx := withDescribeConfinedServer(ctx, name)
