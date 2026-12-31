@@ -44,7 +44,7 @@ func (mc *Client) SubscribeResource(ctx context.Context, uri string, epoch int64
 		return sameConnection()
 	}
 	if !errors.Is(err, core.ErrResourceReadRefused) && !errors.Is(err, core.ErrSessionChanged) {
-		mc.classifyResourceReadError(ctx, err, epoch)
+		mc.applyRequestFailure(ctx, err, epoch)
 		mc.logger.Warn("SubscribeResource failed", zap.String("server", mc.GetConfig().Name), zap.Error(err))
 	}
 	return err
