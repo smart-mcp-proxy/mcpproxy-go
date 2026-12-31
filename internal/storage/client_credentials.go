@@ -221,9 +221,16 @@ func (m *Manager) MintClientCredentialWith(clientID, rawToken string, hmacKey []
 			if pendingBucket != nil && existing.PendingHash != "" {
 				_ = pendingBucket.Delete([]byte(existing.PendingHash))
 			}
-		} else if ob, obErr := getOAuthBindingTx(tx, clientID); obErr != nil {
+		}
+		ob, obErr := getOAuthBindingTx(tx, clientID)
+		if obErr != nil {
 			return obErr
-		} else if ob != nil {
+		}
+		if ob != nil {
+			// The logins already use this binding, and the mint rewrites it.
+			facts.PinChanged, facts.ModeChanged = ob.ProfilePin != pin, ob.ProfileMode != mode
+		}
+		if existing == nil && ob != nil {
 			// A client with only browser logins: snapshot its binding so an
 			// aborted or undone connect can put it back on the OAuth entry
 			// (Spec 132 R4). With no OAuth entry nothing is read or written.
@@ -312,12 +319,18 @@ func (m *Manager) UpdateClientCredentialBinding(clientID, pin, mode string) (bef
 		if err := writeClientBindingOptsTx(tx, clientID, pin, mode, true); err != nil {
 			return err
 		}
+		if err := noteClientChangeTx(tx, clientID, &updated); err != nil {
+			return err
+		}
+		updated.ClientAudit.PinChanged = snapshot.ProfilePin != pin
+		updated.ClientAudit.ModeChanged = snapshot.ProfileMode != mode
 		before, after = &snapshot, &updated
 		return nil
 	})
 	if err != nil {
 		return nil, nil, err
 	}
+	after.CommittedAt = time.Now().UTC() // after the commit, under m.mu
 	return before, after, nil
 }
 
