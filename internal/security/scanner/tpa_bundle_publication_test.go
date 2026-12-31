@@ -10,12 +10,21 @@ import (
 
 func TestHoldBundlePublication(t *testing.T) {
 	gen := ServingGeneration()
+	check, info := activeBundleSnapshot()
+	t.Cleanup(func() { storeBundle(check, info) })
+
+	status := info
+	status.LastRejection = &BundleRejection{Reason: "test"}
+	storeBundle(check, status)
+	require.Equal(t, gen, ServingGeneration(), "a status update is not a new generation")
+
+	other := info
+	other.FullDigest = "other"
 	release, ok := HoldBundlePublication(gen)
 	require.True(t, ok)
 
-	check, info := activeBundleSnapshot()
 	published := make(chan struct{})
-	go func() { storeBundle(check, info); close(published) }()
+	go func() { storeBundle(check, other); close(published) }()
 	select {
 	case <-published:
 		t.Fatal("published while held")

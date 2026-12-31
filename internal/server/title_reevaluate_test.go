@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,7 +38,14 @@ func TestScanDecision_ReevaluatesWithheldTitles(t *testing.T) {
 	s.handleScanDecision(&scanner.ScanJob{ID: "dry", ServerName: "srv", Status: scanner.ScanJobStatusCompleted, DryRun: true})
 	assert.Empty(t, record().ApprovedTitle, "a dry run decides nothing")
 
-	s.handleScanDecision(&scanner.ScanJob{ID: "real", ServerName: "srv", Status: scanner.ScanJobStatusCompleted})
+	require.NoError(t, s.runtime.CommitConfig(s.runtime.Config())) // stamps the server row
+	inc, ok := s.runtime.ServerIncarnation("srv")
+	require.True(t, ok)
+	require.NotZero(t, inc)
+	s.handleScanDecision(&scanner.ScanJob{ID: "old", ServerName: "srv", Status: scanner.ScanJobStatusCompleted, Incarnation: inc + 1})
+	assert.Empty(t, record().ApprovedTitle, "a scan of another incarnation decides nothing")
+
+	s.handleScanDecision(&scanner.ScanJob{ID: "real", ServerName: "srv", Status: scanner.ScanJobStatusCompleted, Incarnation: inc})
 	assert.Equal(t, "List items", record().ApprovedTitle)
 	assert.Equal(t, storage.ToolApprovalStatusApproved, record().Status)
 }
@@ -52,6 +60,29 @@ func TestReprotectSweep_ReevaluatesWithheldTitles(t *testing.T) {
 			s.bundleReprotect.statusSink = func(scanner.BundleReprotectStatus) {}
 			s.reprotectSweep(context.Background(), scanner.BundleActivation{Digest: "d1"}, func() bool { return false })
 			assert.Equal(t, "List items", record().ApprovedTitle)
+		})
+	}
+}
+
+// A title that could not be decided keeps the sweep from being recorded as
+// complete, so it is retried.
+func TestReprotectSweep_TitleFailureIsRetried(t *testing.T) {
+	for name, fail := range map[string]bool{"control": false, "failure": true} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := newScanIntegrationServer(t, &fakeLiveToolLister{}, scanModeServer("srv", true))
+			s.bundleReprotect.statusSink = func(scanner.BundleReprotectStatus) {}
+			s.bundleReprotect.reevaluateTitles = func(string) error {
+				if fail {
+					return errors.New("disk full")
+				}
+				return nil
+			}
+			got := s.reprotectSweep(context.Background(), scanner.BundleActivation{Digest: "d1"}, func() bool { return false })
+			want := reprotectSweepCompleted
+			if fail {
+				want = reprotectSweepIncomplete
+			}
+			assert.Equal(t, want, got)
 		})
 	}
 }

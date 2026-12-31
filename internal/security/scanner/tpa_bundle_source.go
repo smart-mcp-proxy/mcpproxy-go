@@ -144,8 +144,8 @@ var (
 	servingGeneration   uint64
 )
 
-// ServingGeneration numbers the publications of the active corpus and its
-// coverage (Spec 137 FR-010). A decision based on a scan reads it before the
+// ServingGeneration changes whenever the active corpus or its coverage does
+// (Spec 137 FR-010). A decision based on a scan reads it before the
 // scan and passes it to HoldBundlePublication before it writes.
 func ServingGeneration() uint64 {
 	activeBundleSnapshot() // install the default first: that is a publication too
@@ -264,7 +264,12 @@ func logBundle(log *zap.Logger, info BundleInfo) {
 func storeBundle(check *BundleCheck, info BundleInfo) {
 	bundlePublicationMu.Lock()
 	defer bundlePublicationMu.Unlock()
-	servingGeneration++
+	// A status-only update (a refused candidate, a new timestamp) is not a new
+	// generation. activeBundle* only change under bundlePublicationMu.
+	if old, was := snapshotBundle(); (old == nil) != (check == nil) || was.FullDigest != info.FullDigest ||
+		was.CoverageDegraded != info.CoverageDegraded || was.LoadError != info.LoadError {
+		servingGeneration++
+	}
 	activeBundleMu.Lock()
 	activeBundleCheck = check
 	activeBundleInfo = info

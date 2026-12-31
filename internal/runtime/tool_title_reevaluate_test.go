@@ -112,9 +112,9 @@ func TestReevaluateServerTitles(t *testing.T) {
 // A title is adopted only while the signatures that called it clean are still
 // the active ones when the record is written.
 func TestTitleScan_AdoptionIsBoundToTheActiveSignatures(t *testing.T) {
-	// Each call publishes: the same signatures, from the other source.
+	// Each call publishes another corpus: the file differs by one byte.
 	path := filepath.Join(t.TempDir(), "bundle.json")
-	require.NoError(t, os.WriteFile(path, scanner.EmbeddedBundle(), 0o600))
+	require.NoError(t, os.WriteFile(path, append(scanner.EmbeddedBundle(), '\n'), 0o600))
 	t.Cleanup(func() { scanner.ConfigureBundle("", nil) })
 	fromFile := false
 	republish := func(t *testing.T) {
