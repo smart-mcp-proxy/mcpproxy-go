@@ -392,7 +392,7 @@ type reviewedSecurityApprover interface {
 // @Success 200 {object} contracts.SuccessResponse "Server approved"
 // @Failure 400 {object} contracts.ErrorResponse "Invalid request or unknown tool block target"
 // @Failure 422 {object} contracts.SkillsErrorResponse "instructions_unusable: expected_instructions_hash names a text that cannot be approved"
-// @Failure 409 {object} StaleReviewErrorResponse "Dangerous scan verdict requires force, approval failed, the review is out of date (error_code review_out_of_date), or server_replaced (the server was removed or re-added since expected_incarnation)"
+// @Failure 409 {object} SecurityApproveConflictResponse "Dangerous scan verdict requires force, approval failed, the review is out of date (error_code review_out_of_date, with stale_tools or, for expected_instructions_hash, stale.instructions and current_hash), or server_replaced (the server was removed or re-added since expected_incarnation)"
 // @Failure 404 {object} contracts.ErrorResponse "Server not configured"
 // @Router /api/v1/servers/{id}/security/approve [post]
 func (s *Server) handleSecurityApprove(w http.ResponseWriter, r *http.Request) {
