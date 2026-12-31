@@ -244,6 +244,10 @@ func (c *Client) StartLauncherForSignIn(ctx context.Context) error {
 	if c.connected || c.connecting || c.Gate().Retired() {
 		return nil
 	}
+	if ctx.Err() != nil {
+		// The sign-in ended (a logout) before its command was started.
+		return context.Cause(ctx)
+	}
 	// connectWithLauncher releases c.mu while it stops a child that never
 	// became reachable; connecting keeps a Connect out meanwhile.
 	c.connecting = true

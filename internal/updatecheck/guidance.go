@@ -74,10 +74,9 @@ func GuidanceLine(channel, releaseURL string) string {
 	case ChannelWindowsInstaller:
 		return fmt.Sprintf("Download the latest Windows installer from %s", target)
 	case ChannelDocker:
-		// No official image is published today, so no registry/pull command
-		// can be named — the user owns the image reference in their
-		// deployment.
-		return fmt.Sprintf("Pull or rebuild the newer image for your deployment (see %s)", target)
+		// No command: how an image is pulled belongs to the deployment. Both
+		// editions are named because the caller may only know the channel.
+		return fmt.Sprintf("Pull the newer image (stable releases: ghcr.io/smart-mcp-proxy/mcpproxy-personal or ghcr.io/smart-mcp-proxy/mcpproxy-server) or rebuild your own (see %s)", target)
 	default: // tarball, unknown, prerelease-suppressed command channels, anything unrecognized
 		return fmt.Sprintf("Download the latest release from %s", target)
 	}

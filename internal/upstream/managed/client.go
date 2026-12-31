@@ -208,6 +208,9 @@ type Client struct {
 	// successful call or a fresh Connect clears it. MCP-2084.
 	oauthCallRequired atomic.Bool
 
+	// oauthRecordForgotten: see NoteOAuthRecordForgotten.
+	oauthRecordForgotten atomic.Bool
+
 	// signIn is the sign-in a tools/list or tools/call asked for with a
 	// URLElicitationRequiredError (url_sign_in.go), guarded by signInMu; nil
 	// when none is pending. signInRecheck is set while recheckSignIn runs;
@@ -1327,6 +1330,18 @@ func (mc *Client) SetUserLoggedOut(loggedOut bool) {
 // IsUserLoggedOut returns true if the user has explicitly logged out
 func (mc *Client) IsUserLoggedOut() bool {
 	return mc.StateManager.IsUserLoggedOut()
+}
+
+// NoteOAuthRecordForgotten records that a logout of this instance deleted a
+// stored OAuth record, so the instance is known to be an OAuth server even
+// though storage no longer says so.
+func (mc *Client) NoteOAuthRecordForgotten() {
+	mc.oauthRecordForgotten.Store(true)
+}
+
+// OAuthRecordForgotten reports whether NoteOAuthRecordForgotten was called.
+func (mc *Client) OAuthRecordForgotten() bool {
+	return mc.oauthRecordForgotten.Load()
 }
 
 // ConnectedWithOAuth reports whether the live connection was established by

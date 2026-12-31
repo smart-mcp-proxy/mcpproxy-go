@@ -72,7 +72,7 @@ func runeRunsAtBoundary(r string, width int) string {
 	for pad := TextChunkSize - 3; pad <= TextChunkSize+3; pad++ {
 		b.WriteString(strings.Repeat("a", pad))
 		b.WriteString(strings.Repeat(r, 40))
-		b.WriteString(fmt.Sprintf("|%d|", pad))
+		fmt.Fprintf(&b, "|%d|", pad)
 	}
 	return b.String()
 }

@@ -43,8 +43,8 @@ func TestPersistentTokenStore_LogsSaveOutcomeWithFlight(t *testing.T) {
 	// A token response with no refresh token is not a rotation.
 	require.NoError(t, store.SaveToken(context.Background(), &client.Token{AccessToken: "at-5", ExpiresAt: time.Now().Add(time.Hour)}))
 
-	// A response that arrives after the flight's deadline is not stored.
-	expired, cancel := context.WithCancel(flightCtx)
+	// A sign-in that ended before its token was saved stores nothing.
+	expired, cancel := context.WithCancel(context.Background())
 	cancel()
 	require.Error(t, store.SaveToken(expired, &client.Token{AccessToken: "at-4", RefreshToken: "rt-4", ExpiresAt: time.Now().Add(time.Hour)}))
 
@@ -71,7 +71,8 @@ func TestPersistentTokenStore_LogsSaveOutcomeWithFlight(t *testing.T) {
 
 	fourth := entries[4].ContextMap()
 	assert.Equal(t, "cancelled", fourth["result"])
-	assert.Equal(t, uint64(7), fourth["flight"])
+	assert.Equal(t, uint64(0), fourth["flight"])
+	assert.Equal(t, "none", fourth["trigger"])
 
 	for _, e := range logs.All() {
 		for k, v := range e.ContextMap() {

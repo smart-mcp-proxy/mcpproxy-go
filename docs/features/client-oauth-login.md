@@ -300,7 +300,7 @@ The client registers, opens the sign-in page, and the browser lands on a waiting
 shows a code such as `K7QM-2XFD`. On the MCPProxy computer:
 
 ```bash
-mcpproxy oauth requests list                 # client, profile, return host, expiry
+mcpproxy oauth requests list                 # client, kind, profile, return host, expiry
 mcpproxy oauth requests approve --code K7QM-2XFD
 mcpproxy oauth requests deny <request-id>
 ```

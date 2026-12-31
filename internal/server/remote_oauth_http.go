@@ -988,6 +988,7 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 	// refuses the request before anything is dispatched, whatever the
 	// method (FR-025); the stream watcher covers what follows.
 	if !live() {
+		s.recordRefusal(r, res, remoteRefuseForbidden, http.StatusForbidden, clientID, "")
 		remoteJSONRPCError(w, http.StatusForbidden, -32001, "remote access refused: the sign-in changed while the request was sent")
 		return
 	}
