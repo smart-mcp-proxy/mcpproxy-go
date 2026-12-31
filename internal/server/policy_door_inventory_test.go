@@ -30,6 +30,7 @@ var policyListingDecideSites = map[string]string{
 	"mcp_direct_scope.go directPolicyExcludedForListing": "listing (direct tools/list)",
 	"mcp_visibility.go toolVisibleToSession":             "listing",
 	"mcp_visibility.go toolPolicyExcluded":               "helper of the listings; its callers are classified too",
+	"mcp_visibility.go unknownToolMayBeExcluded":         "describe_tool (no dispatch)",
 	"server_outcomes_describe.go answer":                 "describe_tool",
 	"mcp_visibility.go indexedToolVisible":               "listing",
 	"mcp_visibility.go usageStatEligible":                "listing (usage stats)",

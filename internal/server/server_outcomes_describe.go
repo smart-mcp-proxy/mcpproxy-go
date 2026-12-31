@@ -69,7 +69,8 @@ func (d *describeOutcomes) split(id string) (server, tool string, ok bool) {
 // connected and the entry replaces only a refusal, not a definition.
 //
 // Nothing here may depend on whether the tool is indexed or held: the caller
-// must not learn that from the answer.
+// must not learn that from the answer. For the same reason a name the snapshot
+// does not know is denied where the policy could hide a tool of that name.
 func (d *describeOutcomes) answer(id string) (entry map[string]interface{}, final bool) {
 	if d == nil {
 		return nil, false
@@ -82,7 +83,7 @@ func (d *describeOutcomes) answer(id string) (entry map[string]interface{}, fina
 	if !ok {
 		return nil, false
 	}
-	if d.p.toolPolicyExcluded(d.view, server, tool) {
+	if d.p.toolPolicyExcluded(d.view, server, tool) || d.p.unknownToolMayBeExcluded(d.view, server, tool) {
 		return describeToolIDError(id, describeErrNotFound, describeNotFoundRemediation), true
 	}
 	entry = describeToolIDError(id, describeErrServerUnavailable, outcome.Message)

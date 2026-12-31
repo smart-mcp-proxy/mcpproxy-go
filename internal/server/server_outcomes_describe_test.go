@@ -236,3 +236,60 @@ func TestDescribeOutcome_NotLimitedByTheListCap(t *testing.T) {
 	require.Len(t, resp.Errors, 1)
 	assert.Equal(t, describeErrServerUnavailable, resp.Errors[0]["error"])
 }
+
+// A tool the profile hides and a name that does not exist must get the same
+// answer, however the profile hides it.
+func TestDescribeOutcome_HiddenToolLooksLikeAnUnknownOne(t *testing.T) {
+	for _, s := range outcomeDescribeSurfaces() {
+		t.Run(s.name, func(t *testing.T) {
+			proxy, rt := newDescribeOutcomeFixture(t, func(c *config.Config) {
+				c.Profiles = append(c.Profiles, config.ProfileConfig{
+					Name: "no-unannotated", Servers: []string{"github"}, Unannotated: "deny",
+				})
+			})
+			rt.Supervisor().StateView().UpdateServer("github", func(s *stateview.ServerStatus) {
+				s.Tools = append(append([]stateview.ToolInfo{}, s.Tools...), stateview.ToolInfo{Name: "hidden_tool"})
+			})
+			breakServer(rt, "github", signInError)
+			call, ctx := s.call(proxy), urlProfileCtx(proxy, "no-unannotated")
+			for _, connected := range []bool{true, false} {
+				if !connected {
+					disconnect(t, proxy, "github")
+				}
+				hidden, resp := describeOne(t, ctx, call, s.id("hidden_tool"))
+				require.Len(t, resp.Errors, 1)
+				assert.Equal(t, describeErrNotFound, resp.Errors[0]["error"])
+				absent, _ := describeOne(t, ctx, call, s.id("absent_tool"))
+				assert.Equal(t, strings.ReplaceAll(hidden, "hidden_tool", "absent_tool"), absent)
+			}
+			// A tool the profile shows still says why it cannot be used.
+			_, resp := describeOne(t, ctx, call, s.id("list_issues"))
+			require.Len(t, resp.Errors, 1)
+			assert.Equal(t, describeErrServerUnavailable, resp.Errors[0]["error"])
+		})
+	}
+}
+
+// On /mcp/s/<server> a hidden tool whose own name starts with "<server>__"
+// must not change how the id is read.
+func TestDescribeOutcome_HiddenPrefixedNameIsReadAsUnknown(t *testing.T) {
+	ask := func(listed bool) string {
+		proxy, rt := newDescribeOutcomeFixture(t, func(c *config.Config) {
+			c.Profiles = append(c.Profiles, config.ProfileConfig{
+				Name: "no-archive", Servers: []string{"github"},
+				Tools: &config.ProfileToolRules{Deny: []string{"github:github__archive"}},
+			})
+		})
+		if listed {
+			tool := config.ToolMetadata{Name: "github__archive", ServerName: "github", ParamsJSON: "{}"}
+			proxy.publishDirectCatalog(buildDirectCatalog([]*config.ToolMetadata{&tool}, nil))
+			rt.Supervisor().StateView().UpdateServer("github", func(s *stateview.ServerStatus) {
+				s.Tools = append(append([]stateview.ToolInfo{}, s.Tools...), stateview.ToolInfo{Name: tool.Name})
+			})
+		}
+		breakServer(rt, "github", signInError)
+		text, _ := describeOne(t, urlProfileCtx(proxy, "no-archive"), proxy.singleServerDescribeHandler("github"), "github__archive")
+		return text
+	}
+	assert.Equal(t, ask(false), ask(true))
+}

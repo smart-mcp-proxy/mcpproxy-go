@@ -194,6 +194,29 @@ func (p *MCPProxyServer) toolPolicyExcluded(view directProfileView, serverName, 
 	return !admitted
 }
 
+// unknownToolMayBeExcluded reports whether the state snapshot has no such tool
+// and the profile's policy would exclude one by that name for some annotations.
+// Answering such a name like a hidden tool keeps a caller from telling the two
+// apart.
+func (p *MCPProxyServer) unknownToolMayBeExcluded(view directProfileView, serverName, toolName string) bool {
+	if view.name == "" || view.index == nil {
+		return false
+	}
+	policy := view.index.PolicyFor(view.name)
+	if policy == nil {
+		return false
+	}
+	if _, found := p.EffectiveAnnotations(serverName, toolName); found {
+		return false
+	}
+	for _, tier := range []profile.Tier{profile.TierUnannotated, profile.TierRead, profile.TierWrite, profile.TierDestructive} {
+		if admitted, _, _ := policy.Decide(serverName, toolName, tier); !admitted {
+			return true
+		}
+	}
+	return false
+}
+
 // indexedToolVisible is the SEARCH visibility step for tools that are index
 // hits by construction (the retrieve_tools result loop), for callers that
 // have already resolved the per-request scope once. It is behavior-preserving
