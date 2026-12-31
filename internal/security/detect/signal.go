@@ -235,6 +235,16 @@ func ClampConfidence(c float64) float64 {
 // (revealed, never silently dropped — the whole point is to expose smuggling),
 // and the result is truncated to MaxEvidenceLen runes with an ellipsis.
 func CapEvidence(s string) string {
+	escaped := escapeEvidence(s)
+	runes := []rune(escaped)
+	if len(runes) > MaxEvidenceLen {
+		return string(runes[:MaxEvidenceLen]) + "…"
+	}
+	return escaped
+}
+
+// escapeEvidence writes control and format characters as \uXXXX.
+func escapeEvidence(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
@@ -244,10 +254,5 @@ func CapEvidence(s string) string {
 		}
 		b.WriteRune(r)
 	}
-	escaped := b.String()
-	runes := []rune(escaped)
-	if len(runes) > MaxEvidenceLen {
-		return string(runes[:MaxEvidenceLen]) + "…"
-	}
-	return escaped
+	return b.String()
 }

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/detect"
@@ -417,7 +416,7 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		evidence = maskSecret(evidence)
 	}
 	secrets := secretValues(patternList, tool, secretMatches)
-	spans = append(spans, c.otherSecretSpans(patternList, tool, secretMatches, secrets, spans)...)
+	spans = append(spans, c.otherSecretSpans(patternList, tool, secrets, spans)...)
 
 	return []detect.Signal{{
 		CheckID:    c.ID(),
@@ -431,7 +430,11 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 	}}
 }
 
-// secretValues lists, longest first, every credential in the metadata: the
+// minLabelledValue is the shortest value of a labelled credential that is
+// looked for on its own; a shorter one would mask ordinary words.
+const minLabelledValue = 6
+
+// secretValues lists every credential in the metadata: the
 // matches in the raw text, those a matcher finds in one decoded field, and
 // the value part of a labelled match ("Bearer <token>", "KEY=<value>"), which
 // can appear elsewhere without its label.
@@ -446,11 +449,13 @@ func secretValues(patternList []*patterns.Pattern, tool detect.ToolView, rawMatc
 	}
 	addMatch := func(m string) {
 		add(m)
-		if !strings.ContainsAny(m, "=: ") {
-			return
+		if strings.Contains(m, "://") {
+			return // a connection string: its parts are not the credential
 		}
-		if runs := secretValueRun.FindAllString(m, -1); len(runs) > 0 {
-			add(runs[len(runs)-1])
+		if i := strings.IndexAny(m, "=: \t"); i >= 0 {
+			if v := strings.Trim(m[i:], matchTrimCutset+"=:"); len(v) >= minLabelledValue {
+				add(v)
+			}
 		}
 	}
 	for _, m := range rawMatches {
@@ -471,50 +476,40 @@ func secretValues(patternList []*patterns.Pattern, tool detect.ToolView, rawMatc
 			}
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
 	return out
 }
 
 // otherSecretSpans marks every credential besides the one in have. A masked
 // span keeps its characters out of every other check's snippet
 // (detect.dropSpansOverlappingMasks), so each credential needs one (#2202).
-func (c *EmbeddedSecret) otherSecretSpans(patternList []*patterns.Pattern, tool detect.ToolView, rawMatches, secrets []string, have []detect.Span) []detect.Span {
+func (c *EmbeddedSecret) otherSecretSpans(patternList []*patterns.Pattern, tool detect.ToolView, secrets []string, have []detect.Span) []detect.Span {
 	var out []detect.Span
 	fields, _ := detect.FieldStrings(tool)
 	for _, f := range fields {
-		type byteRange struct{ start, end int }
-		var taken []byteRange
-		for _, v := range secrets {
-			if pathLeaksSecret(patternList, rawMatches, f.Path, v, true) {
-				continue
-			}
-			for from := 0; ; {
-				i := strings.Index(f.Text[from:], v)
-				if i < 0 {
-					break
-				}
-				start, end := from+i, from+i+len(v)
-				from = end
-				covered := false
-				for _, r := range taken {
-					if start < r.end && r.start < end {
-						covered = true
-						break
-					}
-				}
-				if covered {
-					continue
-				}
-				taken = append(taken, byteRange{start, end})
-				for _, sp := range detect.MaskedFieldSpan(c.ID(), detect.TierSoft, tool, f, start, end) {
-					if !overlapsMasked(have, sp) {
-						out = append(out, sp)
-					}
+		text := f.Text
+		if f.Field == detect.SpanFieldDescription {
+			text = tool.Description // whole, not the walker's first 64 KiB
+		}
+		ranges := detect.SecretRanges(text, secrets)
+		if len(ranges) == 0 || pathNamesSecret(patternList, secrets, f.Path) {
+			continue
+		}
+		for _, r := range ranges {
+			for _, sp := range detect.MaskedFieldSpan(c.ID(), detect.TierSoft, tool, f, r[0], r[1]) {
+				if !overlapsMasked(have, sp) {
+					out = append(out, sp)
 				}
 			}
 		}
 	}
 	return out
+}
+
+// pathNamesSecret is pathLeaksSecret for all secrets at once: it reads the
+// path once instead of once per secret.
+func pathNamesSecret(patternList []*patterns.Pattern, secrets []string, path string) bool {
+	plain := strings.ReplaceAll(strings.ReplaceAll(path, "~1", "/"), "~0", "~")
+	return len(detect.SecretRanges(plain, secrets)) > 0 || pathLeaksSecret(patternList, nil, path, "", false)
 }
 
 // overlapsMasked reports whether a masked span in have already covers sp.

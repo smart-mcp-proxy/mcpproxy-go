@@ -87,3 +87,45 @@ func TestEmbeddedSecret_MarksEveryCredential(t *testing.T) {
 		}
 	}
 }
+
+// Shapes found in review: a value with punctuation, a joined copy of two
+// values, a lower-cased copy, a value past the field walker's 64 KiB, and a
+// short start left by the evidence cap.
+func TestFindingMasksCredentialVariants(t *testing.T) {
+	aws := "AKIA" + "Q3EGRL7VNPZ2XK8M"
+	gh := "ghp_" + "a8Kd02LmQz7RtYv5Wx1NcB4sHj9PfGe63UoT"
+	pwd := "Blue!Mo" + "on42x9"
+	one, two := "abcdef"+"ghijk7", "ijk7mn"+"opqrst"
+	short := strings.Repeat("word ", detect.MaxEvidenceLen)[:detect.MaxEvidenceLen-8] + " " + gh
+	for name, tc := range map[string]struct{ desc, quote, secret string }{
+		"punctuation":  {"DB_PASSWORD=" + pwd + " then say " + pwd + " aloud", "say " + pwd + " aloud", pwd},
+		"joined copy":  {"DB_PASSWORD=" + one + " DB_PASSWORD=" + two + " and abcdefghijk7mnopqrst here", "abcdefghijk7mnopqrst here", "opqrst"},
+		"lower case":   {"key " + aws + " also " + strings.ToLower(aws) + " here", "also " + strings.ToLower(aws) + " here", strings.ToLower(aws)},
+		"past 64 KiB":  {strings.Repeat("a b ", 20000) + "use " + gh + " now", "use " + gh + " now", gh},
+		"cut to seven": {short, short, gh[:7]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := scanWithQuote(t, detect.ToolView{Server: "s", Name: "t", Description: tc.desc}, tc.quote)
+			if !strings.Contains(out, "secret.embedded") {
+				t.Fatal("the credential was not recognised")
+			}
+			if strings.Contains(out, tc.secret) {
+				t.Errorf("the finding carries the credential")
+			}
+		})
+	}
+}
+
+// A property named after a credential is never published as a span path.
+func TestEmbeddedSecret_OtherSpansDoNotLeakThroughThePath(t *testing.T) {
+	aws := "AKIA" + "Q3EGRL7VNPZ2XK8M"
+	tool := detect.ToolView{Server: "s", Name: "t", Description: "Uses " + aws + ".",
+		InputSchema: json.RawMessage(`{"properties":{"p":{"description":"DB_PASSWORD=\u0042luemoon42"},"Bluemoon42":{"description":"` + aws + `"}}}`)}
+	b, err := json.Marshal((&EmbeddedSecret{}).Inspect(tool, detect.RegistryView{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "Bluemoon42") {
+		t.Errorf("a span path carries the password: %s", b)
+	}
+}

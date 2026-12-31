@@ -136,75 +136,112 @@ func aggregate(tool ToolView, signals []Signal, scannerID string) (Finding, bool
 	return f, true
 }
 
-// minMaskedTail is the shortest start of a credential that is masked where the
-// evidence cap cut the rest off.
-const minMaskedTail = 8
-
 // maskSecretsIn masks every credential any check reported (Signal.Secrets) in
-// evidence, whichever check wrote it (#2202). Letter case is ignored: some
-// evidence quotes the lower-cased text. A credential cut by the evidence cap
-// is masked from its start.
+// evidence, whichever check wrote it (#2202). A credential cut by the evidence
+// cap is masked from its start.
 func maskSecretsIn(evidence string, signals []Signal) string {
 	var secrets []string
 	for _, s := range signals {
 		for _, v := range s.Secrets {
-			if v != "" {
-				secrets = append(secrets, v)
+			secrets = append(secrets, v)
+			// Evidence is escaped (CapEvidence), so a credential holding a
+			// control or format character reads differently there.
+			if esc := escapeEvidence(v); esc != v {
+				secrets = append(secrets, esc)
 			}
 		}
 	}
 	if len(secrets) == 0 || evidence == "" {
 		return evidence
 	}
-	// Longest first, so a value inside a longer match does not split it.
-	sort.SliceStable(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
 	body, capped := strings.CutSuffix(evidence, "…")
-	for _, v := range secrets {
-		body = maskFold(body, v)
-	}
+	ranges := SecretRanges(body, secrets)
 	if capped {
-		for _, v := range secrets {
-			for n := min(len(v)-1, len(body)); n >= minMaskedTail; n-- {
-				if tail := body[len(body)-n:]; utf8.ValidString(tail) && asciiEqualFold(tail, v[:n]) {
-					body = body[:len(body)-n] + MaskSpanSnippet(tail)
-					break
-				}
-			}
+		if n := cutSecretTail(body, secrets); n > 0 {
+			ranges = mergeRanges(append(ranges, [2]int{len(body) - n, len(body)}))
 		}
-		body += "…"
 	}
-	return body
-}
-
-// maskFold replaces every occurrence of v in s, ignoring ASCII letter case,
-// with its mask.
-func maskFold(s, v string) string {
 	var b strings.Builder
 	last := 0
-	for i := 0; i+len(v) <= len(s); {
-		if !asciiEqualFold(s[i:i+len(v)], v) {
-			i++
+	for _, r := range ranges {
+		b.WriteString(body[last:r[0]])
+		b.WriteString(MaskSpanSnippet(body[r[0]:r[1]]))
+		last = r[1]
+	}
+	b.WriteString(body[last:])
+	if capped {
+		b.WriteString("…")
+	}
+	return b.String()
+}
+
+// cutSecretTail returns how many bytes at the end of body are the start of a
+// credential the evidence cap cut: the longest such start, when it shows more
+// than a mask would.
+func cutSecretTail(body string, secrets []string) int {
+	best := 0
+	for _, v := range secrets {
+		for n := min(len(v)-1, len(body)); n > max(best, maskVisibleRunes); n-- {
+			if utf8.RuneStart(body[len(body)-n]) && asciiEqualFold(body[len(body)-n:], v[:n]) {
+				best = n
+				break
+			}
+		}
+	}
+	return best
+}
+
+// SecretRanges returns the byte ranges of text that hold any of secrets,
+// sorted, with overlapping ones merged. ASCII letter case is ignored: some
+// evidence quotes the lower-cased text.
+func SecretRanges(text string, secrets []string) [][2]int {
+	byFirst := map[byte][]string{}
+	for _, v := range secrets {
+		if v != "" {
+			byFirst[asciiLower(v[0])] = append(byFirst[asciiLower(v[0])], v)
+		}
+	}
+	var out [][2]int
+	for i := 0; i < len(text) && len(byFirst) > 0; i++ {
+		end := 0
+		for _, v := range byFirst[asciiLower(text[i])] {
+			if i+len(v) <= len(text) && i+len(v) > end && asciiEqualFold(text[i:i+len(v)], v) {
+				end = i + len(v)
+			}
+		}
+		if end > 0 {
+			out = append(out, [2]int{i, end})
+		}
+	}
+	return mergeRanges(out)
+}
+
+// mergeRanges joins overlapping ranges; in is sorted by start except for a
+// range appended last.
+func mergeRanges(in [][2]int) [][2]int {
+	sort.SliceStable(in, func(i, j int) bool { return in[i][0] < in[j][0] })
+	out := in[:0]
+	for _, r := range in {
+		if n := len(out); n > 0 && r[0] < out[n-1][1] {
+			out[n-1][1] = max(out[n-1][1], r[1])
 			continue
 		}
-		b.WriteString(s[last:i])
-		b.WriteString(MaskSpanSnippet(s[i : i+len(v)]))
-		i += len(v)
-		last = i
+		out = append(out, r)
 	}
-	return b.String() + s[last:]
+	return out
+}
+
+func asciiLower(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
 }
 
 // asciiEqualFold compares two strings of equal length, ignoring ASCII case.
 func asciiEqualFold(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
 	for i := 0; i < len(a); i++ {
-		x, y := a[i], b[i]
-		if x == y {
-			continue
-		}
-		if x|0x20 != y|0x20 || x|0x20 < 'a' || x|0x20 > 'z' {
+		if asciiLower(a[i]) != asciiLower(b[i]) {
 			return false
 		}
 	}
