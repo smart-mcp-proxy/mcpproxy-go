@@ -1,9 +1,11 @@
 package configimport
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -436,6 +438,104 @@ func TestImport_FilterMatchesSanitizedName(t *testing.T) {
 			}
 			if result.Imported[0].Server.URL != "http://127.0.0.1:3845/mcp" {
 				t.Errorf("imported server URL = %q, want the Figma URL", result.Imported[0].Server.URL)
+			}
+		})
+	}
+}
+
+// A file is detected as Claude Desktop or Claude Code by what its servers have
+// in common, so a Cursor or Gemini CLI file can end up there. The server must
+// not start in another directory because of that.
+func TestImport_KeepsCwdOfAutoDetectedFile(t *testing.T) {
+	dir := t.TempDir()
+	quoted, err := json.Marshal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name       string
+		content    string
+		wantFormat ConfigFormat
+		wantDir    string
+	}{
+		{
+			name:       "stdio_only",
+			content:    `{"mcpServers": {"local": {"command": "python", "args": ["-m", "my_mcp_server"], "cwd": ` + string(quoted) + `, "timeout": 15000}}}`,
+			wantFormat: FormatClaudeDesktop,
+			wantDir:    dir,
+		},
+		{
+			name:       "next_to_http_server",
+			content:    `{"mcpServers": {"local": {"command": "python", "cwd": ` + string(quoted) + `}, "remote": {"type": "http", "url": "https://example.com/mcp"}}}`,
+			wantFormat: FormatClaudeCode,
+			wantDir:    dir,
+		},
+		{
+			name:       "cwd_of_another_type_does_not_fail_the_file",
+			content:    `{"mcpServers": {"local": {"command": "python", "cwd": false}}}`,
+			wantFormat: FormatClaudeDesktop,
+			wantDir:    "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := Import([]byte(tt.content), nil)
+			if err != nil {
+				t.Fatalf("Import() error = %v", err)
+			}
+			if result.Format != tt.wantFormat {
+				t.Errorf("Format = %v, want %v", result.Format, tt.wantFormat)
+			}
+			for _, s := range result.Imported {
+				if s.Server.Name != "local" {
+					continue
+				}
+				if s.Server.WorkingDir != tt.wantDir {
+					t.Errorf("WorkingDir = %q, want %q", s.Server.WorkingDir, tt.wantDir)
+				}
+				return
+			}
+			t.Fatalf("server local was not imported: %+v", result.Failed)
+		})
+	}
+}
+
+// A relative cwd means "relative to the project the file came from", which the
+// importer does not know. Saved as is, it is resolved against whatever
+// directory the core starts in, and a directory missing there fails the whole
+// configuration at load. So it is left out, with a warning that names it.
+func TestImport_LeavesOutARelativeCwd(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		hint    *ImportOptions
+	}{
+		{name: "auto_detected", content: `{"mcpServers": {"local": {"command": "python", "cwd": "./backend"}}}`},
+		{name: "cursor", content: `{"mcpServers": {"local": {"command": "python", "cwd": "backend"}}}`, hint: &ImportOptions{FormatHint: FormatCursor}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := Import([]byte(tt.content), tt.hint)
+			if err != nil {
+				t.Fatalf("Import() error = %v", err)
+			}
+			if len(result.Imported) != 1 {
+				t.Fatalf("imported %d servers, want 1 (failed: %+v)", len(result.Imported), result.Failed)
+			}
+			s := result.Imported[0]
+			if s.Server.WorkingDir != "" {
+				t.Errorf("WorkingDir = %q, want it left out", s.Server.WorkingDir)
+			}
+			found := false
+			for _, w := range s.Warnings {
+				if strings.Contains(w, "backend") && strings.Contains(w, "working_dir") {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("no warning names the relative cwd: %v", s.Warnings)
 			}
 		})
 	}
