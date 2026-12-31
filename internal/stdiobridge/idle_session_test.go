@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -868,7 +867,7 @@ func TestReopen_SkipsDeleteWhenReinitializedWithSameSessionID(t *testing.T) {
 	assert.Zero(t, gotDeletes, "reopen must not DELETE the session when re-initialize returns the same session ID")
 }
 
-func TestReopen_SkipsDeleteWhenSessionIDAdoptedAgainBeforeCleanup(t *testing.T) {
+func TestReopen_WaitsForTheEarlierCleanupDelete(t *testing.T) {
 	const (
 		sessionA = "session-A"
 		sessionB = "session-B"
@@ -878,14 +877,15 @@ func TestReopen_SkipsDeleteWhenSessionIDAdoptedAgainBeforeCleanup(t *testing.T) 
 	var mu sync.Mutex
 	var currentBackendSess string
 	var initResponses int
-	var deleteIDs []string
-	var hookCalled atomic.Bool
+	deleteStarted := make(chan string, 4)
+	releaseDelete := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseDelete) })
+	defer release()
 
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
-			mu.Lock()
-			deleteIDs = append(deleteIDs, r.Header.Get(headerSession))
-			mu.Unlock()
+			deleteStarted <- r.Header.Get(headerSession)
+			<-releaseDelete
 			w.WriteHeader(http.StatusOK)
 			return
 		}
@@ -918,11 +918,13 @@ func TestReopen_SkipsDeleteWhenSessionIDAdoptedAgainBeforeCleanup(t *testing.T) 
 		if realID := resp.Header.Get(headerSession); realID != "" {
 			mu.Lock()
 			currentBackendSess = realID
-			initResponses++
-			if initResponses == 1 {
-				w.Header().Set(headerSession, sessionA)
-			} else {
+			if strings.Contains(string(body), `"method":"initialize"`) {
+				initResponses++
+			}
+			if initResponses == 2 {
 				w.Header().Set(headerSession, sessionB)
+			} else { // the third session gets the first one's id again
+				w.Header().Set(headerSession, sessionA)
 			}
 			mu.Unlock()
 		}
@@ -932,35 +934,32 @@ func TestReopen_SkipsDeleteWhenSessionIDAdoptedAgainBeforeCleanup(t *testing.T) 
 	defer proxy.Close()
 
 	o := defaultOptions(Candidate{Kind: KindExplicit, URL: proxy.URL})
+	o.ReopenInterval = time.Nanosecond
 	h := startBridge(t, o)
 	c.openSession(h)
 
-	// Simulate a delayed cleanup where a subsequent reopen adopted sessionA
-	// again after the first replay returned sessionB (A -> B -> A).
-	h.b.beforeReopenDelete = func() {
-		h.b.mu.Lock()
-		h.b.sess.id = sessionA
-		h.b.mu.Unlock()
-		hookCalled.Store(true)
-	}
-
 	c.expire()
-	h.send(echoCall("2", "first"))
+	h.send(echoCall("2", "first")) // learns of the loss; the next message re-opens
 	h.recvID(2)
 	h.send(echoCall("3", "after-reopen"))
 	h.recvID(3)
+	select {
+	case id := <-deleteStarted:
+		assert.Equal(t, sessionA, id)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the re-open sent no DELETE for the old session")
+	}
 
-	waitFor(t, "replayed initialize", func() bool {
-		return len(c.inits()) >= 2
-	})
-	waitFor(t, "bridge in-flight work to finish", func() bool {
-		h.b.inflight.mu.Lock()
-		defer h.b.inflight.mu.Unlock()
-		return h.b.inflight.n == 0
-	})
-	assert.True(t, hookCalled.Load(), "expected delayed cleanup hook to run after replay returned session-B")
-	mu.Lock()
-	gotDeletes := append([]string(nil), deleteIDs...)
-	mu.Unlock()
-	assert.Empty(t, gotDeletes, "delayed reopen cleanup must not DELETE session-A when b.sess.id is session-A again")
+	// The new session expires too while that DELETE is on the wire. The next
+	// re-open may be given session-A again, so it must not start before the
+	// DELETE of session-A is over.
+	c.expire()
+	h.send(echoCall("4", "second"))
+	h.recvID(4)
+	h.send(echoCall("5", "after-second-reopen"))
+	assert.Never(t, func() bool { return len(c.inits()) > 2 }, 300*time.Millisecond, 5*time.Millisecond,
+		"a newer re-open initialized while the DELETE of the old session was in flight")
+	release()
+	h.recvID(5)
+	assert.Len(t, c.inits(), 3)
 }

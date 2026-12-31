@@ -71,6 +71,17 @@ func useFlakyRegistry(t *testing.T, f *flakySource) {
 
 const fastTimeout = 100 * time.Millisecond
 
+// primeListingCache browses once so the source's listing is remembered. The
+// source is healthy here, so the timeout is generous: with fastTimeout a slow
+// runner can miss the priming fetch.
+func primeListingCache(t *testing.T) {
+	t.Helper()
+	opts := SearchOptions{SourceTimeout: 30 * time.Second, PopularityWait: -1}
+	if _, _, unavailable := SearchAll(context.Background(), "", "", 10, opts); len(unavailable) != 0 {
+		t.Fatalf("priming browse: unexpected unavailable %+v", unavailable)
+	}
+}
+
 func TestSearchAll_TimedOutSourceFallsBackToCachedListing(t *testing.T) {
 	f := newFlakySource(t,
 		entryJSON("slow/github-a", "github-a", "GitHub helper"),
@@ -79,10 +90,7 @@ func TestSearchAll_TimedOutSourceFallsBackToCachedListing(t *testing.T) {
 	useFlakyRegistry(t, f)
 	opts := SearchOptions{SourceTimeout: fastTimeout, PopularityWait: -1}
 
-	// Browse primes the cache.
-	if _, _, unavailable := SearchAll(context.Background(), "", "", 10, opts); len(unavailable) != 0 {
-		t.Fatalf("priming browse: unexpected unavailable %+v", unavailable)
-	}
+	primeListingCache(t)
 
 	f.slow.Store(true)
 	hits, _, unavailable := SearchAll(context.Background(), "github", "", 10, opts)
@@ -114,7 +122,7 @@ func TestSearchAll_ServerErrorFallsBackToCachedListingToo(t *testing.T) {
 	f := newFlakySource(t, entryJSON("slow/github-a", "github-a", "d"))
 	useFlakyRegistry(t, f)
 	opts := SearchOptions{SourceTimeout: 2 * time.Second, PopularityWait: -1}
-	SearchAll(context.Background(), "", "", 10, opts)
+	primeListingCache(t)
 
 	f.broken.Store(true)
 	hits, _, unavailable := SearchAll(context.Background(), "github", "", 10, opts)
@@ -135,7 +143,7 @@ func TestSearchAll_CachedFallbackMatchesNameDescriptionAndID(t *testing.T) {
 	)
 	useFlakyRegistry(t, f)
 	opts := SearchOptions{SourceTimeout: fastTimeout, PopularityWait: -1}
-	SearchAll(context.Background(), "", "", 10, opts)
+	primeListingCache(t)
 
 	f.slow.Store(true)
 	hits, _, _ := SearchAll(context.Background(), "  GITHUB ", "", 10, opts)
@@ -180,7 +188,7 @@ func TestSearchAll_StaleCacheOver24hIsNotUsed(t *testing.T) {
 		listingNow = prev
 	})
 	listingNow = func() time.Time { return base }
-	SearchAll(context.Background(), "", "", 10, opts)
+	primeListingCache(t)
 
 	f.slow.Store(true)
 	listingNow = func() time.Time { return base.Add(24*time.Hour + time.Minute) }
@@ -219,7 +227,7 @@ func TestSearchAll_EmptyQueryBrowseFallsBackToCachedListing(t *testing.T) {
 	)
 	useFlakyRegistry(t, f)
 	opts := SearchOptions{SourceTimeout: fastTimeout, PopularityWait: -1}
-	SearchAll(context.Background(), "", "", 10, opts)
+	primeListingCache(t)
 
 	f.slow.Store(true)
 	hits, sections, unavailable := SearchAll(context.Background(), "", "", 10, opts)
@@ -362,7 +370,7 @@ func TestSearchAll_FallbackWithinSC011Budget(t *testing.T) {
 	f := newFlakySource(t, entryJSON("slow/github-a", "github-a", "d"))
 	useFlakyRegistry(t, f)
 	opts := SearchOptions{SourceTimeout: fastTimeout, PopularityWait: -1}
-	SearchAll(context.Background(), "", "", 10, opts)
+	primeListingCache(t)
 
 	f.slow.Store(true)
 	start := time.Now()
