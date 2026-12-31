@@ -30,11 +30,11 @@ type GeminiServerConfig struct {
 	Command string `json:"command,omitempty"` // Stdio
 
 	// Common
-	Args    []string   `json:"args,omitempty"`
-	Env     lenientMap `json:"env,omitempty"`
-	Cwd     string     `json:"cwd,omitempty"`
-	Headers lenientMap `json:"headers,omitempty"`
-	Timeout int        `json:"timeout,omitempty"` // Not supported
+	Args    []string      `json:"args,omitempty"`
+	Env     lenientMap    `json:"env,omitempty"`
+	Cwd     lenientString `json:"cwd,omitempty"`
+	Headers lenientMap    `json:"headers,omitempty"`
+	Timeout int           `json:"timeout,omitempty"` // Not supported
 
 	// Behavior (not supported)
 	Description  string   `json:"description,omitempty"`
@@ -122,7 +122,7 @@ func (p *GeminiParser) Parse(content []byte) ([]*ParsedServer, error) {
 				"command":     serverCfg.Command,
 				"args":        serverCfg.Args,
 				"env":         serverCfg.Env.values,
-				"cwd":         serverCfg.Cwd,
+				"cwd":         string(serverCfg.Cwd),
 				"url":         url,
 				"headers":     serverCfg.Headers.values,
 				"enabled":     serverCfg.on(),

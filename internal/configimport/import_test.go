@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -538,5 +539,65 @@ func TestImport_LeavesOutARelativeCwd(t *testing.T) {
 				t.Errorf("no warning names the relative cwd: %v", s.Warnings)
 			}
 		})
+	}
+}
+
+func TestImport_NonStringCwdIgnoredInCursorAndGemini(t *testing.T) {
+	dir := t.TempDir()
+	dirJSON, err := json.Marshal(dir)
+	if err != nil {
+		t.Fatalf("json.Marshal(%q): %v", dir, err)
+	}
+	content := []byte(fmt.Sprintf(`{"mcpServers": {
+		"bad": {"command": "python", "cwd": 123},
+		"good": {"command": "node", "cwd": %s}
+	}}`, dirJSON))
+
+	for _, format := range []ConfigFormat{FormatCursor, FormatGemini} {
+		t.Run(string(format), func(t *testing.T) {
+			result, err := Import(content, &ImportOptions{FormatHint: format})
+			if err != nil {
+				t.Fatalf("Import() error = %v", err)
+			}
+			if len(result.Imported) != 2 {
+				t.Fatalf("imported %d servers, want 2 (failed: %+v)", len(result.Imported), result.Failed)
+			}
+			byName := map[string]*ImportedServer{}
+			for _, s := range result.Imported {
+				byName[s.Server.Name] = s
+			}
+			if got := byName["bad"].Server.WorkingDir; got != "" {
+				t.Errorf("bad.WorkingDir = %q, want empty", got)
+			}
+			if got := byName["good"].Server.WorkingDir; got != dir {
+				t.Errorf("good.WorkingDir = %q, want %q", got, dir)
+			}
+		})
+	}
+}
+
+func TestImport_RejectsRegularFileAsCwd(t *testing.T) {
+	filePath := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(filePath, []byte("hello"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	pathJSON, err := json.Marshal(filePath)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	content := []byte(fmt.Sprintf(`{"mcpServers": {"local": {"command": "python", "cwd": %s}}}`, pathJSON))
+
+	result, err := Import(content, nil)
+	if err != nil {
+		t.Fatalf("Import() error = %v", err)
+	}
+	if len(result.Imported) != 0 {
+		t.Fatalf("expected 0 imported servers, got %d", len(result.Imported))
+	}
+	if len(result.Failed) != 1 {
+		t.Fatalf("expected 1 failed server, got %d", len(result.Failed))
+	}
+	if !strings.Contains(result.Failed[0].Details, "not a directory") {
+		t.Errorf("Failed[0].Details = %q, want mention of not a directory", result.Failed[0].Details)
 	}
 }

@@ -18,7 +18,7 @@ type CursorServerConfig struct {
 	Args    []string          `json:"args,omitempty"`
 	Env     lenientMap        `json:"env,omitempty"`
 	EnvFile string            `json:"envFile,omitempty"` // Not supported, log warning
-	Cwd     string            `json:"cwd,omitempty"`
+	Cwd     lenientString     `json:"cwd,omitempty"`
 	URL     string            `json:"url,omitempty"`
 	Type    lenientString     `json:"type,omitempty"` // sse, streamable-http, streamableHttp
 	Headers lenientMap        `json:"headers,omitempty"`
@@ -80,7 +80,7 @@ func (p *CursorParser) Parse(content []byte) ([]*ParsedServer, error) {
 				"command":  serverCfg.Command,
 				"args":     serverCfg.Args,
 				"env":      serverCfg.Env.values,
-				"cwd":      serverCfg.Cwd,
+				"cwd":      string(serverCfg.Cwd),
 				"url":      serverCfg.URL,
 				"headers":  serverCfg.Headers.values,
 				"enabled":  serverCfg.on(),

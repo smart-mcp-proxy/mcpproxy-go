@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -33,7 +34,9 @@ type listenUpstream struct {
 	// resourcesListChanged makes initialize announce resources.listChanged
 	// (Spec 139 PR-2).
 	resourcesListChanged bool
-	getStatus            int // 0: open an event stream; otherwise answer with this status
+	// resourcesSubscribe makes it announce resources.subscribe (PR-3).
+	resourcesSubscribe bool
+	getStatus          int // 0: open an event stream; otherwise answer with this status
 
 	mu       sync.Mutex
 	seq      int
@@ -44,6 +47,9 @@ type listenUpstream struct {
 	gets     atomic.Int32
 	open     atomic.Int32
 	toolName string
+	subs     []string // resources/(un)subscribe requests: "<session> <method> <uri>"
+	// onSubscribe runs inside the answer to a resources/subscribe.
+	onSubscribe func()
 }
 
 func newListenUpstream(listChanged bool, getStatus int) *listenUpstream {
@@ -57,7 +63,19 @@ func (u *listenUpstream) forget() {
 	u.live = map[string]bool{}
 }
 
-// push sends a notification on every open GET stream.
+// pushUpdated sends notifications/resources/updated on every open GET stream.
+func (u *listenUpstream) pushUpdated(uri string) {
+	u.push(fmt.Sprintf(`!{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":%q}}`, uri))
+}
+
+func (u *listenUpstream) subRequests() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]string(nil), u.subs...)
+}
+
+// push sends a notification on every open GET stream: a method name, or a
+// whole message after "!".
 func (u *listenUpstream) push(method string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -88,6 +106,7 @@ func (u *listenUpstream) handler() http.Handler {
 			Method string          `json:"method"`
 			Params struct {
 				ProtocolVersion string `json:"protocolVersion"`
+				URI             string `json:"uri"`
 			} `json:"params"`
 		}
 		_ = json.Unmarshal(body, &req)
@@ -107,8 +126,8 @@ func (u *listenUpstream) handler() http.Handler {
 				tools["listChanged"] = true
 			}
 			caps := map[string]any{"tools": tools}
-			if u.resourcesListChanged {
-				caps["resources"] = map[string]any{"listChanged": true}
+			if u.resourcesListChanged || u.resourcesSubscribe {
+				caps["resources"] = map[string]any{"listChanged": u.resourcesListChanged, "subscribe": u.resourcesSubscribe}
 			}
 			write(map[string]any{"protocolVersion": req.Params.ProtocolVersion,
 				"capabilities": caps, "serverInfo": map[string]any{"name": "listen", "version": "1"}})
@@ -125,6 +144,15 @@ func (u *listenUpstream) handler() http.Handler {
 		switch req.Method {
 		case "tools/list":
 			write(map[string]any{"tools": []any{map[string]any{"name": name, "inputSchema": map[string]any{"type": "object"}}}})
+		case "resources/subscribe", "resources/unsubscribe":
+			u.mu.Lock()
+			u.subs = append(u.subs, r.Header.Get("Mcp-Session-Id")+" "+req.Method+" "+req.Params.URI)
+			hook := u.onSubscribe
+			u.mu.Unlock()
+			if hook != nil && req.Method == "resources/subscribe" {
+				hook()
+			}
+			write(map[string]any{})
 		default:
 			if len(req.ID) == 0 {
 				w.WriteHeader(http.StatusAccepted)
@@ -173,6 +201,11 @@ func (u *listenUpstream) serveGet(w http.ResponseWriter, r *http.Request) {
 		case m := <-ch:
 			if m == "" { // end this stream (the client re-opens it)
 				return
+			}
+			if raw, ok := strings.CutPrefix(m, "!"); ok {
+				_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", raw)
+				w.(http.Flusher).Flush()
+				continue
 			}
 			_, _ = fmt.Fprintf(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":%q}\n\n", m)
 			w.(http.Flusher).Flush()

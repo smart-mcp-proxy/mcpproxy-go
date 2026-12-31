@@ -45,6 +45,21 @@ type Record struct {
 	// digest is never logged or returned.
 	ForwardedDigest string `json:"forwarded_digest,omitempty"`
 	ForwardedServer string `json:"forwarded_server,omitempty"`
+	// Page says what the payload is (Spec 137 FR-013b); nil on an entry
+	// written by an earlier version or by an internal writer.
+	Page *PageInfo `json:"page,omitempty"`
+}
+
+// PageInfo is the provenance of a payload that read_cache may page: a listing
+// built by the proxy, whose titles are checked again on redemption, or the
+// result of an upstream tool, which is never altered. A child page carries its
+// parent's value.
+type PageInfo struct {
+	// Type is one of the toollisting.Page* values.
+	Type string `json:"type"`
+	// Incarnations is the incarnation of each listed server when the listing
+	// was built. A title is not kept for a server that has been replaced.
+	Incarnations map[string]int64 `json:"incarnations,omitempty"`
 }
 
 // RecordVersion is the provenance schema current binaries stamp on every
@@ -303,6 +318,8 @@ type ReadCacheResponse struct {
 	// page. They never reach the wire.
 	ForwardedDigest string `json:"-"`
 	ForwardedServer string `json:"-"`
+	// Page is the entry's provenance. It never reaches the wire.
+	Page *PageInfo `json:"-"`
 }
 
 // Meta represents metadata about the cached response

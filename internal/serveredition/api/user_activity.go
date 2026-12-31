@@ -15,6 +15,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/serveredition/multiuser"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/serveredition/users"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 )
 
 // UserActivityHandlers provides endpoints for user activity and diagnostics.
@@ -222,6 +223,7 @@ func (h *UserActivityHandlers) getUserActivity(w http.ResponseWriter, r *http.Re
 			}
 			c := *record
 			c.TransportRequestID = ""
+			withoutStoredTitles(&c)
 			raw = append(raw, &c)
 		}
 		items = raw
@@ -231,6 +233,18 @@ func (h *UserActivityHandlers) getUserActivity(w http.ResponseWriter, r *http.Re
 		Items: items,
 		Total: total,
 	})
+}
+
+// withoutStoredTitles removes tool titles from a copy of a stored row, as the
+// projector does (Spec 137 FR-013b).
+func withoutStoredTitles(c *storage.ActivityRecord) {
+	switch c.Type {
+	case storage.ActivityTypeInternalToolCall:
+		operation, _ := c.Arguments["operation"].(string)
+		c.Response = toollisting.StoredBuiltinBody(c.ToolName, operation, c.Response)
+	case storage.ActivityTypeToolQuarantineChange:
+		c.Metadata = toollisting.MetadataWithoutTitles(c.Metadata)
+	}
 }
 
 // getDiagnostics returns health/status for servers the user can access.
