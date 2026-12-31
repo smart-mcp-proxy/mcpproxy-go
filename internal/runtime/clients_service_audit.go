@@ -54,6 +54,26 @@ func (s *ClientsService) recordClientCreate(out *adminOutbox, rec *auth.AgentTok
 		}
 	}
 	s.recordClientEffect(out, audit.ActionClientCreate, rec, changes)
+	// A key minted for a client with browser logins can move their binding.
+	s.recordClientBind(out, rec)
+}
+
+// recordClientBind writes one line when the transaction changed the client's
+// effective binding, naming which parts changed and no profile. Connect passes
+// no outbox: its lines are still pending in the door registry.
+func (s *ClientsService) recordClientBind(out *adminOutbox, rec *auth.AgentToken) {
+	f := rec.ClientAudit
+	if out == nil || f == nil || (!f.PinChanged && !f.ModeChanged) {
+		return
+	}
+	var changes []audit.Change
+	if f.PinChanged {
+		changes = append(changes, audit.Withheld(audit.Path("profile_pin"), audit.WithheldValue))
+	}
+	if f.ModeChanged {
+		changes = append(changes, audit.Withheld(audit.Path("profile_mode"), audit.WithheldValue))
+	}
+	s.recordClientEffect(out, audit.ActionClientBind, rec, changes)
 }
 
 func (s *ClientsService) recordClientRotateStage(out *adminOutbox, rec *auth.AgentToken) {

@@ -564,15 +564,18 @@ func (s *ClientsService) SetBinding(ctx context.Context, a Actor, clientID, prof
 	if !auth.ValidClientID(clientID) {
 		return nil, &ValidationError{Field: "id", Message: fmt.Sprintf("invalid client id %q", clientID)}
 	}
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.connectInFlight(clientID) {
 		return nil, &ConnectInProgressError{ClientID: clientID}
 	}
-	return s.setBindingLocked(ctx, a, clientID, profileName, modeArg)
+	return s.setBindingLocked(ctx, a, clientID, profileName, modeArg, &out)
 }
 
-func (s *ClientsService) setBindingLocked(ctx context.Context, a Actor, clientID, profileName string, modeArg *string) (*ClientCredentialView, error) {
+func (s *ClientsService) setBindingLocked(ctx context.Context, a Actor, clientID, profileName string, modeArg *string, out *adminOutbox) (*ClientCredentialView, error) {
 	all, err := s.records()
 	if err != nil {
 		return nil, err
@@ -583,7 +586,7 @@ func (s *ClientsService) setBindingLocked(ctx context.Context, a Actor, clientID
 	if state := s.stateOf(rec); state != profile.CredentialStateClient {
 		// Spec 132: a client with browser logins and no active API key is
 		// still a client; its binding changes through the one binding writer.
-		if v, handled, err := s.setOAuthBindingLocked(ctx, a, all, rec, clientID, profileName, modeArg); handled {
+		if v, handled, err := s.setOAuthBindingLocked(ctx, a, all, rec, clientID, profileName, modeArg, out); handled {
 			return v, err
 		}
 		return nil, &NoClientCredentialError{ClientID: clientID, State: state}
@@ -610,6 +613,7 @@ func (s *ClientsService) setBindingLocked(ctx context.Context, a Actor, clientID
 		}
 		return nil, err
 	}
+	s.recordClientBind(out, after)
 	change, diff := bindingChange(before, after)
 	s.writeChange(ctx, a, changeRecord{
 		change: change, profile: after.ProfilePin, previousProfile: before.ProfilePin,
@@ -632,6 +636,9 @@ type Skipped struct {
 // with the same code the single operation returns, the others are moved and
 // each writes its own record.
 func (s *ClientsService) BulkAssign(ctx context.Context, a Actor, from, to string, modeArg *string) (moved []string, skipped []Skipped, err error) {
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all, err := s.records()
@@ -652,7 +659,7 @@ func (s *ClientsService) BulkAssign(ctx context.Context, a Actor, from, to strin
 			skipped = append(skipped, skipReason(id, &ConnectInProgressError{ClientID: id}))
 			continue
 		}
-		if _, err := s.setBindingLocked(ctx, a, id, to, modeArg); err != nil {
+		if _, err := s.setBindingLocked(ctx, a, id, to, modeArg, &out); err != nil {
 			skipped = append(skipped, skipReason(id, err))
 			continue
 		}

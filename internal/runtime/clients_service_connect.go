@@ -355,7 +355,7 @@ func (m connectMinter) Commit(clientID string, intent connect.CredentialIntent, 
 			}
 		}
 		mode := pb.mode
-		if _, err := s.setBindingLocked(ctx, a, clientID, pb.pin, &mode); err != nil {
+		if _, err := s.setBindingLocked(ctx, a, clientID, pb.pin, &mode, nil); err != nil {
 			return err
 		}
 		restore = !alreadyFinal && (prevPin != pb.pin || prevMode != pb.mode)
