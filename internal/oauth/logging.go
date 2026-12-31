@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1497,15 +1496,8 @@ func RedactSubmittedValues(err error, values ...string) error {
 	if err == nil {
 		return nil
 	}
-	// SentValueSpellings adds the JSON spellings (Go's HTML-escaping encoder
-	// writes "<" as \u003c) to the raw and form-encoded ones.
-	var forms []string
-	for _, v := range values {
-		forms = append(forms, SentValueSpellings(v)...)
-	}
-	slices.SortStableFunc(forms, func(a, b string) int { return len(b) - len(a) })
 	text := err.Error()
-	for _, form := range slices.Compact(forms) {
+	for _, form := range SentValuesSpellings(values...) {
 		if len(form) < minUnboundedCodeRedactLen {
 			text = replaceOutsideProtectedWords(text, form, redactedMarker)
 		} else {

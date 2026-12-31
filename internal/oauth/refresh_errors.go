@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -310,12 +311,22 @@ func classifyBySubstring(errStr string) RefreshErrorClass {
 // its raw, JSON-string-escaped and URL-query-escaped spellings (an AS may echo
 // the value inside a JSON error_description or a form-encoded body).
 func redactValues(s string, values ...string) string {
-	for _, v := range values {
-		for _, form := range SentValueSpellings(v) {
-			s = strings.ReplaceAll(s, form, "[REDACTED]")
-		}
+	for _, form := range SentValuesSpellings(values...) {
+		s = strings.ReplaceAll(s, form, "[REDACTED]")
 	}
 	return s
+}
+
+// SentValuesSpellings returns the spellings of all the given values, longest
+// first: replaced in that order, one value inside another cannot split it and
+// leave the rest readable.
+func SentValuesSpellings(values ...string) []string {
+	var forms []string
+	for _, v := range values {
+		forms = append(forms, SentValueSpellings(v)...)
+	}
+	slices.SortStableFunc(forms, func(a, b string) int { return len(b) - len(a) })
+	return forms
 }
 
 // SentValueSpellings returns the spellings of a credential value that a

@@ -1347,10 +1347,8 @@ func (c *Client) refreshTokenWithStoredCredentials(ctx context.Context, tokenEnd
 
 // redactSent removes the exact credential values a token request sent.
 func redactSent(s string, sent ...string) string {
-	for _, v := range sent {
-		for _, form := range oauth.SentValueSpellings(v) {
-			s = strings.ReplaceAll(s, form, "[REDACTED]")
-		}
+	for _, form := range oauth.SentValuesSpellings(sent...) {
+		s = strings.ReplaceAll(s, form, "[REDACTED]")
 	}
 	return s
 }

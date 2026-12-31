@@ -87,7 +87,12 @@ func TestExchangeAuthorizationCode_ErrorHidesSubmittedCredentials(t *testing.T) 
 
 				_, err = exchangeForTest(context.Background(), t, c, h, nil, code, "state-1", verifier)
 				require.Error(t, err)
-				require.Equal(t, tc.secret, (<-sent).Get("client_secret"), "the secret was submitted")
+				select {
+				case form := <-sent:
+					require.Equal(t, tc.secret, form.Get("client_secret"), "the secret was submitted")
+				default:
+					t.Fatalf("no token request was sent: %v", err)
+				}
 				assert.Contains(t, err.Error(), "invalid_client", "the reason stays readable")
 				assert.Contains(t, err.Error(), "REDACTED")
 				for _, v := range []string{tc.secret, verifier, code, "granite lantern"} {
