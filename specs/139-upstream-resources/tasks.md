@@ -81,7 +81,7 @@
 ## Phase 9: PR-3 — subscriptions (US5)
 
 - [x] T030 [US5] Core `Subscribe`/`Unsubscribe`, `notifications/resources/updated` dispatch in `internal/upstream/core/`
-- [x] T031 [US5] Session subscription registry implementing `SessionWithResourceSubscriptionsErr` (built as its own registry in `internal/server/mcp_resources_subs.go`), refcounted upstream subscriptions, reach re-check on delivery, reconnect re-subscribe, release on session unregister, for the 2025-11-25 era (the only one the MCP endpoints accept; `subscriptions/listen` of 2026-07-28 comes with lifting that pin); `subscribe:true`; `closes #1969` on this PR
+- [x] T031 [US5] Session subscription registry in `internal/server/mcp_resources_subs.go` (mcpproxy's own, not mcp-go's `SessionWithResourceSubscriptionsErr` as planned), refcounted upstream subscriptions, reach re-check on delivery, reconnect re-subscribe, release on session unregister, for the 2025-11-25 era (the only one the MCP endpoints accept; `subscriptions/listen` of 2026-07-28 comes with lifting that pin); `subscribe:true`; `closes #1969` on this PR
 
 ---
 
