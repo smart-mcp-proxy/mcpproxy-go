@@ -85,12 +85,8 @@ const (
 // and an approved one was withheld on the pending sibling's.
 func (p *MCPProxyServer) toolVisibleToSession(ctx context.Context, serverName, toolName string) (visible bool, reason string) {
 	authCtx := auth.AuthContextFromContext(ctx)
-	profileName, profileScope, profileIdx := p.resolveActiveProfileWithIndex(ctx)
-	profileResolution := p.ResolveProfileV3(ctx, profileIdx)
-	if profileResolution.Scope != nil {
-		profileName = profileResolution.Name
-		profileScope = profileResolution.Scope
-	}
+	view := p.indexedProfileView(ctx)
+	profileScope := view.scope
 
 	// Spec 105 FR-010 G2: for a SCOPED caller (agent token), scope is
 	// checked BEFORE index presence. An id whose server is outside the
@@ -142,14 +138,8 @@ func (p *MCPProxyServer) toolVisibleToSession(ctx context.Context, serverName, t
 	// reason does exactly that). Safe to run even when profileName is
 	// legacy or "" (policy is then nil, or Decide only ever agrees with the
 	// scope check already passed above).
-	if profileName != "" {
-		if policy := profileIdx.PolicyFor(profileName); policy != nil {
-			annotations, found := p.EffectiveAnnotations(serverName, toolName)
-			intrinsic := profile.IntrinsicTier(annotations, found)
-			if admitted, _, _ := policy.Decide(serverName, toolName, intrinsic); !admitted {
-				return false, visReasonToolPolicyExcluded
-			}
-		}
+	if p.toolPolicyExcluded(view, serverName, toolName) {
+		return false, visReasonToolPolicyExcluded
 	}
 	// Spec 105 FR-009 (research D4), astra r2 C2: an index document is not a
 	// registration identity. A name the KNOWN, CONNECTED server's completed
@@ -177,6 +167,31 @@ func (p *MCPProxyServer) toolVisibleToSession(ctx context.Context, serverName, t
 		return false, visReasonToolNotCallable
 	}
 	return true, ""
+}
+
+// indexedProfileView resolves the profile toolVisibleToSession decides with.
+func (p *MCPProxyServer) indexedProfileView(ctx context.Context) directProfileView {
+	name, scope, idx := p.resolveActiveProfileWithIndex(ctx)
+	if res := p.ResolveProfileV3(ctx, idx); res.Scope != nil {
+		name, scope = res.Name, res.Scope
+	}
+	return directProfileView{name: name, scope: scope, index: idx}
+}
+
+// toolPolicyExcluded reports whether the tool policy of the profile in view
+// excludes the tool (Spec 108 FR-011). It reads the state snapshot, never the
+// search index.
+func (p *MCPProxyServer) toolPolicyExcluded(view directProfileView, serverName, toolName string) bool {
+	if view.name == "" || view.index == nil {
+		return false
+	}
+	policy := view.index.PolicyFor(view.name)
+	if policy == nil {
+		return false
+	}
+	annotations, found := p.EffectiveAnnotations(serverName, toolName)
+	admitted, _, _ := policy.Decide(serverName, toolName, profile.IntrinsicTier(annotations, found))
+	return !admitted
 }
 
 // indexedToolVisible is the SEARCH visibility step for tools that are index

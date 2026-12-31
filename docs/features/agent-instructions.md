@@ -102,6 +102,25 @@ says so, before the tools it found:
   report the status instead of rephrasing the query.
 - When every server is ready, the answer is the same as without this feature.
 
+`describe_tool` gives the same reason for a tool on such a server, instead of
+"not found":
+
+```json
+{
+  "id": "jira:create_issue",
+  "error": "server_unavailable",
+  "status": "error",
+  "remediation": "This server is not working. Ask the user to check it in MCPProxy."
+}
+```
+
+The answer is the same for every tool name on that server, so it does not say
+whether the tool exists. A server that is connected but not fully usable (one
+tool asked for a sign-in, for example) still returns the definitions it can. A
+tool that the caller's profile excludes stays "not found". This applies to the
+default endpoint and to `/mcp/s/<server>`, not to `/mcp/all` and not to
+`check: true`.
+
 A disabled server stays on the list. If you keep many of them, each search costs
 a few hundred extra tokens: give the client a profile without those servers, or
 set `"agent_server_outcomes": false`
