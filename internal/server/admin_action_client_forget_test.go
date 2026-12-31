@@ -116,31 +116,7 @@ func TestAdminActionDoors_ForgetAndRevokeClient(t *testing.T) {
 func TestAdminActionDoors_ForgetClientWithLogins(t *testing.T) {
 	e := newAdminE2E(t)
 	seen := 0
-	sm := e.env.proxyServer.runtime.StorageManager()
-	login := func(client, grant string, first bool) {
-		t.Helper()
-		now := time.Now().UTC()
-		require.NoError(t, sm.CreateOAuthRegistration(storage.OAuthRegistration{
-			ClientID: "reg-" + grant, ReportedName: "Test Client", RedirectURIs: []string{"http://127.0.0.1:9999/cb"},
-			TokenEndpointAuthMethod: "none", GrantTypes: []string{"authorization_code", "refresh_token"}, CreatedAt: now,
-		}))
-		in := storage.CommitLoginInput{Client: client, Now: now, Grant: storage.OAuthGrant{
-			GrantID: grant, RegistrationID: "reg-" + grant, Client: client,
-			RedirectURI: "http://127.0.0.1:9999/cb", Resource: e.base + "/mcp/oauth", Issuer: e.base,
-			RefreshHash: "rh-" + grant, RefreshPrefix: "mcp_ort_x", AccessHash: "ah-" + grant, DisplayPrefix: "mcp_oat_x",
-			AccessExpiresAt: now.Add(time.Hour), RefreshExpiresAt: now.Add(24 * time.Hour), ApprovedAt: now,
-			ApprovedBy: storage.OAuthActor{Kind: "admin"},
-		}}
-		if first {
-			in.NewClient, in.Mode, in.ExpectedBindingRevision = true, auth.ProfileModeSwitchable, storage.OAuthBindingAbsent
-		} else {
-			rev, err := sm.ClientBindingRevision(client)
-			require.NoError(t, err)
-			in.ExpectedBindingRevision = rev
-		}
-		_, err := sm.CommitOAuthLogin(in)
-		require.NoError(t, err)
-	}
+	login := func(client, grant string, first bool) { t.Helper(); seedLogin(t, e, client, grant, first) }
 
 	// One login, on both doors; a repeat changes nothing.
 	login("two", "grant-t1", true)
@@ -216,4 +192,31 @@ func TestAdminActionDoors_ForgetClientWithLogins(t *testing.T) {
 	require.Equal(t, "client.forget", lines[0]["action"])
 	require.EqualValues(t, 1, auditChanges(lines[0])["/logins"]["before"])
 	require.NotContains(t, auditChanges(lines[0]), "/token_prefix", "the key was already revoked")
+}
+
+// seedLogin commits one browser login of client, as the token exchange does.
+func seedLogin(t *testing.T, e *adminE2E, client, grant string, first bool) {
+	t.Helper()
+	sm := e.env.proxyServer.runtime.StorageManager()
+	now := time.Now().UTC()
+	require.NoError(t, sm.CreateOAuthRegistration(storage.OAuthRegistration{
+		ClientID: "reg-" + grant, ReportedName: "Test Client", RedirectURIs: []string{"http://127.0.0.1:9999/cb"},
+		TokenEndpointAuthMethod: "none", GrantTypes: []string{"authorization_code", "refresh_token"}, CreatedAt: now,
+	}))
+	in := storage.CommitLoginInput{Client: client, Now: now, Grant: storage.OAuthGrant{
+		GrantID: grant, RegistrationID: "reg-" + grant, Client: client,
+		RedirectURI: "http://127.0.0.1:9999/cb", Resource: e.base + "/mcp/oauth", Issuer: e.base,
+		RefreshHash: "rh-" + grant, RefreshPrefix: "mcp_ort_x", AccessHash: "ah-" + grant, DisplayPrefix: "mcp_oat_x",
+		AccessExpiresAt: now.Add(time.Hour), RefreshExpiresAt: now.Add(24 * time.Hour), ApprovedAt: now,
+		ApprovedBy: storage.OAuthActor{Kind: "admin"},
+	}}
+	if first {
+		in.NewClient, in.Mode, in.ExpectedBindingRevision = true, auth.ProfileModeSwitchable, storage.OAuthBindingAbsent
+	} else {
+		rev, err := sm.ClientBindingRevision(client)
+		require.NoError(t, err)
+		in.ExpectedBindingRevision = rev
+	}
+	_, err := sm.CommitOAuthLogin(in)
+	require.NoError(t, err)
 }

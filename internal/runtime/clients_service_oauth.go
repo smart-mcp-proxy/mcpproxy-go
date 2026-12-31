@@ -31,7 +31,7 @@ type oauthClientStore interface {
 	ForgetClientReport(clientID string) (revoked, audited *auth.AgentToken, err error)
 	RevokeClientReport(clientID string, now time.Time) (*auth.AgentToken, []storage.RevokedLogin, error)
 	RevokeClientAPIKey(clientID string) (*auth.AgentToken, error)
-	UpdateOAuthClientBinding(clientID, pin, mode string) (beforePin, beforeMode string, err error)
+	UpdateOAuthClientBindingReport(clientID, pin, mode string) (beforePin, beforeMode string, audited *auth.AgentToken, err error)
 	RepairOAuthClientBindings() (repaired, skipped []string, err error)
 }
 
@@ -253,7 +253,7 @@ func (s *ClientsService) oauthOnlyView(id string, b storage.OAuthClientBinding) 
 // key that has browser-login storage (s.mu held). handled is false when the
 // client has none, and the caller answers no_client_credential as before. The
 // one binding writer keeps an existing API-key record equal.
-func (s *ClientsService) setOAuthBindingLocked(ctx context.Context, a Actor, all []auth.AgentToken, rec *auth.AgentToken, clientID, profileName string, modeArg *string) (view *ClientCredentialView, handled bool, err error) {
+func (s *ClientsService) setOAuthBindingLocked(ctx context.Context, a Actor, all []auth.AgentToken, rec *auth.AgentToken, clientID, profileName string, modeArg *string, out *adminOutbox) (view *ClientCredentialView, handled bool, err error) {
 	o := s.oauthStore()
 	if o == nil {
 		return nil, false, nil
@@ -305,12 +305,14 @@ func (s *ClientsService) setOAuthBindingLocked(ctx context.Context, a Actor, all
 		GuardState{Config: cfg, Tokens: candTokens, OAuthBindings: repinOAuthClient(oauth, clientID, profileName, mode)}); err != nil {
 		return nil, true, err
 	}
-	if _, _, err := o.UpdateOAuthClientBinding(clientID, profileName, mode); err != nil {
+	_, _, audited, err := o.UpdateOAuthClientBindingReport(clientID, profileName, mode)
+	if err != nil {
 		if errors.Is(err, storage.ErrClientCredentialNotFound) {
 			return nil, false, nil
 		}
 		return nil, true, err
 	}
+	s.recordClientBind(out, audited)
 	before := &auth.AgentToken{Name: auth.ClientTokenName(clientID), Kind: auth.KindClient, ClientID: clientID, ProfilePin: curPin, ProfileMode: curMode}
 	after := &auth.AgentToken{Name: auth.ClientTokenName(clientID), Kind: auth.KindClient, ClientID: clientID, ProfilePin: profileName, ProfileMode: mode}
 	change, diff := bindingChange(before, after)
