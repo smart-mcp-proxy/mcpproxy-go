@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toolreview"
 )
@@ -26,6 +27,21 @@ type StaleReviewErrorResponse struct {
 	ErrorCode  string           `json:"error_code"`
 	StaleTools StaleToolsDetail `json:"stale_tools"`
 	RequestID  string           `json:"request_id,omitempty"`
+}
+
+// SecurityApproveConflictResponse documents every HTTP 409 body of
+// POST /servers/{id}/security/approve. StaleTools is set when the reviewed
+// tools are out of date (StaleReviewErrorResponse), Stale and CurrentHash when
+// the reviewed instructions are (contracts.InstructionsStaleReviewResponse);
+// the other conflicts carry neither.
+type SecurityApproveConflictResponse struct {
+	Success     bool                               `json:"success"`
+	Error       string                             `json:"error"`
+	ErrorCode   string                             `json:"error_code,omitempty"`
+	StaleTools  *StaleToolsDetail                  `json:"stale_tools,omitempty"`
+	Stale       *contracts.InstructionsStaleDetail `json:"stale,omitempty"`
+	CurrentHash string                             `json:"current_hash,omitempty"`
+	RequestID   string                             `json:"request_id,omitempty"`
 }
 
 func nonNilStrings(in []string) []string {

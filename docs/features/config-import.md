@@ -247,5 +247,6 @@ When importing, MCPProxy checks for existing servers by name:
 
 - Imported servers are **quarantined by default** for security review
 - Review imported server configurations before enabling them
+- A server that is off in the source file (`"disabled": true` or `"enabled": false`) is imported as disabled
 - Environment variables and secrets are imported as-is; consider using secret references
 - File paths are validated to prevent directory traversal attacks

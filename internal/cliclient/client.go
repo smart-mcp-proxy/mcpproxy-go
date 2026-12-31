@@ -87,6 +87,8 @@ func (t *surfaceHeaderTransport) RoundTrip(req *http.Request) (*http.Response, e
 type APIError struct {
 	Message   string `json:"error"`
 	RequestID string `json:"request_id,omitempty"`
+	// StatusCode is the HTTP status, where the call records it (0 otherwise).
+	StatusCode int `json:"-"`
 }
 
 // Error implements the error interface.

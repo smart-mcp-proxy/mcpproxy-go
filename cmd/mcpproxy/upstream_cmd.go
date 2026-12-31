@@ -2548,6 +2548,10 @@ func applyImportedServersDaemonMode(ctx context.Context, client *cliclient.Clien
 			OAuth:      s.Server.OAuth,
 		}
 
+		// The daemon turns a server on unless the request says otherwise.
+		enabled := s.Server.Enabled
+		req.Enabled = &enabled
+
 		// Use the quarantine state from the import result (controlled by --no-quarantine flag)
 		quarantined := s.Server.Quarantined
 		req.Quarantined = &quarantined

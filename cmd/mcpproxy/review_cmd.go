@@ -13,6 +13,7 @@ import (
 	"time"
 
 	clioutput "github.com/smart-mcp-proxy/mcpproxy-go/internal/cli/output"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/spf13/cobra"
 )
 
@@ -152,13 +153,39 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 					return reviewDeclined("Approval cancelled.", err)
 				}
 			}
-			if err := runReviewWrite(server, "tools/approve", body); err != nil {
+			if !approveInstructions {
+				return runReviewWrite(server, "tools/approve", body)
+			}
+			response, err := postReviewWrite(server, "tools/approve", body)
+			if err != nil {
 				return err
 			}
-			if instrHash != "" {
+			if !structuredOutput() {
+				if err := printReviewWrite(server, "tools/approve", response); err != nil {
+					return err
+				}
+				if instrHash == "" {
+					return nil
+				}
 				return approveReviewedInstructions(server, instrHash, instrInc)
 			}
-			return nil
+			// One document for both writes: the tools were approved even when
+			// the instructions were refused.
+			outcome := instructionsOutcome{Status: "nothing_to_approve"}
+			var instrErr error
+			if instrHash != "" {
+				var decision *contracts.InstructionsDecisionResponse
+				decision, instrErr = postReviewedInstructions(server, instrHash, instrInc)
+				outcome = instructionsOutcomeOf(decision, instrErr)
+			}
+			response, err = withInstructionsOutcome(response, outcome)
+			if err == nil {
+				err = printReviewWrite(server, "tools/approve", response)
+			}
+			if instrErr != nil {
+				return instrErr
+			}
+			return err
 		}
 		if approveTitles {
 			return fmt.Errorf("--approve-titles applies to a trusted server's review; approve the server first, then run 'mcpproxy review approve %s --approve-titles'", server)
@@ -271,34 +298,48 @@ func runReviewRead(path string, full ...bool) error {
 }
 
 func runReviewWrite(server, operation string, value interface{}) error {
-	client, _, err := newSecurityCLIClient()
+	response, err := postReviewWrite(server, operation, value)
 	if err != nil {
 		return err
+	}
+	return printReviewWrite(server, operation, response)
+}
+
+// postReviewWrite sends one review decision and returns the core's answer.
+func postReviewWrite(server, operation string, value interface{}) ([]byte, error) {
+	client, _, err := newSecurityCLIClient()
+	if err != nil {
+		return nil, err
 	}
 	var body []byte
 	if value != nil {
 		body, err = json.Marshal(value)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	resp, err := client.DoRaw(ctx, http.MethodPost, "/api/v1/servers/"+url.PathEscape(server)+"/"+operation, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	response, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
 		if err := reviewOutOfDateError(server, resp.StatusCode, response); err != nil {
-			return err
+			return nil, err
 		}
-		return parseAPIError(response, resp.StatusCode, strings.ReplaceAll(operation, "/", " "))
+		return nil, parseAPIError(response, resp.StatusCode, strings.ReplaceAll(operation, "/", " "))
 	}
+	return response, nil
+}
+
+// printReviewWrite prints the answer of a review decision and its warnings.
+func printReviewWrite(server, operation string, response []byte) error {
 	if err := formatReviewResponse(ResolveOutputFormat(), response, false); err != nil {
 		return err
 	}

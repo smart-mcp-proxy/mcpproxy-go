@@ -168,6 +168,11 @@ func (p *MCPProxyParser) Parse(content []byte) ([]*ParsedServer, error) {
 		if err != nil {
 			return nil, &ImportError{Type: "parse_error", Message: fmt.Sprintf("server %q: %v", name, err)}
 		}
+		// "enabled" and "disabled" are not add-json keys, so ParseNativeServer
+		// lists them as unknown. An import must still keep an off server off.
+		var state onOff
+		_ = json.Unmarshal(raw, &state) // raw decoded above; the fields are raw, so no type can fail here
+		unknown = slices.DeleteFunc(unknown, func(k string) bool { return k == "enabled" || k == "disabled" })
 		var warnings []string
 		if s.TrustMode != "" {
 			// An imported file must not choose how much review its own servers get.
@@ -182,6 +187,7 @@ func (p *MCPProxyParser) Parse(content []byte) ([]*ParsedServer, error) {
 			"headers":  s.Headers,
 			"protocol": s.Protocol,
 			"cwd":      s.WorkingDir,
+			"enabled":  state.on(),
 			"skipped":  unknown,
 		}
 		if s.OAuth != nil {

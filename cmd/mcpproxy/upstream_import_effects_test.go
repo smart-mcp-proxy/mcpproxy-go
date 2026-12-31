@@ -454,3 +454,28 @@ func TestUpstreamImportNativeFormatDaemonModeKeepsOauth(t *testing.T) {
 	require.Nil(t, got["local"])
 	requireNativePackOAuth(t, got["ha"])
 }
+
+// The daemon turns on a server whose add request does not say it is off.
+func TestUpstreamImportDaemonKeepsServerOff(t *testing.T) {
+	got := map[string]any{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		got[req["name"].(string)] = req["enabled"]
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"data":{}}`))
+	}))
+	defer server.Close()
+
+	result, err := configimport.Import([]byte(`{"mcpServers":{"off":{"command":"echo","disabled":true},"on":{"command":"echo"}}}`), nil)
+	require.NoError(t, err)
+	client := cliclient.NewClient(server.URL, nil)
+	applied, failed, err := applyImportedServersDaemonMode(context.Background(), client, result.Imported)
+	require.NoError(t, err)
+	require.Empty(t, failed)
+	require.Len(t, applied, 2)
+	require.Equal(t, map[string]any{"off": false, "on": true}, got)
+}
