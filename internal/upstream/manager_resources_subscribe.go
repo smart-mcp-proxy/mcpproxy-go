@@ -72,3 +72,10 @@ func installResourceUpdatedCallback(client *managed.Client, callback func(string
 		}
 	})
 }
+
+// ServerDeclinesResources reports whether the connected server is known to
+// offer no resources, as opposed to being unreachable for the moment.
+func (m *Manager) ServerDeclinesResources(serverName string) bool {
+	c, _ := m.resourceClient(serverName)
+	return c != nil && c.DeclinesResources()
+}

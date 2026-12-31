@@ -285,6 +285,8 @@ type MCPProxyServer struct {
 	// plain resource path (Spec 139 PR-2, mcp_resources_listeners.go).
 	resourceListeners       resourceListenerRegistry
 	resourceSingleInstances sync.Map // *mcpserver.MCPServer -> struct{}
+	// resourceSubs are the clients' resource subscriptions (mcp_resources_subs.go).
+	resourceSubs resourceSubRegistry
 
 	// directCatalogPtr holds the immutable directCatalog snapshot (Spec 102
 	// FR-017): the single source for direct-surface listing, describe_tool
@@ -1048,7 +1050,7 @@ func NewMCPProxyServer(
 	// FR-006, cross-review round 2). With no prompts registered the filter is
 	// never invoked, so binding it early changes nothing while prompts are off.
 	mcpserver.WithPromptFilter(proxy.filterAggregatedPromptsForAuth)(mcpServer)
-	for _, opt := range proxy.promptCompletionOptions() {
+	for _, opt := range proxy.completionOptions() {
 		opt(mcpServer)
 	}
 	mcpserver.WithToolFilter(proxy.filterRemoteToolSurface)(mcpServer)

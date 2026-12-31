@@ -344,9 +344,11 @@ func (p *MCPProxyServer) StopResourceRefreshes(timeout time.Duration) {
 	agg.flightMu.Unlock()
 	agg.lifeContext()
 	agg.lifeStop()
+	p.stopResourceSubs()
 	done := make(chan struct{})
 	go func() {
 		agg.workers.Wait()
+		p.resourceSubs.workers.Wait()
 		close(done)
 	}()
 	select {
@@ -389,6 +391,7 @@ func (p *MCPProxyServer) RefreshResources() {
 		// (FR-025; hot off keeps the capability, edge case "Feature switched
 		// off at runtime").
 		p.notifyResourceListeners()
+		p.settleResourceSubs(false)
 		return
 	}
 
@@ -654,6 +657,7 @@ func (p *MCPProxyServer) RefreshResources() {
 	// Only now, with the new view listable, are the listeners whose view
 	// changed told (SC-007: never before the next list returns it).
 	p.notifyResourceListeners()
+	p.settleResourceSubs(false)
 }
 
 // prefixedURITemplate parses the namespaced form of an upstream template. It

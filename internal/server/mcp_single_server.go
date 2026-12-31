@@ -221,6 +221,7 @@ func (p *MCPProxyServer) retireSingleServerLocked(name string) *mcpserver.Stream
 		p.singleServerGens[name] = next
 	}
 	close(s.retired)
+	p.endResourceSubs(func(k resourceSubKey) bool { return k.listener.srv == s.server })
 	return s.transport
 }
 

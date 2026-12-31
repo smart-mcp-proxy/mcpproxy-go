@@ -48,13 +48,19 @@ func (p *MCPProxyServer) registerResourceHooks() {
 	})
 	p.hooks.AddAfterInitialize(func(ctx context.Context, _ any, _ *mcp.InitializeRequest, result *mcp.InitializeResult) {
 		p.announceResourcesListChanged(ctx, result)
-		p.claimResourceSession(mcpserver.ClientSessionFromContext(ctx), resourcePrincipalKeyFor(ctx))
+		sess, principal := mcpserver.ClientSessionFromContext(ctx), resourcePrincipalKeyFor(ctx)
+		p.claimResourceSession(sess, principal)
+		p.endResourceSubs(func(k resourceSubKey) bool { return k.listener.sess == sess && k.listener.principal != principal })
+	})
+	p.hooks.AddBeforeAny(func(ctx context.Context, _ any, _ mcp.MCPMethod, _ any) {
+		recordResourceDispatch(ctx)
 	})
 	p.hooks.AddOnRegisterSession(func(_ context.Context, sess mcpserver.ClientSession) {
 		p.markResourceSessionLive(sess)
 	})
 	p.hooks.AddOnUnregisterSession(func(_ context.Context, sess mcpserver.ClientSession) {
 		p.unregisterResourceSession(sess)
+		p.endResourceSubs(func(k resourceSubKey) bool { return k.listener.sess == sess })
 	})
 }
 

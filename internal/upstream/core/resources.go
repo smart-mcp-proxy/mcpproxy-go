@@ -315,7 +315,9 @@ func listResourcePages[T any](
 func (c *Client) acquireResourceSend(ctx context.Context, transportType, method string) (release func(), err error) {
 	unlock := func() {}
 	if transportType == "sse" {
-		c.sseRequestMu.Lock()
+		if err := c.lockSSERequest(ctx); err != nil {
+			return nil, err
+		}
 		unlock = c.sseRequestMu.Unlock
 	}
 	done, err := c.beginRequest(ctx, method)
@@ -428,4 +430,31 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourc
 		}
 	}
 	return res, nil
+}
+
+// CompleteResourceArgument asks the upstream for suggestions for one argument
+// of a resource template, by its own pattern. It is admitted like a read
+// (admitResourceRequest) and returns (nil, nil) when the upstream does not
+// advertise completions.
+func (c *Client) CompleteResourceArgument(ctx context.Context, pattern string, arg mcp.CompleteArgument, cc mcp.CompleteContext) (*mcp.Completion, error) {
+	c.mu.RLock()
+	supported := c.serverInfo != nil && c.serverInfo.Capabilities.Completions != nil
+	c.mu.RUnlock()
+	if !supported {
+		return nil, nil
+	}
+	cl, _, release, err := c.admitResourceRequest(ctx, string(mcp.MethodCompletionComplete), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	res, err := cl.Complete(mptransport.WithResponseLimit(ctx, maxCompletionResponseBytes), mcp.CompleteRequest{Params: mcp.CompleteParams{
+		Ref:      mcp.ResourceReference{Type: "ref/resource", URI: pattern},
+		Argument: arg,
+		Context:  cc,
+	}})
+	if err = c.scrubSecretHeaders(err); err != nil {
+		return nil, fmt.Errorf("completion failed for a resource template: %w", err)
+	}
+	return &res.Completion, nil
 }

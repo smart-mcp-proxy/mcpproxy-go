@@ -575,6 +575,9 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 	// directly, not through the event loop another rebuild can hold.
 	if server.runtime != nil {
 		server.runtime.SetResourcesRefresher(mcpProxy.RequestResourcesRefresh)
+		if um := mcpProxy.upstreamManager; um != nil {
+			um.SetResourceUpdatedCallback(mcpProxy.onUpstreamResourceUpdated)
+		}
 	}
 	// FR-008a: the one evaluator behind every guarded write (config routes,
 	// connect, client bindings) and the runtime anonymous guard.
@@ -3855,21 +3858,21 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// /mcp/all → direct mode (all tools with serverName__toolName naming)
 	directStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeDirect),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	directHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(s.idleSessions.guard(directStreamable, directStreamable, nil)))))))
+	directHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(s.idleSessions.guard(directStreamable, s.withResourceSubscriptions(directStreamable), nil)))))))
 	routes.Handle("/mcp/all", directHandler)
 	routes.Handle("/mcp/all/", directHandler)
 
 	// /mcp/code → code_execution mode (JS orchestration)
 	codeExecStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeCodeExecution),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	codeExecHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(s.idleSessions.guard(codeExecStreamable, codeExecStreamable, nil)))))))
+	codeExecHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(s.idleSessions.guard(codeExecStreamable, s.withResourceSubscriptions(codeExecStreamable), nil)))))))
 	routes.Handle("/mcp/code", codeExecHandler)
 	routes.Handle("/mcp/code/", codeExecHandler)
 
 	// /mcp/call → retrieve_tools mode (focused: retrieve_tools + call_tool_read/write/destructive)
 	callToolStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeRetrieveTools),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	callToolHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(s.idleSessions.guard(callToolStreamable, callToolStreamable, nil)))))))
+	callToolHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(s.idleSessions.guard(callToolStreamable, s.withResourceSubscriptions(callToolStreamable), nil)))))))
 	routes.Handle("/mcp/call", callToolHandler)
 	routes.Handle("/mcp/call/", callToolHandler)
 
@@ -3878,7 +3881,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// so that agent-token scope can compose downstream with the profile scope.
 	profileStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeRetrieveTools),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	profileHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markOwnSetLevelGuard(s.mcpAuthMiddleware(s.profileMiddleware(setLevelSessionGuard(s.knownMCPSession, loggingHandler(clientFacingEraGuard(s.idleSessions.guard(profileStreamable, profileStreamable, nil))))))))))
+	profileHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markOwnSetLevelGuard(s.mcpAuthMiddleware(s.profileMiddleware(setLevelSessionGuard(s.knownMCPSession, loggingHandler(clientFacingEraGuard(s.idleSessions.guard(profileStreamable, s.withResourceSubscriptions(profileStreamable), nil))))))))))
 	routes.Handle("/mcp/p/", profileHandler)
 	routes.Handle("/mcp/p", profileHandler)
 
@@ -6495,7 +6498,7 @@ func (s *Server) serveSingleServer(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
-	var next http.Handler = ep.transport
+	next := s.mcpProxy.resourceSubscriptions(ep.transport, func() bool { return s.mcpProxy.resourceEverExposed(ep.server) })
 	if ep.native {
 		next = s.mcpProxy.nativeSkillsInterceptor(ep, next)
 	}
