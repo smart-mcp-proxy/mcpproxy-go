@@ -328,10 +328,31 @@ func postReviewedInstructions(server, hash string, incarnation int64) (*contract
 	return resp, nil
 }
 
-// withInstructionsOutcome adds the outcome of the instructions approval to a
-// tools/approve answer, as data.instructions: the decision, or
-// {"status": "not_approved", "error": …}.
-func withInstructionsOutcome(response []byte, decision *contracts.InstructionsDecisionResponse, decisionErr error) ([]byte, error) {
+// instructionsOutcome is the "instructions" object of the document that
+// `review approve --approve-instructions -o json|yaml` prints for a trusted
+// server.
+type instructionsOutcome struct {
+	// Status is approved, not_approved (refused), nothing_to_approve, or
+	// unknown (the request failed; the core may have applied it).
+	Status  string `json:"status"`
+	Changed bool   `json:"changed"`
+	Error   string `json:"error,omitempty"`
+}
+
+func instructionsOutcomeOf(decision *contracts.InstructionsDecisionResponse, err error) instructionsOutcome {
+	var refusal cliRefusalError
+	switch {
+	case errors.As(err, &refusal):
+		return instructionsOutcome{Status: "not_approved", Error: err.Error()}
+	case err != nil:
+		return instructionsOutcome{Status: "unknown", Error: err.Error()}
+	}
+	return instructionsOutcome{Status: decision.Status, Changed: decision.Changed}
+}
+
+// withInstructionsOutcome adds outcome to the data of a tools/approve answer,
+// which is the document printed.
+func withInstructionsOutcome(response []byte, outcome instructionsOutcome) ([]byte, error) {
 	var envelope map[string]interface{}
 	dec := json.NewDecoder(bytes.NewReader(response))
 	dec.UseNumber()
@@ -340,13 +361,8 @@ func withInstructionsOutcome(response []byte, decision *contracts.InstructionsDe
 	}
 	data, ok := envelope["data"].(map[string]interface{})
 	if !ok {
-		data = map[string]interface{}{}
-		envelope["data"] = data
+		return nil, errors.New("the core's answer has no data")
 	}
-	if decisionErr != nil {
-		data["instructions"] = map[string]interface{}{"status": "not_approved", "changed": false, "error": decisionErr.Error()}
-	} else {
-		data["instructions"] = decision
-	}
+	data["instructions"] = outcome
 	return json.Marshal(envelope)
 }

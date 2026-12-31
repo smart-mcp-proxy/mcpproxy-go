@@ -357,7 +357,18 @@ func TestReviewApproveBinding_ApproveInstructionsStructuredOutput(t *testing.T) 
 
 	d.mu.Lock()
 	d.staleInstructions = true
+	d.instructions["off"] = `{"server":"off","incarnation":7,"status":"off","approved_history":[],"served":false}`
 	d.mu.Unlock()
+	d.setReview("off", false, [3]string{"a", "pending", "rv1-a"})
+	out, err = runReviewApprove(t, "json", nil, "off", "--approve-instructions", "--yes")
+	require.NoError(t, err)
+	got = doc{}
+	require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+	assert.Equal(t, "nothing_to_approve", got.Instructions.Status)
+
+	yml, err := runReviewApprove(t, "yaml", nil, "off", "--approve-instructions", "--yes")
+	require.NoError(t, err)
+	assert.Contains(t, yml, "instructions:")
 	out, err = runReviewApprove(t, "json", nil, "t", "--approve-instructions", "--yes")
 	require.ErrorContains(t, err, "changed after they were shown")
 	got = doc{}

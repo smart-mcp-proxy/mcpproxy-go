@@ -13,6 +13,7 @@ import (
 	"time"
 
 	clioutput "github.com/smart-mcp-proxy/mcpproxy-go/internal/cli/output"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/spf13/cobra"
 )
 
@@ -152,7 +153,7 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 					return reviewDeclined("Approval cancelled.", err)
 				}
 			}
-			if instrHash == "" {
+			if !approveInstructions {
 				return runReviewWrite(server, "tools/approve", body)
 			}
 			response, err := postReviewWrite(server, "tools/approve", body)
@@ -163,12 +164,21 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 				if err := printReviewWrite(server, "tools/approve", response); err != nil {
 					return err
 				}
+				if instrHash == "" {
+					return nil
+				}
 				return approveReviewedInstructions(server, instrHash, instrInc)
 			}
 			// One document for both writes: the tools were approved even when
 			// the instructions were refused.
-			decision, instrErr := postReviewedInstructions(server, instrHash, instrInc)
-			response, err = withInstructionsOutcome(response, decision, instrErr)
+			outcome := instructionsOutcome{Status: "nothing_to_approve"}
+			var instrErr error
+			if instrHash != "" {
+				var decision *contracts.InstructionsDecisionResponse
+				decision, instrErr = postReviewedInstructions(server, instrHash, instrInc)
+				outcome = instructionsOutcomeOf(decision, instrErr)
+			}
+			response, err = withInstructionsOutcome(response, outcome)
 			if err == nil {
 				err = printReviewWrite(server, "tools/approve", response)
 			}
