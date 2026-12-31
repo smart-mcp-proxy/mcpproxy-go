@@ -45,8 +45,10 @@ type ServerStatus struct {
 	ToolCount      int
 	Tools          []ToolInfo // Phase 7.1: Cached tool list for lock-free reads
 	// ToolsDiscovered reports that a discovery pass has COMPLETED for this
-	// connection and Tools is its authoritative result — including an
-	// authoritative EMPTY result for an upstream that lists zero tools. It is
+	// connection. Tools is that pass's result, including an authoritative
+	// EMPTY result for an upstream that lists zero tools, except while
+	// RetainedAfterEmptyList is set: the latest list was then empty and Tools
+	// still holds the previous one. It is
 	// stamped by the supervisor when discovery publishes the tool set
 	// (RefreshToolsFromDiscovery / RefreshServerToolsFromDiscovery) and
 	// cleared together with Tools on disconnect, so a freshly connected server

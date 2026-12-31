@@ -19,6 +19,8 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/management"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
+	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
 // Spec 109-l P11 / issue #1437 item 1: GET /servers?profile=<viewed> by a
@@ -58,6 +60,7 @@ func callerPinToolRows(name string) []map[string]interface{} {
 // work-readonly (github read_* tools only).
 type callerPinController struct {
 	scopeController
+	approvals []*storage.ToolApprovalRecord
 }
 
 func (c *callerPinController) GetManagementService() management.Service {
@@ -222,4 +225,82 @@ func TestServersBareListHeldToCallerPin(t *testing.T) {
 			assert.Len(t, admin, 3, "an administrator still lists every configured server")
 		})
 	}
+}
+
+func (c *callerPinController) ListToolApprovals(name string) ([]*storage.ToolApprovalRecord, error) {
+	var out []*storage.ToolApprovalRecord
+	for _, rec := range c.approvals {
+		if rec.ServerName == name {
+			out = append(out, rec)
+		}
+	}
+	return out, nil
+}
+
+func (c *callerPinController) DiscoveredToolNames(name string) (map[string]bool, bool) {
+	names := map[string]bool{}
+	for _, tool := range callerPinTools[name] {
+		names[tool] = true
+	}
+	return names, true
+}
+
+// Issue #2490: the quarantine block of a pinned caller counts only tools its
+// profile admits (read_* on github), on REST and in the servers.changed embed.
+func TestServersQuarantineCountsHeldToCallerPin(t *testing.T) {
+	approvals := []*storage.ToolApprovalRecord{
+		{ServerName: "github", ToolName: "read_issue", Disabled: true, Status: storage.ToolApprovalStatusApproved},
+		{ServerName: "github", ToolName: "write_issue", Disabled: true, Status: storage.ToolApprovalStatusChanged},
+		{ServerName: "github", ToolName: "write_new", Status: storage.ToolApprovalStatusPending},
+	}
+	for _, branch := range []struct {
+		name           string
+		withManagement bool
+	}{{"management service", true}, {"legacy fallback", false}} {
+		t.Run(branch.name, func(t *testing.T) {
+			srv, token := callerPinServer(t, branch.withManagement)
+			ctrl := srv.controller.(*callerPinController)
+			ctrl.approvals = approvals
+			quarantine := func(key string) interface{} {
+				rows := callerPinGet(t, srv, "/api/v1/servers", key)["servers"].([]interface{})
+				for _, r := range rows {
+					if m := r.(map[string]interface{}); m["name"] == "github" {
+						return m["quarantine"]
+					}
+				}
+				t.Fatal("github row missing")
+				return nil
+			}
+			assert.Equal(t, map[string]interface{}{"pending_count": 0.0, "changed_count": 0.0, "blocked_count": 1.0}, quarantine(token))
+			assert.Equal(t, map[string]interface{}{"pending_count": 1.0, "changed_count": 1.0, "blocked_count": 2.0}, quarantine(scopeAdminAPIKey))
+
+			ctrl.approvals = approvals[1:]
+			assert.Nil(t, quarantine(token), "counts of tools outside the pin must not leave an empty block behind")
+		})
+	}
+
+	t.Run("servers.changed embed", func(t *testing.T) {
+		srv, _ := callerPinServer(t, true)
+		ctrl := srv.controller.(*callerPinController)
+		ctrl.approvals = approvals
+		shared := []contracts.Server{{
+			Name: "github", Enabled: true, Connected: true, ToolCount: 2,
+			Quarantine: &contracts.QuarantineStats{PendingCount: 1, ChangedCount: 1, BlockedCount: 2},
+		}}
+		evt := internalRuntime.Event{Type: internalRuntime.EventTypeServersChanged, Payload: map[string]any{
+			"reason": "tools_changed", "servers": shared, "stats": &contracts.ServerStats{TotalServers: 1, TotalTools: 2},
+		}}
+		ctx := auth.WithAuthContext(context.Background(), &auth.AuthContext{
+			Type: auth.AuthTypeAgent, AgentName: "ro-bot", AllowedServers: []string{"github"},
+			Permissions: []string{auth.PermRead}, ProfilePin: "work-readonly",
+		})
+		out := srv.renderEventPayloadForCaller(ctx, evt)
+		rows := out["servers"].([]contracts.Server)
+		require.Len(t, rows, 1)
+		assert.Equal(t, 1, rows[0].ToolCount, "the embed must agree with GET /servers")
+		assert.Equal(t, &contracts.QuarantineStats{BlockedCount: 1}, rows[0].Quarantine)
+		assert.Equal(t, 1, out["stats"].(*contracts.ServerStats).TotalTools)
+		assert.Equal(t, 2, shared[0].Quarantine.BlockedCount, "the shared payload must not be edited")
+		assert.Equal(t, 2, shared[0].ToolCount)
+	})
 }

@@ -1,6 +1,10 @@
 package runtime
 
 import (
+	"maps"
+
+	"go.uber.org/zap"
+
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
@@ -74,4 +78,42 @@ func ServerQuarantineStats(server *contracts.Server, records []*storage.ToolAppr
 		}
 	}
 	return nil
+}
+
+// blockedCountBasis is what blocked_count is counted against for one server.
+type blockedCountBasis struct {
+	names   map[string]bool
+	current bool
+}
+
+func (r *Runtime) blockedCountBasis(serverName string) blockedCountBasis {
+	names, current := r.DiscoveredToolNames(serverName)
+	return blockedCountBasis{names: names, current: current}
+}
+
+// emitIfBlockedCountBasisChanged tells open clients about a discovery that
+// moved blocked_count or its stale mark without changing the index: an empty
+// list over retained tools, the same tools listed again, or the first list of
+// a new connection (#2490). It says nothing when no tool is disabled. Call it
+// without the server's approval lock: an emit may build the payload inline.
+func (r *Runtime) emitIfBlockedCountBasisChanged(serverName string, before blockedCountBasis) {
+	after := r.blockedCountBasis(serverName)
+	if before.current == after.current && maps.Equal(before.names, after.names) {
+		return
+	}
+	if r.storageManager == nil {
+		return
+	}
+	records, err := r.storageManager.ListToolApprovals(serverName)
+	if err != nil {
+		r.logger.Debug("Failed to load tool approvals after a catalog change",
+			zap.String("server", serverName), zap.Error(err))
+		return
+	}
+	for _, rec := range records {
+		if rec.Disabled {
+			r.emitServersChanged("tool_catalog_changed", map[string]any{"server": serverName})
+			return
+		}
+	}
 }

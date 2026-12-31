@@ -5272,6 +5272,11 @@ func (s *Server) renderEventPayloadForCaller(ctx context.Context, evt internalRu
 		return out
 	}
 	scoped := visibleServers(ctx, servers)
+	// A pinned caller's rows count only the tools its pin admits, as GET
+	// /servers answers it.
+	if limited, ok := s.limitServersToCallerPin(ctx, scoped); ok {
+		scoped = limited
+	}
 	out["servers"] = scoped
 	if stats, ok := payload["stats"].(*contracts.ServerStats); ok && stats != nil {
 		recomputed := recomputeServerStats(ctx, scoped, *stats)
