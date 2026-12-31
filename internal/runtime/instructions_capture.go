@@ -34,6 +34,10 @@ import (
 // instructionsScanRetries bounds the phase-2 re-scans when its inputs move.
 const instructionsScanRetries = 3
 
+// instructionsInputsMoving is the hold reason of a scan whose bundle, coverage
+// or inventories moved around it.
+const instructionsInputsMoving = "scan_inputs_moving"
+
 // instructionsHeldRowInterval collapses held_changed rows per server (FR-014).
 const instructionsHeldRowInterval = time.Hour
 
@@ -47,6 +51,10 @@ type instructionsState struct {
 	lastHeldRow map[string]time.Time
 
 	wg sync.WaitGroup
+
+	// checkSeq numbers served-copy checks in the order they read their
+	// inputs (InstructionsScan.CheckSeq, within one boot id).
+	checkSeq atomic.Uint64
 
 	recheckMu      sync.Mutex
 	recheckRunning bool
@@ -78,6 +86,16 @@ type instructionsState struct {
 	ctxOnce sync.Once
 	ctx     context.Context
 	cancel  context.CancelFunc
+}
+
+// stampCheck numbers check, whose inputs were read after seq was taken.
+func (s *instructionsState) stampCheck(check *storage.InstructionsScan, seq uint64) {
+	check.CheckSeq, check.CheckBootID = seq, s.boot()
+}
+
+// newerServedCheck reports that stored read its inputs after check did.
+func newerServedCheck(stored, check *storage.InstructionsScan) bool {
+	return stored != nil && stored.CheckBootID == check.CheckBootID && stored.CheckSeq > check.CheckSeq
 }
 
 // workerContext is the context instructions workers run under.
@@ -221,6 +239,14 @@ func (r *Runtime) onUpstreamInstructions(serverName, text string, source *manage
 				quarantined = sc.Quarantined
 				break
 			}
+		}
+	}
+	// A release published between the handshake and the read above already
+	// says trusted. It replaces the client, so the config of the client that
+	// made this handshake still says quarantined.
+	if source != nil {
+		if sc := source.GetConfig(); sc != nil && sc.Quarantined {
+			quarantined = true
 		}
 	}
 	r.instructions.stamp(serverName, seq, quarantined)
@@ -720,7 +746,7 @@ func (r *Runtime) runInstructionsScan(serverName, text, hash string, in instruct
 		Hash: hash, BundleDigest: bundleDigest, OwnToolsDigest: in.ownDigest, PeersDigest: in.peersDigest,
 		CaptureSeq: seq, Verdict: verdict, Complete: coverageOK, ScannedAt: time.Now().UTC(),
 	}
-	if sc.BundleDigest == "" {
+	if sc.BundleDigest == "" && r.instructions.scanHook != nil {
 		sc.BundleDigest = in.bundleDigest
 	} else {
 		sc.BundleDigest = withBundleCoverage(sc.BundleDigest, in.coverageDegraded)
@@ -732,12 +758,18 @@ func (r *Runtime) runInstructionsScan(serverName, text, hash string, in instruct
 	after, _ := scanner.BundleCoverageDegraded()
 	if after != in.coverageDegraded || (coverageOK && in.coverageDegraded) {
 		sc.Complete = false
-		sc.HoldReason = "scan_inputs_moving"
+		sc.HoldReason = instructionsInputsMoving
 	} else if !coverageOK && !in.coverageDegraded {
 		// Incomplete for a reason the surrounding reads did not see (the
 		// scanner's snapshot was degraded, or checks failed): never reused,
 		// so a recovered coverage is checked again.
 		sc.HoldReason = "scan_incomplete"
+	}
+	// The bundle was switched before the scan and back after it: the result
+	// says nothing about the active bundle.
+	if sc.BundleDigest != in.bundleDigest {
+		sc.Complete = false
+		sc.HoldReason = instructionsInputsMoving
 	}
 	const maxFindings = 20
 	for i, f := range findings {
@@ -768,6 +800,7 @@ func (r *Runtime) scanCapturedInstructions(ctx context.Context, serverName, text
 		if ctx.Err() != nil {
 			return
 		}
+		checkSeq := r.instructions.checkSeq.Add(1)
 		in := r.currentInstructionsScanInputs(serverName)
 		sc := r.runInstructionsScan(serverName, text, hash, in, seq)
 		if !ownReady {
@@ -794,13 +827,13 @@ func (r *Runtime) scanCapturedInstructions(ctx context.Context, serverName, text
 			if r.instructions.wasQuarantinedAt(serverName, seq) || r.instructions.quarantinedInflight(serverName) {
 				pol.serverQuarantined = true
 			}
-			if now := r.currentInstructionsScanInputs(serverName); !now.same(in) {
+			if now := r.currentInstructionsScanInputs(serverName); !now.same(in) || sc.BundleDigest != in.bundleDigest {
 				if attempt < instructionsScanRetries {
 					retry = true
 					return errInstructionsSkip
 				}
 				sc.Complete = false
-				sc.HoldReason = "scan_inputs_moving"
+				sc.HoldReason = instructionsInputsMoving
 			}
 			prev := rec.Clone()
 			d := decideInstructions(prev, text, hash, pol, instructionsScanState{known: true, clean: sc.Verdict == "clean" && len(sc.Findings) == 0, complete: sc.Complete})
@@ -809,6 +842,7 @@ func (r *Runtime) scanCapturedInstructions(ctx context.Context, serverName, text
 			rec.Scan = sc
 			if d.approve {
 				served := *sc
+				r.instructions.stampCheck(&served, checkSeq)
 				rec.ServedCheck = &served
 			}
 			enforceInstructionsInvariant(rec, r.logger)

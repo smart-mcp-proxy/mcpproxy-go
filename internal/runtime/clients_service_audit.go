@@ -1,0 +1,103 @@
+package runtime
+
+import (
+	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+)
+
+// clients_service_audit.go — Spec 133 PR-1b: the admin_action records of a
+// client's API key. Each is built from the record the storage transaction
+// reported, never from the request.
+
+// recordClientEffect adds one committed client-credential effect to out.
+func (s *ClientsService) recordClientEffect(out *adminOutbox, action string, rec *auth.AgentToken, changes []audit.Change) {
+	if !s.adminAudit.active() || rec == nil {
+		return
+	}
+	if rec.ClientAudit == nil || !auth.ValidAuditRef(rec.AuditRef) {
+		// A store that cannot report the client's stored ref: inventing one
+		// would name the same client differently on every line.
+		audit.NoteBuildFailure()
+		s.logger.Warn("audit: client record has no stored audit ref; admin_action line not written", zap.String("action", action))
+		return
+	}
+	out.add(AdminRecord{
+		At: rec.CommittedAt, Action: action, Changes: changes,
+		Target: audit.ClientTarget(rec.ClientID, rec.AuditRef, rec.ClientAudit.IDExplicit),
+	})
+}
+
+func (s *ClientsService) recordClientCreate(out *adminOutbox, rec *auth.AgentToken) {
+	changes := []audit.Change{
+		audit.Literal(audit.FieldTokenPrefix, nil, audit.TokenPrefix(rec.TokenPrefix)),
+		audit.Literal(audit.Path("created_at"), nil, audit.Timestamp(rec.CreatedAt)),
+		audit.Literal(audit.Path("revoked"), nil, audit.Bool(false)),
+		audit.Literal(audit.FieldExpiresAt, nil, audit.Timestamp(rec.ExpiresAt)),
+		audit.AllServersGrantedAmong(audit.Path("allowed_servers"), len(rec.AllowedServers)),
+		audit.Withheld(audit.Path("permissions"), audit.WithheldValue),
+		audit.Withheld(audit.Path("profile_mode"), audit.WithheldValue),
+	}
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{
+		{"profile_pin", rec.ProfilePin != ""},
+		{"display_name", rec.DisplayName != ""},
+		{"purpose", rec.Purpose != ""},
+		{"issuer", rec.Issuer != nil},
+	} {
+		if f.set {
+			changes = append(changes, audit.Withheld(audit.Path(f.name), audit.WithheldValue))
+		}
+	}
+	s.recordClientEffect(out, audit.ActionClientCreate, rec, changes)
+}
+
+func (s *ClientsService) recordClientRotateStage(out *adminOutbox, rec *auth.AgentToken) {
+	var before, startedBefore audit.LiteralValue
+	if f := rec.ClientAudit; f != nil && f.PriorPendingPrefix != "" {
+		before = audit.TokenPrefix(f.PriorPendingPrefix)
+		if f.PriorRotationStartedAt != nil {
+			startedBefore = audit.Timestamp(*f.PriorRotationStartedAt)
+		}
+	}
+	changes := []audit.Change{audit.Literal(audit.FieldPendingTokenPrefix, before, audit.TokenPrefix(rec.PendingPrefix))}
+	if rec.RotationStartedAt != nil {
+		changes = append(changes, audit.Literal(audit.Path("rotation_started_at"), startedBefore, audit.Timestamp(*rec.RotationStartedAt)))
+	}
+	s.recordClientEffect(out, audit.ActionClientRotateStage, rec, changes)
+}
+
+func (s *ClientsService) recordClientRotateFinalize(out *adminOutbox, rec *auth.AgentToken) {
+	var changes []audit.Change
+	if rec.ClientAudit != nil {
+		changes = []audit.Change{audit.Literal(audit.FieldTokenPrefix,
+			audit.TokenPrefix(rec.ClientAudit.PriorPrefix), audit.TokenPrefix(rec.TokenPrefix))}
+	}
+	s.recordClientEffect(out, audit.ActionClientRotateFinalize, rec, changes)
+}
+
+// recordClientKeyRevoke writes nothing when the transaction found the key
+// already revoked: only a committed false -> true is an effect.
+func (s *ClientsService) recordClientKeyRevoke(out *adminOutbox, rec *auth.AgentToken) {
+	var changes []audit.Change
+	if f := rec.ClientAudit; f != nil {
+		if f.PriorRevoked {
+			return
+		}
+		changes = []audit.Change{
+			audit.Literal(audit.FieldTokenPrefix, audit.TokenPrefix(f.PriorPrefix), nil),
+			audit.Literal(audit.Path("revoked"), audit.Bool(false), audit.Bool(true)),
+		}
+		if f.PriorPendingPrefix != "" {
+			// Both secrets worked during the overlap and both stop here.
+			changes = append(changes, audit.Literal(audit.FieldPendingTokenPrefix, audit.TokenPrefix(f.PriorPendingPrefix), nil))
+		}
+		if rec.RevokedAt != nil {
+			changes = append(changes, audit.Literal(audit.Path("revoked_at"), nil, audit.Timestamp(*rec.RevokedAt)))
+		}
+	}
+	s.recordClientEffect(out, audit.ActionClientKeyRevoke, rec, changes)
+}
