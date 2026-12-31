@@ -428,12 +428,6 @@ func (e *Engine) runInProcessScanner(s *ScannerPlugin, req ScanRequest) (*ScanRe
 		return report, logs, nil
 	}
 
-	// The definitions could not be exported: a tools.json in the source dir is
-	// not this server's.
-	if req.ToolDefinitionsUnavailable {
-		return nil, logs, fmt.Errorf("in-process scanner %s: no tool definitions to scan", s.ID)
-	}
-
 	// Analyse the immutable snapshot the Service exported (RT-06, Sol r4 P1):
 	// the tools.json on disk may sit in an upstream-writable source dir and be
 	// swapped for clean metadata before this asynchronous read. The file is

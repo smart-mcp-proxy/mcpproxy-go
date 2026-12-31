@@ -769,14 +769,9 @@ func (e *Engine) executeScan(ctx context.Context, job *ScanJob, scanners []resol
 		}
 	}
 	failed := allFailed && len(scanners) > 0
-	reason := "all scanners failed"
-	if req.DryRun && req.ToolDefinitionsUnavailable {
-		// A dependency scan alone says nothing about the server's tools.
-		failed, reason = true, "incomplete dry run: the server has no stored tool definitions"
-	}
 	if failed {
 		job.Status = ScanJobStatusFailed
-		job.Error = reason
+		job.Error = "all scanners failed"
 	} else {
 		job.Status = ScanJobStatusCompleted
 	}
@@ -785,7 +780,7 @@ func (e *Engine) executeScan(ctx context.Context, job *ScanJob, scanners []resol
 	e.mu.Unlock()
 
 	if failed {
-		callback.OnScanFailed(final, errors.New(reason))
+		callback.OnScanFailed(final, fmt.Errorf("all scanners failed"))
 		return
 	}
 	callback.OnScanCompleted(final, reports)
@@ -819,6 +814,12 @@ func effectiveScannerCommand(s *ScannerPlugin, req ScanRequest) []string {
 }
 
 func (e *Engine) runSingleScanner(ctx context.Context, s *ScannerPlugin, req ScanRequest) (*ScanReport, scannerLogs, error) {
+	// A dry run without definitions runs nothing, not even a dependency
+	// scanner: its success would make the job read as a completed scan of the
+	// server.
+	if req.DryRun && req.ToolDefinitionsUnavailable {
+		return nil, scannerLogs{}, fmt.Errorf("scanner %s skipped: the server has no stored tool definitions to dry-run", s.ID)
+	}
 	// In-process scanners run directly in Go — no Docker container, no source
 	// files required. They analyze the tool definitions exported to
 	// req.SourceDir/tools.json (MCP-2082).

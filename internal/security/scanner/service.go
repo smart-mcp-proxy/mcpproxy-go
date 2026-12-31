@@ -1753,8 +1753,7 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 	}
 
 	// A dry run with no stored definitions is recorded as a failed run (see
-	// Engine.executeScan), whatever its other scanners found, so it never
-	// reads as clean.
+	// Engine.runSingleScanner), so it never reads as clean.
 	if dryRun && scanCtx.ToolsExported == 0 {
 		req.ToolDefinitions = nil
 		req.ToolDefinitionsUnavailable = true

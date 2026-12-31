@@ -233,21 +233,15 @@ func TestDryRun_ActiveDoesNotReadAsScanning(t *testing.T) {
 }
 
 // With deep scanning on, a dependency scanner can succeed without any tool
-// definitions. That must not turn the dry run into a completed, clean one.
-func TestDryRun_WithoutStoredDefinitionsFailsWhateverElseRan(t *testing.T) {
-	svc, store, _ := newCachedScanService(t, &cachedScanProvider{info: &ServerInfo{Name: "srv"}})
-	run := func(id string, unavailable bool) *ScanJob {
-		job := &ScanJob{ID: id, ServerName: "srv", ScanPass: ScanPassSecurityScan, DryRun: true,
-			ScannerStatuses: []ScannerJobStatus{{ScannerID: "trivy-mcp", Status: ScanJobStatusCompleted}}}
-		svc.engine.executeScan(context.Background(), job, nil,
-			ScanRequest{ServerName: "srv", DryRun: true, ToolDefinitionsUnavailable: unavailable},
-			&scanCallbackAdapter{service: svc, scanPass: ScanPassSecurityScan})
-		return waitDryRunJob(t, store, id)
+// definitions. In a dry run it must not run at all: its success would make the
+// job, and the report read by job id, look like a completed clean scan.
+func TestDryRun_WithoutStoredDefinitionsRunsNoScanner(t *testing.T) {
+	svc, _, _ := newCachedScanService(t, &cachedScanProvider{info: &ServerInfo{Name: "srv"}})
+	for _, plugin := range []*ScannerPlugin{{ID: "trivy-mcp"}, {ID: inProcessTPAScannerID, InProcess: true}} {
+		_, _, err := svc.engine.runSingleScanner(context.Background(), plugin,
+			ScanRequest{ServerName: "srv", ScanPass: ScanPassSecurityScan, SourceDir: t.TempDir(), DryRun: true, ToolDefinitionsUnavailable: true})
+		require.ErrorContains(t, err, "no stored tool definitions", plugin.ID)
 	}
-	got := run("dry", true)
-	assert.Equal(t, ScanJobStatusFailed, got.Status)
-	assert.Contains(t, got.Error, "no stored tool definitions")
-	assert.Equal(t, ScanJobStatusCompleted, run("control", false).Status)
 }
 
 func TestDryRun_RefusedWhileAScanRuns(t *testing.T) {

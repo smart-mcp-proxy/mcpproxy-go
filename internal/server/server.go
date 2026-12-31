@@ -240,10 +240,8 @@ type Server struct {
 	// reviewCaptureInFlight is the per-server single-flight guard.
 	reviewCaptureFn       func(ctx context.Context, serverName string) error
 	reviewCaptureInFlight sync.Map
-	// scanDecisionLocks (server name to *sync.Mutex) serializes
-	// handleScanDecision per server; scanDecisionWG lets Shutdown join it.
-	scanDecisionLocks sync.Map
-	scanDecisionWG    sync.WaitGroup
+	// scanDecisionWG lets Shutdown join running handleScanDecision calls.
+	scanDecisionWG sync.WaitGroup
 
 	// Informational Pass-1 baseline scanning (see scan_informational.go).
 	// infoScanKnown holds every server name observed since process start, so a
@@ -1181,8 +1179,9 @@ const scanDecisionTimeout = 2 * time.Minute
 // scan-mode admission gate (spec 086 FR-011: a clean baseline unquarantines a
 // new server, anything else leaves it quarantined), then the capture of a
 // still-quarantined server's definitions for review. The scanner calls it once
-// per job (SetScanDecisionHook). Decisions of one server run one at a time; a
-// stuck one (Docker not answering) never holds up another server.
+// per job (SetScanDecisionHook), on a goroutine of its own, so a stuck decision
+// (Docker not answering) holds up no other. The approval commit takes the
+// server's approval lock.
 func (s *Server) handleScanDecision(job *scanner.ScanJob) {
 	if job == nil || job.DryRun {
 		return
@@ -1198,10 +1197,6 @@ func (s *Server) handleScanDecision(job *scanner.ScanJob) {
 	s.mu.RUnlock()
 	defer s.scanDecisionWG.Done()
 
-	v, _ := s.scanDecisionLocks.LoadOrStore(job.ServerName, &sync.Mutex{})
-	lock := v.(*sync.Mutex)
-	lock.Lock()
-	defer lock.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), scanDecisionTimeout)
 	defer cancel()
 	s.maybeAutoApproveScanSettled(ctx, job.ServerName)
