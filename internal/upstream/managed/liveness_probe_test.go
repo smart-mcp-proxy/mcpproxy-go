@@ -163,3 +163,43 @@ func TestSSEStreamLost_NotOnDisconnect(t *testing.T) {
 func resetByPeer(op string) error {
 	return &net.OpError{Op: op, Net: "tcp", Err: errors.New("connection reset by peer")}
 }
+
+// A probe that does not show a broken connection leaves the server alone; the
+// health check keeps counting.
+func TestLivenessProbe_WeakEvidenceDoesNotEvict(t *testing.T) {
+	for name, err := range map[string]error{
+		"gateway quotes one dead backend": transport.NewError(errors.New("request failed with status 502: upstream connection refused")),
+		"session renewed, listing failed": errors.Join(transport.NewError(transport.ErrSessionTerminated), errors.New("inventory unavailable")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			mc := newTestClientForHealth(t)
+			prober := newRecordingProber(err)
+			mc.healthProbe = prober
+			waitProbe(t, mc)
+			require.Equal(t, 1, prober.pingCount())
+			assert.Equal(t, types.StateReady, mc.StateManager.GetState())
+		})
+	}
+}
+
+// A server that is gone while its session is renewed is still found.
+func TestLivenessProbe_RefusedSessionRecoveryEvicts(t *testing.T) {
+	mc := newTestClientForHealth(t)
+	mc.healthProbe = newRecordingProber(errors.Join(transport.NewError(transport.ErrSessionTerminated),
+		&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}))
+	waitProbe(t, mc)
+	assert.Equal(t, types.StateError, mc.StateManager.GetState())
+}
+
+// An error answer to a ping ends a run of missed pings.
+func TestHealthCheck_ErrorAnswerResetsMisses(t *testing.T) {
+	mc := newTestClientForHealth(t)
+	missed, answered := transport.NewError(context.DeadlineExceeded), errors.New("ping not supported")
+	for range healthCheckFailureThreshold {
+		mc.healthProbe = &fakeProber{pingErr: missed}
+		mc.performHealthCheck()
+		mc.healthProbe = &fakeProber{pingErr: answered}
+		mc.performHealthCheck()
+	}
+	assert.Equal(t, types.StateReady, mc.StateManager.GetState())
+}

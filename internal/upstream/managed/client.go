@@ -2131,7 +2131,7 @@ func (mc *Client) probeAfterAmbiguousCallError(cause error, epoch int64) {
 		// background health loop's business — it counts consecutive misses
 		// instead of acting on one. consecutiveHealthFailures is deliberately
 		// NOT touched here: it is only synchronized for the monitor goroutine.
-		if !mc.pingFailedOnConnection(err) || isTransientHealthCheckError(err) {
+		if !mc.probeProvesDead(err) {
 			mc.logger.Info("Liveness probe after canceled tool call failed transiently; leaving state to the background health loop",
 				zap.String("server", mc.GetConfig().Name),
 				zap.NamedError("call_error", cause),
@@ -2626,7 +2626,11 @@ func (mc *Client) performHealthCheckFor(stop <-chan struct{}) {
 					zap.Error(err))
 			}
 		} else {
-			mc.logger.Debug("Health check failed with timeout (high activity), ignoring",
+			if pingAnswered(err) {
+				mc.resetInFlightSuppression()
+				mc.recordHealthCheckSuccess()
+			}
+			mc.logger.Debug("Health check ping failed, but not on the connection; ignoring",
 				zap.String("server", mc.GetConfig().Name),
 				zap.Error(err))
 		}

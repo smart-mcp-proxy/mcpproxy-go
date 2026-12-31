@@ -77,14 +77,45 @@ func isEstablishedSocketError(err error) bool {
 }
 
 // pingFailedOnConnection reports whether a failed ping is about the connection.
-// An error the server answered with is an answer, whatever words it uses.
 func (mc *Client) pingFailedOnConnection(err error) bool {
+	if pingAnswered(err) {
+		return false
+	}
 	// Raised here, not by the transport: the wait for a session recovery ended.
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return true
 	}
-	cause, raised := transportCause(err)
-	return raised && mc.isConnectionError(cause)
+	cause, _ := transportCause(err)
+	if status, ok := httpErrorStatus(cause.Error()); ok && status < 500 {
+		return false
+	}
+	return mc.isConnectionError(cause)
+}
+
+// pingAnswered reports whether the server itself answered the ping with err: it
+// is alive, whatever words the error uses.
+func pingAnswered(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	_, raised := transportCause(err)
+	return !raised
+}
+
+// probeProvesDead reports whether the one ping sent after an ambiguous failure
+// is enough to mark the server. Weaker evidence is left to the health check,
+// which counts misses: a timeout, a gateway's 5xx (it may quote one of several
+// backends), or a session that could not be renewed by a server that answers.
+func (mc *Client) probeProvesDead(err error) bool {
+	if !mc.pingFailedOnConnection(err) || isTransientHealthCheckError(err) {
+		return false
+	}
+	if _, socket := socketOpError(err); socket {
+		return true
+	}
+	cause, _ := transportCause(err)
+	_, gateway := httpErrorStatus(cause.Error())
+	return !gateway && !errors.Is(err, transport.ErrSessionTerminated)
 }
 
 // applyRequestFailure classifies err and acts on the verdict. epoch is the

@@ -28,3 +28,13 @@ func TestSSEStreamLost_OnlyTheStreamInUse(t *testing.T) {
 	c.client = &client.Client{} // reconnected
 	assert.NoError(t, c.SSEStreamLost())
 }
+
+// The loss is stored before the callback reads the connection's epoch: a
+// connect that becomes Ready in between either finds it or is the one told.
+func TestSSEStreamLost_StoredBeforeCallback(t *testing.T) {
+	c := &Client{client: &client.Client{}}
+	var seen error
+	c.SetOnSSEStreamLost(func() func(error) { seen = c.SSEStreamLost(); return func(error) {} })
+	c.sseStreamLost(c.client, errors.New("lost"))
+	assert.Error(t, seen)
+}

@@ -10,9 +10,9 @@ import (
 // SetOnSSEStreamLost sets the callback invoked when the event stream of a
 // legacy SSE server ends on its own. Every answer arrives on that stream, so
 // without it the server would stay Ready while each request waits for an
-// answer that cannot come. callback runs first, while the state it reads still
-// belongs to that stream, and returns the function that gets the error; it is
-// dropped when the stream is no longer the client's (as in SetOnLauncherExit).
+// answer that cannot come. callback runs first, to note the connection it is
+// about, and returns the function that gets the error; that is not called when
+// the stream was replaced meanwhile (as in SetOnLauncherExit).
 func (c *Client) SetOnSSEStreamLost(callback func() func(err error)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -48,22 +48,23 @@ func (c *Client) watchSSEStream(sse *client.Client, label string) {
 }
 
 func (c *Client) sseStreamLost(sse *client.Client, err error) {
-	c.mu.RLock()
-	onLost := c.onSSEStreamLost
-	c.mu.RUnlock()
-	var report func(error)
-	if onLost != nil {
-		report = onLost()
-	}
-
 	c.mu.Lock()
-	current := c.client == sse
-	if current {
-		c.sseLostClient, c.sseLostErr = sse, err
-	}
-	c.mu.Unlock()
 	// Another sign-in attempt, a disconnect or a reconnect replaced it.
-	if current && report != nil {
+	if c.client != sse {
+		c.mu.Unlock()
+		return
+	}
+	// Stored before the callback reads the connection's epoch, so a connect
+	// that becomes Ready meanwhile finds it or is the one told.
+	c.sseLostClient, c.sseLostErr = sse, err
+	onLost := c.onSSEStreamLost
+	c.mu.Unlock()
+	if onLost == nil {
+		return
+	}
+	report := onLost()
+	// Still in use after the epoch was read: the epoch is this stream's.
+	if c.SSEStreamLost() != nil {
 		report(err)
 	}
 }
