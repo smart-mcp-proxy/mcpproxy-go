@@ -38,6 +38,9 @@ type ExpectedIssuer struct {
 	// Verified (source configured only): the configured metadata URL is one
 	// of the declared issuer's own well-known candidates (FR-008).
 	Verified bool
+	// MetadataWaived: the metadata named another issuer and was accepted only
+	// under oauth.skip_issuer_validation, so no login on it is protected.
+	MetadataWaived bool
 }
 
 // IssuerExpectation is what a pending flow carries: the snapshot and the
@@ -53,10 +56,8 @@ func (e IssuerExpectation) Armed() bool { return e.Expected.Source != "" }
 // IssuerDecision is the outcome of an accepted authorization response.
 type IssuerDecision struct {
 	// Protected: iss was present and equal, from an eligible snapshot, with
-	// no check waived. It is provisional: the metadata fetch does not yet
-	// establish that the document came from the declared issuer (a GET may
-	// follow a cross-origin redirect; plan D3), so nothing reports or stores
-	// it as mix-up protection until that provenance exists (D3/D4).
+	// no check waived. Nothing reports or stores it as mix-up protection
+	// until the stored rows carry their issuer (plan D4).
 	Protected bool
 	// Waived names the check that was not applied ("" when none): a
 	// synthetic source or the opt-out accepting a wrong or absent iss.
@@ -143,6 +144,9 @@ func DecideAuthorizationResponseIssuer(q url.Values, exp ExpectedIssuer, skip bo
 	if !present {
 		return IssuerDecision{}, nil
 	}
+	if exp.MetadataWaived {
+		return IssuerDecision{Waived: "metadata_issuer"}, nil
+	}
 	// Under skip, a match whose checks all passed is protected as in strict
 	// mode: only a check actually waived downgrades the login (contract
 	// config-skip-issuer-validation.md "Protection result").
@@ -164,7 +168,7 @@ func ExpectedIssuerFromMetadata(source IssuerSource, issuer string, issSupported
 		}
 	}
 	if source == IssuerSourceConfigured && configuredURL != "" {
-		for _, c := range issuerMetadataCandidates(issuer) {
+		for _, c := range candidateURLs(issuer, true) {
 			if c == configuredURL {
 				exp.Verified = true
 				break
@@ -172,29 +176,6 @@ func ExpectedIssuerFromMetadata(source IssuerSource, issuer string, issSupported
 		}
 	}
 	return exp
-}
-
-// issuerMetadataCandidates are the well-known URLs an issuer's own metadata
-// may be published at (RFC 8414 §3.1 and OIDC Discovery), built from the
-// escaped path. A path issuer has only path-derived forms.
-func issuerMetadataCandidates(issuer string) []string {
-	u, err := url.Parse(issuer)
-	if err != nil || u.Scheme == "" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
-		return nil
-	}
-	origin := u.Scheme + "://" + u.Host
-	path := strings.TrimSuffix(u.EscapedPath(), "/")
-	if path == "" {
-		return []string{
-			origin + "/.well-known/oauth-authorization-server",
-			origin + "/.well-known/openid-configuration",
-		}
-	}
-	return []string{
-		origin + "/.well-known/oauth-authorization-server" + path,
-		origin + "/.well-known/openid-configuration" + path,
-		origin + path + "/.well-known/openid-configuration",
-	}
 }
 
 // insecureURL: an http URL whose host is not loopback.

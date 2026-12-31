@@ -166,7 +166,8 @@ type ScanRequest struct {
 	// longer matches this snapshot. Nil for callers that export nothing.
 	ToolDefinitions []byte
 	// ToolDefinitionsUnavailable marks a scan whose tool definitions could not
-	// be exported (Pass 2 only, Sol r4 P2): the source dir may hold a
+	// be exported (Pass 2, Sol r4 P2, or a dry run of a server with no
+	// stored definitions, Spec 137 FR-010): the source dir may hold a
 	// tools.json this pass did not write, so every scanner that may analyse
 	// it is failed, while scanners independent of tool metadata (supply-chain
 	// / CVE analysis) still run.
@@ -813,6 +814,12 @@ func effectiveScannerCommand(s *ScannerPlugin, req ScanRequest) []string {
 }
 
 func (e *Engine) runSingleScanner(ctx context.Context, s *ScannerPlugin, req ScanRequest) (*ScanReport, scannerLogs, error) {
+	// A dry run without definitions runs nothing, not even a dependency
+	// scanner: its success would make the job read as a completed scan of the
+	// server.
+	if req.DryRun && req.ToolDefinitionsUnavailable {
+		return nil, scannerLogs{}, fmt.Errorf("scanner %s skipped: the server has no stored tool definitions to dry-run", s.ID)
+	}
 	// In-process scanners run directly in Go — no Docker container, no source
 	// files required. They analyze the tool definitions exported to
 	// req.SourceDir/tools.json (MCP-2082).

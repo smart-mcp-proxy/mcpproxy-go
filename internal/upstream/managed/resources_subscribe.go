@@ -44,7 +44,7 @@ func (mc *Client) SubscribeResource(ctx context.Context, uri string, epoch int64
 		return sameConnection()
 	}
 	if !errors.Is(err, core.ErrResourceReadRefused) && !errors.Is(err, core.ErrSessionChanged) {
-		mc.classifyResourceReadError(ctx, err, epoch)
+		mc.applyRequestFailure(ctx, err, epoch)
 		mc.logger.Warn("SubscribeResource failed", zap.String("server", mc.GetConfig().Name), zap.Error(err))
 	}
 	return err
@@ -93,4 +93,9 @@ func (mc *Client) onResourceUpdated(uri string, session uint64, current func() b
 	if callback != nil && current() {
 		callback(uri, epoch, session)
 	}
+}
+
+// DeclinesResources is core.Client.DeclinesResources while connected.
+func (mc *Client) DeclinesResources() bool {
+	return mc.IsConnected() && mc.coreClient != nil && mc.coreClient.DeclinesResources()
 }

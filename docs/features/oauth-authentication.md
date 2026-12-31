@@ -50,7 +50,7 @@ OAuth authentication is used when connecting to MCP servers that require authori
 | `scopes` | array | Requested OAuth scopes |
 | `pkce_enabled` | boolean | PKCE is always enabled for security; this flag is currently ignored |
 | `extra_params` | object | Additional authorization parameters (e.g., RFC 8707 resource) |
-| `skip_issuer_validation` | boolean | Default `false`. Accepts a sign-in response whose RFC 9207 `iss` is wrong or missing, for a provider known to misreport it; such sign-ins are not protected against mix-up. See [Which authorization server answered](#which-authorization-server-answered-rfc-9207-iss) |
+| `skip_issuer_validation` | boolean | Default `false`. Accepts a sign-in response whose RFC 9207 `iss` is wrong or missing, and authorization server metadata that names another issuer, for a provider known to misreport it; such sign-ins are not protected against mix-up. See [Which authorization server answered](#which-authorization-server-answered-rfc-9207-iss) |
 
 **Note:** OAuth authorization and token endpoints are discovered by default from the server's OAuth metadata (RFC 8414 `.well-known/oauth-authorization-server`). They can be overridden explicitly with `authorization_endpoint` and `token_endpoint` (and `registration_endpoint`); if metadata discovery fails and both authorization and token overrides are set, MCPProxy builds the metadata from them.
 
@@ -218,10 +218,34 @@ With it on, a wrong `iss`, or a missing one the metadata advertises, is
 accepted with a warning, and the sign-in is not protected against mix-up. The strict parse above is still
 applied. Changing the setting does not sign the server out.
 
-The issuer of metadata that mcpproxy discovers is not yet checked against the
-address it was discovered from, and stored tokens are not yet bound to their
-issuer; both follow in later changes
-([#2044](https://github.com/smart-mcp-proxy/mcpproxy-go/issues/2044)).
+Stored tokens are not yet bound to their issuer; that follows in a later
+change ([#2044](https://github.com/smart-mcp-proxy/mcpproxy-go/issues/2044)).
+
+#### Whose metadata it is (metadata `issuer`)
+
+The metadata document MCPProxy discovers must name, in `issuer`, the
+authorization server it was looked up for (one trailing `/` is ignored):
+
+| Where the lookup started | `issuer` that is accepted |
+|---|---|
+| Protected Resource Metadata names an authorization server | exactly that URL, path included |
+| it names none | the MCP server URL, or its origin |
+| `oauth.auth_server_metadata_url` is configured | any, but there must be one |
+
+If it names another issuer, or none, or the request for it is redirected to
+another origin, nothing is registered, no sign-in starts and no token is sent.
+The server shows **Authorization server metadata refused** with
+[`MCPX_OAUTH_METADATA_ISSUER_MISMATCH`](../errors/MCPX_OAUTH_METADATA_ISSUER_MISMATCH.md).
+This also applies to a server that is already signed in, on its next connect.
+
+An authorization server URL with a path (`https://auth.example.com/tenant`) is
+looked up only at addresses that contain the path. The document of the bare
+origin is no longer used for it. OpenID Connect addresses
+(`/.well-known/openid-configuration`) are tried after the OAuth ones.
+
+`skip_issuer_validation` accepts a document that names another issuer, with a
+warning, and sign-ins on it are not protected against mix-up. It does not lift
+the other refusals.
 
 #### Client registration type
 

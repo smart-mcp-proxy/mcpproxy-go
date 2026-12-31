@@ -38,7 +38,7 @@ func TestServerHoldSummary(t *testing.T) {
 			},
 		})
 		assert.Equal(t, 2, count)
-		assert.Equal(t, "2 blocked (stale)", label)
+		assert.Equal(t, "2 disabled (stale)", label)
 	})
 
 	t.Run("mixed", func(t *testing.T) {
@@ -53,7 +53,7 @@ func TestServerHoldSummary(t *testing.T) {
 		// one record can be both blocked and pending — so only the label is
 		// pinned exactly.
 		assert.Positive(t, count)
-		assert.Equal(t, "2 pending, 1 changed, 3 blocked", label)
+		assert.Equal(t, "2 pending, 1 changed, 3 disabled", label)
 	})
 }
 

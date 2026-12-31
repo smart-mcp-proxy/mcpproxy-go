@@ -1512,3 +1512,21 @@ func TestDetectConfigChanges_ContextBudgetTokens(t *testing.T) {
 	same := DetectConfigChanges(mk(nil), mk(n(12000)))
 	assert.NotContains(t, same.ChangedFields, "context_budget_tokens")
 }
+
+// Spec 128: agent_server_outcomes is read per request; a lone flip is a
+// hot-reloadable change, and unset equals true.
+func TestDetectConfigChanges_AgentServerOutcomes(t *testing.T) {
+	mk := func(v *bool) *config.Config {
+		return &config.Config{
+			Listen: "127.0.0.1:8080", DataDir: "/d", TLS: &config.TLSConfig{},
+			AgentServerOutcomes: v,
+		}
+	}
+	off, on := false, true
+	result := DetectConfigChanges(mk(nil), mk(&off))
+	require.True(t, result.Success)
+	assert.Contains(t, result.ChangedFields, "agent_server_outcomes")
+	assert.False(t, result.RequiresRestart)
+
+	assert.NotContains(t, DetectConfigChanges(mk(nil), mk(&on)).ChangedFields, "agent_server_outcomes")
+}

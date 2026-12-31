@@ -339,6 +339,11 @@ func DetectConfigChanges(oldCfg, newCfg *config.Config) *ConfigApplyResult {
 		result.ChangedFields = append(result.ChangedFields, "advertise_upstream_servers")
 	}
 
+	// agent_server_outcomes (Spec 128) is read per request; compared resolved.
+	if oldCfg.AgentServerOutcomesEnabled() != newCfg.AgentServerOutcomesEnabled() {
+		result.ChangedFields = append(result.ChangedFields, "agent_server_outcomes")
+	}
+
 	// Upstream prompt aggregation (PR #973 — hot-reloadable, opt-in). Without
 	// this clause a lone aggregate_upstream_prompts toggle computes empty
 	// ChangedFields and is swallowed as "no changes detected", so ApplyConfig

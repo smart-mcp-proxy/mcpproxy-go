@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNewTruncator(t *testing.T) {
@@ -687,4 +690,19 @@ func TestSuggestedRecordPageSize(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Spec 128: a protected head is not cut back to a JSON break point inside it.
+func TestTruncator_Protecting(t *testing.T) {
+	head := `{"a":[` + strings.Repeat(`{"b":1},`, 60) + `{"b":2}],"note":"kept"`
+	content := head + `,"pad":"` + strings.Repeat("x", 600) + `","tools":[{"n":"` + strings.Repeat("y", 900) + `"},{"n":2}]}`
+	plain := NewTruncator(1200)
+
+	got := plain.TruncateWithRecordPath(content, "t", nil, "tools").TruncatedContent
+	require.False(t, strings.HasPrefix(got, head), "premise: the plain cut loses the end of the head")
+	protected := plain.Protecting(len(head)).TruncateWithRecordPath(content, "t", nil, "tools").TruncatedContent
+	assert.True(t, strings.HasPrefix(protected, head+"\n") || strings.HasPrefix(protected, head+"..."), protected)
+	assert.LessOrEqual(t, len(protected), 1200)
+
+	assert.Nil(t, (*Truncator)(nil).Protecting(3))
 }
