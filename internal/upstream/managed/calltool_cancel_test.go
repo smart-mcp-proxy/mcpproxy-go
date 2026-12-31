@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -97,11 +98,11 @@ func newTestClientForCallTool(t *testing.T, callErr error) (*Client, *fakeToolCa
 }
 
 // wrappedCanceled reproduces the real core-client shape for a cancellation that
-// reaches the managed layer: internal/upstream/core/client.go:475 wraps the
-// transport error with %w, so errors.Is(err, context.Canceled) is true AND the
+// reaches the managed layer: core.Client.CallTool wraps mcp-go's
+// *transport.Error with %w, so errors.Is(err, context.Canceled) is true AND the
 // string contains "context canceled".
 func wrappedCanceled() error {
-	return fmt.Errorf("CallTool failed for 'search': transport error: %w", context.Canceled)
+	return fmt.Errorf("CallTool failed for 'search': %w", transport.NewError(context.Canceled))
 }
 
 // TestCallTool_CallerCanceledContextDoesNotEvictServer is the GH #965 core
@@ -155,7 +156,8 @@ func TestCallTool_AmbiguousCancellationProbesAndKeepsReadyWhenAlive(t *testing.T
 // still catches a genuinely dead server: the deadline-exceeded call error is
 // ambiguous, but the follow-up ping proves the transport is gone.
 func TestCallTool_AmbiguousCancellationEvictsWhenProbeFails(t *testing.T) {
-	callErr := fmt.Errorf(`CallTool failed for 'search': transport error: failed to send request: Post "https://hf.co/mcp": %w`, context.DeadlineExceeded)
+	callErr := fmt.Errorf("CallTool failed for 'search': %w", transport.NewError(
+		fmt.Errorf(`failed to send request: Post "https://hf.co/mcp": %w`, context.DeadlineExceeded)))
 	mc, _ := newTestClientForCallTool(t, callErr)
 	prober := newRecordingProber(errors.New("dial tcp 127.0.0.1:443: connect: connection refused"))
 	mc.healthProbe = prober
@@ -290,7 +292,7 @@ func TestCallTool_StaleProbeAfterDisconnectDoesNotResurrectError(t *testing.T) {
 // behavior for hard evidence: connection refused is not ambiguous, so the
 // server is marked Error right away with no probe round-trip.
 func TestCallTool_HardConnectionErrorStillEvictsImmediately(t *testing.T) {
-	mc, _ := newTestClientForCallTool(t, errors.New("dial tcp 127.0.0.1:443: connect: connection refused"))
+	mc, _ := newTestClientForCallTool(t, transport.NewError(errors.New("dial tcp 127.0.0.1:443: connect: connection refused")))
 	prober := newRecordingProber(nil)
 	mc.healthProbe = prober
 

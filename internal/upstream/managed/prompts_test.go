@@ -205,14 +205,14 @@ func TestManagedClient_AbandonedCompletionKeepsConnection(t *testing.T) {
 // A cancelled prompts/get, or a server error whose text mentions a
 // timeout, must not mark a healthy upstream as disconnected; only a
 // transport-raised connection error may.
-func TestClassifyPromptGetError_KeepsConnectionUnlessTransportFails(t *testing.T) {
+func TestApplyRequestFailure_PromptKeepsConnectionUnlessTransportFails(t *testing.T) {
 	// Caller canceled: never touch server state, no probe.
 	mc := newTestClientForHealth(t)
 	prober := newRecordingProber(nil)
 	mc.healthProbe = prober
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	mc.classifyPromptGetError(ctx,
+	mc.applyRequestFailure(ctx,
 		fmt.Errorf("GetPrompt failed for 'greeting': %w", transport.NewError(context.Canceled)),
 		mc.connectionEpoch.Load())
 	assert.Equal(t, types.StateReady, mc.StateManager.GetState())
@@ -221,7 +221,7 @@ func TestClassifyPromptGetError_KeepsConnectionUnlessTransportFails(t *testing.T
 
 	// Server-answered error mentioning a timeout: connection works.
 	mc = newTestClientForHealth(t)
-	mc.classifyPromptGetError(context.Background(),
+	mc.applyRequestFailure(context.Background(),
 		fmt.Errorf("GetPrompt failed for 'greeting': %w", errors.New("rendering timeout after 30s")),
 		mc.connectionEpoch.Load())
 	assert.Equal(t, types.StateReady, mc.StateManager.GetState())
@@ -230,7 +230,7 @@ func TestClassifyPromptGetError_KeepsConnectionUnlessTransportFails(t *testing.T
 	mc = newTestClientForHealth(t)
 	prober = newRecordingProber(nil)
 	mc.healthProbe = prober
-	mc.classifyPromptGetError(context.Background(),
+	mc.applyRequestFailure(context.Background(),
 		fmt.Errorf("GetPrompt failed for 'greeting': %w", transport.NewError(context.DeadlineExceeded)),
 		mc.connectionEpoch.Load())
 	prober.waitForPing(t)
@@ -238,7 +238,7 @@ func TestClassifyPromptGetError_KeepsConnectionUnlessTransportFails(t *testing.T
 
 	// Hard transport failure still marks the server unhealthy.
 	mc = newTestClientForHealth(t)
-	mc.classifyPromptGetError(context.Background(),
+	mc.applyRequestFailure(context.Background(),
 		fmt.Errorf("GetPrompt failed for 'greeting': %w",
 			transport.NewError(errors.New("dial tcp 127.0.0.1:1: connect: connection refused"))),
 		mc.connectionEpoch.Load())
