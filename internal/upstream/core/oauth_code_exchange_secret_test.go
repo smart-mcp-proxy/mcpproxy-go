@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	uptransport "github.com/mark3labs/mcp-go/client/transport"
@@ -21,7 +22,7 @@ import (
 // refusal, without a parameter name or a known secret format next to them. The
 // error reaches the log, last_error and the login reply, so none may be in it.
 func TestExchangeAuthorizationCode_ErrorHidesSubmittedCredentials(t *testing.T) {
-	const code = "splendid-code-value"
+	const code = "%2B%2F%2B%23splendid"
 	cases := []struct {
 		name, secret string
 		echo         func(form url.Values) string
@@ -30,6 +31,13 @@ func TestExchangeAuthorizationCode_ErrorHidesSubmittedCredentials(t *testing.T) 
 		{"form-encoded", `we<ird/"secret&+`, func(f url.Values) string { return "bad credential " + url.QueryEscape(f.Get("client_secret")) }},
 		{"JSON-escaped", `we<ird/"secret&+`, func(f url.Values) string { return "bad credential " + f.Get("client_secret") }},
 		{"secret containing the code", "pre " + code + " post", func(f url.Values) string { return "bad credential " + f.Get("client_secret") }},
+		{"space as %20", "maple orbit+739", func(f url.Values) string {
+			return "bad credential " + strings.ReplaceAll(url.QueryEscape(f.Get("client_secret")), "+", "%20")
+		}},
+		{"encoded secret containing the code", "+/+#splendid=pre post", func(f url.Values) string {
+			return "bad credential " + url.QueryEscape(f.Get("client_secret"))
+		}},
+		{"extra parameter", "plain opaque words", func(url.Values) string { return "unknown key granite lantern" }},
 		{"code verifier", "plain opaque words", func(f url.Values) string { return "no match for " + f.Get("code_verifier") }},
 		{"code", "plain opaque words", func(f url.Values) string { return "unknown " + f.Get("code") }},
 	}
@@ -41,7 +49,7 @@ func TestExchangeAuthorizationCode_ErrorHidesSubmittedCredentials(t *testing.T) 
 			}
 			t.Run(name, func(t *testing.T) {
 				var srv *httptest.Server
-				var sent url.Values
+				sent := make(chan url.Values, 1)
 				srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Path != "/token" {
 						w.Header().Set("Content-Type", "application/json")
@@ -52,7 +60,7 @@ func TestExchangeAuthorizationCode_ErrorHidesSubmittedCredentials(t *testing.T) 
 						return
 					}
 					_ = r.ParseForm()
-					sent = r.PostForm
+					sent <- r.PostForm
 					w.WriteHeader(http.StatusBadRequest)
 					body, _ := json.Marshal(map[string]string{"error": "invalid_client", "error_description": tc.echo(r.PostForm)})
 					if !asJSON {
@@ -73,21 +81,22 @@ func TestExchangeAuthorizationCode_ErrorHidesSubmittedCredentials(t *testing.T) 
 				require.NoError(t, err)
 				c := &Client{logger: zap.NewNop(), config: &config.ServerConfig{
 					Name: "exchange-secret", URL: srv.URL + "/mcp",
-					OAuth: &config.OAuthConfig{ClientID: "static-client", ClientSecret: tc.secret},
+					OAuth: &config.OAuthConfig{ClientID: "static-client", ClientSecret: tc.secret,
+						ExtraParams: map[string]string{"api_key": "granite lantern"}},
 				}}
 
 				_, err = exchangeForTest(context.Background(), t, c, h, nil, code, "state-1", verifier)
 				require.Error(t, err)
-				require.Equal(t, tc.secret, sent.Get("client_secret"), "the secret was submitted")
+				require.Equal(t, tc.secret, (<-sent).Get("client_secret"), "the secret was submitted")
 				assert.Contains(t, err.Error(), "invalid_client", "the reason stays readable")
 				assert.Contains(t, err.Error(), "REDACTED")
-				for _, v := range []string{tc.secret, verifier, code} {
+				for _, v := range []string{tc.secret, verifier, code, "granite lantern"} {
 					for _, form := range oauth.SentValueSpellings(v) {
 						assert.NotContains(t, err.Error(), form)
 					}
 				}
-				assert.NotContains(t, err.Error(), "pre ")
-				assert.NotContains(t, err.Error(), " post")
+				assert.NotContains(t, err.Error(), "pre")
+				assert.NotContains(t, err.Error(), "post")
 			})
 		}
 	}

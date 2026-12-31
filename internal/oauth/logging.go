@@ -1485,13 +1485,27 @@ func replaceOutsideProtectedWords(s, target, repl string) string {
 // "auth" inside "oauth") is left intact by design so standard OAuth diagnostic
 // identifiers remain legible.
 func RedactSubmittedCode(err error, code string) error {
-	if err == nil || code == "" {
-		return err
+	return RedactSubmittedValues(err, code)
+}
+
+// RedactSubmittedValues applies the RedactSubmittedCode rule to every
+// credential a token request carried (code, code verifier, client secret). The
+// longest spelling goes first, whichever value it belongs to, so that one value
+// inside another cannot split it and leave the rest readable. The error chain
+// is kept.
+func RedactSubmittedValues(err error, values ...string) error {
+	if err == nil {
+		return nil
 	}
-	text := err.Error()
 	// SentValueSpellings adds the JSON spellings (Go's HTML-escaping encoder
 	// writes "<" as \u003c) to the raw and form-encoded ones.
-	for _, form := range append(SentValueSpellings(code), url.QueryEscape(code)) {
+	var forms []string
+	for _, v := range values {
+		forms = append(forms, SentValueSpellings(v)...)
+	}
+	slices.SortStableFunc(forms, func(a, b string) int { return len(b) - len(a) })
+	text := err.Error()
+	for _, form := range slices.Compact(forms) {
 		if len(form) < minUnboundedCodeRedactLen {
 			text = replaceOutsideProtectedWords(text, form, redactedMarker)
 		} else {
@@ -1502,19 +1516,6 @@ func RedactSubmittedCode(err error, code string) error {
 		return err
 	}
 	return &submittedCodeError{text: text, err: err}
-}
-
-// RedactSubmittedValues applies the RedactSubmittedCode rule to every
-// credential a token request carried (code, code verifier, client secret). The
-// longest value goes first, so that one value inside another cannot split it
-// and leave the rest readable. The error chain is kept.
-func RedactSubmittedValues(err error, values ...string) error {
-	ordered := slices.Clone(values)
-	slices.SortStableFunc(ordered, func(a, b string) int { return len(b) - len(a) })
-	for _, v := range ordered {
-		err = RedactSubmittedCode(err, v)
-	}
-	return err
 }
 
 // StateFingerprint renders an OAuth `state` for a LOG FIELD or an error message

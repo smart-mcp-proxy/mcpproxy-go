@@ -1790,8 +1790,7 @@ func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.O
 	// text, which redaction of a short code could alter.
 	// Every credential the request carried is removed, as on the refresh path:
 	// the provider's text can repeat any of them.
-	if err := oauth.RedactSubmittedValues(c.annotateCodeExchangeError(h, exchangeErr), code, codeVerifier,
-		h.GetClientSecret(), c.staticClientSecret(), c.extraParamValue("client_secret")); err != nil {
+	if err := oauth.RedactSubmittedValues(c.annotateCodeExchangeError(h, exchangeErr), c.sentClientSecrets(h, code, codeVerifier)...); err != nil {
 		return false, err
 	}
 	return login.ClientID != "", nil

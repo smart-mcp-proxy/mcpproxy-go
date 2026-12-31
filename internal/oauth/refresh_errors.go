@@ -320,7 +320,7 @@ func redactValues(s string, values ...string) string {
 
 // SentValueSpellings returns the spellings of a credential value that a
 // token endpoint may echo back: raw, JSON-string-escaped and
-// URL-query-escaped. An empty value has none.
+// URL-query-escaped (a space as "+" or "%20"). An empty value has none.
 func SentValueSpellings(v string) []string {
 	if v == "" {
 		return nil
@@ -349,7 +349,10 @@ func SentValueSpellings(v string) []string {
 			add(strings.ReplaceAll(plain, "/", `\/`))
 		}
 	}
-	add(url.QueryEscape(v))
+	form := url.QueryEscape(v)
+	add(form)
+	// The same with a space as %20: a literal "+" is %2B by now.
+	add(strings.ReplaceAll(form, "+", "%20"))
 	return out
 }
 

@@ -1298,7 +1298,7 @@ func (c *Client) refreshTokenWithStoredCredentials(ctx context.Context, tokenEnd
 		// The exact credentials this request sent are removed verbatim first:
 		// an opaque value echoed without a key=value shape is invisible to
 		// the pattern scrubber.
-		sent := []string{record.RefreshToken, record.ClientSecret, c.extraParamValue("client_secret")}
+		sent := append([]string{record.RefreshToken, record.ClientSecret}, c.extraParamCredentials()...)
 		raw := string(body)
 		if jsonErr == nil && tokenResp.Error != "" {
 			// A JSON error body is rendered from its DECODED fields: any
