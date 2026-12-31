@@ -207,12 +207,17 @@ order:
 1. **Homebrew**: the (symlink-resolved) executable path lives under a
    Homebrew prefix (`/opt/homebrew/`, a `Cellar/` path, or
    `/home/linuxbrew/.linuxbrew`).
-2. **Container**: `/.dockerenv` (Docker) or `/run/.containerenv` (Podman)
+2. **DMG**: on macOS, the executable runs from an `.app/Contents/MacOS` or
+   `.app/Contents/Resources/bin` bundle path, or is the tray-staged core at
+   `~/Library/Application Support/mcpproxy/bin/mcpproxy` (the process that
+   actually serves the API for DMG installs; only the tray's bundle-staging
+   writes that directory).
+3. **Container**: `/.dockerenv` (Docker) or `/run/.containerenv` (Podman)
    exists, `KUBERNETES_SERVICE_HOST` is non-empty (a Kubernetes pod), or
    `MCPPROXY_INSTALL_CHANNEL=docker` is set, as the published personal-edition
    image does. That variable accepts only the value `docker`; it cannot select
    any other channel.
-3. **deb / rpm**: on Linux, the executable is exactly `/usr/bin/mcpproxy`,
+4. **deb / rpm**: on Linux, the executable is exactly `/usr/bin/mcpproxy`,
    the owning package manager confirms it owns the file
    (`/var/lib/dpkg/info/mcpproxy.list` for deb; for rpm, an rpm database
    exists **and** a one-shot `rpm -qf /usr/bin/mcpproxy` query names the
@@ -225,11 +230,6 @@ order:
    candidate, so it stays `unknown` and gets release-page guidance. A binary
    merely copied to `/usr/bin` (e.g. an AUR or manual install) also stays
    `unknown`.
-4. **DMG**: on macOS, the executable runs from an `.app/Contents/MacOS` or
-   `.app/Contents/Resources/bin` bundle path, or is the tray-staged core at
-   `~/Library/Application Support/mcpproxy/bin/mcpproxy` (the process that
-   actually serves the API for DMG installs; only the tray's bundle-staging
-   writes that directory).
 5. **go install**: the Go toolchain stamped a real module version into the
    binary's build info while no release version was stamped via ldflags.
    For this channel the checker also adopts that module version as its
@@ -266,7 +266,7 @@ writability is not ownership.
 | `go-install` | `go install github.com/smart-mcp-proxy/mcpproxy-go/cmd/mcpproxy@latest` | — |
 | `dmg` | — | Download the latest DMG (release page is deep-linked) |
 | `windows-installer` | — | Download the latest Windows installer |
-| `docker` | — | Pull or rebuild the newer image for your deployment |
+| `docker` | — | Pull the newer image (`ghcr.io/smart-mcp-proxy/mcpproxy-personal` or `ghcr.io/smart-mcp-proxy/mcpproxy-server`) or rebuild your own, then recreate the container |
 | `tarball` | `mcpproxy update` | — |
 | `unknown` | — | Download the latest release from the releases page |
 

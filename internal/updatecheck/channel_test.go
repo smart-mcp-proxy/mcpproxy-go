@@ -490,6 +490,30 @@ func TestDetectChannel_ContainerSignals(t *testing.T) {
 	}
 }
 
+// A container variable in the environment of a macOS app install changes
+// nothing: `mcpproxy update` reports dmg from the path, and the daemon must agree.
+func TestDetectChannel_DMGBeatsContainerEnv(t *testing.T) {
+	for _, path := range []string{
+		"/Applications/mcpproxy.app/Contents/Resources/bin/mcpproxy",
+		"/Users/u/Library/Application Support/mcpproxy/bin/mcpproxy",
+	} {
+		for _, env := range []string{"KUBERNETES_SERVICE_HOST", installChannelEnv} {
+			d := testDetector()
+			d.goos = "darwin"
+			d.execPath = func() (string, error) { return path, nil }
+			d.getenv = func(k string) string {
+				if k == env {
+					return "docker"
+				}
+				return ""
+			}
+			if got := d.detect(); got != ChannelDMG {
+				t.Errorf("%s with %s: detect() = %q, want %q", path, env, got, ChannelDMG)
+			}
+		}
+	}
+}
+
 // Homebrew still wins over a container signal, as it does over /.dockerenv.
 func TestDetectChannel_HomebrewBeatsContainerEnv(t *testing.T) {
 	d := testDetector()
