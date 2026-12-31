@@ -1484,13 +1484,20 @@ func replaceOutsideProtectedWords(s, target, repl string) string {
 // "auth" inside "oauth") is left intact by design so standard OAuth diagnostic
 // identifiers remain legible.
 func RedactSubmittedCode(err error, code string) error {
-	if err == nil || code == "" {
-		return err
+	return RedactSubmittedValues(err, code)
+}
+
+// RedactSubmittedValues applies the RedactSubmittedCode rule to every
+// credential a token request carried (code, code verifier, client secret). The
+// longest spelling goes first, whichever value it belongs to, so that one value
+// inside another cannot split it and leave the rest readable. The error chain
+// is kept.
+func RedactSubmittedValues(err error, values ...string) error {
+	if err == nil {
+		return nil
 	}
 	text := err.Error()
-	// SentValueSpellings adds the JSON spellings (Go's HTML-escaping encoder
-	// writes "<" as \u003c) to the raw and form-encoded ones.
-	for _, form := range append(SentValueSpellings(code), url.QueryEscape(code)) {
+	for _, form := range SentValuesSpellings(values...) {
 		if len(form) < minUnboundedCodeRedactLen {
 			text = replaceOutsideProtectedWords(text, form, redactedMarker)
 		} else {
