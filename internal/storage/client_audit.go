@@ -3,6 +3,7 @@ package storage
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"go.etcd.io/bbolt"
 
@@ -61,6 +62,38 @@ func stampClientAuditTx(tx *bbolt.Tx, clientID string, tok *auth.AgentToken, typ
 		return false, err
 	}
 	return rec.IDExplicit, b.Put([]byte(clientID), data)
+}
+
+// RevokedLogin is one browser login a committed transaction revoked, as its
+// audit line names it.
+type RevokedLogin struct {
+	GrantID     string
+	ClientID    string
+	ClientRef   string
+	IDExplicit  bool
+	RevokedAt   time.Time
+	CommittedAt time.Time
+}
+
+// noteLoginRevokeTx names a grant this transaction revoked.
+func noteLoginRevokeTx(tx *bbolt.Tx, g *OAuthGrant) (*RevokedLogin, error) {
+	// The API-key record may already hold a ref the token doors named.
+	_, tok, err := findClientTokenRecordLocked(tx, g.Client)
+	if err != nil {
+		return nil, err
+	}
+	if tok == nil {
+		tok = &auth.AgentToken{Kind: auth.KindClient, ClientID: g.Client}
+	}
+	explicit, err := stampClientAuditTx(tx, g.Client, tok, false)
+	if err != nil {
+		return nil, err
+	}
+	l := &RevokedLogin{GrantID: g.GrantID, ClientID: g.Client, ClientRef: tok.AuditRef, IDExplicit: explicit}
+	if g.RevokedAt != nil {
+		l.RevokedAt = *g.RevokedAt
+	}
+	return l, nil
 }
 
 // noteClientChangeTx records on tok what the transaction read, with the

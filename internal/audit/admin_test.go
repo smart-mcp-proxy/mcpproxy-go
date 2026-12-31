@@ -963,3 +963,28 @@ func TestNewAdminAction_ClientActionRules(t *testing.T) {
 	in.Changes = []audit.Change{audit.Literal(audit.FieldPendingTokenPrefix, nil, audit.TokenPrefix("mcp_cli_9f8e"))}
 	mustAdmin(t, in)
 }
+
+func TestLoginTarget(t *testing.T) {
+	in := tokenRotateInput()
+	in.Action, in.Changes = audit.ActionLoginRevoke, nil
+	in.Target = audit.LoginTarget("grant-1", "dev-laptop", "cli_7q2m9x4kab", true)
+	_, obj := mustAdmin(t, in)
+	if tgt := obj["target"].(map[string]interface{}); len(tgt) != 4 || tgt["grant_id"] != "grant-1" ||
+		tgt["client_id"] != "dev-laptop" || tgt["client_ref"] != "cli_7q2m9x4kab" {
+		t.Fatalf("login target: %v", tgt)
+	}
+	in.Target = audit.LoginTarget("grant-1", "dev-laptop", "cli_7q2m9x4kab", false)
+	_, obj = mustAdmin(t, in)
+	if tgt := obj["target"].(map[string]interface{}); tgt["client_id_withheld"] != true || tgt["client_id"] != nil {
+		t.Fatalf("unknown origin: %v", tgt)
+	}
+	for name, bad := range map[string]audit.AdminTarget{
+		"no grant id": audit.LoginTarget("", "dev-laptop", "cli_7q2m9x4kab", true),
+		"client":      audit.ClientTarget("dev-laptop", "cli_7q2m9x4kab", true),
+	} {
+		in.Target = bad
+		if _, err := audit.NewAdminAction(in); err == nil {
+			t.Fatalf("%s must be rejected", name)
+		}
+	}
+}

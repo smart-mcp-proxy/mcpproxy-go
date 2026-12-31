@@ -5,10 +5,11 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
 // clients_service_audit.go — Spec 133 PR-1b: the admin_action records of a
-// client's API key. Each is built from the record the storage transaction
+// client's API key and browser logins. Each is built from the record the storage transaction
 // reported, never from the request.
 
 // recordClientEffect adds one committed client-credential effect to out.
@@ -100,6 +101,21 @@ func (s *ClientsService) recordClientKeyRevoke(out *adminOutbox, rec *auth.Agent
 		return
 	}
 	s.recordClientEffect(out, audit.ActionClientKeyRevoke, rec, keyRevokeChanges(rec))
+}
+
+// recordLoginRevoke adds one revoked browser login to out.
+func recordLoginRevoke(out *adminOutbox, l *storage.RevokedLogin) {
+	if out == nil || l == nil {
+		return
+	}
+	changes := []audit.Change{audit.Literal(audit.Path("revoked"), audit.Bool(false), audit.Bool(true))}
+	if !l.RevokedAt.IsZero() {
+		changes = append(changes, audit.Literal(audit.Path("revoked_at"), nil, audit.Timestamp(l.RevokedAt)))
+	}
+	out.add(AdminRecord{
+		At: l.CommittedAt, Action: audit.ActionLoginRevoke, Changes: changes,
+		Target: audit.LoginTarget(l.GrantID, l.ClientID, l.ClientRef, l.IDExplicit),
+	})
 }
 
 // recordClientForget covers the key and the browser logins in one line. A

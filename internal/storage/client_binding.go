@@ -338,13 +338,20 @@ func (m *Manager) ForgetClientReport(clientID string) (revoked, audited *auth.Ag
 // The returned record is nil for a client with only browser logins.
 // ErrClientCredentialNotFound means the client had nothing at all.
 func (m *Manager) RevokeClient(clientID string, now time.Time) (*auth.AgentToken, error) {
+	revoked, _, err := m.RevokeClientReport(clientID, now)
+	return revoked, err
+}
+
+// RevokeClientReport is RevokeClient that also returns the browser logins this
+// transaction revoked, for their audit lines (Spec 133). Logins that were
+// already revoked are not in it.
+func (m *Manager) RevokeClientReport(clientID string, now time.Time) (revoked *auth.AgentToken, logins []RevokedLogin, err error) {
 	if !auth.ValidClientID(clientID) {
-		return nil, fmt.Errorf("invalid client id %q", clientID)
+		return nil, nil, fmt.Errorf("invalid client id %q", clientID)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var revoked *auth.AgentToken
-	err := m.db.db.Update(func(tx *bbolt.Tx) error {
+	err = m.db.db.Update(func(tx *bbolt.Tx) error {
 		hadLogins, err := clientHasLoginRecordsTx(tx, clientID)
 		if err != nil {
 			return err
@@ -366,19 +373,32 @@ func (m *Manager) RevokeClient(clientID string, now time.Time) (*auth.AgentToken
 			return err
 		}
 		for i := range mine {
-			if _, err := revokeGrantTx(tx, &mine[i], OAuthRevokeClientRevoked, now); err != nil {
+			changed, err := revokeGrantTx(tx, &mine[i], OAuthRevokeClientRevoked, now)
+			if err != nil {
 				return err
 			}
+			if !changed {
+				continue
+			}
+			l, err := noteLoginRevokeTx(tx, &mine[i])
+			if err != nil {
+				return err
+			}
+			logins = append(logins, *l)
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	committed := time.Now().UTC() // after the commit, under m.mu
 	if revoked != nil {
-		revoked.CommittedAt = time.Now().UTC() // after the commit, under m.mu
+		revoked.CommittedAt = committed
 	}
-	return revoked, nil
+	for i := range logins {
+		logins[i].CommittedAt = committed
+	}
+	return revoked, logins, nil
 }
 
 // RevokeClientAPIKey revokes the API-key record only; grants and the OAuth

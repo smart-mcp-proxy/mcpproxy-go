@@ -1139,7 +1139,7 @@ func (s *CredentialsService) Revoke(ctx context.Context, a Actor, ref Credential
 	if ref.Grant != "" {
 		// The login service reads the actor from the context: stamp the one this
 		// call was given, as every other branch uses it.
-		return s.revokeGrantLocked(ContextWithActor(ctx, a), ref.Client, ref.Grant)
+		return s.revokeGrantLocked(ContextWithActor(ctx, a), ref.Client, ref.Grant, &out)
 	}
 	if ref.Client != "" {
 		return s.revokeClientLocked(ctx, a, ref.Client, &out)

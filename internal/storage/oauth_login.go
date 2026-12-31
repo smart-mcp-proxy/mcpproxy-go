@@ -874,9 +874,16 @@ func (m *Manager) RotateOAuthRefresh(grantID, presentedSecretHash, newRefreshHas
 // RevokeOAuthGrant revokes one grant. It reports whether the grant changed
 // (an already revoked grant is not an error and keeps its first reason).
 func (m *Manager) RevokeOAuthGrant(id, reason string, now time.Time) (bool, error) {
+	l, err := m.RevokeOAuthGrantReport(id, reason, now)
+	return l != nil, err
+}
+
+// RevokeOAuthGrantReport is RevokeOAuthGrant that also returns what the audit
+// line needs (Spec 133); nil when the grant was already revoked.
+func (m *Manager) RevokeOAuthGrantReport(id, reason string, now time.Time) (*RevokedLogin, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	changed := false
+	var revoked *RevokedLogin
 	err := m.db.db.Update(func(tx *bbolt.Tx) error {
 		g, err := getOAuthGrantTx(tx, id)
 		if err != nil {
@@ -885,10 +892,18 @@ func (m *Manager) RevokeOAuthGrant(id, reason string, now time.Time) (bool, erro
 		if g == nil {
 			return ErrOAuthGrantNotFound
 		}
-		changed, err = revokeGrantTx(tx, g, reason, now)
+		changed, err := revokeGrantTx(tx, g, reason, now)
+		if err != nil || !changed {
+			return err
+		}
+		revoked, err = noteLoginRevokeTx(tx, g)
 		return err
 	})
-	return changed, err
+	if err != nil || revoked == nil {
+		return nil, err
+	}
+	revoked.CommittedAt = time.Now().UTC() // after the commit, under m.mu
+	return revoked, nil
 }
 
 // TouchOAuthGrant stamps last_used_at and, when non-empty, the observed client

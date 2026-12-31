@@ -142,11 +142,42 @@ func TestAdminActionDoors_ForgetClientWithLogins(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// Only a browser login: no key entries, and the id's origin is unknown.
-	login("webonly", "grant-w1", true)
-	code, body := e.rest(http.MethodDelete, "/api/v1/clients/webonly", "", nil)
+	// One login, on both doors; a repeat changes nothing.
+	login("two", "grant-t1", true)
+	login("two", "grant-t2", false)
+	code, body := e.rest(http.MethodDelete, "/api/v1/clients/two/logins/grant-t1", "req-l1", nil)
 	require.Less(t, code, 300, string(body))
 	lines := e.adminLines(&seen)
+	require.Len(t, lines, 1)
+	require.Equal(t, "login.revoke", lines[0]["action"])
+	require.Equal(t, "req-l1", lines[0]["request_id"])
+	target := lines[0]["target"].(map[string]interface{})
+	require.Equal(t, "grant-t1", target["grant_id"])
+	require.Equal(t, true, target["client_id_withheld"], "nobody typed this id")
+	require.NotContains(t, target, "client_id")
+	code, _ = e.rest(http.MethodDelete, "/api/v1/clients/two/logins/grant-t1", "", nil)
+	require.Less(t, code, 300)
+	require.Empty(t, e.adminLines(&seen), "already revoked")
+	tr, err := transport.NewStreamableHTTP(e.base+"/mcp", transport.WithHTTPHeaders(map[string]string{"X-API-Key": adminE2EAPIKey}))
+	require.NoError(t, err)
+	c := client.NewClient(tr)
+	e.env.ConnectClient(c)
+	t.Cleanup(func() { _ = c.Close() })
+	res, err := c.CallTool(context.Background(), callReq("credentials", map[string]any{"operation": "revoke", "client": "two", "grant": "grant-t2"}))
+	require.NoError(t, err)
+	require.False(t, res.IsError, getToolResultText(res))
+	lines = e.adminLines(&seen)
+	require.Len(t, lines, 1)
+	require.Equal(t, "login.revoke", lines[0]["action"])
+	require.Equal(t, "mcp", lines[0]["source"])
+	require.Equal(t, "grant-t2", lines[0]["target"].(map[string]interface{})["grant_id"])
+	require.Equal(t, target["client_ref"], lines[0]["target"].(map[string]interface{})["client_ref"])
+
+	// Only a browser login: no key entries, and the id's origin is unknown.
+	login("webonly", "grant-w1", true)
+	code, body = e.rest(http.MethodDelete, "/api/v1/clients/webonly", "", nil)
+	require.Less(t, code, 300, string(body))
+	lines = e.adminLines(&seen)
 	require.Len(t, lines, 1)
 	require.Equal(t, "client.forget", lines[0]["action"])
 	require.Equal(t, true, lines[0]["target"].(map[string]interface{})["name_withheld"])
@@ -166,9 +197,16 @@ func TestAdminActionDoors_ForgetClientWithLogins(t *testing.T) {
 	code, body = e.rest(http.MethodDelete, "/api/v1/tokens/client-both", "", nil)
 	require.Less(t, code, 300, string(body))
 	lines = e.adminLines(&seen)
-	require.Len(t, lines, 1, "the login's own line is not written yet")
+	require.Len(t, lines, 2, "the key and the login it revoked")
 	require.Equal(t, "client.key_revoke", lines[0]["action"])
 	require.Equal(t, staged, auditChanges(lines[0])["/pending_token_prefix"]["before"])
+	bothRef := lines[0]["target"].(map[string]interface{})["ref"]
+	require.Equal(t, "login.revoke", lines[1]["action"])
+	require.Equal(t, map[string]interface{}{
+		"kind": "login", "grant_id": "grant-b1", "client_id": "both", "client_ref": bothRef,
+	}, lines[1]["target"])
+	require.Equal(t, true, auditChanges(lines[1])["/revoked"]["after"])
+	require.Equal(t, lines[0]["request_id"], lines[1]["request_id"])
 
 	// Forgetting it afterwards deletes the revoked login record.
 	code, body = e.rest(http.MethodDelete, "/api/v1/clients/both", "", nil)

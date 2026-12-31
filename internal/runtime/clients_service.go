@@ -779,6 +779,7 @@ func (s *ClientsService) forgetRecordLocked(ctx context.Context, a Actor, client
 	// below answers: a client with nothing stored yet (no_client_credential)
 	// must not keep an approved first login alive (Spec 132 R15).
 	s.cancelLoginRequests(clientID)
+	var revokedLogins []storage.RevokedLogin
 	forget := s.store.ForgetClientCredential
 	if restorePrior {
 		forget = s.store.ForgetClientCredentialRestoringPrior
@@ -800,7 +801,7 @@ func (s *ClientsService) forgetRecordLocked(ctx context.Context, a Actor, client
 		if hasLogins {
 			// Spec 132: forget deletes the client's browser logins, revoke
 			// marks them revoked; both cover the API key exactly as before.
-			forget = s.oauthForgetFunc(o, change)
+			forget = s.oauthForgetFunc(o, change, &revokedLogins)
 		}
 	}
 	// The restore path rewrites the revoked record's binding, so capture the
@@ -831,6 +832,9 @@ func (s *ClientsService) forgetRecordLocked(ctx context.Context, a Actor, client
 	case out == nil:
 	case change == profile.ChangeRevoke:
 		s.recordClientKeyRevoke(out, revoked)
+		for i := range revokedLogins {
+			recordLoginRevoke(out, &revokedLogins[i])
+		}
 	default:
 		s.recordClientForget(out, revoked)
 	}
