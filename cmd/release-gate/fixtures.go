@@ -260,10 +260,11 @@ func completeOAuthFlow(ctx context.Context, authURL string) error {
 // '"' at a token boundary, as net/url formats it), only escaped quotes (\") and
 // escaped backslashes (\\) are consumed as pairs so other backslash sequences
 // such as \? still expose the query delimiter. When a URL is unquoted (as
-// net/http's MIME header error formats it), a literal '"' inside a token marks
-// the rest of the line as unquoted so later quotes at token boundaries cannot
-// open quoted mode mid-value; the query extends until a line break (\n or \r\n)
-// or the end of the message so spaces or bare \r cannot leak trailing params.
+// net/http's MIME header error formats it), the query extends until a line
+// break (\n or \r\n) or the end of the message so spaces or bare \r cannot leak
+// trailing params. A literal '"' inside a token means the quoting is mixed and
+// no later quote or line break can be trusted to end a value: from there on
+// quoted mode stays off and the first query is redacted to the end of msg.
 func stripQueryFromError(msg string) string {
 	if strings.IndexByte(msg, '?') < 0 {
 		return msg
@@ -272,7 +273,7 @@ func stripQueryFromError(msg string) string {
 	b.Grow(len(msg))
 	quoted := false
 	inToken := false
-	sawMidTokenQuote := false
+	mixedQuoting := false
 	for i := 0; i < len(msg); {
 		ch := msg[i]
 		if quoted {
@@ -310,6 +311,9 @@ func stripQueryFromError(msg string) string {
 
 		if ch == '?' {
 			b.WriteString("?<redacted>")
+			if mixedQuoting {
+				return b.String()
+			}
 			i++
 			for i < len(msg) {
 				if msg[i] == '\n' || (msg[i] == '\r' && i+1 < len(msg) && msg[i+1] == '\n') {
@@ -322,22 +326,17 @@ func stripQueryFromError(msg string) string {
 		}
 
 		if ch == '"' {
-			if !inToken && !sawMidTokenQuote {
+			if !inToken && !mixedQuoting {
 				quoted = true
 			} else if inToken {
-				sawMidTokenQuote = true
+				mixedQuoting = true
 			}
 			b.WriteByte(ch)
 			i++
 			continue
 		}
 
-		if ch == '\n' {
-			inToken = false
-			sawMidTokenQuote = false
-		} else {
-			inToken = ch != ' ' && ch != '\t' && ch != '\r'
-		}
+		inToken = ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n'
 		b.WriteByte(ch)
 		i++
 	}
