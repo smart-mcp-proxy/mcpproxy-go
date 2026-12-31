@@ -246,10 +246,6 @@ type Server struct {
 	// job that finished meanwhile (nil when none). Guarded by scanDecisionMu.
 	scanDecisions  map[string]*scanner.ScanJob
 	scanDecisionMu sync.Mutex
-	// admissionRescans counts the scans in a row started because the one
-	// before was out of date, per server with one in flight. Guarded by
-	// scanDecisionMu.
-	admissionRescans map[string]int
 	// scanDecisionWG lets Shutdown join running scan decisions.
 	scanDecisionWG sync.WaitGroup
 
@@ -1328,10 +1324,9 @@ func (s *Server) maybeAutoApproveScanSettled(ctx context.Context, job *scanner.S
 	}
 	err := scanSvc.AdmitScannedServer(ctx, job)
 	if errors.Is(err, scanner.ErrAdmissionOutdated) {
-		s.rescanForAdmission(scanSvc, serverName, err)
+		s.rescanForAdmission(scanSvc, job, err)
 		return
 	}
-	s.forgetAdmissionRescans(serverName)
 	if err != nil {
 		// ApproveServer's own hard-tier/missing-report gate can reject; that is the
 		// intended fail-closed outcome, not a fatal error. Log and leave quarantined.
@@ -1354,39 +1349,22 @@ func isReprotectScan(job *scanner.ScanJob) bool {
 // changed under each one. A server that keeps changing waits for a person.
 const maxAdmissionRescans = 3
 
-// rescanForAdmission starts a new scan of a server whose clean scan was out of
-// date when it was to admit the server.
-func (s *Server) rescanForAdmission(scanSvc securityScannerService, serverName string, reason error) {
-	s.scanDecisionMu.Lock()
-	n := s.admissionRescans[serverName] + 1
-	if n > maxAdmissionRescans {
-		delete(s.admissionRescans, serverName)
-	} else {
-		if s.admissionRescans == nil {
-			s.admissionRescans = make(map[string]int)
-		}
-		s.admissionRescans[serverName] = n
-	}
-	s.scanDecisionMu.Unlock()
-	if n > maxAdmissionRescans {
+// rescanForAdmission starts a new scan of a server whose clean scan (job) was
+// out of date when it was to admit the server.
+func (s *Server) rescanForAdmission(scanSvc securityScannerService, job *scanner.ScanJob, reason error) {
+	if job.AdmissionRescans >= maxAdmissionRescans {
 		s.logger.Warn("server keeps changing while it is scanned; it stays quarantined for review",
-			zap.String("server", serverName), zap.Error(reason))
+			zap.String("server", job.ServerName), zap.Error(reason))
 		return
 	}
 	s.logger.Info("clean scan is out of date; scanning the quarantined server again",
-		zap.String("server", serverName), zap.Error(reason))
+		zap.String("server", job.ServerName), zap.Error(reason))
 	// Not the decision's context: the scan outlives the decision.
-	if _, err := scanSvc.StartScan(s.informationalScanContext(), serverName, false, nil, ""); err != nil {
-		s.forgetAdmissionRescans(serverName)
+	ctx := scanner.WithAdmissionRescans(s.informationalScanContext(), job.AdmissionRescans+1)
+	if _, err := scanSvc.StartScan(ctx, job.ServerName, false, nil, ""); err != nil {
 		s.logger.Warn("could not start the new scan; the server stays quarantined",
-			zap.String("server", serverName), zap.Error(err))
+			zap.String("server", job.ServerName), zap.Error(err))
 	}
-}
-
-func (s *Server) forgetAdmissionRescans(serverName string) {
-	s.scanDecisionMu.Lock()
-	delete(s.admissionRescans, serverName)
-	s.scanDecisionMu.Unlock()
 }
 
 // bundleAdmissionSuspended reports whether scan-mode auto-approval is suspended

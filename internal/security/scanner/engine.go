@@ -142,6 +142,8 @@ type ScanRequest struct {
 	Env            map[string]string // Additional environment variables
 	ScanContext    *ScanContext      // Context metadata (set by service)
 	ScanPass       int               // 1 = security scan (fast), 2 = supply chain audit (background)
+	// AdmissionRescans is copied to the job (ScanJob.AdmissionRescans).
+	AdmissionRescans int
 	// IsolationMode is THIS server's resolved isolation mode ("docker",
 	// "sandbox", "none", or "" to fall back to the engine's service-wide
 	// default). Set per-server by the Service so the Docker-scanner skip
@@ -411,6 +413,8 @@ func (e *Engine) startScan(execCtx context.Context, req ScanRequest, callback Sc
 		DryRun:      req.DryRun,
 		ScanContext: req.ScanContext,
 		Incarnation: req.Incarnation,
+
+		AdmissionRescans: req.AdmissionRescans,
 	}
 	finish := job.TrackCompletion()
 	for i, rs := range resolved {

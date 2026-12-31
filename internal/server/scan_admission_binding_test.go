@@ -77,6 +77,7 @@ func TestAdmission_OnlyForTheContractsTheScanAnalysed(t *testing.T) {
 			select {
 			case again := <-jobs:
 				assert.NotEqual(t, job.ID, again.ID, "a new scan follows")
+				assert.Equal(t, 1, again.AdmissionRescans, "the new scan carries the count")
 			case <-time.After(20 * time.Second):
 				t.Fatal("the server was not scanned again")
 			}
@@ -121,25 +122,24 @@ func (a *racingAdapter) CheckAdmissionContracts(name string, scanned map[string]
 }
 
 // A server that changes under every scan is scanned a bounded number of times.
+// The count travels with the scans, so nothing outlives them.
 func TestAdmission_RescansAreBounded(t *testing.T) {
 	fake := newFakeSecurityScanner()
 	fake.approveErr = fmt.Errorf("%w: test", scanner.ErrAdmissionOutdated)
-	s := newAdmissionTestServer(t, fake, scanModeServer("srv", true))
+	fake.scanResult = map[string]*scanner.ScanSummary{"srv": {Status: "clean"}}
 	fake.summaries["srv"] = &scanner.ScanSummary{Status: "clean"}
+	s := newAdmissionTestServer(t, fake, scanModeServer("srv", true))
 
-	for i := 0; i < maxAdmissionRescans+1; i++ {
-		fake.mu.Lock()
-		fake.summaries["srv"] = &scanner.ScanSummary{Status: "clean"}
-		fake.mu.Unlock()
-		s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
+	job := completedScan("srv")
+	for i := 0; i <= maxAdmissionRescans; i++ {
+		job.AdmissionRescans = i
+		s.maybeAutoApproveScanSettled(context.Background(), job)
 	}
 	assert.Len(t, fake.startedScans(), maxAdmissionRescans)
-	assert.Empty(t, s.admissionRescans, "nothing is kept once the server waits for a person")
 
 	// Any other outcome is not a reason to scan again.
 	fake.mu.Lock()
 	fake.approveErr = errors.New("blocked")
-	fake.summaries["srv"] = &scanner.ScanSummary{Status: "clean"}
 	fake.mu.Unlock()
 	s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
 	assert.Len(t, fake.startedScans(), maxAdmissionRescans)

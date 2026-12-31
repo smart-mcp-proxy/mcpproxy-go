@@ -221,6 +221,9 @@ type ScanJob struct {
 	// Admission is the in-process baseline evidence of this run. In memory
 	// only: an admission is decided when the job completes.
 	Admission *AdmissionEvidence `json:"-"`
+	// AdmissionRescans is how many scans in a row were out of date before
+	// this one was started to replace them. In memory only.
+	AdmissionRescans int `json:"-"`
 
 	// done is closed by the engine once the scan goroutine has returned (after
 	// the terminal callback). Snapshots share the channel. Nil for a job that

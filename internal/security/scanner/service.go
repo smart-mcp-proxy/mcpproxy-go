@@ -1525,6 +1525,8 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 		SourceDir:     sourceDir,
 		ScanPass:      ScanPassSecurityScan,
 		IsolationMode: s.resolveIsolationMode(serverName),
+
+		AdmissionRescans: AdmissionRescansFrom(ctx),
 	}
 
 	// Build scan context for transparency
@@ -3590,14 +3592,27 @@ func (s *Service) withDivergentIngestedContracts(serverName string, live []map[s
 	return out, nil
 }
 
-// scanContractKey identifies a tool contract by name, description and
+// scanSafetyHints is hash.SafetyHints of an exported annotation set.
+func scanSafetyHints(annotations interface{}) string {
+	if annotations == nil {
+		return ""
+	}
+	var a config.ToolAnnotations
+	raw, err := json.Marshal(annotations)
+	if err != nil || json.Unmarshal(raw, &a) != nil {
+		return ""
+	}
+	return hash.SafetyHints(a.ReadOnlyHint, a.DestructiveHint, a.IdempotentHint, a.OpenWorldHint)
+}
+
+// scanContractKey identifies a tool contract by name, description, safety hints and
 // normalized input and output schemas — an output-schema-only divergence is
 // a divergence too (Sol r1 P1), since the detector scans output schemas.
 func scanContractKey(tool map[string]interface{}) string {
 	name, _ := tool["name"].(string)
 	description, _ := tool["description"].(string)
 	return name + "\x00" + hash.ToolDefinitionDigest(description, normalizedScanJSON(tool["inputSchema"])) +
-		"\x00" + normalizedScanJSON(tool["outputSchema"])
+		"\x00" + normalizedScanJSON(tool["outputSchema"]) + "\x00" + scanSafetyHints(tool["annotations"])
 }
 
 // normalizedScanJSON renders an exported schema value as normalized JSON ("" when absent).

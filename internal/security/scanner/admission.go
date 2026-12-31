@@ -34,6 +34,20 @@ type AdmissionEvidence struct {
 	Contracts map[string][]string
 }
 
+type admissionRescansKey struct{}
+
+// WithAdmissionRescans marks a scan started with ctx as the nth in a row that
+// replaces an out-of-date admission scan (ScanJob.AdmissionRescans).
+func WithAdmissionRescans(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, admissionRescansKey{}, n)
+}
+
+// AdmissionRescansFrom returns the count WithAdmissionRescans stored, or 0.
+func AdmissionRescansFrom(ctx context.Context) int {
+	n, _ := ctx.Value(admissionRescansKey{}).(int)
+	return n
+}
+
 // AdmissionContractChecker is implemented by the server unquarantiner: it
 // fails with ErrAdmissionOutdated when the server has a reachable tool
 // contract missing from scanned. See Runtime.CheckAdmissionContracts.
