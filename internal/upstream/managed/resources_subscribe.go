@@ -23,12 +23,7 @@ func (mc *Client) SupportsResourceSubscriptions() bool {
 // new session. A session the upstream lost is re-initialized first, so the
 // caller can check the new one and ask again.
 func (mc *Client) SubscribeResource(ctx context.Context, uri string, epoch int64, session uint64) error {
-	sameConnection := func() error {
-		if mc.connectionEpoch.Load() != epoch {
-			return core.ErrSessionChanged
-		}
-		return nil
-	}
+	sameConnection := mc.onConnection(epoch)
 	if err := sameConnection(); err != nil {
 		return err
 	}
@@ -38,12 +33,10 @@ func (mc *Client) SubscribeResource(ctx context.Context, uri string, epoch int64
 	if err := core.RunResourceSendCheck(ctx); err != nil {
 		return err
 	}
-	ctx = core.WithSessionGeneration(ctx, session)
+	// Only the subscribe is pinned to the session: recovery runs with the
+	// plain ctx, since its own requests are for the session it creates.
 	err := mc.withSession(ctx, string(mcp.MethodResourcesSubscribe), func() error {
-		if err := sameConnection(); err != nil {
-			return err
-		}
-		return mc.coreClient.SubscribeResource(ctx, uri)
+		return mc.coreClient.SubscribeResource(core.WithSessionGeneration(ctx, session), uri, sameConnection)
 	})
 	if err == nil {
 		// A reconnect during the request: the subscription went with the old
@@ -64,7 +57,21 @@ func (mc *Client) UnsubscribeResource(ctx context.Context, uri string, epoch int
 	if mc.coreClient == nil || !mc.IsConnected() || mc.connectionEpoch.Load() != epoch {
 		return nil
 	}
-	return mc.coreClient.UnsubscribeResource(core.WithSessionGeneration(ctx, session), uri)
+	return mc.coreClient.UnsubscribeResource(core.WithSessionGeneration(ctx, session), uri, mc.onConnection(epoch))
+}
+
+// onConnection returns a check that the client is still on connection epoch.
+// A reconnect installs its core connection while the client is not Ready and
+// opens its epoch before it is Ready again, so a caller that already holds a
+// core connection and then passes, state first and epoch second, holds the
+// one of that epoch.
+func (mc *Client) onConnection(epoch int64) func() error {
+	return func() error {
+		if !mc.IsConnected() || mc.connectionEpoch.Load() != epoch {
+			return core.ErrSessionChanged
+		}
+		return nil
+	}
 }
 
 // SetResourceUpdatedCallback sets the callback for an upstream

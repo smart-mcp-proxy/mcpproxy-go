@@ -167,6 +167,8 @@ func TestManager_SubscribeResource_NeverOnAnUncheckedSession(t *testing.T) {
 	assert.Empty(t, f.requests())
 	next := currentStamp(t, m)
 	require.NotEqual(t, stamp, next, "the session was recovered")
+	mc, _ := m.GetClient("s")
+	require.EqualValues(t, 1, mc.SessionReinitCount(), "recovery completed, its tools/list included")
 	require.NoError(t, m.SubscribeResource(ctx, "sub", "file:///a", next))
 
 	// A reconnect.

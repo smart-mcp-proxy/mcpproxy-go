@@ -46,10 +46,15 @@ func (c *Client) announcesResourceSubscriptions() bool {
 // ErrResourceReadRefused. Any other error leaves it unknown whether the
 // upstream holds the subscription. Pin ctx with WithSessionGeneration to
 // refuse, instead of subscribing on, a session the caller has not checked.
-func (c *Client) SubscribeResource(ctx context.Context, uri string) error {
+// sameConnection, when set, does that for the connection: it runs once the
+// connection to send on is fixed, and its error refuses the request.
+func (c *Client) SubscribeResource(ctx context.Context, uri string, sameConnection func() error) error {
 	cl, _, release, err := c.admitResourceRequest(ctx, string(mcp.MethodResourcesSubscribe), func() error {
 		if !c.announcesResourceSubscriptions() {
 			return ErrResourceSubscriptionsUnsupported
+		}
+		if sameConnection != nil {
+			return sameConnection()
 		}
 		return nil
 	})
@@ -73,9 +78,10 @@ func (c *Client) SubscribeResource(ctx context.Context, uri string) error {
 // UnsubscribeResource gives up the subscription to uri on the current
 // session. It needs no resource admission, since it hands nothing out: a
 // server that was opted out is still told. When the session the subscription
-// was made on is gone (ctx pinned with WithSessionGeneration, or the upstream
-// no longer knows it) there is nothing to give up, and it returns nil.
-func (c *Client) UnsubscribeResource(ctx context.Context, uri string) error {
+// was made on is gone (ctx pinned with WithSessionGeneration, sameConnection
+// says so, or the upstream no longer knows it) there is nothing to give up,
+// and it returns nil.
+func (c *Client) UnsubscribeResource(ctx context.Context, uri string, sameConnection func() error) error {
 	c.mu.RLock()
 	cl, transportType := c.client, c.transportType
 	c.mu.RUnlock()
@@ -93,7 +99,7 @@ func (c *Client) UnsubscribeResource(ctx context.Context, uri string) error {
 	c.mu.RLock()
 	replaced := c.client != cl
 	c.mu.RUnlock()
-	if replaced || c.retiredNow() {
+	if replaced || c.retiredNow() || (sameConnection != nil && sameConnection() != nil) {
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
