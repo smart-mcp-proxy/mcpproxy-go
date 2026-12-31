@@ -181,6 +181,9 @@ func TestDescribeOutcome_AnswersThatStay(t *testing.T) {
 		{"agent token out of reach", nil, func(*MCPProxyServer) context.Context {
 			return agentCtx([]string{"github"}, []string{"read"}, "")
 		}, "notion", nil, map[string]any{"tool_ids": []any{"notion:update_page"}}},
+		{"pinned token out of reach", nil, func(*MCPProxyServer) context.Context {
+			return agentCtx([]string{"github", "notion"}, []string{"read"}, "legacy")
+		}, "notion", nil, map[string]any{"tool_ids": []any{"notion:update_page"}}},
 		{"not configured", nil, admin, "github", nil, map[string]any{"tool_ids": []any{"nowhere:tool"}}},
 		{"no server in the id", nil, admin, "github", nil, map[string]any{"tool_ids": []any{"list_issues"}}},
 		{"ready server keeps the case hint", nil, admin, "notion", nil, map[string]any{"tool_ids": []any{"github:LIST_ISSUES"}}},

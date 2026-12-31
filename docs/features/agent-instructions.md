@@ -114,12 +114,14 @@ says so, before the tools it found:
 }
 ```
 
-The answer is the same for every tool name on that server, so it does not say
-whether the tool exists. A server that is connected but not fully usable (one
-tool asked for a sign-in, for example) still returns the definitions it can. A
-tool that the caller's profile excludes stays "not found". This applies to the
-default endpoint and to `/mcp/s/<server>`, not to `/mcp/all` and not to
-`check: true`.
+Every other tool name on that server that the caller's profile allows gets the
+same answer, so it does not say whether the tool exists. A server that is
+connected but not fully usable (one tool asked for a sign-in, for example) still
+returns the definitions it can. A tool that the caller's profile excludes stays
+"not found". Under a profile with an operation limit (`max_tier`), this includes
+every tool that MCPProxy has no annotations for, such as all tools of a server
+that has not connected yet. This applies to the default endpoint and to
+`/mcp/s/<server>`, not to `/mcp/all` and not to `check: true`.
 
 A disabled server stays on the list. If you keep many of them, each search costs
 a few hundred extra tokens: give the client a profile without those servers, or

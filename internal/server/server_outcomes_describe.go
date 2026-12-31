@@ -13,13 +13,18 @@ type describeOutcomes struct {
 	p        *MCPProxyServer
 	confined string // the one server of /mcp/s/<server>, else empty
 	view     directProfileView
-	byServer map[string]serverOutcome
+	byServer map[string]describeOutcome
+}
+
+type describeOutcome struct {
+	serverOutcome
+	connected bool // the live client, read once per request
 }
 
 // describeOutcomesFor reads the outcomes of the servers ids name, once per
 // request. The direct surface has none, except when confined to one server.
 func (p *MCPProxyServer) describeOutcomesFor(ctx context.Context, surface describeSurface, ids []string) *describeOutcomes {
-	d := &describeOutcomes{p: p, byServer: map[string]serverOutcome{}}
+	d := &describeOutcomes{p: p, byServer: map[string]describeOutcome{}}
 	if surface == describeSurfaceDirect {
 		name, ok := describeConfinedServer(ctx)
 		if !ok {
@@ -44,7 +49,8 @@ func (p *MCPProxyServer) describeOutcomesFor(ctx context.Context, surface descri
 		return nil
 	}
 	for _, e := range entries {
-		d.byServer[e.Server] = e
+		client, ok := p.upstreamManager.GetClient(e.Server)
+		d.byServer[e.Server] = describeOutcome{e, ok && client != nil && client.IsConnected()}
 	}
 	return d
 }
@@ -81,6 +87,5 @@ func (d *describeOutcomes) answer(id string) (entry map[string]interface{}, fina
 	}
 	entry = describeToolIDError(id, describeErrServerUnavailable, outcome.Message)
 	entry["status"] = outcome.Status
-	client, exists := d.p.upstreamManager.GetClient(server)
-	return entry, !exists || client == nil || !client.IsConnected()
+	return entry, !outcome.connected
 }
