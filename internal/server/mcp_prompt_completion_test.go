@@ -21,7 +21,6 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security"
 )
 
 // completionUpstream answers completion/complete for its one prompt and
@@ -227,7 +226,7 @@ func TestPromptCompletion_AnswerIsBounded(t *testing.T) {
 	for i := range 150 {
 		values = append(values, fmt.Sprintf("v%03d", i))
 	}
-	up := &completionUpstream{answer: &mcp.Completion{Values: values, Total: -4}}
+	up := &completionUpstream{answer: &mcp.Completion{Values: values, Total: 151}}
 	proxy := completionProxy(t, true, map[string]*completionUpstream{"up": up})
 	got := sendForCompletion(t, completionAdmin(), proxy.callToolServer, "completion/complete", completeParams(FormatDirectPromptName("up", completionTestPrompt), "language"))
 	require.Nil(t, got.Error)
@@ -244,7 +243,7 @@ func TestPromptCompletion_OutputPolicy(t *testing.T) {
 		up := &completionUpstream{answer: &mcp.Completion{Values: values, Total: len(values)}}
 		proxy := completionProxy(t, true, map[string]*completionUpstream{"up": up})
 		proxy.config.OutputSanitisation = cfg
-		proxy.sanitisationDetector = security.NewDetector(config.DefaultSensitiveDataDetectionConfig())
+		require.Nil(t, proxy.sanitisationDetector, "the policy is switched on after start")
 		rt := proxy.mainServer.runtime
 		events := rt.SubscribeEvents()
 		t.Cleanup(func() { rt.UnsubscribeEvents(events) })

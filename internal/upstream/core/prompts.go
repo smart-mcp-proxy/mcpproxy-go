@@ -3,9 +3,12 @@ package core
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.uber.org/zap"
+
+	mptransport "github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
 // Defensive pagination caps for ListPrompts (Finding F14). mcp-go's
@@ -29,6 +32,33 @@ const (
 	// packages; the two values MUST stay in sync.
 	maxListPromptsItems = 200
 )
+
+// maxCompletionResponseBytes bounds one completion/complete response: 100
+// suggestions of the 4 KiB the server package accepts, with room for JSON
+// escaping. It applies to streamable HTTP; stdio and SSE answer on a stream
+// every message shares, which cannot be cut per request.
+const maxCompletionResponseBytes = 1 << 20
+
+// lockSSERequest takes sseRequestMu like Lock, but gives up when ctx ends: a
+// long tool call can hold the lock far past the point where a suggestion is of
+// use.
+func (c *Client) lockSSERequest(ctx context.Context) error {
+	if c.sseRequestMu.TryLock() {
+		return nil
+	}
+	retry := time.NewTicker(10 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for the SSE connection: %w", ctx.Err())
+		case <-retry.C:
+			if c.sseRequestMu.TryLock() {
+				return nil
+			}
+		}
+	}
+}
 
 // ListPrompts returns the prompts advertised by the upstream server. It
 // returns (nil, nil) — not an error — when the server doesn't advertise
@@ -189,16 +219,15 @@ func (c *Client) CompletePromptArgument(ctx context.Context, name string, arg mc
 	if serverInfo == nil {
 		return nil, fmt.Errorf("server info not available")
 	}
-	if v := c.exposePrompts.Load(); v != nil && !*v {
-		return nil, fmt.Errorf("prompts not exposed for server %s", c.config.Name)
-	}
 	if serverInfo.Capabilities.Prompts == nil || serverInfo.Capabilities.Completions == nil {
 		return nil, nil
 	}
 
 	// SSE transport requires request serialization to prevent concurrent request issues
 	if transportType == "sse" {
-		c.sseRequestMu.Lock()
+		if err := c.lockSSERequest(ctx); err != nil {
+			return nil, err
+		}
 		defer c.sseRequestMu.Unlock()
 	}
 
@@ -211,8 +240,12 @@ func (c *Client) CompletePromptArgument(ctx context.Context, name string, arg mc
 	if err != nil {
 		return nil, err
 	}
-	result, err := upstreamClient.Complete(ctx, request)
-	release()
+	defer release()
+	// Asked after the waits above, so an opt-out made meanwhile is honoured.
+	if v := c.exposePrompts.Load(); v != nil && !*v {
+		return nil, fmt.Errorf("prompts not exposed for server %s", c.config.Name)
+	}
+	result, err := upstreamClient.Complete(mptransport.WithResponseLimit(ctx, maxCompletionResponseBytes), request)
 	if err = c.scrubSecretHeaders(err); err != nil {
 		return nil, fmt.Errorf("completion failed for prompt '%s': %w", name, err)
 	}

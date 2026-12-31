@@ -11,8 +11,6 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"go.uber.org/zap"
 
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 )
@@ -99,6 +97,7 @@ func boundCompletion(in *mcp.Completion) *mcp.Completion {
 	out := &mcp.Completion{Total: in.Total, HasMore: in.HasMore}
 	for _, v := range in.Values {
 		if len(v) > maxCompletionValueBytes {
+			out.Total = 0 // it counts a value the client never sees
 			continue
 		}
 		if len(out.Values) == maxCompletionValues {
@@ -118,13 +117,10 @@ func boundCompletion(in *mcp.Completion) *mcp.Completion {
 // rather than changed, and none is wrapped in the untrusted-content frame.
 // Only an intervention leaves an activity row: clients ask on every keystroke.
 func (p *MCPProxyServer) applyCompletionPolicy(ctx context.Context, server, prompt string, answer *mcp.Completion) (*mcp.Completion, error) {
-	cfg := p.config.OutputSanitisation
-	if cfg == nil {
-		cfg = config.DefaultOutputSanitisationConfig()
-	}
-	critical := cfg.IsBlock() && p.sanitisationDetector != nil &&
-		slices.ContainsFunc(answer.Values, func(v string) bool { return hasCriticalDetection(p.sanitisationDetector, v) })
-	d := evaluateOutputSanitisation(cfg, contracts.ContentTrustUntrusted, critical)
+	pol := p.skillPolicy() // the live policy, with its own detector
+	critical := pol.cfg.IsBlock() &&
+		slices.ContainsFunc(answer.Values, func(v string) bool { return hasCriticalDetection(pol.detector, v) })
+	d := pol.decide(critical)
 
 	record := func(action, reason string) {
 		requestID := reqcontext.GetRequestID(ctx)
@@ -145,7 +141,7 @@ func (p *MCPProxyServer) applyCompletionPolicy(ctx context.Context, server, prom
 	redacted, cats, classes := 0, map[string]struct{}{}, map[string]struct{}{}
 	kept := make([]string, 0, len(answer.Values))
 	for _, v := range answer.Values {
-		clean, n := p.sanitiseTextValue(v, d, cfg.EnabledStripClasses(), cats, classes)
+		clean, n := pol.sanitise(v, d, cats, classes)
 		redacted += n
 		if clean == v {
 			kept = append(kept, v)
