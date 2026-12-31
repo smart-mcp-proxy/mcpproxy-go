@@ -79,7 +79,10 @@ func (r *toggleRelay) track(c net.Conn) bool {
 }
 
 func (r *toggleRelay) relay(in net.Conn) {
-	out, err := net.Dial("tcp", r.target)
+	r.mu.Lock()
+	target := r.target
+	r.mu.Unlock()
+	out, err := net.Dial("tcp", target)
 	if err != nil {
 		_ = in.Close()
 		return
@@ -106,6 +109,13 @@ func (r *toggleRelay) Down() {
 		_ = c.Close()
 	}
 	r.conns = map[net.Conn]struct{}{}
+}
+
+// setTarget points later connections at another upstream.
+func (r *toggleRelay) setTarget(target string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.target = target
 }
 
 // Up: the network is back, on the same address.

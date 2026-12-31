@@ -30,8 +30,7 @@ func TestOAuthReconnect_TokenEndpointOutageKeepsSignIn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	err = c.Connect(ctx)
-	require.Error(t, err)
-	t.Logf("connect during the outage: %v", err)
+	require.ErrorIs(t, err, oauth.ErrTokenRefreshTransient)
 
 	rec, err := f.db.GetOAuthToken(key)
 	require.NoError(t, err, "the stored sign-in is kept")
@@ -79,7 +78,7 @@ func TestOAuthReconnect_MCPServerErrorStillClearsToken(t *testing.T) {
 	defer crashing.Close()
 	require.NoError(t, c.Disconnect())
 	f.relay.Down()
-	f.relay.target = crashing.Listener.Addr().String()
+	f.relay.setTarget(crashing.Listener.Addr().String())
 	f.relay.Up()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
