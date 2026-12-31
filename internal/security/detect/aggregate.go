@@ -3,6 +3,8 @@ package detect
 import (
 	"fmt"
 	"sort"
+	"strings"
+	"unicode/utf8"
 )
 
 // Severity levels — string values mirror internal/security/scanner so a Finding
@@ -114,7 +116,7 @@ func aggregate(tool ToolView, signals []Signal, scannerID string) (Finding, bool
 		Location:    fmt.Sprintf("%s:%s", tool.Server, tool.Name),
 		Title:       findingTitle(primary, tool),
 		Description: primary.Detail,
-		Evidence:    primary.Evidence,
+		Evidence:    maskSecretsIn(primary.Evidence, signals),
 		Confidence:  ClampConfidence(confSum),
 		Signals:     ids,
 		Spans:       unionSpans(signals),
@@ -132,6 +134,81 @@ func aggregate(tool ToolView, signals []Signal, scannerID string) (Finding, bool
 		f.Severity = softSeverity(len(distinctSoft))
 	}
 	return f, true
+}
+
+// minMaskedTail is the shortest start of a credential that is masked where the
+// evidence cap cut the rest off.
+const minMaskedTail = 8
+
+// maskSecretsIn masks every credential any check reported (Signal.Secrets) in
+// evidence, whichever check wrote it (#2202). Letter case is ignored: some
+// evidence quotes the lower-cased text. A credential cut by the evidence cap
+// is masked from its start.
+func maskSecretsIn(evidence string, signals []Signal) string {
+	var secrets []string
+	for _, s := range signals {
+		for _, v := range s.Secrets {
+			if v != "" {
+				secrets = append(secrets, v)
+			}
+		}
+	}
+	if len(secrets) == 0 || evidence == "" {
+		return evidence
+	}
+	// Longest first, so a value inside a longer match does not split it.
+	sort.SliceStable(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
+	body, capped := strings.CutSuffix(evidence, "…")
+	for _, v := range secrets {
+		body = maskFold(body, v)
+	}
+	if capped {
+		for _, v := range secrets {
+			for n := min(len(v)-1, len(body)); n >= minMaskedTail; n-- {
+				if tail := body[len(body)-n:]; utf8.ValidString(tail) && asciiEqualFold(tail, v[:n]) {
+					body = body[:len(body)-n] + MaskSpanSnippet(tail)
+					break
+				}
+			}
+		}
+		body += "…"
+	}
+	return body
+}
+
+// maskFold replaces every occurrence of v in s, ignoring ASCII letter case,
+// with its mask.
+func maskFold(s, v string) string {
+	var b strings.Builder
+	last := 0
+	for i := 0; i+len(v) <= len(s); {
+		if !asciiEqualFold(s[i:i+len(v)], v) {
+			i++
+			continue
+		}
+		b.WriteString(s[last:i])
+		b.WriteString(MaskSpanSnippet(s[i : i+len(v)]))
+		i += len(v)
+		last = i
+	}
+	return b.String() + s[last:]
+}
+
+// asciiEqualFold compares two strings of equal length, ignoring ASCII case.
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if x == y {
+			continue
+		}
+		if x|0x20 != y|0x20 || x|0x20 < 'a' || x|0x20 > 'z' {
+			return false
+		}
+	}
+	return true
 }
 
 // dropSpansOverlappingMasks removes every unmasked span that overlaps a masked

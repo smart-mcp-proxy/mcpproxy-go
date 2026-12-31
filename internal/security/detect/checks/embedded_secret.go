@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/detect"
@@ -415,6 +416,8 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 	if masked {
 		evidence = maskSecret(evidence)
 	}
+	secrets := secretValues(patternList, tool, secretMatches)
+	spans = append(spans, c.otherSecretSpans(patternList, tool, secretMatches, secrets, spans)...)
 
 	return []detect.Signal{{
 		CheckID:    c.ID(),
@@ -424,7 +427,104 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		Evidence:   detect.CapEvidence(evidence),
 		Detail:     fmt.Sprintf("%s embeds a likely %s — a credential should never be hardcoded into tool metadata.", where, bestCategory),
 		Spans:      spans,
+		Secrets:    secrets,
 	}}
+}
+
+// secretValues lists, longest first, every credential in the metadata: the
+// matches in the raw text, those a matcher finds in one decoded field, and
+// the value part of a labelled match ("Bearer <token>", "KEY=<value>"), which
+// can appear elsewhere without its label.
+func secretValues(patternList []*patterns.Pattern, tool detect.ToolView, rawMatches []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(m string) {
+		if m = strings.Trim(m, matchTrimCutset); m != "" && !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	addMatch := func(m string) {
+		add(m)
+		if !strings.ContainsAny(m, "=: ") {
+			return
+		}
+		if runs := secretValueRun.FindAllString(m, -1); len(runs) > 0 {
+			add(runs[len(runs)-1])
+		}
+	}
+	for _, m := range rawMatches {
+		addMatch(m)
+	}
+	fields, _ := detect.FieldStrings(tool)
+	for _, f := range fields {
+		for _, p := range patternList {
+			for _, m := range p.Match(f.Text) {
+				if m != "" && !p.IsKnownExample(m) {
+					addMatch(m)
+				}
+			}
+		}
+		for _, m := range entropyCandidate.FindAllString(f.Text, -1) {
+			if isHighEntropySecret(patternList, m) {
+				add(m)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
+	return out
+}
+
+// otherSecretSpans marks every credential besides the one in have. A masked
+// span keeps its characters out of every other check's snippet
+// (detect.dropSpansOverlappingMasks), so each credential needs one (#2202).
+func (c *EmbeddedSecret) otherSecretSpans(patternList []*patterns.Pattern, tool detect.ToolView, rawMatches, secrets []string, have []detect.Span) []detect.Span {
+	var out []detect.Span
+	fields, _ := detect.FieldStrings(tool)
+	for _, f := range fields {
+		type byteRange struct{ start, end int }
+		var taken []byteRange
+		for _, v := range secrets {
+			if pathLeaksSecret(patternList, rawMatches, f.Path, v, true) {
+				continue
+			}
+			for from := 0; ; {
+				i := strings.Index(f.Text[from:], v)
+				if i < 0 {
+					break
+				}
+				start, end := from+i, from+i+len(v)
+				from = end
+				covered := false
+				for _, r := range taken {
+					if start < r.end && r.start < end {
+						covered = true
+						break
+					}
+				}
+				if covered {
+					continue
+				}
+				taken = append(taken, byteRange{start, end})
+				for _, sp := range detect.MaskedFieldSpan(c.ID(), detect.TierSoft, tool, f, start, end) {
+					if !overlapsMasked(have, sp) {
+						out = append(out, sp)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// overlapsMasked reports whether a masked span in have already covers sp.
+func overlapsMasked(have []detect.Span, sp detect.Span) bool {
+	for _, h := range have {
+		if h.Masked && h.Field == sp.Field && h.Path == sp.Path && h.Start <= sp.Start && sp.End <= h.End {
+			return true
+		}
+	}
+	return false
 }
 
 // sensitiveFileCategory names the file-reference category. A sensitive FILE

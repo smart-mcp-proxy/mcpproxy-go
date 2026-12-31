@@ -50,6 +50,10 @@ type Signal struct {
 	// than a located substring. Never guessed: a span that points at the wrong
 	// characters is worse than no span.
 	Spans []Span
+	// Secrets are credentials found in the tool's text. aggregate masks them
+	// in the evidence it takes from any check. They are never part of a
+	// Finding or of any output.
+	Secrets []string `json:"-"`
 }
 
 // Check inspects one tool against the whole registry snapshot and emits zero or
