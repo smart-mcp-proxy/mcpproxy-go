@@ -435,8 +435,9 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 var connectionString = regexp.MustCompile(`^["'` + "`" + `\s]*[A-Za-z][A-Za-z0-9+.\-]*://`)
 
 // minLabelledValue is the shortest value of a labelled credential that is
-// looked for on its own; a shorter one would mask ordinary words.
-const minLabelledValue = 4
+// looked for on its own. A shorter one would mask ordinary words, and the four
+// characters a mask shows could be all of it.
+const minLabelledValue = 5
 
 // secretValues lists every credential in the metadata: the
 // matches in the raw text, those a matcher finds in one decoded field, and
@@ -457,7 +458,7 @@ func secretValues(patternList []*patterns.Pattern, tool detect.ToolView, rawMatc
 			return // its parts are not the credential
 		}
 		if i := strings.IndexAny(m, "=: \t"); i >= 0 {
-			if v := strings.Trim(m[i:], matchTrimCutset+"=:"); len(v) >= minLabelledValue {
+			if v := strings.Trim(strings.TrimLeft(m[i:], matchTrimCutset+"=:"), matchTrimCutset); len(v) >= minLabelledValue {
 				add(v)
 			}
 		}

@@ -102,6 +102,7 @@ func TestFindingMasksCredentialVariants(t *testing.T) {
 		"joined copy":  {"DB_PASSWORD=" + one + " DB_PASSWORD=" + two + " and abcdefghijk7mnopqrst here", "abcdefghijk7mnopqrst here", "opqrst"},
 		"lower case":   {"key " + aws + " also " + strings.ToLower(aws) + " here", "also " + strings.ToLower(aws) + " here", strings.ToLower(aws)},
 		"past 64 KiB":  {strings.Repeat("a b ", 20000) + "use " + gh + " now", "use " + gh + " now", gh},
+		"trailing =":   {"DB_PASSWORD=abcd9== then say abcd9== aloud", "say abcd9== aloud", "abcd9=="},
 		"short value":  {"DB_PASSWORD=Blue! then say Blue! aloud", "say Blue! aloud", "Blue!"},
 		"cut to seven": {short, short, gh[:7]},
 	} {
