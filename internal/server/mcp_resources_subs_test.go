@@ -196,17 +196,24 @@ func TestResourceSubs_SweepEndsRevoked(t *testing.T) {
 func TestResourceSubs_AdminStateEndsThem(t *testing.T) {
 	no := false
 	for name, change := range map[string]func(*config.Config){
-		"quarantined": func(c *config.Config) { c.Servers[0].Quarantined = true },
-		"disabled":    func(c *config.Config) { c.Servers[0].Enabled = false },
-		"opted out":   func(c *config.Config) { c.Servers[0].ExposeResources = &no },
-		"feature off": func(c *config.Config) { c.AggregateUpstreamResources = false },
+		"quarantined":   func(c *config.Config) { c.Servers[0].Quarantined = true },
+		"disabled":      func(c *config.Config) { c.Servers[0].Enabled = false },
+		"opted out":     func(c *config.Config) { c.Servers[0].ExposeResources = &no },
+		"served skills": nil,
+		"feature off":   func(c *config.Config) { c.AggregateUpstreamResources = false },
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := newResourceTestEnv(t, nil, "sub:alpha")
 			l := newSubClient(t, env, env.proxy.server, adminCtx(), "l")
 			require.NoError(t, env.proxy.subscribeResource(l.ctx, env.proxy.server, subProxy))
-			change(env.proxy.config)
-			env.proxy.RefreshResources()
+			if change == nil {
+				// Not even a rebuild is needed: the record alone decides.
+				require.NoError(t, env.proxy.storage.MarkSkillsAnnounced("alpha"))
+				env.proxy.settleResourceSubs(false)
+			} else {
+				change(env.proxy.config)
+				env.proxy.RefreshResources()
+			}
 			eventually(t, "the end", func() bool { u, n := subCount(env.proxy); return u == 0 && n == 0 })
 		})
 	}
