@@ -80,13 +80,23 @@ const listChangedStreamStopTimeout = 5 * time.Second
 // coalesced per method, so it holds at most this many distinct methods.
 const maxQueuedNotificationMethods = 8
 
+// Bounds of the queued notifications/resources/updated: how many different
+// URIs wait at once, and how long one may be. Past either the update is
+// dropped, so an upstream that floods harms only its own subscribers.
+const (
+	maxQueuedResourceUpdates  = 1024
+	maxResourceUpdateURIBytes = 8 << 10
+)
+
 // notificationQueue hands the listener's notifications to the dispatch
 // goroutine without blocking the listener. A notification whose method is
 // already queued is coalesced into it: a list_changed notification carries no
-// payload, and one re-list answers any number of them.
+// payload, and one re-list answers any number of them. A resources/updated is
+// coalesced only with one for the same URI (Spec 139 FR-025).
 type notificationQueue struct {
 	mu      sync.Mutex
 	pending []mcp.JSONRPCNotification
+	updated map[string]struct{} // URIs of the queued resources/updated
 	wake    chan struct{}
 }
 
@@ -94,22 +104,21 @@ func newNotificationQueue() *notificationQueue {
 	return &notificationQueue{wake: make(chan struct{}, 1)}
 }
 
-// push queues n. It never blocks. Only the methods dispatchNotification acts
+// push queues n. It never blocks. Only the methods the dispatcher acts
 // on are queued, so notifications it would ignore (logging, progress,
-// resources, ...) can never fill the queue and crowd out a list_changed one.
+// ...) can never fill the queue and crowd out a list_changed one.
 func (q *notificationQueue) push(n mcp.JSONRPCNotification) {
 	if !dispatchedNotification(n.Method) {
 		return
 	}
 	q.mu.Lock()
-	queued := false
-	for _, p := range q.pending {
-		if p.Method == n.Method {
-			queued = true
-			break
+	if q.admitLocked(n) {
+		if n.Method == mcp.MethodNotificationResourceUpdated {
+			// Only the URI is kept: whatever else the upstream attached
+			// (_meta) is not bounded by the queue's limits.
+			n = mcp.JSONRPCNotification{JSONRPC: mcp.JSONRPC_VERSION, Notification: mcp.Notification{Method: n.Method,
+				Params: mcp.NotificationParams{AdditionalFields: map[string]any{"uri": updatedResourceURI(n)}}}}
 		}
-	}
-	if !queued && len(q.pending) < maxQueuedNotificationMethods {
 		q.pending = append(q.pending, n)
 	}
 	q.mu.Unlock()
@@ -119,11 +128,33 @@ func (q *notificationQueue) push(n mcp.JSONRPCNotification) {
 	}
 }
 
+// admitLocked reports whether n is to be queued: it is not queued yet, and
+// there is room for its kind.
+func (q *notificationQueue) admitLocked(n mcp.JSONRPCNotification) bool {
+	if n.Method == mcp.MethodNotificationResourceUpdated {
+		uri := updatedResourceURI(n)
+		if _, queued := q.updated[uri]; uri == "" || queued || len(q.updated) >= maxQueuedResourceUpdates {
+			return false
+		}
+		if q.updated == nil {
+			q.updated = map[string]struct{}{}
+		}
+		q.updated[uri] = struct{}{}
+		return true
+	}
+	for _, p := range q.pending {
+		if p.Method == n.Method {
+			return false
+		}
+	}
+	return len(q.pending)-len(q.updated) < maxQueuedNotificationMethods
+}
+
 // dispatchedNotification reports whether dispatchNotification acts on method.
 func dispatchedNotification(method string) bool {
 	switch method {
 	case string(mcp.MethodNotificationToolsListChanged), string(mcp.MethodNotificationPromptsListChanged),
-		string(mcp.MethodNotificationResourcesListChanged):
+		string(mcp.MethodNotificationResourcesListChanged), mcp.MethodNotificationResourceUpdated:
 		return true
 	default:
 		return false
@@ -135,7 +166,7 @@ func (q *notificationQueue) take() []mcp.JSONRPCNotification {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	out := q.pending
-	q.pending = nil
+	q.pending, q.updated = nil, nil
 	return out
 }
 
