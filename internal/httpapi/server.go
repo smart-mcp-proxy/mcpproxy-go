@@ -5199,6 +5199,7 @@ func (s *Server) renderEventPayloadForCaller(ctx context.Context, evt internalRu
 	payload := renderActivityAttributionForCaller(ctx, evt.Type, renderPolicyRuleForCaller(ctx, evt.Type, evt.Payload))
 	// activity.config_change carries a depends_on edit's service names.
 	payload = withoutServiceNames(ctx, payload)
+	payload = renderStoredTitlesForCaller(ctx, evt.Type, payload)
 	if evt.Type == internalRuntime.EventTypeAttentionChanged {
 		return renderAttentionChangedForCaller(ctx, payload)
 	}
@@ -6091,6 +6092,7 @@ func (s *Server) handleGetToolCallDetail(w http.ResponseWriter, r *http.Request)
 	detail := *toolCall
 	s.maskToolCallRecord(&detail)
 	withToolCallPolicyView(r.Context(), &detail)
+	withoutToolCallTitle(r.Context(), &detail)
 
 	response := contracts.GetToolCallDetailResponse{
 		ToolCall: detail,
@@ -6163,6 +6165,7 @@ func (s *Server) convertToolCallPointers(ctx context.Context, pointers []*contra
 			record := *ptr
 			s.maskToolCallRecord(&record)
 			withToolCallPolicyView(ctx, &record)
+			withoutToolCallTitle(ctx, &record)
 			records = append(records, record)
 		}
 	}
@@ -6290,6 +6293,7 @@ func (s *Server) handleReplayToolCall(w http.ResponseWriter, r *http.Request) {
 	replayed := *newToolCall
 	s.maskToolCallRecord(&replayed)
 	withToolCallPolicyView(r.Context(), &replayed)
+	withoutToolCallTitle(r.Context(), &replayed)
 
 	response := contracts.ReplayToolCallResponse{
 		Success:      true,

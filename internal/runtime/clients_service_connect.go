@@ -420,7 +420,7 @@ func (m connectMinter) Abort(clientID string, intent connect.CredentialIntent, i
 		return &CredentialSupersededError{ClientID: clientID}
 	}
 	if issued.Rotating {
-		return s.rollbackLocked(context.Background(), actorOf(intent), clientID)
+		return s.rollbackLocked(context.Background(), actorOf(intent), clientID, nil)
 	}
 	// A fresh mint whose config write failed: revoke it and write no record
 	// (from the operator's view nothing happened, plan D13).

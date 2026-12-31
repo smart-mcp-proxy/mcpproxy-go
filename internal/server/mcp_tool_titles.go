@@ -2,10 +2,13 @@ package server
 
 import (
 	"context"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cache"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 )
 
 // Spec 137 PR-2: tool titles on the MCP surfaces.
@@ -136,4 +139,86 @@ func (p *MCPProxyServer) filterDirectToolTitles(_ context.Context, tools []mcp.T
 		return tools
 	}
 	return out
+}
+
+// recordedCachePage is the activity copy of a read_cache answer: the page plus
+// what it is a page of, so a later scoped read of the row knows whether a
+// "title" in it is a tool title or application data (FR-013b).
+type recordedCachePage struct {
+	*cache.ReadCacheResponse
+	PageType string `json:"page_type"`
+}
+
+// listingPageInfo is the provenance of a retrieve_tools listing that is about
+// to be cached.
+func (p *MCPProxyServer) listingPageInfo(compact bool, servers []string) *cache.PageInfo {
+	if compact {
+		return &cache.PageInfo{Type: toollisting.PageRetrieveToolsCompact}
+	}
+	info := &cache.PageInfo{Type: toollisting.PageRetrieveToolsFull, Incarnations: make(map[string]int64, len(servers))}
+	for _, server := range servers {
+		if server != "" {
+			info.Incarnations[server] = p.toolCallIncarnation(server)
+		}
+	}
+	return info
+}
+
+// listingPageWithLiveTitles checks the titles of a cached listing page again
+// (FR-013b): a cached title stays only while it equals the emitted one, the
+// tool is visible to this caller and its server is the one that was listed.
+// Titles are only ever removed. A compact page carries none by construction,
+// so any title in it is removed.
+func (p *MCPProxyServer) listingPageWithLiveTitles(ctx context.Context, records []interface{}, page *cache.PageInfo) []interface{} {
+	out := make([]interface{}, len(records))
+	for i, r := range records {
+		out[i] = toollisting.WithoutTitles(r)
+		entry, ok := r.(map[string]interface{})
+		if !ok || page.Type != toollisting.PageRetrieveToolsFull {
+			continue
+		}
+		top, _ := entry["title"].(string)
+		annotations, _ := entry["annotations"].(map[string]interface{})
+		ann, _ := annotations["title"].(string)
+		if top == "" && ann == "" {
+			continue
+		}
+		server, tool, ok := p.listedToolIdentity(entry, page)
+		if !ok {
+			continue
+		}
+		top, ann = p.emittedToolTitlesLive(server, tool, top, ann)
+		if top == "" && ann == "" {
+			continue
+		}
+		if visible, _ := p.toolVisibleToSession(ctx, server, tool); !visible {
+			continue
+		}
+		kept := out[i].(map[string]interface{})
+		if top != "" {
+			kept["title"] = top
+		}
+		if ann != "" {
+			kept["annotations"].(map[string]interface{})["title"] = ann
+		}
+	}
+	return out
+}
+
+// listedToolIdentity splits the canonical "<server>:<raw tool>" name of a
+// cached entry. The server is matched against the ones the listing recorded,
+// with its prefix removed once, so a raw name that itself starts with the
+// prefix stays whole. ok is false when the server has been replaced since.
+func (p *MCPProxyServer) listedToolIdentity(entry map[string]interface{}, page *cache.PageInfo) (server, tool string, ok bool) {
+	name, _ := entry["name"].(string)
+	server, _ = entry["server"].(string)
+	if server == "" {
+		server, _, _ = strings.Cut(name, ":")
+	}
+	tool, found := strings.CutPrefix(name, server+":")
+	listed, known := page.Incarnations[server]
+	if !found || tool == "" || !known || listed != p.toolCallIncarnation(server) {
+		return "", "", false
+	}
+	return server, tool, true
 }

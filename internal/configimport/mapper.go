@@ -61,7 +61,7 @@ func MapToServerConfig(parsed *ParsedServer, now time.Time) (*config.ServerConfi
 		}
 	}
 
-	// Map enabled field (from Codex)
+	// Map enabled field
 	if enabled, ok := parsed.Fields["enabled"].(bool); ok {
 		server.Enabled = enabled
 	}

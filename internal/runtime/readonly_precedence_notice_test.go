@@ -5,6 +5,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
@@ -59,6 +62,8 @@ func TestReadOnlyPrecedenceNotice_OncePerInstallation(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, state)
 
+	core, logs := observer.New(zapcore.WarnLevel)
+	rt.logger = zap.New(core)
 	rt.warnReadOnlyPrecedenceOnce()
 	state, err = rt.storageManager.LoadReadOnlyPrecedenceNoticeState()
 	require.NoError(t, err)
@@ -73,6 +78,8 @@ func TestReadOnlyPrecedenceNotice_OncePerInstallation(t *testing.T) {
 	state, err = rt.storageManager.LoadReadOnlyPrecedenceNoticeState()
 	require.NoError(t, err)
 	assert.Equal(t, first, state.NoticedAt, "a second start leaves the marker as it was")
+	assert.Equal(t, 1, logs.FilterMessage(readOnlyPrecedenceNoticeMessage).Len(), "one notice over two starts")
+	assert.Equal(t, 1, logs.FilterMessage(readOnlyPrecedenceReleaseMessage).Len(), "one release line over two starts")
 
 	// The records themselves are untouched: no hold, no re-approval.
 	recs, err := rt.storageManager.GetToolApprovals("slack", "search")

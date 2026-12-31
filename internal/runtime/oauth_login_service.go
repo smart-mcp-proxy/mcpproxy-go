@@ -90,6 +90,9 @@ type OAuthLoginService struct {
 	notifier BindingNotifier
 	// policyBind is the runtime's Spec 149 binding step (ApplyPolicyBinding).
 	policyBind func(*auth.AuthContext) *auth.AuthContext
+	// adminAudit receives one record per login an administrator revokes
+	// (Spec 133); nil writes none.
+	adminAudit *adminAuditHolder
 
 	// presence: see OAuthLoginDeps.Presence.
 	presence func() map[string]time.Time
@@ -135,6 +138,7 @@ type OAuthLoginStore interface {
 	AuthenticateOAuthAccess(accessHash string, now time.Time) (*storage.OAuthGrant, error)
 	RotateOAuthRefresh(grantID, presentedSecretHash, newRefreshHash, newRefreshPrefix, newAccessHash string, now time.Time, accessTTL, refreshTTL time.Duration) (storage.RefreshOutcome, storage.OAuthGrant, error)
 	RevokeOAuthGrant(id, reason string, now time.Time) (bool, error)
+	RevokeOAuthGrantReport(id, reason string, now time.Time) (*storage.RevokedLogin, error)
 	TouchOAuthGrant(id string, lastUsedAt time.Time, observedName string) error
 	GetOAuthClientBinding(clientID string) (*storage.OAuthClientBinding, error)
 	ListOAuthClientBindings() (map[string]storage.OAuthClientBinding, error)
