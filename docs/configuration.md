@@ -839,8 +839,9 @@ file, so a rejection seen by the provider can be matched to one client attempt:
   refresh token or client ID no longer matches the one the refresh flight
   started with, or the record is gone, for example after a sign-in, another
   flight, a sign-out or connection recovery; `instance_replaced` when the server was removed or reconfigured
-  meanwhile; `cancelled` when the request's context ended before the answer
-  could be stored, such as the refresh flight's deadline; `failed` when
+  meanwhile; `cancelled` when a sign-in ended before its answer could
+  be stored (an expired deadline alone never drops a refresh answer
+  that was read; the two rules above still apply); `failed` when
   reading or writing the stored record failed), the `flight` and `trigger`
   (`0` and `none` for a sign-in) and `refresh_token_changed` (on `saved`: the
   saved refresh token is non-empty and differs from the one stored before,
