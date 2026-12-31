@@ -840,8 +840,8 @@ file, so a rejection seen by the provider can be matched to one client attempt:
   started with, or the record is gone, for example after a sign-in, another
   flight, a sign-out or connection recovery; `instance_replaced` when the server was removed or reconfigured
   meanwhile; `cancelled` when a sign-in ended before its answer could
-  be stored (a refresh answer that was read is stored even if the flight's
-  deadline has just passed); `failed` when
+  be stored (an expired deadline alone never drops a refresh answer
+  that was read; the two rules above still apply); `failed` when
   reading or writing the stored record failed), the `flight` and `trigger`
   (`0` and `none` for a sign-in) and `refresh_token_changed` (on `saved`: the
   saved refresh token is non-empty and differs from the one stored before,

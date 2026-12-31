@@ -291,7 +291,11 @@ func TestPersistentTokenStore_SavesFlightResponseReadAtDeadline(t *testing.T) {
 		defer cancel()
 		require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
 		require.NoError(t, store.SaveToken(ctx, &client.Token{AccessToken: "at-1", RefreshToken: "rt-1", ExpiresAt: time.Now().Add(time.Hour)}))
-		got, _ := db.GetOAuthToken(key)
+		got, err := db.GetOAuthTokenBound(key, commitview.CredentialBinding{})
+		if err != nil {
+			require.ErrorContains(t, err, "oauth token not found")
+			return nil
+		}
 		return got
 	}
 
@@ -313,6 +317,17 @@ func TestPersistentTokenStore_SavesFlightResponseReadAtDeadline(t *testing.T) {
 			require.NoError(t, db.DeleteOAuthToken(key))
 		})
 		assert.Nil(t, got)
+	})
+	t.Run("a reconfigured server takes nothing", func(t *testing.T) {
+		f := newBindingFixture(t)
+		old := f.create(t)
+		store := NewBoundPersistentTokenStore("acme", bindURL, f.db, old)
+		require.NoError(t, store.SaveToken(context.Background(), freshToken("before")))
+		ctx, cancel := context.WithDeadline(withFlightGeneration(context.Background(), generationOf(f.record(t))), time.Now().Add(-time.Millisecond))
+		defer cancel()
+		f.oauthChange(t, old.Incarnation)
+		require.ErrorIs(t, store.SaveToken(ctx, freshToken("late")), ErrCredentialBindingStale)
+		assert.Nil(t, f.record(t))
 	})
 }
 
