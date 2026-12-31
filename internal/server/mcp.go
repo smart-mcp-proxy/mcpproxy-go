@@ -3174,6 +3174,10 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 	// Spec 028: Inject auth identity into activity metadata (separate copy for logging only)
 	activityArgs := injectAuthMetadata(ctx, args)
 
+	// One truncator for both uses below: a hot reload that lowers
+	// tool_response_limit in between would otherwise cut the instructions
+	// instead of dropping them.
+	responseTruncator := p.truncatorForProfile(profileIdx, profileName)
 	marshalResponse := func() ([]byte, error) { return json.Marshal(response) }
 	if len(outcomes) > 0 {
 		response = withOutcomes(response, outcomes, moreOutcomes)
@@ -3186,7 +3190,7 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 	// server_instructions sorts before "tools", and truncation keeps a prefix:
 	// over the response limit, the tools the agent searched for come first.
 	if _, ok := response["server_instructions"]; ok && err == nil && routingMode != config.RoutingModeCodeExecution {
-		if tr := p.truncatorForProfile(profileIdx, profileName); tr != nil && tr.ShouldTruncate(string(jsonResult)) {
+		if responseTruncator != nil && responseTruncator.ShouldTruncate(string(jsonResult)) {
 			delete(response, "server_instructions")
 			response["usage_instructions"] = usageInstructions
 			jsonResult, err = marshalResponse()
@@ -3214,7 +3218,7 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 		// The code-execution surface does not register read_cache (see
 		// buildCodeExecModeTools), so a banner there would point the agent
 		// at an unavailable tool — the same reasoning that pins it to full mode.
-		truncator := p.truncatorForProfile(profileIdx, profileName)
+		truncator := responseTruncator
 		cut := func(text string, tr *truncate.Truncator, store CacheStore) (string, bool) {
 			return maybeTruncateAndCacheTextPinned(text, "retrieve_tools", args, len(mcpTools), "tools", tr, store, p.logger)
 		}

@@ -218,3 +218,26 @@ func TestYamlOrJSON_RefusesWhatItCannotReadExactly(t *testing.T) {
 		}
 	}
 }
+
+// Inputs the command can refuse itself never reach the core (#2271).
+func TestPolicyREST_RefusesBadInputLocally(t *testing.T) {
+	big := filepath.Join(t.TempDir(), "args.json")
+	require.NoError(t, os.WriteFile(big, []byte(`{"a":"`+strings.Repeat("x", maxExplainArgsBytes)+`"}`), 0o600))
+	for name, args := range map[string][]string{
+		"suggest --apply 0":  {"suggest", "--from", "d1", "--apply", "0"},
+		"suggest --apply -1": {"suggest", "--from", "d1", "--apply", "-1"},
+		"explain big file":   {"explain", "--tool", "a:b", "--args", "@" + big},
+		"rule min nan":       {"rule", "add", "ro", "--id", "r", "--effect", "allow", "--tools", "a:*", "--arg", "n=min:nan"},
+		"rule max inf":       {"rule", "add", "ro", "--id", "r", "--effect", "allow", "--tools", "a:*", "--arg", "n=max:inf"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPolicyFakeCore(t)
+			_, err := runPolicyREST(t, args...)
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "unexpected end of JSON input")
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			require.Empty(t, f.requests)
+		})
+	}
+}
