@@ -126,6 +126,8 @@ func runDoctor(cmd *cobra.Command, _ []string) error {
 	if daemon.state != daemonReachable {
 		return reportNoDiagnostics(daemon, globalConfig, invalid)
 	}
+	// MCPPROXY_API_KEY can hold another key than the file.
+	doctorSecretLiterals = append(doctorSecretLiterals, daemon.apiKey)
 	client := cliclient.NewClientWithAPIKey(daemon.endpoint, daemon.apiKey, logger.Sugar())
 
 	logger.Info("Fetching diagnostics from daemon")
@@ -227,7 +229,12 @@ func runDoctorClientMode(ctx context.Context, client *cliclient.Client, logger *
 		if !doctorMachineOutput() {
 			return err
 		}
-		out := map[string]interface{}{"state": "Running", "error": redactDoctorString(err.Error())}
+		// A socket file left by a crash is found without being asked.
+		state := "Running"
+		if _, isDaemon, probeErr := client.Probe(ctx); probeErr != nil || !isDaemon {
+			state = "Not running"
+		}
+		out := map[string]interface{}{"state": state, "error": redactDoctorString(err.Error())}
 		if invalidConfig != nil {
 			out["config_error"] = redactDoctorString(invalidConfig.Error())
 		}

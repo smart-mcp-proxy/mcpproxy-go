@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -330,6 +331,25 @@ func TestDoctor_AnswersInMachineFormatsWhenItFails(t *testing.T) {
 			assert.Equal(t, ExitCodeConfigError, code)
 		})
 	}
+}
+
+func TestDoctor_FailureMasksTheKeyOfTheEnvironment(t *testing.T) {
+	routingDaemon{mode: "direct", noDiag: true}.start(t, "key-in-the-file", "")
+	t.Setenv(config.EnvAPIKey, routingTestKey)
+	out, _, _ := runDoctorCLI(t, "json")
+	assert.Equal(t, "Running", parseObject(t, out)["state"])
+	assert.NotContains(t, out, routingTestKey)
+}
+
+func TestDoctor_AStaleSocketIsNoRunningDaemon(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a named pipe leaves no file behind")
+	}
+	path := writeRoutingConfig(t, "127.0.0.1:1", routingTestKey, "")
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "mcpproxy.sock"), nil, 0o600))
+	out, _, code := runDoctorCLI(t, "json")
+	assert.Equal(t, "Not running", parseObject(t, out)["state"])
+	assert.Equal(t, ExitCodeGeneralError, code)
 }
 
 func TestCLIClient_KeepsTheKeyFromAnotherHost(t *testing.T) {
