@@ -12,6 +12,8 @@ type CursorMCPConfig struct {
 
 // CursorServerConfig represents a single server in Cursor config.
 type CursorServerConfig struct {
+	onOff
+
 	Command string            `json:"command,omitempty"`
 	Args    []string          `json:"args,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
@@ -81,6 +83,7 @@ func (p *CursorParser) Parse(content []byte) ([]*ParsedServer, error) {
 				"cwd":      serverCfg.Cwd,
 				"url":      serverCfg.URL,
 				"headers":  serverCfg.Headers,
+				"enabled":  serverCfg.on(),
 				"protocol": protocol,
 				"auth":     serverCfg.Auth,
 			},

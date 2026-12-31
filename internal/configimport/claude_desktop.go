@@ -13,6 +13,8 @@ type ClaudeDesktopConfig struct {
 
 // ClaudeDesktopServerConfig represents a single server in Claude Desktop config.
 type ClaudeDesktopServerConfig struct {
+	onOff
+
 	Command string            `json:"command"`
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env,omitempty"`
@@ -56,6 +58,7 @@ func (p *ClaudeDesktopParser) Parse(content []byte) ([]*ParsedServer, error) {
 				"args":     serverCfg.Args,
 				"env":      serverCfg.Env,
 				"cwd":      string(serverCfg.Cwd),
+				"enabled":  serverCfg.on(),
 				"protocol": "stdio", // Claude Desktop only supports stdio
 			},
 			Warnings: []string{},
