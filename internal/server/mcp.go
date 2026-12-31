@@ -1046,6 +1046,9 @@ func NewMCPProxyServer(
 	// FR-006, cross-review round 2). With no prompts registered the filter is
 	// never invoked, so binding it early changes nothing while prompts are off.
 	mcpserver.WithPromptFilter(proxy.filterAggregatedPromptsForAuth)(mcpServer)
+	for _, opt := range proxy.promptCompletionOptions() {
+		opt(mcpServer)
+	}
 	mcpserver.WithToolFilter(proxy.filterRemoteToolSurface)(mcpServer)
 	mcpserver.WithToolFilter(proxy.filterProfileV3Tools)(mcpServer)
 	mcpserver.WithToolFilter(proxy.filterAdvertiseServersInRetrieveTools)(mcpServer)

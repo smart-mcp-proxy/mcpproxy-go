@@ -67,4 +67,8 @@ type ClientAuditFacts struct {
 	// whether it deleted the logins' stored binding.
 	Logins         int
 	BindingDeleted bool
+	// PinChanged and ModeChanged are whether the transaction changed the
+	// client's effective profile binding. A new client has none before.
+	PinChanged  bool
+	ModeChanged bool
 }

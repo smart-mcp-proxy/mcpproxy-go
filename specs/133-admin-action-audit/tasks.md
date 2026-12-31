@@ -128,7 +128,7 @@ description: "Task list for Spec 133 — admin_action audit events"
 - [ ] T054 [US3] Admission quarantine staged in the transaction and folded into `server.add` in internal/runtime/config_load_admission_gate.go
 - [ ] T055 [US3] Watcher attribution (`none`, `config_file`) against the raw-file baseline under the commit lock in internal/runtime/config_watcher.go
 - [ ] T056 [US3] Registry id origin (`explicit|derived`) and registry-added server-name provenance in internal/config/config.go and internal/httpapi/add_registry_source.go
-- [ ] T057 [US3] `profile.*`, `token.repin`, `client.bind` for bindings and bulk assign in internal/runtime/profile_change_diff.go and internal/runtime/client_bindings.go
+- [ ] T057 [US3] `profile.*`, `token.repin`, `client.bind` for bindings and bulk assign in internal/runtime/profile_change_diff.go and internal/runtime/client_bindings.go — *partial: `client.bind` for the binding doors, bulk assign done (MCP assign stores a proposal while a policy is in force); `profile.*`, `token.repin` and the repins of a rename or delete open*
 - [ ] T058 [US3] `config.update` for `status --reset-key`, telemetry and the startup API-key save owned by `main` in cmd/mcpproxy/main.go, cmd/mcpproxy/status_cmd.go and cmd/mcpproxy/telemetry_cmd.go
 - [ ] T059 [US3] Flip the PR-3 registry rows and remove their keys from `AdminDoorsFrozenPending` in internal/audit/admindoors_pending.go
 

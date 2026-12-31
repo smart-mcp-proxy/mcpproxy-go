@@ -183,6 +183,20 @@ func StoredBuiltinBody(tool, operation, body string) string {
 	return out
 }
 
+// WithheldBuiltinError replaces a stored error text that is withheld from a
+// scoped caller.
+const WithheldBuiltinError = "operation_failed"
+
+// StoredBuiltinError is StoredBuiltinBody for the error text of the row: a
+// failed scan may quote the upstream or a scanner (FR-020a). policyRefusal says
+// that MCPProxy itself refused the call, so the text is its own.
+func StoredBuiltinError(tool, operation, text string, policyRefusal bool) string {
+	if text == "" || policyRefusal || tool != "quarantine_security" || operation == "inspect_tools" {
+		return text
+	}
+	return WithheldBuiltinError
+}
+
 // annotationSnapshotKeys are the metadata keys of a tool_quarantine_change
 // row that hold an annotation set, as JSON text or as an object.
 var annotationSnapshotKeys = []string{"old_annotations", "new_annotations", "annotations"}

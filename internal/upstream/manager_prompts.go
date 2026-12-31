@@ -243,3 +243,37 @@ func (m *Manager) GetPrompt(ctx context.Context, name string, args map[string]st
 	capPromptResultSize(result, maxPromptResultChars, m.logger, serverName, promptName)
 	return result, nil
 }
+
+// CompletePromptArgument asks serverName for suggestions for one argument of
+// its prompt promptName. It applies GetPrompt's disabled and quarantined
+// guards, but never reconnects: a server that is not connected has nothing to
+// suggest, and the answer is (nil, nil).
+func (m *Manager) CompletePromptArgument(ctx context.Context, serverName, promptName string, arg mcp.CompleteArgument, cc mcp.CompleteContext) (*mcp.Completion, error) {
+	m.mu.RLock()
+	var target *managed.Client
+	var cfg *config.ServerConfig
+	for _, c := range m.clients {
+		if c == nil {
+			continue
+		}
+		if found := c.GetConfig(); found != nil && found.Name == serverName {
+			target, cfg = c, found
+			break
+		}
+	}
+	m.mu.RUnlock()
+
+	if target == nil {
+		return nil, fmt.Errorf("no client found for server: %s", serverName)
+	}
+	if !cfg.Enabled {
+		return nil, fmt.Errorf("client for server %s is disabled", serverName)
+	}
+	if cfg.Quarantined {
+		return nil, fmt.Errorf("server %s is quarantined", serverName)
+	}
+	if !target.IsConnected() {
+		return nil, nil
+	}
+	return target.CompletePromptArgument(ctx, promptName, arg, cc)
+}

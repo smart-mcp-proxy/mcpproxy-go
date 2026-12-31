@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
+	mptransport "github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
 func disableOAuthForTest(t *testing.T) {
@@ -384,4 +386,108 @@ func TestClient_HandlePromptsListChanged_NilCallbackNoPanic(t *testing.T) {
 
 	c := connectedTestClient(t, testServer.URL, nil)
 	c.handlePromptsListChangedNotification() // must not panic
+}
+
+type fixedCompletions struct{ calls int }
+
+func (f *fixedCompletions) CompletePromptArgument(_ context.Context, name string, arg mcp.CompleteArgument, _ mcp.CompleteContext) (*mcp.Completion, error) {
+	f.calls++
+	return &mcp.Completion{Values: []string{name + ":" + arg.Name + ":" + arg.Value}}, nil
+}
+
+func TestClient_CompletePromptArgument(t *testing.T) {
+	arg := mcp.CompleteArgument{Name: "who", Value: "al"}
+	no := false
+	for name, tc := range map[string]struct {
+		advertise bool
+		expose    *bool
+		want      []string
+		wantErr   bool
+	}{
+		"forwarded":                  {advertise: true, want: []string{"greeting:who:al"}},
+		"no completions capability":  {},
+		"prompts opted out, no call": {advertise: true, expose: &no, wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := &fixedCompletions{}
+			opts := []mcpserver.ServerOption{mcpserver.WithPromptCapabilities(true), mcpserver.WithPromptCompletionProvider(provider)}
+			if tc.advertise {
+				opts = append(opts, mcpserver.WithCompletions())
+			}
+			fixture := servertest.NewTestStreamableHTTPServer(mcpserver.NewMCPServer("up", "0", opts...))
+			defer closeHTTPFixture(fixture)
+			c := connectedTestClient(t, fixture.URL, tc.expose)
+
+			got, err := c.CompletePromptArgument(context.Background(), "greeting", arg, mcp.CompleteContext{})
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.Zero(t, provider.calls)
+				return
+			}
+			require.NoError(t, err)
+			if tc.want == nil {
+				assert.Nil(t, got)
+				return
+			}
+			require.NotNil(t, got)
+			assert.Equal(t, tc.want, got.Values)
+		})
+	}
+}
+
+type hugeCompletions struct{}
+
+func (hugeCompletions) CompletePromptArgument(context.Context, string, mcp.CompleteArgument, mcp.CompleteContext) (*mcp.Completion, error) {
+	return &mcp.Completion{Values: []string{strings.Repeat("x", 2<<20)}}, nil
+}
+
+func completionClient(t *testing.T, provider mcpserver.PromptCompletionProvider) *Client {
+	t.Helper()
+	fixture := servertest.NewTestStreamableHTTPServer(mcpserver.NewMCPServer("up", "0",
+		mcpserver.WithPromptCapabilities(true), mcpserver.WithCompletions(), mcpserver.WithPromptCompletionProvider(provider)))
+	t.Cleanup(func() { closeHTTPFixture(fixture) })
+	return connectedTestClient(t, fixture.URL, nil)
+}
+
+func TestClient_CompletePromptArgument_LimitsTheResponse(t *testing.T) {
+	c := completionClient(t, hugeCompletions{})
+	_, err := c.CompletePromptArgument(context.Background(), "greeting", mcp.CompleteArgument{Name: "who"}, mcp.CompleteContext{})
+	require.ErrorIs(t, err, mptransport.ErrResponseTooLarge)
+}
+
+// On SSE a long tool call holds the request lock. A completion must not wait
+// for it past its own deadline, nor go out after an opt-out made meanwhile.
+func TestClient_CompletePromptArgument_WaitingForSSE(t *testing.T) {
+	provider := &fixedCompletions{}
+	c := completionClient(t, provider)
+	c.mu.Lock()
+	c.transportType = "sse"
+	c.mu.Unlock()
+	arg := mcp.CompleteArgument{Name: "who"}
+
+	c.sseRequestMu.Lock()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 2)
+	go func() {
+		_, err := c.CompletePromptArgument(ctx, "greeting", arg, mcp.CompleteContext{})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(5 * time.Second):
+		t.Error("still waiting for the lock after the deadline")
+	}
+
+	go func() {
+		_, err := c.CompletePromptArgument(context.Background(), "greeting", arg, mcp.CompleteContext{})
+		done <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	no := false
+	c.exposePrompts.Store(&no)
+	c.sseRequestMu.Unlock()
+	require.Error(t, <-done)
+	assert.Zero(t, provider.calls)
 }
