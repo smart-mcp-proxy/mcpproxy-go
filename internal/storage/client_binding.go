@@ -260,6 +260,9 @@ func revokeClientAPIKeyTx(tx *bbolt.Tx, clientID string) (*auth.AgentToken, erro
 	if tok == nil || tok.Kind != auth.KindClient {
 		return nil, nil
 	}
+	if err := noteClientChangeTx(tx, clientID, tok); err != nil {
+		return nil, err
+	}
 	markRevoked(tok, time.Now())
 	tok.PriorProfilePin, tok.PriorProfileMode = "", ""
 	data, err := json.Marshal(tok)
@@ -279,13 +282,21 @@ func revokeClientAPIKeyTx(tx *bbolt.Tx, clientID string) (*auth.AgentToken, erro
 // returned record is nil for a client that had only browser logins.
 // ErrClientCredentialNotFound means the client had nothing at all.
 func (m *Manager) ForgetClient(clientID string) (*auth.AgentToken, error) {
+	revoked, _, err := m.ForgetClientReport(clientID)
+	return revoked, err
+}
+
+// ForgetClientReport is ForgetClient that also returns what its audit line
+// needs (Spec 133). audited is the revoked record, or for a client that had
+// only browser logins a stand-in with its ref and ClientAudit; it is never nil
+// on success.
+func (m *Manager) ForgetClientReport(clientID string) (revoked, audited *auth.AgentToken, err error) {
 	if !auth.ValidClientID(clientID) {
-		return nil, fmt.Errorf("invalid client id %q", clientID)
+		return nil, nil, fmt.Errorf("invalid client id %q", clientID)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var revoked *auth.AgentToken
-	err := m.db.db.Update(func(tx *bbolt.Tx) error {
+	err = m.db.db.Update(func(tx *bbolt.Tx) error {
 		hadLogins, err := clientHasLoginRecordsTx(tx, clientID)
 		if err != nil {
 			return err
@@ -297,13 +308,28 @@ func (m *Manager) ForgetClient(clientID string) (*auth.AgentToken, error) {
 		if revoked == nil && !hadLogins {
 			return ErrClientCredentialNotFound
 		}
-		_, err = forgetClientLoginsTx(tx, clientID)
+		audited = revoked
+		if audited == nil {
+			audited = &auth.AgentToken{
+				Name: auth.ClientTokenName(clientID), Kind: auth.KindClient, ClientID: clientID, Revoked: true,
+			}
+			if err := noteClientChangeTx(tx, clientID, audited); err != nil {
+				return err
+			}
+		}
+		b, err := getOAuthBindingTx(tx, clientID)
+		if err != nil {
+			return err
+		}
+		audited.ClientAudit.BindingDeleted = b != nil
+		audited.ClientAudit.Logins, err = forgetClientLoginsTx(tx, clientID)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return revoked, nil
+	audited.CommittedAt = time.Now().UTC() // after the commit, under m.mu
+	return revoked, audited, nil
 }
 
 // RevokeClient is the client REVOKE: the API-key record (when there is one) is
@@ -312,13 +338,20 @@ func (m *Manager) ForgetClient(clientID string) (*auth.AgentToken, error) {
 // The returned record is nil for a client with only browser logins.
 // ErrClientCredentialNotFound means the client had nothing at all.
 func (m *Manager) RevokeClient(clientID string, now time.Time) (*auth.AgentToken, error) {
+	revoked, _, err := m.RevokeClientReport(clientID, now)
+	return revoked, err
+}
+
+// RevokeClientReport is RevokeClient that also returns the browser logins this
+// transaction revoked, for their audit lines (Spec 133). Logins that were
+// already revoked are not in it.
+func (m *Manager) RevokeClientReport(clientID string, now time.Time) (revoked *auth.AgentToken, logins []RevokedLogin, err error) {
 	if !auth.ValidClientID(clientID) {
-		return nil, fmt.Errorf("invalid client id %q", clientID)
+		return nil, nil, fmt.Errorf("invalid client id %q", clientID)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var revoked *auth.AgentToken
-	err := m.db.db.Update(func(tx *bbolt.Tx) error {
+	err = m.db.db.Update(func(tx *bbolt.Tx) error {
 		hadLogins, err := clientHasLoginRecordsTx(tx, clientID)
 		if err != nil {
 			return err
@@ -340,16 +373,32 @@ func (m *Manager) RevokeClient(clientID string, now time.Time) (*auth.AgentToken
 			return err
 		}
 		for i := range mine {
-			if _, err := revokeGrantTx(tx, &mine[i], OAuthRevokeClientRevoked, now); err != nil {
+			changed, err := revokeGrantTx(tx, &mine[i], OAuthRevokeClientRevoked, now)
+			if err != nil {
 				return err
 			}
+			if !changed {
+				continue
+			}
+			l, err := noteLoginRevokeTx(tx, &mine[i])
+			if err != nil {
+				return err
+			}
+			logins = append(logins, *l)
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return revoked, nil
+	committed := time.Now().UTC() // after the commit, under m.mu
+	if revoked != nil {
+		revoked.CommittedAt = committed
+	}
+	for i := range logins {
+		logins[i].CommittedAt = committed
+	}
+	return revoked, logins, nil
 }
 
 // RevokeClientAPIKey revokes the API-key record only; grants and the OAuth

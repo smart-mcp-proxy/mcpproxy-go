@@ -255,12 +255,15 @@ var ErrOAuthGrantNotFound = errors.New("browser login not found")
 // request. It reports whether the login changed (an already revoked login is
 // not an error).
 func (s *OAuthLoginService) RevokeGrant(ctx context.Context, clientID, grantID string) (bool, error) {
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.revokeGrantLocked(ctx, clientID, grantID)
+	return s.revokeGrantLocked(ctx, clientID, grantID, &out)
 }
 
-func (s *OAuthLoginService) revokeGrantLocked(ctx context.Context, clientID, grantID string) (bool, error) {
+func (s *OAuthLoginService) revokeGrantLocked(ctx context.Context, clientID, grantID string, out *adminOutbox) (bool, error) {
 	g, err := s.store.GetOAuthGrant(grantID)
 	if err != nil || g == nil || g.Client != clientID {
 		if err != nil && !errors.Is(err, storage.ErrOAuthGrantNotFound) {
@@ -268,16 +271,17 @@ func (s *OAuthLoginService) revokeGrantLocked(ctx context.Context, clientID, gra
 		}
 		return false, ErrOAuthGrantNotFound
 	}
-	changed, err := s.store.RevokeOAuthGrant(grantID, storage.OAuthRevokeAdmin, s.now().UTC())
+	revoked, err := s.store.RevokeOAuthGrantReport(grantID, storage.OAuthRevokeAdmin, s.now().UTC())
 	if err != nil {
 		if errors.Is(err, storage.ErrOAuthGrantNotFound) {
 			return false, ErrOAuthGrantNotFound
 		}
 		return false, err
 	}
-	if !changed {
+	if revoked == nil {
 		return false, nil
 	}
+	recordLoginRevoke(out, revoked)
 	actor, _ := RequestActor(ctx)
 	if actor.Surface == "" {
 		actor.Surface = profile.SurfaceAPI
