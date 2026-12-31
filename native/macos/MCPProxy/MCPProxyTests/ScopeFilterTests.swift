@@ -78,6 +78,7 @@ final class ScopeFilterTests: XCTestCase {
         XCTAssertEqual(items(r)["type"], ["tool_call,internal_tool_call,policy_decision"])
         XCTAssertEqual(items(r)["client"], ["cursor"])
         XCTAssertEqual(items(r)["status"], ["blocked"])
+        XCTAssertEqual(items(r)["attempts"], ["true"])
 
         // The same selection for any other status, and none on the other views.
         f.status = "success"
