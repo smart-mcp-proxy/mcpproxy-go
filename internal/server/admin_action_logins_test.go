@@ -196,28 +196,6 @@ func TestAdminActionDoors_LoginDecisions(t *testing.T) {
 	l, _ = one("login.cancel", s.request)
 	require.Equal(t, "req-x2", l["request_id"])
 
-	// An exchanged code is no longer an approval that can be cancelled.
-	s = beginSignIn(t, e, reg, "/mcp/oauth")
-	code = approve(s, "", newClient("box-c"))
-	one("login.approve", s.request)
-	require.Equal(t, http.StatusOK, s.exchangeStatus(t, e, code))
-	require.Empty(t, e.adminLines(&seen), "login.issue is still pending in the registry")
-
-	// Forgetting that client while a second sign-in is approved.
-	s = beginSignIn(t, e, reg, "/mcp/oauth/box-c")
-	approve(s, "", map[string]any{"binding_revision": revision("box-c")})
-	_, target = one("login.approve", s.request)
-	status, raw = e.rest(http.MethodDelete, "/api/v1/clients/box-c", "req-f1", nil)
-	require.Less(t, status, 300, string(raw))
-	lines = e.adminLines(&seen)
-	require.Len(t, lines, 2)
-	require.Equal(t, "login.cancel", lines[0]["action"])
-	require.Equal(t, target, lines[0]["target"])
-	require.Equal(t, "client.forget", lines[1]["action"])
-	require.Equal(t, target["client_ref"], lines[1]["target"].(map[string]interface{})["ref"])
-	require.Equal(t, "req-f1", lines[0]["request_id"])
-	require.Equal(t, "req-f1", lines[1]["request_id"])
-
 	// Forgetting a client that has nothing stored: refused, and the cancelled
 	// approval is the only change.
 	s = beginSignIn(t, e, reg, "/mcp/oauth")
@@ -246,4 +224,27 @@ func TestAdminActionDoors_LoginDecisions(t *testing.T) {
 	require.Less(t, status, 300, string(raw))
 	l, _ = one("login.cancel", s.request)
 	require.Equal(t, "req-c1", l["request_id"])
+
+	// An exchanged code is no longer an approval that can be cancelled.
+	s = beginSignIn(t, e, reg, "/mcp/oauth")
+	code = approve(s, "", newClient("box-c"))
+	one("login.approve", s.request)
+	require.Equal(t, http.StatusOK, s.exchangeStatus(t, e, code))
+	require.Empty(t, e.adminLines(&seen), "login.issue is still pending in the registry")
+
+	// Forgetting that client while a second sign-in is approved. Last: it also
+	// deletes the registration.
+	s = beginSignIn(t, e, reg, "/mcp/oauth/box-c")
+	approve(s, "", map[string]any{"binding_revision": revision("box-c")})
+	_, target = one("login.approve", s.request)
+	status, raw = e.rest(http.MethodDelete, "/api/v1/clients/box-c", "req-f1", nil)
+	require.Less(t, status, 300, string(raw))
+	lines = e.adminLines(&seen)
+	require.Len(t, lines, 2)
+	require.Equal(t, "login.cancel", lines[0]["action"])
+	require.Equal(t, target, lines[0]["target"])
+	require.Equal(t, "client.forget", lines[1]["action"])
+	require.Equal(t, target["client_ref"], lines[1]["target"].(map[string]interface{})["ref"])
+	require.Equal(t, "req-f1", lines[0]["request_id"])
+	require.Equal(t, "req-f1", lines[1]["request_id"])
 }
