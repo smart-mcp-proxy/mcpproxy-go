@@ -85,6 +85,7 @@ func TestAdminActionDoors_ClientBind(t *testing.T) {
 	require.Len(t, lines, 1)
 	require.Equal(t, "client.bind", lines[0]["action"])
 	require.Equal(t, true, lines[0]["target"].(map[string]interface{})["name_withheld"])
+	webRef := lines[0]["target"].(map[string]interface{})["ref"]
 	code, body = e.rest(http.MethodPost, "/api/v1/clients", "", map[string]any{"id": "webonly", "profile": ""})
 	require.Less(t, code, 300, string(body))
 	lines = e.adminLines(&seen)
@@ -92,4 +93,5 @@ func TestAdminActionDoors_ClientBind(t *testing.T) {
 	require.Equal(t, "client.create", lines[0]["action"])
 	require.Equal(t, "client.bind", lines[1]["action"])
 	require.Equal(t, lines[0]["target"], lines[1]["target"])
+	require.Equal(t, webRef, lines[1]["target"].(map[string]interface{})["ref"])
 }

@@ -227,8 +227,13 @@ func (m *Manager) MintClientCredentialWith(clientID, rawToken string, hmacKey []
 			return obErr
 		}
 		if ob != nil {
-			// The logins already use this binding, and the mint rewrites it.
-			facts.PinChanged, facts.ModeChanged = ob.ProfilePin != pin, ob.ProfileMode != mode
+			// The logins already use a binding, and the mint rewrites it. The
+			// key record's copy wins, as everywhere on the request path.
+			prevPin, prevMode := ob.ProfilePin, ob.ProfileMode
+			if existing != nil {
+				prevPin, prevMode = existing.ProfilePin, existing.ProfileMode
+			}
+			facts.PinChanged, facts.ModeChanged = prevPin != pin, prevMode != mode
 		}
 		if existing == nil && ob != nil {
 			// A client with only browser logins: snapshot its binding so an
