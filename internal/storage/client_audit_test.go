@@ -138,3 +138,40 @@ func TestClientAudit_TokenNameDoors(t *testing.T) {
 	require.Equal(t, first.AuditRef, deleted.AuditRef)
 	require.True(t, deleted.ClientAudit.IDExplicit)
 }
+
+// A client revoke reports only the logins it revoked itself, with or without
+// an API key, all under the client's one ref.
+func TestRevokeClientReport_NamesTheLoginsItRevoked(t *testing.T) {
+	m, cleanup := setupTestStorageForAgentTokens(t)
+	defer cleanup()
+	twoLoginClient(t, m)
+	now := time.Now().UTC()
+	commitNew(t, m, "reg-x", "grant-x", "two-live", "", auth.ProfileModeSwitchable, now)
+	rev, err := m.ClientBindingRevision("two-live")
+	require.NoError(t, err)
+	require.NoError(t, m.CreateOAuthRegistration(newTestReg("reg-y", now)))
+	_, err = m.CommitOAuthLogin(CommitLoginInput{
+		Grant: newTestGrant("grant-y", "reg-y", "two-live", now), Client: "two-live", ExpectedBindingRevision: rev, Now: now,
+	})
+	require.NoError(t, err)
+
+	first, err := m.RevokeOAuthGrantReport("grant-cursor", OAuthRevokeAdmin, now)
+	require.NoError(t, err)
+	require.False(t, first.CommittedAt.IsZero())
+	again, err := m.RevokeOAuthGrantReport("grant-cursor", OAuthRevokeAdmin, now)
+	require.NoError(t, err)
+	require.Nil(t, again)
+
+	key, logins, err := m.RevokeClientReport("cursor", now)
+	require.NoError(t, err)
+	require.Len(t, logins, 1, "grant-cursor was revoked before")
+	require.Equal(t, "grant-cursor-2", logins[0].GrantID)
+	require.Equal(t, first.ClientRef, logins[0].ClientRef)
+	require.Equal(t, key.AuditRef, logins[0].ClientRef)
+
+	key, logins, err = m.RevokeClientReport("two-live", now)
+	require.NoError(t, err)
+	require.Nil(t, key)
+	require.Len(t, logins, 2)
+	require.Equal(t, logins[0].ClientRef, logins[1].ClientRef)
+}

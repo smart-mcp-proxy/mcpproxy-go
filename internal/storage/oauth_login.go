@@ -874,12 +874,27 @@ func (m *Manager) RotateOAuthRefresh(grantID, presentedSecretHash, newRefreshHas
 // RevokeOAuthGrant revokes one grant. It reports whether the grant changed
 // (an already revoked grant is not an error and keeps its first reason).
 func (m *Manager) RevokeOAuthGrant(id, reason string, now time.Time) (bool, error) {
-	l, err := m.RevokeOAuthGrantReport(id, reason, now)
-	return l != nil, err
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	changed := false
+	err := m.db.db.Update(func(tx *bbolt.Tx) error {
+		g, err := getOAuthGrantTx(tx, id)
+		if err != nil {
+			return err
+		}
+		if g == nil {
+			return ErrOAuthGrantNotFound
+		}
+		changed, err = revokeGrantTx(tx, g, reason, now)
+		return err
+	})
+	return changed, err
 }
 
 // RevokeOAuthGrantReport is RevokeOAuthGrant that also returns what the audit
-// line needs (Spec 133); nil when the grant was already revoked.
+// line needs (Spec 133); nil when the grant was already revoked. The replay
+// revoke of the public token endpoint does not use it, so it never depends on
+// audit data.
 func (m *Manager) RevokeOAuthGrantReport(id, reason string, now time.Time) (*RevokedLogin, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
