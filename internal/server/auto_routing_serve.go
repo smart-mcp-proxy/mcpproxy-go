@@ -204,14 +204,14 @@ func (p *MCPProxyServer) refreshAutoDirectBuiltins() {
 // defaultMCPTransport serves /mcp: fixed, or the session's own rung under auto.
 func (s *Server) defaultMCPTransport(fixed *mcpserver.StreamableHTTPServer) http.Handler {
 	if s.mcpProxy == nil || s.mcpProxy.autoRouting == nil {
-		return s.idleSessions.guard(fixed, fixed, nil)
+		return s.idleSessions.guard(fixed, s.withResourceSubscriptions(fixed), nil)
 	}
 	r := s.mcpProxy.autoRouting
 	r.p.telemetryRegistry().ServeAutoRouting(r.telemetryState)
 	lanes := map[autoroute.Rung]http.Handler{}
 	for rung, srv := range r.surfaces {
 		transport := mcpserver.NewStreamableHTTPServer(srv, clientFacingStreamableOptions(s.liveConfig)...)
-		lanes[rung] = s.idleSessions.guard(transport, transport, r.unbind)
+		lanes[rung] = s.idleSessions.guard(transport, s.withResourceSubscriptions(transport), r.unbind)
 	}
 	return &autoEndpoint{router: r, lanes: lanes}
 }

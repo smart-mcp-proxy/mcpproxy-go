@@ -947,7 +947,8 @@ func (a *resourceAggregation) allEntries() ([]mcp.Resource, []mcp.ResourceTempla
 	return rs, ts
 }
 
-// announceResourcesListChanged sets resources.listChanged in an initialize
+// announceResourcesListChanged sets resources.listChanged, and subscribe where
+// subscriptions are answered (mcp_resources_subs_http.go), in an initialize
 // answer of an instance that has served this feature's resources (FR-026),
 // also after a hot off. mcp-go builds the capabilities afresh for every
 // answer, so this changes nothing the SDK acts on: its own flag stays off
@@ -962,5 +963,6 @@ func (p *MCPProxyServer) announceResourcesListChanged(ctx context.Context, resul
 	// feature comes back.
 	if p.resourceEverExposed(mcpserver.ServerFromContext(ctx)) {
 		result.Capabilities.Resources.ListChanged = true
+		result.Capabilities.Resources.Subscribe = resourceSubscriptionsServed(ctx)
 	}
 }

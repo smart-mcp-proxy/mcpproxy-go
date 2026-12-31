@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -97,14 +98,23 @@ type nativeSkillsRequest struct {
 	raw []byte // the whole body, as received
 }
 
-// parseNativeSkillsRequest returns the request when body is one JSON-RPC
-// request (not a notification, not a batch) for one of the three methods.
+func isNativeSkillsMethod(method string) bool {
+	switch method {
+	case nativeMethodList, nativeMethodGet, nativeMethodRead:
+		return true
+	default:
+		return false
+	}
+}
+
+// parseGatedRequest returns the request when body is one JSON-RPC
+// request (not a notification, not a batch) for a method wanted accepts.
 // A body that repeats a member at the top level or directly in params is
 // left to the transport: the SDK decodes repeats into struct fields (merging
 // a repeated "params", stopping at a malformed "_meta" even when a later one
 // is valid), while a raw read keeps only the last, so the two could disagree
 // on the request's protocol era or params.
-func parseNativeSkillsRequest(body []byte) (*nativeSkillsRequest, bool) {
+func parseGatedRequest(body []byte, wanted func(method string) bool) (*nativeSkillsRequest, bool) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' || hasRepeatedTopLevelMember(trimmed) {
 		return nil, false
@@ -113,9 +123,7 @@ func parseNativeSkillsRequest(body []byte) (*nativeSkillsRequest, bool) {
 	if err := json.Unmarshal(trimmed, &req); err != nil {
 		return nil, false
 	}
-	switch req.Method {
-	case nativeMethodList, nativeMethodGet, nativeMethodRead:
-	default:
+	if !wanted(req.Method) {
 		return nil, false
 	}
 	if id := bytes.TrimSpace(req.ID); len(id) == 0 || bytes.Equal(id, []byte("null")) {
@@ -220,7 +228,7 @@ func probeBody(body []byte, method mcp.MCPMethod) ([]byte, error) {
 		return nil, err
 	}
 	// Members are matched as encoding/json matches them (no name repeats,
-	// case-insensitively: parseNativeSkillsRequest refused any repeat).
+	// case-insensitively: parseGatedRequest refused any repeat).
 	var params json.RawMessage
 	for k, raw := range obj {
 		switch {
@@ -258,6 +266,49 @@ func newBufferedResponse() *bufferedResponse {
 	return &bufferedResponse{header: http.Header{}}
 }
 
+// Flush makes the transport treat the probe as a stream. Without it the
+// notifications queued on the session, which the transport hands to whichever
+// request comes next, would be thrown away (deliverQueued passes them on).
+func (b *bufferedResponse) Flush() {}
+
+// split separates an event-stream answer into the events ahead of the answer
+// and the answer itself; a plain answer has no events.
+func (b *bufferedResponse) split() (events, answer []byte) {
+	body := b.body.Bytes()
+	if !strings.HasPrefix(b.header.Get("Content-Type"), "text/event-stream") {
+		return nil, body
+	}
+	last := bytes.TrimRight(body, "\n")
+	start := 0
+	if i := bytes.LastIndex(last, []byte("\n\n")); i >= 0 {
+		start = i + 2
+	}
+	for _, line := range bytes.Split(last[start:], []byte("\n")) {
+		if data, ok := bytes.CutPrefix(line, []byte("data: ")); ok {
+			answer = data
+		}
+	}
+	return body[:start], answer
+}
+
+// deliverQueued sends the notifications the probe took off the session at
+// once, on an event stream, and returns the writer for the answer that follows
+// them, with a function that ends it. Without any, the answer is w's own.
+func (b *bufferedResponse) deliverQueued(w http.ResponseWriter) (http.ResponseWriter, func()) {
+	events, _ := b.split()
+	if len(events) == 0 {
+		return w, func() {}
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(events)
+	_ = http.NewResponseController(w).Flush()
+	answer := newBufferedResponse()
+	return answer, func() {
+		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", bytes.TrimSpace(answer.body.Bytes()))
+	}
+}
+
 func (b *bufferedResponse) Header() http.Header { return b.header }
 func (b *bufferedResponse) Write(p []byte) (int, error) {
 	if b.status == 0 {
@@ -281,7 +332,8 @@ func (b *bufferedResponse) accepted() bool {
 		Result json.RawMessage `json:"result"`
 		Error  json.RawMessage `json:"error"`
 	}
-	if err := json.Unmarshal(b.body.Bytes(), &msg); err != nil {
+	_, answer := b.split()
+	if err := json.Unmarshal(answer, &msg); err != nil {
 		return false
 	}
 	return len(msg.Result) > 0 && len(msg.Error) == 0
@@ -296,7 +348,8 @@ func (b *bufferedResponse) refusedWith(code int, message string) bool {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if err := json.Unmarshal(b.body.Bytes(), &msg); err != nil || msg.Error == nil {
+	_, answer := b.split()
+	if err := json.Unmarshal(answer, &msg); err != nil || msg.Error == nil {
 		return false
 	}
 	return msg.Error.Code == code && msg.Error.Message == message
@@ -453,6 +506,12 @@ func writeNativeHeaderMismatch(w http.ResponseWriter, id json.RawMessage, err er
 // then the standard headers against the original method).
 func nativeProbeGate(next http.Handler, claims func(*nativeSkillsRequest) bool,
 	answer func(http.ResponseWriter, *http.Request, *nativeSkillsRequest)) http.Handler {
+	return probeGate(next, isNativeSkillsMethod, claims, answer)
+}
+
+// probeGate is nativeProbeGate for the methods wanted says.
+func probeGate(next http.Handler, wanted func(method string) bool, claims func(*nativeSkillsRequest) bool,
+	answer func(http.ResponseWriter, *http.Request, *nativeSkillsRequest)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.Body == nil {
 			next.ServeHTTP(w, r)
@@ -466,7 +525,7 @@ func nativeProbeGate(next http.Handler, claims func(*nativeSkillsRequest) bool,
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		req, ok := parseNativeSkillsRequest(body)
+		req, ok := parseGatedRequest(body, wanted)
 		if !ok || !claims(req) {
 			next.ServeHTTP(w, r)
 			return
@@ -525,7 +584,9 @@ func nativeProbeGate(next http.Handler, claims func(*nativeSkillsRequest) bool,
 			writeNativeHeaderMismatch(w, req.ID, headerErr)
 			return
 		}
-		answer(w, r, req)
+		aw, done := rec.deliverQueued(w)
+		answer(aw, r, req)
+		done()
 	})
 }
 

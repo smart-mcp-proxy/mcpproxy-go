@@ -55,7 +55,8 @@ func addFixtureResource(env *resourceTestEnv, server, uri string) {
 }
 
 // Spec 139 FR-026: the capability says listChanged (mcpproxy sends it
-// itself), and still no subscribe until PR-3.
+// itself). Without an endpoint that answers subscriptions in front of it
+// (stdio), subscribe is not announced.
 func TestResources_AdvertisesListChanged(t *testing.T) {
 	env := newResourceTestEnv(t, nil, "alpha")
 	for _, srv := range env.proxy.routingModeServers() {

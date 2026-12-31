@@ -86,6 +86,28 @@ Only a client that has listed resources or templates is told, and only when what
 
 For a streamable HTTP upstream to deliver its notifications, MCPProxy keeps its notification stream (`GET`) open when the server announces `resources.listChanged` or `resources.subscribe`, also with the feature off, so switching the feature on needs no reconnect.
 
+## Subscriptions
+
+A client can subscribe to one resource and be told when it changes (`resources/subscribe`, `resources/unsubscribe`, `notifications/resources/updated`). The client uses the address it lists: the `mcpproxy://upstream/…` form, or the original URI on `/mcp/s/<server>`. MCPProxy announces `resources.subscribe` while the feature is on.
+
+**Who may subscribe.** Exactly the callers who may read that resource. A subscription passes the same checks as a read, and a refusal gives the same "not found" answer. The server must also announce `resources.subscribe` itself; otherwise the request is refused as not supported.
+
+**When an update arrives.** The checks run again for each subscriber before it is told, with its credential validated afresh. A client that may no longer read the resource is unsubscribed and told nothing.
+
+**One session, one credential.** While the feature is on, a session belongs to the credential that initialized it. A request that names the session under another credential gets `404 Session not found`, because the session's stream carries its owner's resource addresses. A client whose key changed initializes again.
+
+**When a subscription ends.**
+
+- The client unsubscribes, or its session ends. A closed notification stream does not end the session: the client can open it again. A session with no requests for 30 minutes ends, and its subscriptions with it, even while its stream is open.
+- The server is quarantined, disabled, removed or opted out, or the feature is switched off.
+- The credential is revoked or loses reach. The client is told nothing from that moment; the subscription itself is removed at the next update or within 30 seconds.
+
+**When the server reconnects.** Subscriptions are kept. MCPProxy lists the server's resources again, repeats the checks for each subscriber, and then subscribes on the new connection. Updates the server would have sent in between are lost, so a client that must not miss a change should read the resource again after a `list_changed` or after a gap.
+
+All clients share one upstream subscription per resource. A session can hold up to 256 subscriptions, and an address can be up to 8 KiB long.
+
+Subscriptions are not available over stdio (`mcpproxy serve` used directly as a stdio server) or on the remote MCP address; neither announces them. A client signed in with a server-edition user session cannot subscribe, because its credential cannot be checked again later.
+
 ## Activity log
 
 Every read records one `resource_read` row with the server, the upstream URI, the address the client used, the outcome, the duration, the content size, the number of items and their MIME types:
@@ -98,5 +120,5 @@ A read blocked by the output policy also records a `policy_decision` row with th
 
 ## Not yet
 
-- Subscriptions (`resources/subscribe`, `notifications/resources/updated`).
+- Subscriptions in the `2026-07-28` protocol era (`subscriptions/listen`). MCPProxy's MCP endpoints do not accept that era yet.
 - Rewriting resource links inside tool results.
