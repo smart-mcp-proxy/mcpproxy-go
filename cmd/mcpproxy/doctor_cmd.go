@@ -105,7 +105,7 @@ func runDoctor(cmd *cobra.Command, _ []string) error {
 		if !errors.As(err, &pkgErr) { // that one is self-explanatory; printed once by main
 			fmt.Fprintf(os.Stderr, "Error loading configuration: %v\n", err)
 		}
-		return err
+		return reportUnusableConfig(err)
 	}
 	if w := differentInstanceWarning(doctorConfigPath, os.Args[1:]); w != "" {
 		fmt.Fprintln(os.Stderr, w)
@@ -160,12 +160,39 @@ func reportNoDiagnostics(daemon daemonDiscovery, cfg *config.Config, invalid err
 		}
 		err = fmt.Errorf("doctor requires running daemon. Start with: mcpproxy serve%s", configured)
 	}
-	if doctorOutput != "json" && doctorOutput != "yaml" {
+	if !doctorMachineOutput() {
 		if text, ok := out["config_error"]; ok {
 			fmt.Fprintf(os.Stderr, "Configuration file: %s\n", text)
 		}
 		return err
 	}
+	return printDoctorFailure(out, err)
+}
+
+// reportUnusableConfig is doctor when the configuration cannot be used and no
+// daemon runs that could answer instead.
+func reportUnusableConfig(err error) error {
+	if !doctorMachineOutput() {
+		return err
+	}
+	// The address says where a daemon was looked for, and holds the key an
+	// error may quote. Without one, whether a daemon runs is not known.
+	address := daemonAddressOf(doctorConfigPath)
+	out := map[string]interface{}{}
+	if address != nil {
+		out["state"] = "Not running"
+	} else {
+		address = &config.Config{}
+	}
+	out["config_error"] = redactConfigError(err, address)
+	return printDoctorFailure(out, err)
+}
+
+func doctorMachineOutput() bool { return doctorOutput == "json" || doctorOutput == "yaml" }
+
+// printDoctorFailure prints out in the machine-readable format asked for and
+// returns err, the failure it describes.
+func printDoctorFailure(out map[string]interface{}, err error) error {
 	formatter, formatErr := clioutput.NewFormatter(doctorOutput)
 	if formatErr != nil {
 		return formatErr
@@ -196,7 +223,15 @@ func runDoctorClientMode(ctx context.Context, client *cliclient.Client, logger *
 	// Call GET /api/v1/diagnostics
 	diag, err := client.GetDiagnostics(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to get diagnostics from daemon: %w", err)
+		err = fmt.Errorf("failed to get diagnostics from daemon: %w", err)
+		if !doctorMachineOutput() {
+			return err
+		}
+		out := map[string]interface{}{"state": "Running", "error": redactDoctorString(err.Error())}
+		if invalidConfig != nil {
+			out["config_error"] = redactDoctorString(invalidConfig.Error())
+		}
+		return printDoctorFailure(out, err)
 	}
 
 	// Spec 109 FR-004: doctor's first section is the one needs-attention list
@@ -275,7 +310,8 @@ type doctorLiveState struct {
 }
 
 func (l doctorLiveState) warns() bool {
-	return l.ConfigError != "" || (l.AutoRouting != nil && len(l.AutoRouting.Warnings) > 0)
+	return l.ConfigError != "" ||
+		(l.AutoRouting != nil && (len(l.AutoRouting.Warnings) > 0 || l.AutoRouting.Message == msgUnreadable))
 }
 
 func (l doctorLiveState) print() {

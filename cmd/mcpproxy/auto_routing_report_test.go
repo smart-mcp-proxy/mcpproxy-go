@@ -32,6 +32,7 @@ type routingDaemon struct {
 	routing string // the raw answer of GET /api/v1/routing; "" fails with 500
 	status  int    // of every answer, 0 = by the key
 	foreign bool   // no request id: another program on the port
+	noDiag  bool   // GET /api/v1/diagnostics fails with 500
 }
 
 func autoAnswer(t *testing.T, s *autoroute.Status) string {
@@ -70,6 +71,11 @@ func (d routingDaemon) start(t *testing.T, key, extra string) (configPath string
 			}
 			_, _ = w.Write([]byte(d.routing))
 		case "/api/v1/diagnostics":
+			if d.noDiag {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("broken near " + routingTestKey))
+				return
+			}
 			_, _ = w.Write([]byte(`{"success":true,"data":{"total_issues":0}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -285,6 +291,47 @@ func TestAutoRouting_DoctorAnswersInJSONWithoutADaemon(t *testing.T) {
 }
 
 // The key goes to the daemon, not to a host the answer redirects to.
+// The same when the daemon runs but cannot give its diagnostics, and when the
+// file cannot be used and no daemon runs.
+func TestDoctor_AnswersInMachineFormatsWhenItFails(t *testing.T) {
+	parse := map[string]func(*testing.T, string) map[string]any{
+		"json": parseObject,
+		"yaml": func(t *testing.T, out string) map[string]any {
+			t.Helper()
+			var parsed map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(out), &parsed), out)
+			return parsed
+		},
+	}
+	for format, read := range parse {
+		t.Run(format, func(t *testing.T) {
+			routingDaemon{mode: "direct", noDiag: true}.start(t, routingTestKey, "")
+			out, msg, code := runDoctorCLI(t, format)
+			got := read(t, out)
+			assert.Equal(t, "Running", got["state"])
+			assert.Contains(t, got["error"], "failed to get diagnostics from daemon")
+			assert.NotContains(t, out, routingTestKey)
+			assert.Contains(t, msg, "failed to get diagnostics from daemon")
+			assert.Equal(t, ExitCodeGeneralError, code)
+
+			writeRoutingConfig(t, "127.0.0.1:1", routingTestKey, `,"context_budget_tokens":-5`)
+			out, _, code = runDoctorCLI(t, format)
+			got = read(t, out)
+			assert.Equal(t, "Not running", got["state"])
+			assert.Contains(t, got["config_error"], "context_budget_tokens")
+			assert.Equal(t, ExitCodeConfigError, code)
+
+			path := writeRoutingConfig(t, "127.0.0.1:1", routingTestKey, "")
+			require.NoError(t, os.WriteFile(path, []byte(`{"listen": oops`), 0o600))
+			out, _, code = runDoctorCLI(t, format)
+			got = read(t, out)
+			assert.NotEmpty(t, got["config_error"])
+			assert.NotContains(t, got, "state", "nothing says where the daemon would be")
+			assert.Equal(t, ExitCodeConfigError, code)
+		})
+	}
+}
+
 func TestCLIClient_KeepsTheKeyFromAnotherHost(t *testing.T) {
 	leaked := make(chan string, 8)
 	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -313,6 +360,7 @@ func TestAutoRouting_AnUnreadableDecisionIsNoMissingDaemon(t *testing.T) {
 			assert.Equal(t, ExitCodeGeneralError, code)
 			out, _, code = runDoctorCLI(t, "pretty")
 			assert.Contains(t, out, msgUnreadable)
+			assert.NotContains(t, out, "All systems operational")
 			assert.Equal(t, ExitCodeGeneralError, code)
 		})
 	}
