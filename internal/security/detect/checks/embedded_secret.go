@@ -378,6 +378,8 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		return nil
 	}
 
+	secrets := secretValues(patternList, tool, secretMatches)
+
 	// The verdict above is decided over the whole text, exactly as before; the
 	// field lookup below only says WHERE the winning match is (#2197).
 	masked := secretCategoryMasked(bestCategory)
@@ -396,7 +398,7 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		// A credential that is also part of the field's PATH (a property named
 		// after it) would leak through the path and the message; name no field
 		// for it (Sol r1 A2).
-		if pathLeaksSecret(patternList, secretMatches, f.Path, evidence, masked) {
+		if pathLeaksSecret(patternList, secretMatches, f.Path, evidence, masked) || pathNamesSecret(patternList, secrets, f.Path) {
 			where = "A schema field"
 		} else {
 			where = "Description"
@@ -415,7 +417,6 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 	if masked {
 		evidence = maskSecret(evidence)
 	}
-	secrets := secretValues(patternList, tool, secretMatches)
 	spans = append(spans, c.otherSecretSpans(patternList, tool, secrets, spans)...)
 
 	return []detect.Signal{{
@@ -430,9 +431,12 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 	}}
 }
 
+// connectionString matches a credential URL such as postgres://user:pass@host.
+var connectionString = regexp.MustCompile(`^["'` + "`" + `\s]*[A-Za-z][A-Za-z0-9+.\-]*://`)
+
 // minLabelledValue is the shortest value of a labelled credential that is
 // looked for on its own; a shorter one would mask ordinary words.
-const minLabelledValue = 6
+const minLabelledValue = 4
 
 // secretValues lists every credential in the metadata: the
 // matches in the raw text, those a matcher finds in one decoded field, and
@@ -449,8 +453,8 @@ func secretValues(patternList []*patterns.Pattern, tool detect.ToolView, rawMatc
 	}
 	addMatch := func(m string) {
 		add(m)
-		if strings.Contains(m, "://") {
-			return // a connection string: its parts are not the credential
+		if connectionString.MatchString(m) {
+			return // its parts are not the credential
 		}
 		if i := strings.IndexAny(m, "=: \t"); i >= 0 {
 			if v := strings.Trim(m[i:], matchTrimCutset+"=:"); len(v) >= minLabelledValue {
@@ -493,6 +497,11 @@ func (c *EmbeddedSecret) otherSecretSpans(patternList []*patterns.Pattern, tool 
 		ranges := detect.SecretRanges(text, secrets)
 		if len(ranges) == 0 || pathNamesSecret(patternList, secrets, f.Path) {
 			continue
+		}
+		// Only the first MaxSpansPerFinding spans are shown. The rest become one
+		// mask, so a text full of credentials costs no more to locate.
+		if n := detect.MaxSpansPerFinding; len(ranges) > n {
+			ranges = append(ranges[:n:n], [2]int{ranges[n][0], ranges[len(ranges)-1][1]})
 		}
 		for _, r := range ranges {
 			for _, sp := range detect.MaskedFieldSpan(c.ID(), detect.TierSoft, tool, f, r[0], r[1]) {

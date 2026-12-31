@@ -102,6 +102,7 @@ func TestFindingMasksCredentialVariants(t *testing.T) {
 		"joined copy":  {"DB_PASSWORD=" + one + " DB_PASSWORD=" + two + " and abcdefghijk7mnopqrst here", "abcdefghijk7mnopqrst here", "opqrst"},
 		"lower case":   {"key " + aws + " also " + strings.ToLower(aws) + " here", "also " + strings.ToLower(aws) + " here", strings.ToLower(aws)},
 		"past 64 KiB":  {strings.Repeat("a b ", 20000) + "use " + gh + " now", "use " + gh + " now", gh},
+		"short value":  {"DB_PASSWORD=Blue! then say Blue! aloud", "say Blue! aloud", "Blue!"},
 		"cut to seven": {short, short, gh[:7]},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -119,13 +120,38 @@ func TestFindingMasksCredentialVariants(t *testing.T) {
 // A property named after a credential is never published as a span path.
 func TestEmbeddedSecret_OtherSpansDoNotLeakThroughThePath(t *testing.T) {
 	aws := "AKIA" + "Q3EGRL7VNPZ2XK8M"
-	tool := detect.ToolView{Server: "s", Name: "t", Description: "Uses " + aws + ".",
-		InputSchema: json.RawMessage(`{"properties":{"p":{"description":"DB_PASSWORD=\u0042luemoon42"},"Bluemoon42":{"description":"` + aws + `"}}}`)}
+	for _, desc := range []string{"Uses " + aws + ".", "no credential here"} {
+		assertPathHidden(t, detect.ToolView{Server: "s", Name: "t", Description: desc, InputSchema: json.RawMessage(`{"properties":{"p":{"description":"DB_PASSWORD=\u0042luemoon42"},"Bluemoon42":{"description":"` + aws + `"}}}`)})
+	}
+}
+
+func assertPathHidden(t *testing.T, tool detect.ToolView) {
+	t.Helper()
 	b, err := json.Marshal((&EmbeddedSecret{}).Inspect(tool, detect.RegistryView{}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(b), "Bluemoon42") {
 		t.Errorf("a span path carries the password: %s", b)
+	}
+}
+
+// A text full of one credential is masked everywhere without a span each.
+func TestEmbeddedSecret_ManyCopiesStayBounded(t *testing.T) {
+	aws := "AKIA" + "Q3EGRL7VNPZ2XK8M"
+	desc := strings.Repeat(aws+" ", 5000)
+	sigs := (&EmbeddedSecret{}).Inspect(detect.ToolView{Server: "s", Name: "t", Description: desc}, detect.RegistryView{})
+	if len(sigs) != 1 {
+		t.Fatalf("want one signal, got %d", len(sigs))
+	}
+	if n := len(sigs[0].Spans); n > detect.MaxSpansPerFinding+2 {
+		t.Errorf("%d spans", n)
+	}
+	last := 0
+	for _, sp := range sigs[0].Spans {
+		last = max(last, sp.End)
+	}
+	if last != len(desc)-1 {
+		t.Errorf("masked up to %d of %d", last, len(desc)-1)
 	}
 }
