@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -497,6 +498,45 @@ func TestImport_KeepsCwdOfAutoDetectedFile(t *testing.T) {
 				return
 			}
 			t.Fatalf("server local was not imported: %+v", result.Failed)
+		})
+	}
+}
+
+// A relative cwd means "relative to the project the file came from", which the
+// importer does not know. Saved as is, it is resolved against whatever
+// directory the core starts in, and a directory missing there fails the whole
+// configuration at load. So it is left out, with a warning that names it.
+func TestImport_LeavesOutARelativeCwd(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		hint    *ImportOptions
+	}{
+		{name: "auto_detected", content: `{"mcpServers": {"local": {"command": "python", "cwd": "./backend"}}}`},
+		{name: "cursor", content: `{"mcpServers": {"local": {"command": "python", "cwd": "backend"}}}`, hint: &ImportOptions{FormatHint: FormatCursor}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := Import([]byte(tt.content), tt.hint)
+			if err != nil {
+				t.Fatalf("Import() error = %v", err)
+			}
+			if len(result.Imported) != 1 {
+				t.Fatalf("imported %d servers, want 1 (failed: %+v)", len(result.Imported), result.Failed)
+			}
+			s := result.Imported[0]
+			if s.Server.WorkingDir != "" {
+				t.Errorf("WorkingDir = %q, want it left out", s.Server.WorkingDir)
+			}
+			found := false
+			for _, w := range s.Warnings {
+				if strings.Contains(w, "backend") && strings.Contains(w, "working_dir") {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("no warning names the relative cwd: %v", s.Warnings)
+			}
 		})
 	}
 }
