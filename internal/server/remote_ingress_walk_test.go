@@ -43,6 +43,8 @@ func newRemoteDaemon(t *testing.T, remoteOn bool) *remoteDaemon {
 	env := NewTestEnvironmentWithOptions(t, TestEnvironmentOptions{
 		Mutate: func(cfg *config.Config, tempDir string) {
 			cfg.MCPOAuthEnabled = true
+			// The non-loopback peer signal needs a listener on every interface.
+			cfg.Listen = strings.Replace(cfg.Listen, "127.0.0.1:", ":", 1)
 			if remoteOn {
 				cfg.RemoteOAuth = &config.RemoteOAuthConfig{Enabled: true, PublicOrigin: remoteTestOrigin}
 			}
