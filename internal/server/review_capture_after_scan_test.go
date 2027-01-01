@@ -39,7 +39,10 @@ func newReviewCaptureTestServer(t *testing.T, fn func(ctx context.Context, name 
 func runScanDecision(t *testing.T, s *Server, server, status string, repeat int) {
 	t.Helper()
 	for i := 0; i < repeat; i++ {
-		s.handleScanDecision(&scanner.ScanJob{ID: "job-1", ServerName: server, Status: status})
+		job, err := s.runtime.StorageManager().GetScanJob("job-1")
+		require.NoError(t, err)
+		job.ServerName, job.Status = server, status
+		s.handleScanDecision(job)
 	}
 }
 
@@ -89,6 +92,19 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 			_, busy := s.reviewCaptureInFlight.Load("srv")
 			return !busy
 		}, 3*time.Second, 5*time.Millisecond)
+	})
+
+	t.Run("incomplete event cannot borrow the previous export", func(t *testing.T) {
+		called := make(chan struct{}, 1)
+		s := newReviewCaptureTestServer(t, func(context.Context, string) error {
+			called <- struct{}{}
+			return nil
+		})
+		s.handleScanDecision(&scanner.ScanJob{ID: "job-2", ServerName: "srv",
+			Status: scanner.ScanJobStatusCompleted, ScanPass: scanner.ScanPassSecurityScan})
+		_, busy := s.reviewCaptureInFlight.Load("srv")
+		require.False(t, busy)
+		require.Empty(t, called)
 	})
 
 	t.Run("failed scan does not capture", func(t *testing.T) {
