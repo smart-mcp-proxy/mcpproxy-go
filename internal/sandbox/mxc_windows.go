@@ -78,7 +78,11 @@ func WrapMXC(ctx context.Context, spec MXCSpec) (*MXCCommand, error) {
 		return nil, err
 	}
 
-	own := filepath.Join(folders, mxcFolderName(spec.Name))
+	dataDir, err := realPath(spec.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	own := filepath.Join(folders, mxcFolderName(dataDir, spec.Name))
 	if err := os.MkdirAll(own, 0o700); err != nil {
 		return nil, fmt.Errorf("create the server's own folder: %w", err)
 	}
@@ -188,14 +192,15 @@ func mxcFolders() (string, error) {
 
 var mxcUnsafeName = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
 
-// mxcFolderName adds a hash, so two servers never share a folder.
-func mxcFolderName(server string) string {
+// mxcFolderName adds a hash, so two servers never share a folder. The name is
+// short, because package caches have long paths.
+func mxcFolderName(dataDir, server string) string {
 	name := mxcUnsafeName.ReplaceAllString(server, "-")
-	if len(name) > 32 {
-		name = name[:32]
+	if len(name) > 16 {
+		name = name[:16]
 	}
-	sum := sha256.Sum256([]byte(server))
-	return fmt.Sprintf("%s-%x", name, sum[:4])
+	sum := sha256.Sum256([]byte(strings.ToLower(dataDir) + "\x00" + server))
+	return fmt.Sprintf("%s-%x", name, sum[:16])
 }
 
 func realHome() (string, error) {

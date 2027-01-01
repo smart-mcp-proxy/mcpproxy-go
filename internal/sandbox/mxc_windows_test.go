@@ -48,6 +48,9 @@ func mxcTestFolders(t *testing.T) (root, work, data string) {
 func runMXC(t *testing.T, spec MXCSpec, stdin string) string {
 	t.Helper()
 	spec.Name = "server"
+	if spec.DataDir == "" {
+		spec.DataDir = t.TempDir()
+	}
 	spec.Command = "echo started& " + spec.Command
 	spec.Env = append(spec.Env, "PATH="+os.Getenv("PATH"))
 	wrapped, err := WrapMXC(context.Background(), spec)
@@ -200,6 +203,27 @@ func TestMXCWorkingDirKeepsItsName(t *testing.T) {
 
 	require.NoError(t, windows.CloseHandle(folder))
 	assert.NoError(t, os.Rename(parent, parent+"2"))
+}
+
+// Two mcpproxy programs can have a server of the same name. Neither may change
+// the packages that the other one runs.
+func TestMXCFoldersBelongToOneDataDirectory(t *testing.T) {
+	requireMXC(t)
+	root, _, data := mxcTestFolders(t)
+	other := filepath.Join(root, "other-data")
+	require.NoError(t, os.Mkdir(other, 0o700))
+
+	runMXC(t, MXCSpec{DataDir: data, Hidden: []string{data}, Command: "echo first> owner.txt"}, "")
+	out := runMXC(t, MXCSpec{DataDir: other, Hidden: []string{other}, Command: "if exist owner.txt echo shared"}, "")
+	assert.NotContains(t, out, "shared")
+	out = runMXC(t, MXCSpec{DataDir: strings.ToUpper(data), Hidden: []string{data}, Command: "type owner.txt"}, "")
+	assert.Contains(t, out, "first", "the same server keeps its folder")
+}
+
+func TestMXCFolderName(t *testing.T) {
+	assert.Regexp(t, `^my-server-[0-9a-f]{32}$`, mxcFolderName(`C:\data`, "my server"))
+	assert.NotEqual(t, mxcFolderName(`C:\data`, "a/b"), mxcFolderName(`C:\data`, "a-b"))
+	assert.Len(t, mxcFolderName(`C:\data`, strings.Repeat("long", 20)), 49)
 }
 
 // A server can write to folders that are in PATH.

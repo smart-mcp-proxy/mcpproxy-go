@@ -36,8 +36,10 @@ const (
 
 // MXCSpec describes a server to start in MXC.
 type MXCSpec struct {
-	// Name is the server's name. It selects the server's own folder.
-	Name string
+	// Name and DataDir select the server's own folder. Two mcpproxy programs
+	// with their own data directories can have servers of the same name.
+	Name    string
+	DataDir string
 	// Command is the command as cmd.exe reads it.
 	Command string
 	Env     []string
