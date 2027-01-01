@@ -970,6 +970,11 @@ been replaced. A title is never added. Pages of upstream tool results are not
 altered. Cache keys issued before the upgrade stop working: run the original
 call again.
 
+**Direct tool listings.** The title is checked again when `/mcp/all`,
+`/mcp/s/<server>` or `/mcp` (direct or auto routing) answers `tools/list`. A
+client that was answered without a title which then comes back gets
+`notifications/tools/list_changed`, so it lists the tools again.
+
 **After a restart** no title is served until the first discovery of the tool
 in the new process. **After a failed title write** the tool's titles are
 withheld until a later discovery records them; the tool stays callable.
