@@ -526,7 +526,7 @@ func (s *CredentialsService) writeLifecycle(ctx context.Context, a Actor, change
 		clientID = v.ID
 	}
 	prev := ""
-	if change == profile.ChangeRevoke {
+	if change == profile.ChangeRevoke || change == profile.ChangeCredentialDelete {
 		prev = v.Profile
 	}
 	writeChangeRecord(ctx, s.activity, s.logger, s.now(), a, changeRecord{
@@ -1305,9 +1305,10 @@ func (s *CredentialsService) Regenerate(ctx context.Context, a Actor, name strin
 
 // DeleteToken permanently deletes the ownerless token record called name
 // (REST DELETE /tokens/{name}/permanent, CLI `token delete`), freeing the
-// name. It writes the token.delete audit line from the deleted record. A
-// client credential's record (client-<id>) is deleted the same way; its line
-// names the client.
+// name. It writes one `profile_change` row with change "credential_delete" and
+// the token.delete audit line, both from the deleted record. A client
+// credential's record (client-<id>) is deleted the same way; its row and line
+// name the client.
 func (s *CredentialsService) DeleteToken(ctx context.Context, a Actor, name string) (*auth.AgentToken, error) {
 	if s == nil || s.tokens == nil {
 		return nil, ErrCredentialsUnavailable
@@ -1330,7 +1331,8 @@ func (s *CredentialsService) DeleteToken(ctx context.Context, a Actor, name stri
 		}
 		return nil, err
 	}
-	_ = a // the caller is derived from ctx by the auditor (Spec 133 FR-008)
+	view := ViewOf(deleted, s.cfg(), s.now())
+	s.writeLifecycle(ctx, a, profile.ChangeCredentialDelete, view, map[string]interface{}{"state": view.State})
 	if deleted.Kind != auth.KindClient {
 		var changes []audit.Change
 		if deleted.TokenPrefix != "" {
