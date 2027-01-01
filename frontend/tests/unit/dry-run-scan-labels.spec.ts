@@ -169,7 +169,7 @@ describe('Dry run labels on Security history and ScanReport views', () => {
     expect(wrapper.find('[data-testid="dry-run-notice"]').exists()).toBe(false)
   })
 
-  async function mountReport(dryRun: boolean) {
+  async function mountReport(dryRun: boolean, extra: Record<string, unknown> = {}) {
     const jobId = dryRun ? 'scan-dry-1' : 'scan-real-1'
     mockedApi.getServers.mockResolvedValue({
       success: true,
@@ -181,7 +181,7 @@ describe('Dry run labels on Security history and ScanReport views', () => {
     })
     mockedApi.getScanReportByJobId.mockResolvedValue({
       success: true,
-      data: { job_id: jobId, server_name: 'srv', findings: [], scan_complete: true, dry_run: dryRun },
+      data: { job_id: jobId, server_name: 'srv', findings: [], scan_complete: true, dry_run: dryRun, ...extra },
     })
     const router = makeRouter()
     await router.push(`/security/scans/${jobId}`)
@@ -214,5 +214,11 @@ describe('Dry run labels on Security history and ScanReport views', () => {
     await flushPromises()
     expect(mockedApi.getScanFiles).toHaveBeenCalledWith('srv', 100, 0, 1, false, undefined)
     expect(real.find('[data-testid="scanned-files-pass"]').exists()).toBe(true)
+  })
+
+  it('does not say a deep scan ran when none ran in the dry run', async () => {
+    const dry = await mountReport(true, { deep_scan: { enabled: true, ran: false, available: false } })
+    expect(dry.text()).toContain('No deep scan ran in this dry run.')
+    expect(dry.text()).not.toContain('Deep scan ran.')
   })
 })

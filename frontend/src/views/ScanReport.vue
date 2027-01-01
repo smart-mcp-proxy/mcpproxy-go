@@ -160,6 +160,7 @@
             ({{ report.deep_scan.scanners_failed!.map((f: { id: string; reason: string }) => f.id).join(', ') }}).
             This does not affect the baseline verdict shown above.
           </span>
+          <span v-else-if="report.dry_run && !report.deep_scan.ran" class="text-sm">No deep scan ran in this dry run.</span>
           <span v-else class="text-sm">Deep scan ran. Its findings are merged into the report above.</span>
         </div>
       </div>

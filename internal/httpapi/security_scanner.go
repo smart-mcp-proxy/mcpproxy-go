@@ -613,7 +613,12 @@ func (s *Server) handleGetScanFiles(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, r, http.StatusNotFound, "scan not found: "+jobID)
 			return
 		}
-		s.writeScanFiles(w, r, &scanner.ScanJob{ScanContext: report.ScanContext}, report, limit, offset, suspiciousOnly)
+		job := &scanner.ScanJob{ScanContext: report.ScanContext}
+		if auth.IsScopedCaller(r.Context()) {
+			s.writeSuccess(w, scanTotalsOf(job))
+			return
+		}
+		s.writeSuccess(w, buildFileTreePaginated(job, report, limit, offset, suspiciousOnly))
 		return
 	}
 
@@ -627,18 +632,13 @@ func (s *Server) handleGetScanFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get report for finding locations
-	report, _ := s.securityController.GetScanReport(r.Context(), name)
-	s.writeScanFiles(w, r, job, report, limit, offset, suspiciousOnly)
-}
-
-// writeScanFiles answers /scan/files: totals only for a caller that is not an
-// administrator.
-func (s *Server) writeScanFiles(w http.ResponseWriter, r *http.Request, job *scanner.ScanJob, report *scanner.AggregatedReport, limit, offset int, suspiciousOnly bool) {
 	if auth.IsScopedCaller(r.Context()) {
 		s.writeSuccess(w, scanTotalsOf(job))
 		return
 	}
+
+	// Get report for finding locations
+	report, _ := s.securityController.GetScanReport(r.Context(), name)
 
 	// Build file tree with suspicious markers and pagination
 	result := buildFileTreePaginated(job, report, limit, offset, suspiciousOnly)
