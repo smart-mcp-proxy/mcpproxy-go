@@ -21,7 +21,7 @@ import (
 // every rebuild lists all servers and restarts their discovery interval, so
 // endless ones would keep the periodic discovery from ever running. A server
 // given up on stays pending: any later rebuild that lists it publishes it, and
-// the next capture of its tools, changed or not, starts the retries again.
+// the next listing applied from it, changed or not, starts the retries again.
 //
 // One rebuild publishes every direct surface from one catalog while holding
 // directRefreshMu, so one acknowledgement covers them all.
@@ -139,9 +139,9 @@ func (r *titleRepublish) close() {
 }
 
 // RequestTitleRepublish notes that the titles agents see for server changed,
-// or (changed false) that its tools were captured without such a change: then
-// only a server the worker gave up on is tried again. It never blocks and
-// takes no other lock.
+// or (changed false) that the upstream listed its tools again: then only a
+// server the worker gave up on is tried again. It never blocks and takes no
+// other lock.
 func (p *MCPProxyServer) RequestTitleRepublish(server string, changed bool) {
 	r := &p.titleRepublish
 	r.mu.Lock()

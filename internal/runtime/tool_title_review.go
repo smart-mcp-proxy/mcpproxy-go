@@ -53,8 +53,8 @@ const (
 const reasonToolTitlesChanged = "tool_titles_changed"
 
 // SetTitleRepublisher installs the MCP layer's listener for title changes
-// (Spec 137 FR-017a): changed is false for a capture that left the titles agents
-// see as they were. It is called with the server's approval lock held, so it
+// (Spec 137 FR-017a): changed is false after each fresh listing
+// of the server was applied, whatever its titles. It is called with the server's approval lock held, so it
 // must not block.
 func (r *Runtime) SetTitleRepublisher(f func(server string, changed bool)) {
 	if f == nil {
@@ -704,8 +704,6 @@ func (r *Runtime) captureTitlesHeld(serverName string, tools []*config.ToolMetad
 	}
 	if listingChanged {
 		r.emitServersChanged(reasonToolTitlesChanged, map[string]any{"server": serverName})
-	} else {
-		r.reportTitles(serverName, false)
 	}
 }
 
