@@ -15,7 +15,7 @@
 
 - [x] T001 Add `AggregateUpstreamResources bool` (`aggregate_upstream_resources`, default false) to `Config` and `ExposeResources *bool` (`expose_resources`) to `ServerConfig` in `internal/config/config.go`, with tests for JSON round trip and default in `internal/config/resources_config_test.go`
 - [x] T002 Add `expose_resources` tri-state patch handling (diff entry, nil = unchanged) in `internal/config/merge.go`, test in `internal/config/resources_config_test.go`
-- [ ] T003 [P] Add `storage.ActivityTypeResourceRead = "resource_read"` in `internal/storage/activity_models.go`; test that `AttemptRoleOf` gives the zero role for it in `internal/storage/attempt_role_resource_test.go`
+- [x] T003 [P] Add `storage.ActivityTypeResourceRead = "resource_read"` in `internal/storage/activity_models.go`; test that `AttemptRoleOf` gives the zero role for it in `internal/storage/attempt_role_resource_test.go` (built in `internal/runtime/activity_resource_read_test.go`)
 
 ## Phase 2: Foundational (PR-1, blocks every story)
 
@@ -54,8 +54,8 @@
 
 - [x] T017 [P] [US3] Write output-policy tests (redact, strip, spotlight on text; block on critical text and on textual blob; non-textual blob unchanged; policy-decision companion row with same request id) in `internal/server/mcp_resources_output_test.go`
 - [x] T018 [US3] Implement `applyResourceResultSanitisation` in `internal/server/mcp_resources_output.go` reusing `p.sanitisationDetector`, `evaluateOutputSanitisation` and the prompt strip/spotlight helpers
-- [ ] T019 [P] [US3] Write activity tests (one row per handled read: success, upstream error, too large, blocked, refused-by-gate; fields; scoped SSE visibility) in `internal/server/mcp_resources_activity_test.go` and `internal/httpapi/activity_resource_read_test.go`
-- [ ] T020 [US3] Implement `Runtime.EmitActivityResourceReadAttributed` in `internal/runtime/event_bus_resources.go` and the emit in the read handler; accept the type in `internal/httpapi/activity.go` filters and `internal/httpapi/sse_scope.go` (as `prompt_get`)
+- [x] T019 [P] [US3] Write activity tests (one row per handled read: success, upstream error, too large, blocked, refused-by-gate; fields; scoped SSE visibility) in `internal/server/mcp_resources_activity_test.go` and `internal/httpapi/activity_resource_read_test.go` (built in `internal/server/mcp_resources_test.go`, `internal/runtime/activity_resource_read_test.go` and `internal/httpapi/sse_scope_reveal_test.go`)
+- [x] T020 [US3] Implement `Runtime.EmitActivityResourceReadAttributed` in `internal/runtime/event_bus_resources.go` (built in `internal/runtime/activity_resource_read.go`) and the emit in the read handler; accept the type in `internal/httpapi/activity.go` filters and `internal/httpapi/sse_scope.go` (as `prompt_get`)
 - [x] T021 [US3] Implement the metadata scan (name + title + description through `scanner.ScanToolMetadataVerdict`, drop "dangerous", keep withheld set, template reads of withheld URIs refused) in `internal/server/mcp_resources.go`, tests in `internal/server/mcp_resources_test.go`
 - [x] T022 [P] [US3] Add the type to CLI help in `cmd/mcpproxy/activity_cmd.go`, Web UI label/filter in `frontend/src/utils/activity.ts` and `frontend/src/types/api.ts`, OpenAPI enum in `oas/swagger.yaml` (`make swagger`)
 
@@ -80,8 +80,8 @@
 
 ## Phase 9: PR-3 — subscriptions (US5)
 
-- [ ] T030 [US5] Core `Subscribe`/`Unsubscribe`, `notifications/resources/updated` dispatch in `internal/upstream/core/`
-- [ ] T031 [US5] Session subscription registry implementing `SessionWithResourceSubscriptionsErr`, refcounted upstream subscriptions, reach re-check on delivery, reconnect re-subscribe, release on session unregister, both protocol eras; `subscribe:true`; `closes #1969` on this PR
+- [x] T030 [US5] Core `Subscribe`/`Unsubscribe`, `notifications/resources/updated` dispatch in `internal/upstream/core/`
+- [x] T031 [US5] Session subscription registry in `internal/server/mcp_resources_subs.go` (mcpproxy's own, not mcp-go's `SessionWithResourceSubscriptionsErr` as planned), refcounted upstream subscriptions, reach re-check on delivery, reconnect re-subscribe, release on session unregister, for the 2025-11-25 era (the only one the MCP endpoints accept; `subscriptions/listen` of 2026-07-28 comes with lifting that pin); `subscribe:true`; `closes #1969` on this PR
 
 ---
 

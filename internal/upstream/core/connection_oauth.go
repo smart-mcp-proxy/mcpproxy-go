@@ -799,14 +799,7 @@ func (c *Client) trySSEOAuthAuth(ctx context.Context) (oauthErr error) {
 	c.client = sseClient
 	c.bindOAuthRefresher(oauthConfig) // Spec 113 FR-002: serialize mcp-go's reactive refresh
 
-	// Register connection lost handler for SSE transport to detect GOAWAY/disconnects
-	c.client.OnConnectionLost(func(err error) {
-		c.logger.Warn("⚠️ SSE OAuth connection lost detected",
-			zap.String("server", c.config.Name),
-			logSafeErrorField(err),
-			zap.String("transport", "sse-oauth"),
-			zap.String("note", "Connection dropped by server or network - will attempt reconnection"))
-	})
+	c.watchSSEStream(sseClient, "sse-oauth")
 
 	// Add detailed logging before starting the OAuth client
 	c.logger.Info("🚀 Starting OAuth SSE client - this should trigger browser opening",
@@ -1821,6 +1814,7 @@ func (c *Client) armIssuerCheck(ctx context.Context, h *uptransport.OAuthHandler
 			configuredURL, meta.AuthorizationEndpoint, meta.TokenEndpoint, meta.RegistrationEndpoint),
 		Skip: c.config.OAuth != nil && c.config.OAuth.SkipIssuerValidation != nil && *c.config.OAuth.SkipIssuerValidation,
 	}
+	exp.Expected.MetadataWaived = oauth.MetadataIssuerWaived(oauthConfig)
 	var ch <-chan oauth.CallbackResult
 	if cb != nil {
 		ch = cb.RegisterArmedState(state, exp)

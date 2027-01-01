@@ -34,10 +34,10 @@ const (
 //   - An HTTP error status came from something that is alive. A 5xx whose body
 //     uses network words may be a gateway in front of a dead server: probe.
 //   - A cancellation inside the transport, a connection closed without an
-//     answer (EOF: a dead server, but also a keep-alive race or a load
-//     balancer) are probed, not trusted.
-//   - A legacy SSE answer that never came still counts as a broken connection:
-//     when the event stream is lost, nothing else notices.
+//     answer (EOF or a reset: a dead server, but also a keep-alive race or a
+//     load balancer) are probed, not trusted.
+//   - A legacy SSE answer that never came is probed too. A lost event stream is
+//     noticed when it happens (core.SetOnSSEStreamLost).
 func (mc *Client) classifyRequestFailure(ctx context.Context, err error) requestFailure {
 	var tooLarge *core.ResourceTooLargeError
 	if err == nil || ctx.Err() != nil || errors.As(err, &tooLarge) || errors.Is(err, core.ErrResourceReadRefused) {
@@ -59,12 +59,63 @@ func (mc *Client) classifyRequestFailure(ctx context.Context, err error) request
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF),
 		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded),
 		isAmbiguousCancellationError(cause),
-		strings.Contains(cause.Error(), "SSE stream ended without a response"):
+		isEstablishedSocketError(err),
+		strings.Contains(cause.Error(), "SSE stream ended without a response"),
+		strings.Contains(cause.Error(), "timeout waiting for SSE response"):
 		return failureAmbiguous
 	case mc.isConnectionError(cause):
 		return failureOfConnection
 	}
 	return failureOfRequest
+}
+
+// isEstablishedSocketError reports a socket that failed after it was connected:
+// that one connection broke, which says less than a refused dial.
+func isEstablishedSocketError(err error) bool {
+	opErr, ok := socketOpError(err)
+	return ok && (opErr.Op == "read" || opErr.Op == "write")
+}
+
+// pingFailedOnConnection reports whether a failed ping is about the connection.
+func (mc *Client) pingFailedOnConnection(err error) bool {
+	if pingAnswered(err) {
+		return false
+	}
+	// Raised here, not by the transport: the wait for a session recovery ended.
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	cause, _ := transportCause(err)
+	if status, ok := httpErrorStatus(cause.Error()); ok && status < 500 {
+		return false
+	}
+	return mc.isConnectionError(cause)
+}
+
+// pingAnswered reports whether the server itself answered the ping with err: it
+// is alive, whatever words the error uses.
+func pingAnswered(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	_, raised := transportCause(err)
+	return !raised
+}
+
+// probeProvesDead reports whether the one ping sent after an ambiguous failure
+// is enough to mark the server. Weaker evidence is left to the health check,
+// which counts misses: a timeout, a gateway's 5xx (it may quote one of several
+// backends), or a session that could not be renewed by a server that answers.
+func (mc *Client) probeProvesDead(err error) bool {
+	if !mc.pingFailedOnConnection(err) || isTransientHealthCheckError(err) {
+		return false
+	}
+	if _, socket := socketOpError(err); socket {
+		return true
+	}
+	cause, _ := transportCause(err)
+	_, gateway := httpErrorStatus(cause.Error())
+	return !gateway && !errors.Is(err, transport.ErrSessionTerminated)
 }
 
 // applyRequestFailure classifies err and acts on the verdict. epoch is the
@@ -73,7 +124,7 @@ func (mc *Client) classifyRequestFailure(ctx context.Context, err error) request
 func (mc *Client) applyRequestFailure(ctx context.Context, err error, epoch int64) {
 	switch mc.classifyRequestFailure(ctx, err) {
 	case failureAmbiguous:
-		mc.probeAfterAmbiguousCallError(err)
+		mc.probeAfterAmbiguousCallError(err, epoch)
 	case failureOfConnection:
 		mc.setErrorIfCurrentConnection(err, epoch)
 	}

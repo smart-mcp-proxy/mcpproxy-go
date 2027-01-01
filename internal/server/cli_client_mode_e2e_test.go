@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -77,6 +78,16 @@ func waitForServerReady(address, dataDir string, timeout time.Duration) error {
 	return fmt.Errorf("server not ready after %v (http ready, socket at %s)", timeout, socketEndpoint)
 }
 
+// freeLoopbackAddr returns a 127.0.0.1 address no program is using. A fixed
+// port can belong to something else on a developer's machine.
+func freeLoopbackAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+	return ln.Addr().String()
+}
+
 func TestCodeExecClientModeE2E(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -96,8 +107,9 @@ func TestCodeExecClientModeE2E(t *testing.T) {
 
 	// Create minimal config
 	configPath := filepath.Join(tmpDir, "mcp_config.json")
+	listenAddr := freeLoopbackAddr(t)
 	config := `{
-		"listen": "127.0.0.1:18080",
+		"listen": "` + listenAddr + `",
 		"data_dir": ` + jsonPath(t, tmpDir) + `,
 		"enable_socket": true,
 		"enable_code_execution": true,
@@ -116,7 +128,7 @@ func TestCodeExecClientModeE2E(t *testing.T) {
 		defer daemonCmd.Process.Kill()
 
 		// Wait for daemon to be ready with health check polling
-		err = waitForServerReady("127.0.0.1:18080", tmpDir, 15*time.Second)
+		err = waitForServerReady(listenAddr, tmpDir, 15*time.Second)
 		require.NoError(t, err, "Daemon failed to become ready")
 
 		// Run code exec CLI command
@@ -174,8 +186,9 @@ func TestCallToolClientModeE2E(t *testing.T) {
 
 	// Create minimal config
 	configPath := filepath.Join(tmpDir, "mcp_config.json")
+	listenAddr := freeLoopbackAddr(t)
 	config := `{
-		"listen": "127.0.0.1:18081",
+		"listen": "` + listenAddr + `",
 		"data_dir": ` + jsonPath(t, tmpDir) + `,
 		"enable_socket": true,
 		"mcpServers": []
@@ -193,7 +206,7 @@ func TestCallToolClientModeE2E(t *testing.T) {
 		defer daemonCmd.Process.Kill()
 
 		// Wait for daemon to be ready with health check polling
-		err = waitForServerReady("127.0.0.1:18081", tmpDir, 15*time.Second)
+		err = waitForServerReady(listenAddr, tmpDir, 15*time.Second)
 		require.NoError(t, err, "Daemon failed to become ready")
 
 		// Run call tool-read CLI command with a server:tool format
@@ -248,8 +261,9 @@ func TestConcurrentCLICommandsE2E(t *testing.T) {
 
 	// Create minimal config
 	configPath := filepath.Join(tmpDir, "mcp_config.json")
+	listenAddr := freeLoopbackAddr(t)
 	config := `{
-		"listen": "127.0.0.1:18082",
+		"listen": "` + listenAddr + `",
 		"data_dir": ` + jsonPath(t, tmpDir) + `,
 		"enable_socket": true,
 		"enable_code_execution": true,
@@ -270,7 +284,7 @@ func TestConcurrentCLICommandsE2E(t *testing.T) {
 	socketPath := socket.GetDefaultSocketPath(tmpDir)
 	t.Logf("Waiting for daemon... Socket path: %s", socketPath)
 
-	err = waitForServerReady("127.0.0.1:18082", tmpDir, 15*time.Second)
+	err = waitForServerReady(listenAddr, tmpDir, 15*time.Second)
 	if err != nil {
 		t.Logf("Socket available after timeout: %v", socket.IsSocketAvailable(socketPath))
 		// List files in tmpDir to debug

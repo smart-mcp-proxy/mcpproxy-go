@@ -466,8 +466,8 @@
    "title": "The direct surfaces drop the response-time title check (a withdrawn title is still served from the registered listing)",
    "requirement": "QP-21",
    "file": "internal/server/mcp_tool_titles.go",
-   "find": "func (p *MCPProxyServer) filterDirectToolTitles(_ context.Context, tools []mcp.Tool) []mcp.Tool {\n",
-   "replace": "func (p *MCPProxyServer) filterDirectToolTitles(_ context.Context, tools []mcp.Tool) []mcp.Tool {\n\tif len(tools) >= 0 {\n\t\treturn tools\n\t}\n",
+   "find": "func (p *MCPProxyServer) filterDirectToolTitles(ctx context.Context, tools []mcp.Tool) []mcp.Tool {\n",
+   "replace": "func (p *MCPProxyServer) filterDirectToolTitles(ctx context.Context, tools []mcp.Tool) []mcp.Tool {\n\tif len(tools) >= 0 {\n\t\treturn tools\n\t}\n",
    "required": true,
    "tests": [
     {

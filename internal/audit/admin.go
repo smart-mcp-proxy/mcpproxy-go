@@ -156,7 +156,7 @@ type AdminTarget struct {
 	ref          string
 	ownerUserID  string
 	// grantID, or authorizationID while the sign-in is not exchanged, is a login
-	// target's own id; name and ref are its client's.
+	// target's own id (an issued login has both); name and ref are its client's.
 	grantID         string
 	authorizationID string
 }
@@ -187,6 +187,14 @@ func AuthorizationTarget(authorizationID, clientID, clientRef string, idExplicit
 	return AdminTarget{kind: "login", authorizationID: authorizationID, name: clientID, ref: clientRef, withheldName: !idExplicit}
 }
 
+// IssuedLoginTarget names a login just stored by its grant id and by the
+// authorization it was exchanged from, so the line joins its approval.
+func IssuedLoginTarget(grantID, authorizationID, clientID, clientRef string, idExplicit bool) AdminTarget {
+	t := LoginTarget(grantID, clientID, clientRef, idExplicit)
+	t.authorizationID = authorizationID
+	return t
+}
+
 // IsZero reports whether no target was set.
 func (t AdminTarget) IsZero() bool { return t.kind == "" }
 
@@ -196,7 +204,7 @@ func (t AdminTarget) build() (map[string]interface{}, error) {
 	default:
 		return nil, fmt.Errorf("audit.NewAdminAction: unsupported target kind %q", t.kind)
 	}
-	noClient := t.authorizationID != "" && t.name == "" && t.ref == ""
+	noClient := t.authorizationID != "" && t.grantID == "" && t.name == "" && t.ref == ""
 	if !noClient && !validRef(t.ref) {
 		return nil, fmt.Errorf("audit.NewAdminAction: target %s requires a valid ref", t.kind)
 	}
@@ -222,14 +230,16 @@ func (t AdminTarget) build() (map[string]interface{}, error) {
 func (t AdminTarget) buildLogin() (map[string]interface{}, error) {
 	// The id joins the line to other records: it is whole or the line is
 	// rejected, never masked or cut.
-	key, id := "grant_id", t.grantID
-	if t.authorizationID != "" {
-		key, id = "authorization_id", t.authorizationID
+	m := map[string]interface{}{"kind": "login"}
+	for key, id := range map[string]string{"grant_id": t.grantID, "authorization_id": t.authorizationID} {
+		if id == "" {
+			continue
+		}
+		if !validGrantID(id) {
+			return nil, fmt.Errorf("audit.NewAdminAction: a login target requires a plain %s", key)
+		}
+		m[key] = id
 	}
-	if !validGrantID(id) {
-		return nil, fmt.Errorf("audit.NewAdminAction: a login target requires a plain %s", key)
-	}
-	m := map[string]interface{}{"kind": "login", key: id}
 	if t.ref == "" {
 		return m, nil // an authorization with no resolved client
 	}
@@ -364,11 +374,12 @@ func NewAdminAction(in AdminActionInput) (Line, error) {
 	if strings.HasPrefix(in.Action, "client.") && in.Target.kind != "client" {
 		return Line{}, fmt.Errorf("audit.NewAdminAction: %s requires a client target", in.Action)
 	}
-	if in.Action == ActionLoginRevoke != (in.Target.grantID != "") {
+	issue := in.Action == ActionLoginIssue
+	if (issue || in.Action == ActionLoginRevoke) != (in.Target.grantID != "") {
 		return Line{}, fmt.Errorf("audit.NewAdminAction: %s does not take a %s target", in.Action, in.Target.kind)
 	}
 	decision := in.Action == ActionLoginApprove || in.Action == ActionLoginDeny || in.Action == ActionLoginCancel
-	if decision != (in.Target.authorizationID != "") {
+	if (decision || issue) != (in.Target.authorizationID != "") {
 		return Line{}, fmt.Errorf("audit.NewAdminAction: %s does not take a %s target", in.Action, in.Target.kind)
 	}
 	if decision && in.Action != ActionLoginDeny && in.Target.ref == "" {

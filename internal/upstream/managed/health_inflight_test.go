@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -33,7 +34,7 @@ func withInFlightSuppressionCap(t *testing.T, cap time.Duration) {
 // call to either finish or hit its own CallToolTimeout.
 func TestPerformHealthCheck_TransientPingToleratedWhileCallInFlight(t *testing.T) {
 	mc := newTestClientForHealth(t)
-	fake := &fakeProber{pingErr: errors.New("context deadline exceeded")}
+	fake := &fakeProber{pingErr: transport.NewError(errors.New("context deadline exceeded"))}
 	mc.healthProbe = fake
 
 	endCall := mc.beginInFlightCall() // simulate the stuck-on-consent tool call
@@ -59,7 +60,7 @@ func TestPerformHealthCheck_TransientPingToleratedWhileCallInFlight(t *testing.T
 // is still detected.
 func TestPerformHealthCheck_TransientPingResumesNormalThresholdAfterCallEnds(t *testing.T) {
 	mc := newTestClientForHealth(t)
-	fake := &fakeProber{pingErr: errors.New("context deadline exceeded")}
+	fake := &fakeProber{pingErr: transport.NewError(errors.New("context deadline exceeded"))}
 	mc.healthProbe = fake
 
 	endCall := mc.beginInFlightCall()
@@ -89,7 +90,7 @@ func TestPerformHealthCheck_SuppressionCapEventuallyEvictsWhileStillInFlight(t *
 	withInFlightSuppressionCap(t, 20*time.Millisecond)
 
 	mc := newTestClientForHealth(t)
-	fake := &fakeProber{pingErr: errors.New("context deadline exceeded")}
+	fake := &fakeProber{pingErr: transport.NewError(errors.New("context deadline exceeded"))}
 	mc.healthProbe = fake
 
 	endCall := mc.beginInFlightCall()
@@ -114,7 +115,7 @@ func TestPerformHealthCheck_SuppressionCapEventuallyEvictsWhileStillInFlight(t *
 // not — the call is doomed either way, and the user should see it.
 func TestPerformHealthCheck_HardErrorEvictsEvenWithCallInFlight(t *testing.T) {
 	mc := newTestClientForHealth(t)
-	fake := &fakeProber{pingErr: errors.New("dial tcp 127.0.0.1:65535: connect: connection refused")}
+	fake := &fakeProber{pingErr: transport.NewError(errors.New("dial tcp 127.0.0.1:65535: connect: connection refused"))}
 	mc.healthProbe = fake
 
 	endCall := mc.beginInFlightCall()

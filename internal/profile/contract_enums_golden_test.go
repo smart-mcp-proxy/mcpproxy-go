@@ -61,7 +61,7 @@ func enumFamilies() map[string][]string {
 		"change_kind": strs(ChangeCreate, ChangeUpdate, ChangeDelete, ChangeRename,
 			ChangeClassify, ChangeAssign, ChangeLock, ChangeUnlock, ChangeForget,
 			ChangeRotate, ChangeAnonymous, ChangeIssue, ChangeRevoke, ChangeApprove,
-			ChangeDeny, ChangeReplayRevoke),
+			ChangeDeny, ChangeReplayRevoke, ChangeCredentialDelete),
 		"rotation_state": {RotationFinalized, RotationRolledBack, RotationPending},
 		"surface":        strs(SurfaceWeb, SurfaceMacOS, SurfaceCLI, SurfaceMCP, SurfaceAPI),
 		"warning_code": strs(WarningAnonymousDeniedByBindingGuard, WarningClientHoldsAdminKey,

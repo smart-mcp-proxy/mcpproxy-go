@@ -484,11 +484,21 @@ func TestAutoRoutingOnTheReadDoors(t *testing.T) {
 // Spec 104 FR-002: an edit the environment overrides is saved and says so.
 func TestConfigApplyResponse_OverriddenByEnvironment(t *testing.T) {
 	t.Cleanup(config.ResetProcessOverrides)
-	budgetEdit := &internalRuntime.ConfigApplyResult{Success: true, ChangedFields: []string{"context_budget_tokens"}}
-	assert.Nil(t, configApplyResponse(budgetEdit).OverriddenByEnvironment)
+	budgetEdit := &internalRuntime.ConfigApplyResult{Success: true, AppliedImmediately: true, ChangedFields: []string{"context_budget_tokens"}}
+	respNoEnv := configApplyResponse(budgetEdit)
+	assert.Nil(t, respNoEnv.OverriddenByEnvironment)
+	assert.True(t, respNoEnv.AppliedImmediately)
 
 	t.Setenv("MCPPROXY_CONTEXT_BUDGET_TOKENS", "777")
 	config.ApplyEnvOverrides(config.DefaultConfig())
-	assert.Equal(t, map[string]int{"context_budget_tokens": 777}, configApplyResponse(budgetEdit).OverriddenByEnvironment)
+	respBudgetOnly := configApplyResponse(budgetEdit)
+	assert.Equal(t, map[string]int{"context_budget_tokens": 777}, respBudgetOnly.OverriddenByEnvironment)
+	assert.False(t, respBudgetOnly.AppliedImmediately, "budget-only edit shadowed by env is not applied immediately")
+
+	mixedEdit := &internalRuntime.ConfigApplyResult{Success: true, AppliedImmediately: true, ChangedFields: []string{"context_budget_tokens", "tools_limit"}}
+	respMixed := configApplyResponse(mixedEdit)
+	assert.Equal(t, map[string]int{"context_budget_tokens": 777}, respMixed.OverriddenByEnvironment)
+	assert.True(t, respMixed.AppliedImmediately, "other changed fields still apply immediately")
+
 	assert.Nil(t, configApplyResponse(&internalRuntime.ConfigApplyResult{ChangedFields: []string{"listen"}}).OverriddenByEnvironment)
 }

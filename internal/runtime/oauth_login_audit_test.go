@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -32,4 +33,36 @@ func TestOAuthApprove_RecordedWhenCancelledBeforeTheFinalCheck(t *testing.T) {
 	require.Equal(t, audit.ActionLoginCancel, cancelled[0].Action)
 	require.Equal(t, rec.recs[0].Target, cancelled[0].Target)
 	require.Empty(t, fx.changeRows("approve"), "the activity row is not written for a lost approval")
+}
+
+type noAuditNameStore struct{ OAuthLoginStore }
+
+func (noAuditNameStore) ClientAuditName(string) (string, bool, error) {
+	return "", false, errors.New("audit name unavailable")
+}
+
+// A client name that cannot be read costs the audit line, never the login or
+// the revoke of a replayed one.
+func TestOAuthTokenEndpoint_WorksWithoutTheClientsAuditName(t *testing.T) {
+	fx := newOAuthFx(t)
+	rec := &adminRecorder{}
+	reg := fx.register()
+	redirect, err := fx.svc.Approve(fx.ctx(), fx.authorize(reg, ""), ApprovalChoice{
+		Client: ClientChoice{New: &NewClientChoice{ID: "box"}}, Profile: oauthStrp("ro")})
+	require.NoError(t, err)
+	fx.svc.store = noAuditNameStore{fx.svc.store}
+	fx.svc.adminAudit = &adminAuditHolder{}
+	fx.svc.adminAudit.set(rec)
+	in := fx.tokenInput(reg, oauthCodeOf(t, redirect))
+	failures := audit.BuildFailures()
+	_, terr := fx.svc.Exchange(context.Background(), in)
+	require.Nil(t, terr)
+	_, terr = fx.svc.Exchange(context.Background(), in)
+	require.NotNil(t, terr)
+	grants, err := fx.svc.ListGrants("box")
+	require.NoError(t, err)
+	require.Len(t, grants, 1)
+	require.True(t, grants[0].Revoked, "the replayed login is revoked")
+	require.Empty(t, rec.recs)
+	require.Equal(t, failures+2, audit.BuildFailures())
 }

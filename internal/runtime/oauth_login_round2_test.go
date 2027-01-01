@@ -40,7 +40,7 @@ func TestApprove_FinalisationIsAtomicAgainstASwitchOff(t *testing.T) {
 	code := oauthCodeOf(t, redirect)
 	<-cancelDone
 	require.Len(t, fx.changeRows("approve"), 1)
-	_, terr := fx.svc.Exchange(fx.tokenInput(reg, code))
+	_, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, code))
 	requireInvalidGrant(t, terr) // the code was cancelled: fine and expected
 	fx.nothingStored()
 }
@@ -164,7 +164,7 @@ func TestRevokeByTokenName_WithoutAClientsServiceButWithLogins(t *testing.T) {
 	rev, _ := fx.sm.ClientBindingRevision("codex")
 	redirect, err := fx.svc.Approve(fx.ctx(), id, ApprovalChoice{BindingRevision: rev})
 	require.NoError(t, err)
-	_, terr := fx.svc.Exchange(fx.tokenInput(reg, oauthCodeOf(t, redirect)))
+	_, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, oauthCodeOf(t, redirect)))
 	require.Nil(t, terr)
 
 	cs := newClientlessCreds(fx)

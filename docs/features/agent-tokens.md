@@ -768,6 +768,11 @@ same name:
 mcpproxy token delete deploy-bot   # aliases: rm, remove
 ```
 
+A delete writes one `profile_change` activity record with
+`change: credential_delete`, the `token_name`, the actor and a diff holding the
+`token_prefix` and the token's `state` just before it was deleted (`active`,
+`revoked` or `expired`).
+
 ### Regenerate a Token
 
 Invalidates the old secret and generates a new one, keeping the same name and settings:
@@ -781,7 +786,8 @@ The new token is displayed once — save it immediately.
 A regeneration writes one `profile_change` activity record with `change: rotate`,
 the `token_name`, the actor (`actor_kind`, `actor_name`, `surface`) and a diff
 holding the old and new `token_prefix` — never the secret — so the record of who
-minted, rotated or revoked a token is complete (`issue`, `rotate`, `revoke`).
+minted, rotated, revoked or deleted a token is complete (`issue`, `rotate`,
+`revoke`, `credential_delete`).
 
 ### JSON Output
 

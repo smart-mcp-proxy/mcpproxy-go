@@ -941,6 +941,7 @@ export const ProfileChangeRevoke = 'revoke' as const;
 export const ProfileChangeApprove = 'approve' as const;
 export const ProfileChangeDeny = 'deny' as const;
 export const ProfileChangeReplayRevoke = 'replay_revoke' as const;
+export const ProfileChangeCredentialDelete = 'credential_delete' as const;
 export type ProfileChangeKind =
   | typeof ProfileChangeCreate
   | typeof ProfileChangeUpdate
@@ -957,7 +958,8 @@ export type ProfileChangeKind =
   | typeof ProfileChangeRevoke
   | typeof ProfileChangeApprove
   | typeof ProfileChangeDeny
-  | typeof ProfileChangeReplayRevoke;
+  | typeof ProfileChangeReplayRevoke
+  | typeof ProfileChangeCredentialDelete;
 
 export const RotationFinalized = 'finalized' as const;
 export const RotationRolledBack = 'rolled_back' as const;

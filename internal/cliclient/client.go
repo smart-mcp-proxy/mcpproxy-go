@@ -771,6 +771,9 @@ func (c *Client) GetDiagnostics(ctx context.Context) (map[string]interface{}, er
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("%w: API returned status %d: %s", ErrUnauthorized, resp.StatusCode, string(bodyBytes))
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
@@ -882,6 +885,9 @@ func (c *Client) GetTelemetryPayload(ctx context.Context) (map[string]interface{
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("%w: API returned status %d: %s", ErrUnauthorized, resp.StatusCode, string(bodyBytes))
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
@@ -923,6 +929,9 @@ func (c *Client) GetStatus(ctx context.Context) (map[string]interface{}, error) 
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("%w: API returned status %d: %s", ErrUnauthorized, resp.StatusCode, string(bodyBytes))
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
@@ -975,6 +984,9 @@ func (c *Client) GetTokenStats(ctx context.Context) (map[string]interface{}, err
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("%w: API returned status %d: %s", ErrUnauthorized, resp.StatusCode, string(bodyBytes))
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
@@ -1020,6 +1032,9 @@ func (c *Client) GetInfoWithRefresh(ctx context.Context, refresh bool) (map[stri
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("%w: API returned status %d: %s", ErrUnauthorized, resp.StatusCode, string(bodyBytes))
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
@@ -1898,6 +1913,9 @@ func (c *Client) GetActivitySummary(ctx context.Context, period, groupBy string,
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("%w: API returned status %d: %s", ErrUnauthorized, resp.StatusCode, string(bodyBytes))
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(bodyBytes))
 	}

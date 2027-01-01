@@ -214,6 +214,7 @@ func (p *MCPProxyServer) retireSingleServerLocked(name string) *mcpserver.Stream
 	// Spec 139: the retired instance serves no resources any more.
 	p.resourceSingleInstances.Delete(s.server)
 	p.dropResourceListenersOf(s.server)
+	p.titleDivergence.forget(s.server)
 	if p.singleServerGens == nil {
 		p.singleServerGens = map[string]uint64{}
 	}
@@ -297,6 +298,8 @@ func (p *MCPProxyServer) registerSingleServerTools(s *singleServerSurface, cat *
 	if directSurfaceUnchanged(s.toolsFP, s.routingFP, fp, routingFP) {
 		return
 	}
+	p.titleDivergence.track(s.server)
+	p.titleDivergence.claim(s.server, true)
 	s.server.SetTools(tools...)
 	s.toolsFP = fp
 	s.routingFP = routingFP

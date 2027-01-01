@@ -131,7 +131,7 @@ func runDoctor(cmd *cobra.Command, _ []string) error {
 	client := cliclient.NewClientWithAPIKey(daemon.endpoint, daemon.apiKey, logger.Sugar())
 
 	logger.Info("Fetching diagnostics from daemon")
-	return runDoctorClientMode(ctx, client, logger, invalid)
+	return runDoctorClientMode(ctx, daemon, globalConfig, client, logger, invalid)
 }
 
 // reportNoDiagnostics is doctor without a daemon that answers it: the error,
@@ -213,7 +213,7 @@ type quarantineServerStats struct {
 	ChangedCount int
 }
 
-func runDoctorClientMode(ctx context.Context, client *cliclient.Client, logger *zap.Logger, invalidConfig error) error {
+func runDoctorClientMode(ctx context.Context, daemon daemonDiscovery, cfg *config.Config, client *cliclient.Client, logger *zap.Logger, invalidConfig error) error {
 	// Call GET /api/v1/info with refresh=true to get fresh update info
 	info, err := client.GetInfoWithRefresh(ctx, true)
 	if err != nil {
@@ -224,6 +224,11 @@ func runDoctorClientMode(ctx context.Context, client *cliclient.Client, logger *
 	// Call GET /api/v1/diagnostics
 	diag, err := client.GetDiagnostics(ctx)
 	if err != nil {
+		if errors.Is(err, cliclient.ErrUnauthorized) {
+			unauth := daemon
+			unauth.state = daemonUnauthorized
+			return reportNoDiagnostics(unauth, cfg, invalidConfig)
+		}
 		err = fmt.Errorf("failed to get diagnostics from daemon: %w", err)
 		if !doctorMachineOutput() {
 			return err
@@ -297,10 +302,20 @@ func runDoctorClientMode(ctx context.Context, client *cliclient.Client, logger *
 	var routingErr error
 	if doctorServerFilter == "" {
 		if status, statusErr := client.GetStatus(ctx); statusErr != nil {
+			if errors.Is(statusErr, cliclient.ErrUnauthorized) {
+				unauth := daemon
+				unauth.state = daemonUnauthorized
+				return reportNoDiagnostics(unauth, cfg, invalidConfig)
+			}
 			live.AutoRouting, routingErr = &autoRoutingReport{Message: msgUnreadable}, errUnreadable(statusErr)
 		} else {
 			live.RoutingMode = getStringField(status, "routing_mode")
 			live.AutoRouting, routingErr = fetchAutoRouting(ctx, client, live.RoutingMode)
+			if errors.Is(routingErr, cliclient.ErrUnauthorized) {
+				unauth := daemon
+				unauth.state = daemonUnauthorized
+				return reportNoDiagnostics(unauth, cfg, invalidConfig)
+			}
 		}
 	}
 

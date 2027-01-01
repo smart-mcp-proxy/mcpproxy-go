@@ -42,169 +42,16 @@ type OAuthServerMetadata struct {
 	// grantTypesPresent records that the document carried grant_types_supported,
 	// even as an empty list (an empty list is not the same as an absent field).
 	grantTypesPresent bool
+
+	// issuerRepeated: several names that decode as the issuer.
+	issuerRepeated bool
 }
 
-// BuildRFC8414MetadataURLs constructs OAuth Authorization Server Metadata URLs per RFC 8414.
-//
-// RFC 8414 Section 3.1 specifies that when the issuer URL contains a path component,
-// the well-known path should be inserted between the host and the path:
-//
-//	https://example.com/path → https://example.com/.well-known/oauth-authorization-server/path
-//
-// However, some servers (like the current codebase's test servers) expect the path appended:
-//
-//	https://example.com/path → https://example.com/path/.well-known/oauth-authorization-server
-//
-// This function returns both variants to try, with RFC 8414 compliant path first.
-//
-// For URLs without a path:
-//
-//	https://example.com → https://example.com/.well-known/oauth-authorization-server
-func BuildRFC8414MetadataURLs(authServerURL string) []string {
-	u, err := url.Parse(authServerURL)
-	if err != nil {
-		// Fallback to simple concatenation if URL parsing fails
-		return []string{authServerURL + "/.well-known/oauth-authorization-server"}
-	}
-
-	// Clean the path (remove trailing slash)
-	path := strings.TrimSuffix(u.Path, "/")
-
-	// Base URL without path
-	baseURL := fmt.Sprintf("%s://%s", u.Scheme, u.Host)
-
-	var urls []string
-
-	if path == "" || path == "/" {
-		// No path - simple case
-		urls = append(urls, baseURL+"/.well-known/oauth-authorization-server")
-	} else {
-		// Has path - RFC 8414 says insert .well-known between host and path
-		// Example: https://auth.smithery.ai/googledrive
-		//       → https://auth.smithery.ai/.well-known/oauth-authorization-server/googledrive
-		rfc8414URL := baseURL + "/.well-known/oauth-authorization-server" + path
-		urls = append(urls, rfc8414URL)
-
-		// Also try legacy path (appending .well-known after path) for backward compatibility
-		// Example: https://auth.smithery.ai/googledrive/.well-known/oauth-authorization-server
-		// Strip only the query and fragment: the userinfo (basic-auth
-		// credentials) must stay, as it did before.
-		legacy := *u
-		legacy.RawQuery = ""
-		legacy.ForceQuery = false
-		legacy.Fragment = ""
-		legacy.RawFragment = ""
-		legacyURL := strings.TrimSuffix(legacy.String(), "/") + "/.well-known/oauth-authorization-server"
-		urls = append(urls, legacyURL)
-
-		// Also try base URL without path suffix for servers like Cloudflare that host
-		// metadata at the root level regardless of the MCP server path
-		// Example: https://logs.mcp.cloudflare.com/mcp
-		//       → https://logs.mcp.cloudflare.com/.well-known/oauth-authorization-server
-		baseOnlyURL := baseURL + "/.well-known/oauth-authorization-server"
-		urls = append(urls, baseOnlyURL)
-	}
-
-	return urls
-}
-
-// FindWorkingMetadataURL tries each URL from BuildRFC8414MetadataURLs and returns the first one
-// that successfully returns valid OAuth metadata. This is used to pre-validate which URL format
-// works for a given server before passing it to the OAuth handler.
-//
-// Returns the working URL and nil error on success, or empty string and error if none work.
+// FindWorkingMetadataURL returns the first well-known URL of an MCP server that
+// serves usable authorization server metadata.
 func FindWorkingMetadataURL(serverURL string, timeout time.Duration) (string, error) {
-	logger := zap.L().Named("oauth.discovery")
-
-	urls := BuildRFC8414MetadataURLs(serverURL)
-	var lastErr error
-
-	for _, metadataURL := range urls {
-		logger.Debug("Validating OAuth metadata URL",
-			zap.String("server_url", logSafeURL(serverURL)),
-			zap.String("metadata_url", logSafeURL(metadataURL)))
-
-		metadata, err := fetchAuthorizationServerMetadata(defaultEnv(), metadataURL, timeout)
-		if err != nil {
-			lastErr = err
-			logger.Debug("Metadata URL validation failed",
-				zap.String("metadata_url", logSafeURL(metadataURL)),
-				logSafeErrorField(err))
-			continue
-		}
-
-		// Validate required fields
-		if metadata.AuthorizationEndpoint == "" || metadata.TokenEndpoint == "" {
-			lastErr = fmt.Errorf("metadata missing required fields")
-			logger.Debug("Metadata incomplete",
-				zap.String("metadata_url", logSafeURL(metadataURL)))
-			continue
-		}
-
-		logger.Info("Found working OAuth metadata URL",
-			zap.String("server_url", logSafeURL(serverURL)),
-			zap.String("metadata_url", logSafeURL(metadataURL)),
-			zap.String("issuer", metadata.Issuer))
-		return metadataURL, nil
-	}
-
-	// Issue #1158 (review round 2, finding B2): this error is logged and
-	// returned to REST callers, and `serverURL` is the CONFIGURED upstream URL
-	// — the one that routinely carries `?token=`. The wrapped `lastErr` is left
-	// wrapped so errors.Is/As still work; its own quoted URL is scrubbed at the
-	// log sinks by logSafeErrorField and at the REST boundary by
-	// createMetadataError.
-	return "", fmt.Errorf("no working metadata URL found for %s: %w", logSafeURL(serverURL), lastErr)
-}
-
-// discoverAuthServerMetadataWithFallback attempts to discover OAuth Authorization Server Metadata
-// by trying multiple URL patterns per RFC 8414 Section 3.1.
-//
-// It first tries the RFC 8414 compliant URL (well-known inserted between host and path),
-// then falls back to the legacy URL (well-known appended after path).
-//
-// Returns the first successfully discovered metadata and the URL that worked.
-func discoverAuthServerMetadataWithFallback(env Env, authServerURL string, timeout time.Duration) (*OAuthServerMetadata, string, error) {
-	logger := zap.L().Named("oauth.discovery")
-
-	urls := BuildRFC8414MetadataURLs(authServerURL)
-	var lastErr error
-	var urlsChecked []string
-
-	for _, metadataURL := range urls {
-		urlsChecked = append(urlsChecked, metadataURL)
-		logger.Debug("Trying OAuth metadata URL",
-			zap.String("auth_server", logSafeURL(authServerURL)),
-			zap.String("metadata_url", logSafeURL(metadataURL)))
-
-		metadata, err := fetchAuthorizationServerMetadata(env, metadataURL, timeout)
-		if err == nil {
-			// Validate required fields
-			if metadata.AuthorizationEndpoint == "" || metadata.TokenEndpoint == "" {
-				lastErr = fmt.Errorf("metadata missing required fields: authorization_endpoint=%q, token_endpoint=%q",
-					metadata.AuthorizationEndpoint, metadata.TokenEndpoint)
-				logger.Debug("OAuth metadata incomplete, trying next URL",
-					zap.String("metadata_url", logSafeURL(metadataURL)),
-					logSafeErrorField(lastErr))
-				continue
-			}
-
-			logger.Info("✅ OAuth metadata discovered",
-				zap.String("auth_server", logSafeURL(authServerURL)),
-				zap.String("metadata_url", logSafeURL(metadataURL)),
-				zap.String("issuer", metadata.Issuer),
-				zap.String("authorization_endpoint", logSafeURL(metadata.AuthorizationEndpoint)),
-				zap.String("token_endpoint", logSafeURL(metadata.TokenEndpoint)))
-			return metadata, metadataURL, nil
-		}
-
-		lastErr = err
-		logger.Debug("OAuth metadata fetch failed, trying next URL",
-			zap.String("metadata_url", logSafeURL(metadataURL)),
-			logSafeErrorField(err))
-	}
-
-	return nil, "", fmt.Errorf("failed to discover OAuth metadata from %v: %w", urlsChecked, lastErr)
+	metadataURL, _, _, err := findWorkingMetadataDoc(defaultEnv(), serverURL, issuerPolicy{}, timeout)
+	return metadataURL, err
 }
 
 // DiscoverAuthServerURL attempts to discover the OAuth authorization server URL
@@ -492,12 +339,12 @@ func DiscoverScopesFromProtectedResource(metadataURL string, timeout time.Durati
 
 // DiscoverScopesFromAuthorizationServer attempts to discover scopes from OAuth Server Metadata (RFC 8414)
 func DiscoverScopesFromAuthorizationServer(baseURL string, timeout time.Duration) ([]string, error) {
-	return discoverScopesFromAuthorizationServer(defaultEnv(), baseURL, timeout)
+	return discoverScopesFromAuthorizationServer(defaultEnv(), baseURL, false, timeout)
 }
 
 // discoverScopesFromAuthorizationServer is DiscoverScopesFromAuthorizationServer
 // on env's transport (Spec 116 PR4, FR-024a).
-func discoverScopesFromAuthorizationServer(env Env, baseURL string, timeout time.Duration) ([]string, error) {
+func discoverScopesFromAuthorizationServer(env Env, baseURL string, skipIssuer bool, timeout time.Duration) ([]string, error) {
 	logger := zap.L().Named("oauth.discovery")
 
 	// Construct the well-known metadata URL
@@ -518,6 +365,7 @@ func discoverScopesFromAuthorizationServer(env Env, baseURL string, timeout time
 
 	startTime := time.Now()
 	client := env.client(timeout)
+	client.CheckRedirect = metadataCheckRedirect
 	resp, err := client.Do(req)
 	elapsed := time.Since(startTime)
 
@@ -540,12 +388,24 @@ func discoverScopesFromAuthorizationServer(env Env, baseURL string, timeout time
 		return nil, fmt.Errorf("metadata endpoint returned %d", resp.StatusCode)
 	}
 
-	var metadata OAuthServerMetadata
-	if err := json.NewDecoder(resp.Body).Decode(&metadata); err != nil {
+	raw, err := readBoundedDoc(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := parseASMetadataDoc(raw)
+	if err != nil {
 		logger.Debug("❌ Failed to parse JSON response",
 			zap.String("url", logSafeURL(metadataURL)),
 			logSafeErrorField(err))
-		return nil, fmt.Errorf("failed to parse metadata: %w", err)
+		return nil, err
+	}
+	metadata := doc.meta
+
+	// Spec 135 FR-006: scopes are not taken from another issuer's document.
+	if waived, err := checkMetadataIssuer(metadata, []string{baseURL}, skipIssuer); err != nil {
+		return nil, err
+	} else if waived {
+		warnMetadataIssuerWaived(logger, logSafeURL(baseURL), baseURL, metadataURL, metadata.Issuer)
 	}
 
 	// TRACE: Log parsed metadata
@@ -680,12 +540,16 @@ func ValidateOAuthMetadataForServer(env Env, serverConfig *config.ServerConfig, 
 	if o := serverConfig.OAuth; o != nil && (o.AuthServerMetadataURL != "" || o.AuthorizationEndpoint != "" || o.TokenEndpoint != "") {
 		return nil, nil
 	}
-	return ValidateOAuthMetadataWithEnv(env, serverConfig.URL, serverConfig.Name, timeout)
+	return validateOAuthMetadata(env, serverConfig.URL, serverConfig.Name, skipIssuerValidation(serverConfig), timeout)
 }
 
 // ValidateOAuthMetadataWithEnv is ValidateOAuthMetadata on an upstream
 // instance's transport (Spec 116 PR4, FR-024a).
 func ValidateOAuthMetadataWithEnv(env Env, serverURL, serverName string, timeout time.Duration) (*OAuthMetadataValidationResult, error) {
+	return validateOAuthMetadata(env, serverURL, serverName, false, timeout)
+}
+
+func validateOAuthMetadata(env Env, serverURL, serverName string, skipIssuer bool, timeout time.Duration) (*OAuthMetadataValidationResult, error) {
 	logger := zap.L().Named("oauth.validation")
 	result := &OAuthMetadataValidationResult{}
 
@@ -733,13 +597,13 @@ func ValidateOAuthMetadataWithEnv(env Env, serverURL, serverName string, timeout
 
 		// Try direct authorization server metadata discovery using RFC 8414 compliant paths
 		// Use the full server URL to properly construct RFC 8414 paths that include the path component
-		authMetadata, discoveredURL, err := discoverAuthServerMetadataWithFallback(env, serverURL, timeout)
+		discoveredURL, authDoc, _, err := findWorkingMetadataDoc(env, serverURL, issuerPolicy{skip: skipIssuer}, timeout)
 		result.AuthorizationServerMetadataURL = discoveredURL
 
 		if err != nil {
 			result.AuthorizationServerError = err
 			// Store all URLs tried for error context
-			urls := BuildRFC8414MetadataURLs(serverURL)
+			urls := candidateURLs(serverURL, false)
 			result.AuthorizationServerMetadataURLsTried = urls
 			if len(urls) > 0 {
 				result.AuthorizationServerMetadataURL = urls[0]
@@ -748,7 +612,7 @@ func ValidateOAuthMetadataWithEnv(env Env, serverURL, serverName string, timeout
 			return result, createMetadataError(serverName, serverURL, result)
 		}
 
-		result.AuthorizationServerMetadata = authMetadata
+		result.AuthorizationServerMetadata = authDoc.meta
 		result.Valid = true
 		return result, nil
 	}
@@ -772,8 +636,10 @@ func ValidateOAuthMetadataWithEnv(env Env, serverURL, serverName string, timeout
 
 	// Step 4: Extract authorization server URL and fetch its metadata
 	var authServerBaseURL string
+	named := false
 	if protectedMetadata != nil && len(protectedMetadata.AuthorizationServers) > 0 {
 		authServerBaseURL = protectedMetadata.AuthorizationServers[0]
+		named = true
 	} else if fromWellKnown {
 		// The matching well-known document names no authorization server, so
 		// the MCP URL is one: try its RFC 8414 path-inserted URL as well as the
@@ -793,13 +659,13 @@ func ValidateOAuthMetadataWithEnv(env Env, serverURL, serverName string, timeout
 
 	// Use RFC 8414 compliant discovery with fallback for servers like Smithery
 	// that use non-standard well-known paths
-	authMetadata, discoveredURL, err := discoverAuthServerMetadataWithFallback(env, authServerBaseURL, timeout)
+	discoveredURL, authDoc, _, err := findWorkingMetadataDoc(env, authServerBaseURL, issuerPolicy{named: named, skip: skipIssuer}, timeout)
 	result.AuthorizationServerMetadataURL = discoveredURL // Store the URL that worked
 
 	if err != nil {
 		result.AuthorizationServerError = err
 		// Store all URLs that were tried for better error messages
-		urls := BuildRFC8414MetadataURLs(authServerBaseURL)
+		urls := candidateURLs(authServerBaseURL, named)
 		result.AuthorizationServerMetadataURLsTried = urls
 		if len(urls) > 0 {
 			result.AuthorizationServerMetadataURL = urls[0] // Store first URL tried for error context
@@ -812,9 +678,10 @@ func ValidateOAuthMetadataWithEnv(env Env, serverURL, serverName string, timeout
 		return result, createMetadataError(serverName, serverURL, result)
 	}
 
+	authMetadata := authDoc.meta
 	result.AuthorizationServerMetadata = authMetadata
 
-	// Note: Required fields validation is already done in discoverAuthServerMetadataWithFallback
+	// Note: Required fields validation is already done in findWorkingMetadataDoc
 
 	result.Valid = true
 	logger.Info("✅ OAuth metadata validation successful",
@@ -823,42 +690,6 @@ func ValidateOAuthMetadataWithEnv(env Env, serverURL, serverName string, timeout
 		zap.String("token_endpoint", logSafeURL(authMetadata.TokenEndpoint)))
 
 	return result, nil
-}
-
-// fetchAuthorizationServerMetadata fetches RFC 8414 OAuth Authorization Server Metadata
-func fetchAuthorizationServerMetadata(env Env, metadataURL string, timeout time.Duration) (*OAuthServerMetadata, error) {
-	logger := zap.L().Named("oauth.validation")
-
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, "GET", metadataURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Accept", "application/json")
-
-	client := env.client(timeout)
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch metadata: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, http.StatusText(resp.StatusCode))
-	}
-
-	var metadata OAuthServerMetadata
-	if err := json.NewDecoder(resp.Body).Decode(&metadata); err != nil {
-		logger.Debug("Failed to parse authorization server metadata",
-			zap.String("url", logSafeURL(metadataURL)),
-			logSafeErrorField(err))
-		return nil, fmt.Errorf("failed to parse metadata: %w", err)
-	}
-
-	return &metadata, nil
 }
 
 // createMetadataError creates a structured OAuthFlowError from validation result.
@@ -907,6 +738,17 @@ func createMetadataError(serverName, serverURL string, result *OAuthMetadataVali
 		errorCode = errorCodeBadMetadata
 		message = "OAuth authorization server metadata is incomplete"
 		suggestion = "The OAuth server metadata is missing required fields (authorization_endpoint and/or token_endpoint). Contact the server administrator."
+	}
+
+	// Spec 135 FR-006: a refused document is final, whatever else was tried.
+	if mm := asMetadataRefusal(result.AuthorizationServerError); mm != nil {
+		errorType = errorTypeMetadataInvalid
+		errorCode = errorCodeBadMetadata
+		message = mm.Error()
+		suggestion = "The authorization server metadata could not be authenticated. Contact the server administrator."
+		if mm.Overridable {
+			suggestion = "Check that this is the server you expect. If the provider is known to misreport its issuer, set oauth.skip_issuer_validation for this server."
+		}
 	}
 
 	// Build details structure
@@ -994,38 +836,6 @@ func cachedPRM(env Env, serverURL string, ov discoveryOverrides, prmURL string, 
 		func() (*ProtectedResourceMetadata, error) {
 			return discoverProtectedResourceMetadata(env, prmURL, timeout)
 		})
-}
-
-// findWorkingMetadataDoc is FindWorkingMetadataURL that also returns the parsed
-// document it validated, so callers need no second fetch.
-func findWorkingMetadataDoc(env Env, serverURL string, timeout time.Duration) (string, *asMetadataDoc, error) {
-	logger := zap.L().Named("oauth.discovery")
-	var lastErr error
-	for _, metadataURL := range BuildRFC8414MetadataURLs(serverURL) {
-		raw, err := httpFetchRaw(env, metadataURL, timeout)
-		if err != nil {
-			lastErr = err
-			logger.Debug("Metadata URL validation failed",
-				zap.String("metadata_url", logSafeURL(metadataURL)),
-				logSafeErrorField(err))
-			continue
-		}
-		doc, err := parseASMetadataDoc(raw)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if doc.meta.AuthorizationEndpoint == "" || doc.meta.TokenEndpoint == "" {
-			lastErr = fmt.Errorf("metadata missing required fields")
-			continue
-		}
-		logger.Info("Found working OAuth metadata URL",
-			zap.String("server_url", logSafeURL(serverURL)),
-			zap.String("metadata_url", logSafeURL(metadataURL)),
-			zap.String("issuer", doc.meta.Issuer))
-		return metadataURL, doc, nil
-	}
-	return "", nil, fmt.Errorf("no working metadata URL found for %s: %w", logSafeURL(serverURL), lastErr)
 }
 
 // refreshGrantWarned records the servers already warned about (Spec 113 FR-021).

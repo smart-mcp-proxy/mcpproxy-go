@@ -29,6 +29,15 @@ type wrapperEndpoints struct {
 	overrides   discoveryOverrides
 	metadataURL string
 	cache       *discoveryCache
+
+	// snapshot is the checked document the config was built from. When set, the
+	// wrapper serves only it, so one handler uses one document throughout
+	// (Spec 135 D3).
+	snapshot *asMetadataDoc
+	// issuers are the issuers a document the wrapper fetches itself may
+	// declare; nil for a configured URL (any, but one must be declared).
+	issuers    []string
+	skipIssuer bool
 }
 
 // OAuthTransportWrapper wraps an HTTP RoundTripper to inject extra OAuth parameters
@@ -63,6 +72,10 @@ type OAuthTransportWrapper struct {
 	// served was built from the endpoint overrides (Spec 135 FR-004: the
 	// flow's issuer source is then "synthetic").
 	servedSynthetic atomic.Bool
+
+	// issuerWaived: the metadata names another issuer and was accepted under
+	// oauth.skip_issuer_validation.
+	issuerWaived atomic.Bool
 }
 
 // ServedSyntheticMetadata reports whether the OAuth config's transport
@@ -635,7 +648,10 @@ func (w *OAuthTransportWrapper) isMetadataRequest(req *http.Request) bool {
 	if req.Method != http.MethodGet || w.endpoints.metadataURL == "" {
 		return false
 	}
-	return req.URL.String() == w.endpoints.metadataURL
+	// Compare parsed forms: net/url lowercases the scheme of a configured
+	// "HTTPS://…", and a missed match would fetch the document unchecked.
+	u, err := url.Parse(w.endpoints.metadataURL)
+	return err == nil && req.URL.String() == u.String()
 }
 
 // roundTripMetadata serves the AS metadata GET (Spec 113 FR-024, FR-026): the
@@ -647,10 +663,10 @@ func (w *OAuthTransportWrapper) isMetadataRequest(req *http.Request) bool {
 // handled=false means "forward the request untouched".
 func (w *OAuthTransportWrapper) roundTripMetadata(req *http.Request) (*http.Response, error, bool) {
 	ep := w.endpoints
-	doc, err := cachedASMetadataDoc(ep.cache, ep.serverURL, ep.overrides, ep.metadataURL, func() ([]byte, error) {
-		// Follow redirects (under the OAuth redirect policy) so a metadata URL
-		// that redirects is fetched, cached and rewritten like a direct one.
-		hc := &http.Client{Transport: w.inner, CheckRedirect: oauthCheckRedirect, Timeout: 30 * time.Second}
+	doc, err := w.metadataDoc(func() ([]byte, error) {
+		// Follow same-origin redirects so a metadata URL that redirects is
+		// fetched, cached and rewritten like a direct one.
+		hc := &http.Client{Transport: w.inner, CheckRedirect: metadataCheckRedirect, Timeout: 30 * time.Second}
 		resp, err := hc.Do(req.Clone(req.Context()))
 		if err != nil {
 			return nil, err
@@ -671,6 +687,8 @@ func (w *OAuthTransportWrapper) roundTripMetadata(req *http.Request) (*http.Resp
 		}
 		body = rewritten
 		w.servedSynthetic.Store(false)
+	case asMetadataRefusal(err) != nil:
+		return nil, err, true // never replaced by a synthetic document (FR-006)
 	case ep.overrides.authz != "" && ep.overrides.token != "":
 		synth, serr := w.synthesizeMetadata()
 		if serr != nil {
@@ -719,6 +737,29 @@ func (w *OAuthTransportWrapper) roundTripMetadata(req *http.Request) (*http.Resp
 		ContentLength: int64(len(body)),
 		Request:       req,
 	}, nil, true
+}
+
+// metadataDoc returns the captured document, or fetches one through the
+// discovery cache and checks its issuer. The cache holds raw documents, so the
+// check runs on every use (FR-007).
+func (w *OAuthTransportWrapper) metadataDoc(fetch func() ([]byte, error)) (*asMetadataDoc, error) {
+	ep := w.endpoints
+	if ep.snapshot != nil {
+		return ep.snapshot, nil
+	}
+	doc, err := cachedASMetadataDoc(ep.cache, ep.serverURL, ep.overrides, ep.metadataURL, fetch)
+	if err != nil {
+		return nil, err
+	}
+	waived, err := checkMetadataIssuer(doc.meta, ep.issuers, ep.skipIssuer)
+	if err != nil {
+		return nil, err
+	}
+	if waived {
+		warnMetadataIssuerWaived(w.logger, logSafeURL(ep.serverURL), ep.issuers[0], ep.metadataURL, doc.meta.Issuer)
+	}
+	w.issuerWaived.Store(waived)
+	return doc, nil
 }
 
 type errHTTPStatus int

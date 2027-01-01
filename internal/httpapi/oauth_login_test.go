@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
@@ -206,7 +207,7 @@ func TestOAuthLoginREST_RequestLifecycle(t *testing.T) {
 	grants, err := h.svc.ListGrants("cursor")
 	require.NoError(t, err)
 	assert.Empty(t, grants)
-	_, terr := h.svc.Exchange(internalRuntime.TokenInput{Origin: oauthTestOrigin, Code: code, RedirectURI: oauthTestRedirect, ClientID: regID, CodeVerifier: verifier})
+	_, terr := h.svc.Exchange(context.Background(), internalRuntime.TokenInput{Origin: oauthTestOrigin, Code: code, RedirectURI: oauthTestRedirect, ClientID: regID, CodeVerifier: verifier})
 	require.Nil(t, terr)
 
 	// deny a second request
@@ -320,7 +321,7 @@ func TestOAuthLoginREST_ClientCredentialsPayloadAndRevokes(t *testing.T) {
 	rev := dataOf(t, w)["client"].(map[string]interface{})["binding"].(map[string]interface{})["revision"].(string)
 	w = h.call(http.MethodPost, "/api/v1/oauth/authorizations/"+id+"/approve", `{"client":{"id":"cursor"},"binding_revision":"`+rev+`"}`, bindingAdminKey)
 	code := codeOf(t, w)
-	_, terr := h.svc.Exchange(internalRuntime.TokenInput{Origin: oauthTestOrigin, Code: code, RedirectURI: oauthTestRedirect, ClientID: regID, CodeVerifier: verifier})
+	_, terr := h.svc.Exchange(context.Background(), internalRuntime.TokenInput{Origin: oauthTestOrigin, Code: code, RedirectURI: oauthTestRedirect, ClientID: regID, CodeVerifier: verifier})
 	require.Nil(t, terr)
 
 	findRow := func(w *httptest.ResponseRecorder) map[string]interface{} {
@@ -397,7 +398,7 @@ func TestOAuthLoginREST_OAuthOnlyClientRow(t *testing.T) {
 	w := h.call(http.MethodPost, "/api/v1/oauth/authorizations/"+id+"/approve",
 		`{"client":{"new":{"id":"acme-agent","display_name":"Acme Agent"}},"profile":"ro","mode":"locked"}`, bindingAdminKey)
 	code := codeOf(t, w)
-	_, terr := h.svc.Exchange(internalRuntime.TokenInput{Origin: oauthTestOrigin, Code: code, RedirectURI: oauthTestRedirect, ClientID: regID, CodeVerifier: verifier})
+	_, terr := h.svc.Exchange(context.Background(), internalRuntime.TokenInput{Origin: oauthTestOrigin, Code: code, RedirectURI: oauthTestRedirect, ClientID: regID, CodeVerifier: verifier})
 	require.Nil(t, terr)
 
 	w = h.call(http.MethodGet, "/api/v1/clients", "", bindingAdminKey)
@@ -475,7 +476,7 @@ func TestForgetAndDisconnect_CancelAnApprovedSignIn(t *testing.T) {
 		id, regID, verifier, resource := h.pending("cursor")
 		code := codeOf(t, h.call(http.MethodPost, "/api/v1/oauth/authorizations/"+id+"/approve", body, bindingAdminKey))
 		return func() *internalRuntime.TokenError {
-			_, terr := h.svc.Exchange(internalRuntime.TokenInput{Origin: oauthTestOrigin, Code: code,
+			_, terr := h.svc.Exchange(context.Background(), internalRuntime.TokenInput{Origin: oauthTestOrigin, Code: code,
 				RedirectURI: oauthTestRedirect, ClientID: regID, CodeVerifier: verifier, Resource: resource})
 			return terr
 		}

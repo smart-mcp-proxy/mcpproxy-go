@@ -87,9 +87,10 @@ func TestAdminActionDoors_ForgetAndRevokeClient(t *testing.T) {
 	code, _ = e.rest(http.MethodDelete, "/api/v1/tokens/client-legacy-door", "", nil)
 	require.Less(t, code, 300)
 	require.Empty(t, e.adminLines(&seen), "already revoked")
-	code, body = e.rest(http.MethodDelete, "/api/v1/tokens/client-legacy-door/permanent", "", nil)
+	code, body = e.rest(http.MethodDelete, "/api/v1/tokens/client-legacy-door/permanent", "req-legacy-delete", nil)
 	require.Less(t, code, 300, string(body))
 	one("token.delete", "legacy-door", ref, prefix)
+	require.Equal(t, 1, e.activityRequestIDs("req-legacy-delete"), "token.delete joins its activity row")
 
 	// MCP credentials revoke with client.
 	prefix, ref = mint("worker-box")

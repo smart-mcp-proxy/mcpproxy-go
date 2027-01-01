@@ -159,7 +159,7 @@ func TestCallTool_AmbiguousCancellationEvictsWhenProbeFails(t *testing.T) {
 	callErr := fmt.Errorf("CallTool failed for 'search': %w", transport.NewError(
 		fmt.Errorf(`failed to send request: Post "https://hf.co/mcp": %w`, context.DeadlineExceeded)))
 	mc, _ := newTestClientForCallTool(t, callErr)
-	prober := newRecordingProber(errors.New("dial tcp 127.0.0.1:443: connect: connection refused"))
+	prober := newRecordingProber(transport.NewError(errors.New("dial tcp 127.0.0.1:443: connect: connection refused")))
 	mc.healthProbe = prober
 
 	_, err := mc.CallTool(context.Background(), "search", nil)
@@ -179,7 +179,7 @@ func TestCallTool_AmbiguousCancellationEvictsWhenProbeFails(t *testing.T) {
 // background health loop, which owns the consecutive-failure threshold.
 func TestCallTool_AmbiguousCancellation_TransientProbeFailureDoesNotEvict(t *testing.T) {
 	mc, _ := newTestClientForCallTool(t, wrappedCanceled())
-	prober := newRecordingProber(errors.New("context deadline exceeded"))
+	prober := newRecordingProber(transport.NewError(errors.New("context deadline exceeded")))
 	mc.healthProbe = prober
 
 	_, err := mc.CallTool(context.Background(), "search", nil)
@@ -222,7 +222,7 @@ func TestCallTool_AmbiguousCancellation_NonConnectionProbeErrorDoesNotEvict(t *t
 // connection epoch is what makes the stale result detectable.
 func TestCallTool_StaleProbeAfterReconnectDoesNotEvict(t *testing.T) {
 	mc, _ := newTestClientForCallTool(t, wrappedCanceled())
-	prober := newRecordingProber(errors.New("dial tcp 127.0.0.1:443: connect: connection refused"))
+	prober := newRecordingProber(transport.NewError(errors.New("dial tcp 127.0.0.1:443: connect: connection refused")))
 	prober.block = make(chan struct{})
 	mc.healthProbe = prober
 
@@ -262,7 +262,7 @@ func TestCallTool_StaleProbeAfterReconnectDoesNotEvict(t *testing.T) {
 // where the session ends Ready and the epoch is the only discriminator.
 func TestCallTool_StaleProbeAfterDisconnectDoesNotResurrectError(t *testing.T) {
 	mc, _ := newTestClientForCallTool(t, wrappedCanceled())
-	prober := newRecordingProber(errors.New("dial tcp 127.0.0.1:443: connect: connection refused"))
+	prober := newRecordingProber(transport.NewError(errors.New("dial tcp 127.0.0.1:443: connect: connection refused")))
 	prober.block = make(chan struct{})
 	mc.healthProbe = prober
 

@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"bytes"
 	"container/list"
 	"context"
 	"crypto/sha256"
@@ -36,6 +37,17 @@ type discoveryKey [32]byte
 // discoveryOverrides are the config fields that change what discovery returns.
 type discoveryOverrides struct {
 	authz, token, registration, metadataURL string
+}
+
+// preflightKey is the key of a server's metadataPreflight. The issuer policy is
+// part of it, so a strict refusal and an opted-out success never answer each
+// other (Spec 135 FR-007).
+func preflightKey(sc *config.ServerConfig, ov discoveryOverrides) discoveryKey {
+	policy := "strict"
+	if skipIssuerValidation(sc) {
+		policy = "skip"
+	}
+	return makeDiscoveryKey("metadata-url", sc.URL, ov, policy)
 }
 
 func overridesFromConfig(sc *config.ServerConfig) discoveryOverrides {
@@ -301,11 +313,14 @@ func parseASMetadataDoc(raw []byte) (*asMetadataDoc, error) {
 	var keys map[string]json.RawMessage
 	if json.Unmarshal(raw, &keys) == nil {
 		_, m.grantTypesPresent = keys["grant_types_supported"]
+		// encoding/json matches names case-insensitively, so "ISSUER" would
+		// set the issuer too, and which one wins depends on their order.
+		m.issuerRepeated = countIssuerMembers(raw) > 1
 	}
 	return &asMetadataDoc{raw: raw, meta: &m}, nil
 }
 
-// httpFetchRaw GETs a metadata document with the OAuth redirect policy and a
+// httpFetchRaw GETs a metadata document, following same-origin redirects only, with a
 // size bound. Only a 200 is a success.
 func httpFetchRaw(env Env, metadataURL string, timeout time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -316,7 +331,7 @@ func httpFetchRaw(env Env, metadataURL string, timeout time.Duration) ([]byte, e
 	}
 	req.Header.Set("Accept", "application/json")
 	c := env.client(timeout)
-	c.CheckRedirect = oauthCheckRedirect
+	c.CheckRedirect = metadataCheckRedirect
 	resp, err := c.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch metadata: %w", err)
@@ -395,4 +410,28 @@ func originKey(u *url.URL) string {
 		}
 	}
 	return scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
+}
+
+// countIssuerMembers counts the top-level members of a JSON object that decode
+// as the issuer. It reads tokens, because a map keeps one of several equal names.
+func countIssuerMembers(raw []byte) int {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return 0
+	}
+	n := 0
+	for dec.More() {
+		name, err := dec.Token()
+		if err != nil {
+			return n
+		}
+		if k, ok := name.(string); ok && strings.EqualFold(k, "issuer") {
+			n++
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return n
+		}
+	}
+	return n
 }

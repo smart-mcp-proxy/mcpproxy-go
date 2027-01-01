@@ -309,7 +309,7 @@ func (env *TestEnvironment) GetServers() ([]contracts.Server, error) {
 		port = listenAddr[i+1:]
 	}
 
-	url := fmt.Sprintf("http://localhost:%s/api/v1/servers", port)
+	url := fmt.Sprintf("http://127.0.0.1:%s/api/v1/servers", port)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
@@ -374,7 +374,7 @@ func (env *TestEnvironment) SearchTools(query string, limit int) ([]contracts.Se
 		port = listenAddr[i+1:]
 	}
 
-	url := fmt.Sprintf("http://localhost:%s/api/v1/index/search?q=%s&limit=%d", port, query, limit)
+	url := fmt.Sprintf("http://127.0.0.1:%s/api/v1/index/search?q=%s&limit=%d", port, query, limit)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
@@ -462,7 +462,7 @@ func (env *TestEnvironment) GetConfig() (*config.Config, error) {
 		port = listenAddr[i+1:]
 	}
 
-	url := fmt.Sprintf("http://localhost:%s/api/v1/config", port)
+	url := fmt.Sprintf("http://127.0.0.1:%s/api/v1/config", port)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
@@ -518,7 +518,7 @@ func (env *TestEnvironment) ApplyConfig(cfg *config.Config) (*contracts.ConfigAp
 		port = listenAddr[i+1:]
 	}
 
-	url := fmt.Sprintf("http://localhost:%s/api/v1/config/apply", port)
+	url := fmt.Sprintf("http://127.0.0.1:%s/api/v1/config/apply", port)
 
 	body, err := json.Marshal(cfg)
 	if err != nil {

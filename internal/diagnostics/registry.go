@@ -200,6 +200,15 @@ func seedOAUTH() {
 		},
 		DocsURL: docsURL(OAuthIssuerMismatch),
 	})
+	register(CatalogEntry{
+		Code:        OAuthMetadataIssuerMismatch,
+		Severity:    SeverityError,
+		UserMessage: "The authorization server metadata of this server could not be confirmed as coming from the issuer it should describe, so no sign-in or connection was attempted. Check the server; a provider known to misreport its issuer can be allowed per server.",
+		FixSteps: []FixStep{
+			{Type: FixStepLink, Label: "Why the metadata is refused and what to check", URL: docsURL(OAuthMetadataIssuerMismatch)},
+		},
+		DocsURL: docsURL(OAuthMetadataIssuerMismatch),
+	})
 }
 
 // --- HTTP ----------------------------------------------------------------
