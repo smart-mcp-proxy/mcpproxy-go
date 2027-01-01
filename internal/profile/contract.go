@@ -238,6 +238,9 @@ const (
 	ChangeApprove      ChangeKind = "approve"
 	ChangeDeny         ChangeKind = "deny"
 	ChangeReplayRevoke ChangeKind = "replay_revoke"
+	// ChangeCredentialDelete is a credential's record deleted for good, which
+	// frees its name (Spec 133 T067). ChangeDelete is a deleted profile.
+	ChangeCredentialDelete ChangeKind = "credential_delete"
 )
 
 // Credential error codes of the `credentials` admin MCP tool (Spec 115,
