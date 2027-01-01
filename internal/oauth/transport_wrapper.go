@@ -194,6 +194,12 @@ func (w *OAuthTransportWrapper) RoundTrip(req *http.Request) (*http.Response, er
 	// application_type for its redirect URI.
 	req = w.rewriteRegistrationApplicationType(req)
 
+	// The endpoint matchers ignore the query, which may be all that tells the
+	// registration endpoint from the other two.
+	if isRegistration(req.Context()) {
+		return w.roundTripParams(req, false, false, nil)
+	}
+
 	tokenReq := w.matchesToken(req)
 
 	if tokenReq && !isJSONBody(req) {

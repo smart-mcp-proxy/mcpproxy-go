@@ -305,3 +305,36 @@ func TestWrapper_SharedEndpointKeepsExtraParamsOutOfTheQuery(t *testing.T) {
 	assert.Empty(t, query)
 	assert.Contains(t, body, "api_key=k")
 }
+
+// A provider may tell its endpoints apart only by the query. A marked
+// registration is never taken for one of the others.
+func TestWrapper_RegistrationGetsNoExtraParams(t *testing.T) {
+	var query, body, contentType string
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		query, body, contentType = r.URL.RawQuery, string(b), r.Header.Get("Content-Type")
+		rw.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	register := srv.URL + "/oauth?op=register"
+	for name, ov := range map[string]discoveryOverrides{
+		"token path":         {authz: srv.URL + "/authorize", token: srv.URL + "/oauth?op=token"},
+		"authorization path": {authz: srv.URL + "/oauth?op=authorize", token: srv.URL + "/token"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newEndpointWrapper(t, zap.NewNop(), map[string]string{"api_key": "k", "resource": "r"}, "https://mcp.example.com/mcp", "", ov)
+			w.inner = GuardedTransport(w.inner)
+			ctx := WithSendContext(t.Context(), SendContext{Op: SendRegister, Endpoint: register})
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, register, strings.NewReader(`{"client_name":"x"}`))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := w.RoundTrip(req)
+			require.NoError(t, err)
+			_ = resp.Body.Close()
+			assert.Equal(t, "op=register", query)
+			assert.Equal(t, "application/json", contentType)
+			assert.Contains(t, body, `"client_name":"x"`)
+			assert.NotContains(t, body, "api_key")
+		})
+	}
+}

@@ -47,6 +47,12 @@ func WithTokenSend(ctx context.Context, op SendOp, endpoint, clientID, clientSec
 	}, more...)})
 }
 
+// isRegistration reports whether ctx marks a client registration.
+func isRegistration(ctx context.Context) bool {
+	sc, _ := ctx.Value(sendContextKey{}).(SendContext)
+	return sc.Op == SendRegister
+}
+
 // SendRefusedError: the request was not sent. It names parameters, never values.
 type SendRefusedError struct {
 	Op     SendOp
@@ -125,7 +131,7 @@ func ExtraParamSentCredentials(params map[string]string) []SentCredential {
 // the final request, after the extra parameters were added.
 func GuardedTransport(inner http.RoundTripper) http.RoundTripper {
 	if inner == nil {
-		inner = http.DefaultTransport
+		inner = Env{}.transport()
 	}
 	return &guardedTransport{inner: inner}
 }
@@ -172,18 +178,18 @@ func (sc SendContext) check(req *http.Request) (*http.Request, string) {
 	}
 
 	if sc.Op == SendRegister {
-		if req.Header.Get("Authorization") != "" {
+		if len(req.Header.Values("Authorization")) > 0 {
 			return nil, "it carries an unexpected Authorization header"
 		}
 		return req, ""
 	}
 
-	if len(req.Header.Values("Authorization")) > 0 {
+	if n := len(req.Header.Values("Authorization")); n > 0 {
 		id, secret, ok := req.BasicAuth()
 		if ok {
 			id, secret, ok = unescapeBasic(id, secret)
 		}
-		if !ok || !sc.lists("client_id", id) || !sc.lists("client_secret", secret) {
+		if !ok || n != 1 || !sc.lists("client_id", id) || !sc.lists("client_secret", secret) {
 			return nil, "its Authorization header is not this client's"
 		}
 	}

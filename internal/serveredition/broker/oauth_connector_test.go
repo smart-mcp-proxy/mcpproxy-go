@@ -423,3 +423,24 @@ func TestOAuthConnector_ClientIsGuarded(t *testing.T) {
 		t.Fatal("the request reached the token endpoint")
 	}
 }
+
+// A credential in a configured endpoint's query reaches neither the browser
+// nor, through the error the callback handler logs, the log.
+func TestOAuthConnector_EndpointQueryCredential(t *testing.T) {
+	cfg := connectorTestConfig("https://auth.example.com/token?api_key=s3cr3t")
+	_, err := newTestConnector(t, cfg).postToken(context.Background(), url.Values{}, "code", "verifier")
+	if err == nil || strings.Contains(err.Error(), "s3cr3t") {
+		t.Fatalf("want a refusal without the query, got %v", err)
+	}
+
+	cfg = connectorTestConfig("https://auth.example.com/token")
+	cfg.AuthorizationEndpoint += "?api_key=s3cr3t"
+	c := newTestConnector(t, cfg)
+	authURL, _, err := c.BuildAuthorizationURL("user-1")
+	if err == nil || authURL != "" || strings.Contains(err.Error(), "s3cr3t") {
+		t.Fatalf("want a refusal without the query, got %q, %v", authURL, err)
+	}
+	if c.HasPendingFlow() {
+		t.Fatal("a refused sign-in leaves no pending flow")
+	}
+}

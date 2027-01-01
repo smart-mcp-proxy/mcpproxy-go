@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -192,11 +193,6 @@ func (c *OAuthConnector) BuildAuthorizationURL(userID string) (authURL, state st
 	}
 	challenge := codeChallengeS256(verifier)
 
-	c.mu.Lock()
-	c.gcExpiredLocked()
-	c.pending[state] = &pendingFlow{userID: userID, verifier: verifier, createdAt: c.now()}
-	c.mu.Unlock()
-
 	params := url.Values{
 		"response_type":         {"code"},
 		"client_id":             {c.cfg.ClientID},
@@ -216,7 +212,16 @@ func (c *OAuthConnector) BuildAuthorizationURL(userID string) (authURL, state st
 	if strings.Contains(c.cfg.AuthorizationEndpoint, "?") {
 		sep = "&"
 	}
-	return c.cfg.AuthorizationEndpoint + sep + params.Encode(), state, nil
+	authURL = c.cfg.AuthorizationEndpoint + sep + params.Encode()
+	if err := oauth.CheckAuthorizationURL(authURL, c.cfg.AuthorizationEndpoint, c.cfg.ClientID); err != nil {
+		return "", "", fmt.Errorf("oauth connector: %w", err)
+	}
+
+	c.mu.Lock()
+	c.gcExpiredLocked()
+	c.pending[state] = &pendingFlow{userID: userID, verifier: verifier, createdAt: c.now()}
+	c.mu.Unlock()
+	return authURL, state, nil
 }
 
 // CheckIssuer applies RFC 9207 to a callback query when the operator named the
@@ -318,6 +323,12 @@ func (c *OAuthConnector) postToken(ctx context.Context, form url.Values, code, v
 
 	resp, err := c.client.Do(req)
 	if err != nil {
+		// *url.Error quotes the configured URL with its query, and the callback
+		// handler logs this error.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		return nil, fmt.Errorf("oauth connector: token request failed: %w", err)
 	}
 	defer resp.Body.Close()
