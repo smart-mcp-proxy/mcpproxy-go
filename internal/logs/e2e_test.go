@@ -1,17 +1,15 @@
 package logs
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -301,30 +299,20 @@ func TestE2E_MCPProxyWithLogging(t *testing.T) {
 		"--log-level", "debug",
 		"--log-to-file")
 
-	// Capture output
-	stdout, err := cmd.StdoutPipe()
-	require.NoError(t, err)
-	stderr, err := cmd.StderrPipe()
-	require.NoError(t, err)
+	// Read output only after exited is closed. WaitDelay ends the wait even if
+	// a child of the binary keeps the output open.
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	cmd.WaitDelay = 5 * time.Second
 
 	// Start the command
 	err = cmd.Start()
 	require.NoError(t, err)
 
-	var readers sync.WaitGroup
-	logOutput := func(name string, r io.Reader) {
-		defer readers.Done()
-		scanner := bufio.NewScanner(r)
-		for scanner.Scan() {
-			t.Logf("%s: %s", name, scanner.Text())
-		}
-	}
-	readers.Add(2)
-	go logOutput("STDOUT", stdout)
-	go logOutput("STDERR", stderr)
+	var waitErr error
 	exited := make(chan struct{})
 	go func() {
-		readers.Wait()
+		waitErr = cmd.Wait()
 		close(exited)
 	}()
 
@@ -335,7 +323,7 @@ func TestE2E_MCPProxyWithLogging(t *testing.T) {
 	logFilePath := filepath.Join(tempDir, "logs", "mcpproxy-e2e-binary.log")
 
 	// Wait for the startup lines, not for a fixed time.
-	startupLines := []string{"Log directory configured", "Starting mcpproxy"}
+	startupLines := []string{"Log directory configured", "Starting mcpproxy |"}
 	started := func() bool {
 		content, readErr := os.ReadFile(logFilePath)
 		if readErr != nil {
@@ -359,10 +347,10 @@ func TestE2E_MCPProxyWithLogging(t *testing.T) {
 	// Kill the process and wait for it to finish
 	_ = cmd.Process.Kill()
 	<-exited
-	waitErr := cmd.Wait()
+	t.Logf("mcpproxy ended with %v, output:\n%s", waitErr, output.String())
 
 	_, err = os.Stat(logFilePath)
-	assert.NoError(t, err, "Log file should be created under <data-dir>/logs by mcpproxy binary (process: %v)", waitErr)
+	assert.NoError(t, err, "Log file should be created under <data-dir>/logs by mcpproxy binary")
 
 	// The shared OS-standard location must NOT receive this run's log.
 	osStdPath, osErr := GetLogFilePath("mcpproxy-e2e-binary.log")
@@ -378,7 +366,7 @@ func TestE2E_MCPProxyWithLogging(t *testing.T) {
 		require.NoError(t, err)
 
 		contentStr := string(content)
-		assert.Contains(t, contentStr, "Starting mcpproxy", "Log should contain startup message")
+		assert.Contains(t, contentStr, "Starting mcpproxy |", "Log should contain startup message")
 		assert.Contains(t, contentStr, "Log directory configured", "Log should contain directory info")
 	}
 }
