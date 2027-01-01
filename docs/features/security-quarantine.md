@@ -645,7 +645,7 @@ new-server admission and tool-change approval (superseding the binary
 
 - The built-in tool scanner of that scan must have read every tool definition, with full signature coverage, and found nothing. A scan run only with external scanners never admits a server.
 - When the server is released, every tool that would become callable must match a definition that scan read: name, description, both schemas and the safety hints. Titles are reviewed separately and do not count.
-- If a tool was added or changed since, or another signature bundle became active, the server stays quarantined and is scanned again. After three such scans in a row it waits for a person.
+- If a tool was added or changed since, another signature bundle became active, or the signature settings (`security.tpa_bundle_path`, signing, fetch) were changed, the server stays quarantined and is scanned again. After three such scans in a row it waits for a person.
 - Dry runs and re-protection scans never admit a server.
 
 Config field: per-server `trust_mode`; REST: `trust_mode` on
@@ -940,6 +940,10 @@ the server finishes (a dry run does not count), and after a new signature
 bundle is activated. A title that is already approved is never withdrawn by
 this. A clean scan adopts a title only while the signatures it used are still
 the active ones; if they change at that moment, the title is scanned again.
+The same holds while a saved change of the signature settings is not in force
+in the scanner yet: no title is adopted, and the withheld ones are decided again
+once it is. mcpproxy checks every 10 seconds that the scanner runs the saved
+settings.
 
 **Approving a title.** Only a review-bound approval that names the tool's
 title approves it: `POST /api/v1/servers/{id}/tools/approve` with

@@ -164,6 +164,7 @@ func (rt *bundleRuntime) resetLocked() {
 	rt.histMu.Unlock()
 	rt.disp.reset()
 	bundleFacts.Store(nil)
+	resetPolicyRevision()
 }
 
 // SetBundleRuntime injects the persistent state store and the data directory the
@@ -596,6 +597,7 @@ func (rt *bundleRuntime) finishLocked(policy *bundlePolicy, st *TPABundleState, 
 	}
 
 	rt.publishLocked(policy, st, sel.serving, log, now)
+	notePolicyApplied(policy.Fingerprint)
 }
 
 // ensureLoadedLocked loads the persisted state the first time a run needs it

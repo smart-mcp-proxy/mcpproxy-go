@@ -238,9 +238,9 @@ type Server struct {
 
 	// Automatic tool definition capture after a settled scan (see
 	// review_capture.go). reviewCaptureFn defaults to
-	// runtime.RefreshServerTools and is replaceable in tests;
+	// runtime.RefreshServerToolsAt and is replaceable in tests;
 	// reviewCaptureInFlight is the per-server single-flight guard.
-	reviewCaptureFn       func(ctx context.Context, serverName string) error
+	reviewCaptureFn       func(ctx context.Context, serverName string, inc int64) error
 	reviewCaptureInFlight sync.Map
 	// scanDecisions holds the servers whose scan decision is running, with the
 	// job that finished meanwhile (nil when none). Guarded by scanDecisionMu.
@@ -5932,6 +5932,13 @@ func (a *serverUnquarantinerAdapter) CheckAdmissionContracts(serverName string, 
 }
 
 var _ scanner.AdmissionContractChecker = (*serverUnquarantinerAdapter)(nil)
+
+// HoldUntilApprovalCommitted implements scanner.ApprovalCommitHolder.
+func (a *serverUnquarantinerAdapter) HoldUntilApprovalCommitted(release func()) bool {
+	return a.server != nil && a.server.runtime != nil && a.server.runtime.HoldUntilApprovalCommitted(release)
+}
+
+var _ scanner.ApprovalCommitHolder = (*serverUnquarantinerAdapter)(nil)
 
 // CheckServerApprovalInstructions is the Spec 146 pre-check of a server
 // approval bound to expected_instructions_hash.

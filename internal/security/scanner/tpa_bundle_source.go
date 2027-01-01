@@ -144,8 +144,8 @@ var (
 	servingGeneration   uint64
 )
 
-// ServingGeneration changes whenever the active corpus or its coverage does
-// (Spec 137 FR-010). A decision based on a scan reads it before the
+// ServingGeneration changes whenever the active corpus or its coverage does,
+// and when a scanner policy is committed or applied (Spec 137 FR-010). A decision based on a scan reads it before the
 // scan and passes it to HoldBundlePublication before it writes.
 func ServingGeneration() uint64 {
 	activeBundleSnapshot() // install the default first: that is a publication too
@@ -155,12 +155,13 @@ func ServingGeneration() uint64 {
 }
 
 // HoldBundlePublication holds off the next publication until release is called,
-// provided gen is still the serving generation; otherwise ok is false and
+// provided gen is still the serving generation and the scanner runs the
+// committed policy; otherwise ok is false and
 // nothing is held. Keep the hold to one short write: no scan, no second hold
 // and no call that configures or activates a bundle.
 func HoldBundlePublication(gen uint64) (release func(), ok bool) {
 	bundlePublicationMu.RLock()
-	if servingGeneration != gen {
+	if servingGeneration != gen || !policyAppliedLocked() {
 		bundlePublicationMu.RUnlock()
 		return nil, false
 	}

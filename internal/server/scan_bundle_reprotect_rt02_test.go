@@ -111,7 +111,7 @@ func newRT02Fixture(t *testing.T) *rt02Fixture {
 		infoScanKnown:         make(map[string]bool),
 		infoScanQueued:        make(map[string]bool),
 		infoScanSettleTimeout: 10 * time.Second,
-		reviewCaptureFn: func(context.Context, string) error {
+		reviewCaptureFn: func(context.Context, string, int64) error {
 			f.captures.Add(1)
 			return nil
 		},

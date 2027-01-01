@@ -23,6 +23,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/qahooks"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/configsvc"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
@@ -127,6 +128,10 @@ type CommitTx struct {
 	reason string
 	base   *configsvc.Snapshot
 	next   *config.Config
+
+	// policyChanged: the commit changes the scanner policy (Spec 137 FR-010).
+	// durable: its disk and storage writes are done.
+	policyChanged, durable bool
 
 	baseNames map[string]bool
 	created   map[string]bool   // created in this tx and absent from base
@@ -480,12 +485,40 @@ const (
 type commitState struct {
 	commitOwner  atomic.Int64 // goroutine id holding configCommitMu inside Commit
 	bootstrapped atomic.Bool
+	commitHolds  commitHolds
 
 	// telemetryMu orders the after-unlock telemetry notifications by commit
 	// generation (review rounds 19-20): telemetryGen is the newest generation
 	// whose configuration the telemetry service was given.
 	telemetryMu  sync.Mutex
 	telemetryGen int64
+}
+
+// commitHolds are released together with the approval locks of the running
+// commit, once its durable writes are done or abandoned. Used only on the
+// goroutine that holds configCommitMu.
+type commitHolds struct {
+	open     bool
+	releases []func()
+}
+
+func (h *commitHolds) releaseAll() {
+	for _, release := range h.releases {
+		release()
+	}
+	h.open, h.releases = false, nil
+}
+
+// HoldUntilApprovalCommitted keeps something held (Spec 137 FR-010: the bundle
+// publication) until the running commit wrote its configuration to disk and
+// storage, or failed. Call it only from an UnderApprovalLock hook; elsewhere
+// it returns false and the caller keeps release.
+func (r *Runtime) HoldUntilApprovalCommitted(release func()) bool {
+	if gid := currentGoroutineID(); gid == 0 || r.commitOwner.Load() != gid || !r.commitHolds.open {
+		return false
+	}
+	r.commitHolds.releases = append(r.commitHolds.releases, release)
+	return true
 }
 
 // Commit runs fn against a working copy of the live configuration while holding
@@ -848,6 +881,18 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		return &CommitResult{Changes: changes}, nil, nil
 	}
 
+	// Spec 137 FR-010: from here until the scanner runs the new policy, no
+	// clean verdict counts. Before the first durable write, and before the
+	// hooks: one of them may hold the bundle publication.
+	if tx.policyChanged = scannerPolicyChanged(base.Config, tx.next); tx.policyChanged {
+		revert := scanner.BeginPolicyCommit(tx.next.Security)
+		defer func() {
+			if !tx.durable {
+				revert()
+			}
+		}()
+	}
+
 	// Step 4: approval locks for changed names (sorted), then the hooks.
 	lockSet := map[string]bool{}
 	for name := range changes {
@@ -893,6 +938,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	sort.Strings(lockNames)
 	unlocks := make([]func(), 0, len(lockNames))
 	releaseLocks := func() {
+		r.commitHolds.releaseAll()
 		for i := len(unlocks) - 1; i >= 0; i-- {
 			unlocks[i]()
 		}
@@ -901,6 +947,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	for _, n := range lockNames {
 		unlocks = append(unlocks, r.lockToolApprovals(n))
 	}
+	r.commitHolds.open = true
 	for _, h := range tx.hooks {
 		if err := h.fn(); err != nil {
 			releaseLocks()
@@ -954,6 +1001,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 			return nil, nil, fmt.Errorf("failed to commit server configuration to storage: %w", serr)
 		}
 	}
+	tx.durable = true
 	purged, failedPurges := r.commitIndexPurge(tx, changes, batch, stored)
 	r.commitMemoryPurgeHeld(purgeReports)
 	if tx.reconcile || len(tx.removed) > 0 || len(tx.replaced) > 0 || (batch != nil && len(batch.Removes) > 0) {
@@ -1403,6 +1451,9 @@ func (r *Runtime) afterCommitFunc(tx *CommitTx, res *CommitResult, snap *configs
 			if tx.base != nil {
 				r.onSkillsConfigChanged(tx.base.Config, tx.next)
 				r.reevaluateTitlesAfterCommit(tx.base.Config, tx.next)
+				if tx.policyChanged {
+					r.scannerPolicy.request()
+				}
 			}
 			r.runCommitWorkers(tx, res, snap)
 			r.notifyTelemetryInOrder(res.Generation, tx.next)

@@ -13,7 +13,7 @@ import (
 
 // ErrAdmissionOutdated is returned when a clean scan no longer describes what
 // its admission would release: a tool was discovered or changed since, or
-// another signature bundle is active. The server stays quarantined; a new scan
+// another signature bundle or scanner policy is active. The server stays quarantined; a new scan
 // can admit it.
 var ErrAdmissionOutdated = errors.New("the scan is out of date")
 
@@ -29,6 +29,9 @@ type AdmissionEvidence struct {
 	Complete bool
 	// BundleDigest names the signature bundle the scan used.
 	BundleDigest string
+	// Generation is the ServingGeneration the scan started under. It moves
+	// with the published bundle and with the scanner policy.
+	Generation uint64
 	// Contracts maps each analysed tool's exact raw name to the
 	// hash.ToolAdmissionDigest of every contract analysed under it.
 	Contracts map[string][]string
@@ -53,6 +56,14 @@ func AdmissionRescansFrom(ctx context.Context) int {
 // contract missing from scanned. See Runtime.CheckAdmissionContracts.
 type AdmissionContractChecker interface {
 	CheckAdmissionContracts(serverName string, scanned map[string][]string) error
+}
+
+// ApprovalCommitHolder is implemented by the server unquarantiner. Called from
+// the save step of a server approval, it takes over release and calls it once
+// that approval's durable writes are done or abandoned. false: no approval
+// commit is running, the caller keeps release.
+type ApprovalCommitHolder interface {
+	HoldUntilApprovalCommitted(release func()) bool
 }
 
 // admissionContracts digests a scanned tools.json document. ok is false when
@@ -98,7 +109,9 @@ func schemaText(raw json.RawMessage) string {
 // (spec 086 FR-011), decided by this completed job and nothing else: its
 // in-process baseline must be clean and complete, and the approval commit,
 // bound to the job's incarnation, re-checks under the approval lock that every
-// tool it makes callable was analysed by the job. The gates of an unforced
+// tool it makes callable was analysed by the job. The signatures and the
+// scanner policy the job ran under must still be the active, committed ones,
+// and stay so until the commit's durable writes are done. The gates of an unforced
 // ApproveServer apply on top.
 func (s *Service) AdmitScannedServer(ctx context.Context, job *ScanJob) error {
 	switch {
@@ -122,15 +135,29 @@ func (s *Service) AdmitScannedServer(ctx context.Context, job *ScanJob) error {
 		}
 		return checker.CheckAdmissionContracts(job.ServerName, job.Admission.Contracts)
 	}
-	if err := check(); err != nil {
+	checkHeld := func() (func(), error) {
+		release, ok := HoldBundlePublication(job.Admission.Generation)
+		if !ok {
+			return nil, fmt.Errorf("%w: the signatures or the scanner policy changed since", ErrAdmissionOutdated)
+		}
+		if err := check(); err != nil {
+			release()
+			return nil, err
+		}
+		return release, nil
+	}
+	release, err := checkHeld()
+	if err != nil {
 		return err
 	}
-	return s.approveServer(ctx, job.ServerName, false, config.ScanAutoApprovedBy, nil, nil, job.Incarnation, &admissionBinding{job: job, checkHeld: check})
+	release()
+	return s.approveServer(ctx, job.ServerName, false, config.ScanAutoApprovedBy, nil, nil, job.Incarnation, &admissionBinding{job: job, checkHeld: checkHeld})
 }
 
 // admissionBinding makes approveServer commit on the evidence of one job.
 type admissionBinding struct {
 	job *ScanJob
-	// checkHeld runs inside the approval commit, before anything is saved.
-	checkHeld func() error
+	// checkHeld runs inside the approval commit, before anything is saved. On
+	// success the bundle publication is held until release is called.
+	checkHeld func() (release func(), err error)
 }

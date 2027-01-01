@@ -194,6 +194,7 @@ func (rt *bundleRuntime) rollbackLocked(req BundleRollbackRequest, log *zap.Logg
 	rt.active = external
 	rt.clean = false
 	rt.publishLocked(policy, st, sv, log, now)
+	notePolicyApplied(policy.Fingerprint)
 
 	// A rollback writes a history row, so it is an activation event too (one
 	// more re-protection sweep, tasks B17). Dispatched off the lock.

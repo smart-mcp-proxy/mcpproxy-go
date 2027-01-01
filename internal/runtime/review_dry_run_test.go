@@ -38,10 +38,10 @@ func TestShouldCapture_IgnoresDryRuns(t *testing.T) {
 		ScanPass: scanner.ScanPassSecurityScan, StartedAt: time.Now(), ScanContext: exported, DryRun: true}
 	rt := setupQuarantineRuntime(t, nil, []*config.ServerConfig{{Name: "srv", Enabled: true, Quarantined: true}})
 	require.NoError(t, rt.storageManager.SaveScanJob(dry))
-	require.False(t, rt.ShouldCaptureReviewDefinitionsAfterScan("srv"), "a dry run alone starts nothing")
+	require.False(t, rt.ShouldCaptureReviewDefinitionsAfterScan("srv", 0), "a dry run alone starts nothing")
 
 	dry.Status = scanner.ScanJobStatusFailed
 	require.NoError(t, rt.storageManager.SaveScanJob(dry))
 	seedReviewScanJob(t, rt, "srv", "real", scanner.ScanJobStatusCompleted, exported, nil)
-	require.True(t, rt.ShouldCaptureReviewDefinitionsAfterScan("srv"), "a failed dry run does not hide the real scan")
+	require.True(t, rt.ShouldCaptureReviewDefinitionsAfterScan("srv", 0), "a failed dry run does not hide the real scan")
 }

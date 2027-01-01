@@ -18,7 +18,7 @@ import (
 
 // newReviewCaptureTestServer builds a Server over a real runtime holding one
 // quarantined server whose baseline scan completed after exporting tools.
-func newReviewCaptureTestServer(t *testing.T, fn func(ctx context.Context, name string) error) *Server {
+func newReviewCaptureTestServer(t *testing.T, fn func(ctx context.Context, name string, inc int64) error) *Server {
 	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.DataDir = t.TempDir()
@@ -47,7 +47,7 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 	t.Run("completed scan captures the eligible server once", func(t *testing.T) {
 		var calls atomic.Int32
 		called := make(chan string, 4)
-		s := newReviewCaptureTestServer(t, func(_ context.Context, name string) error {
+		s := newReviewCaptureTestServer(t, func(_ context.Context, name string, _ int64) error {
 			calls.Add(1)
 			called <- name
 			return nil
@@ -67,7 +67,7 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 		started := make(chan struct{})
 		release := make(chan struct{})
 		var once sync.Once
-		s := newReviewCaptureTestServer(t, func(_ context.Context, _ string) error {
+		s := newReviewCaptureTestServer(t, func(_ context.Context, _ string, _ int64) error {
 			calls.Add(1)
 			once.Do(func() { close(started) })
 			<-release
@@ -93,7 +93,7 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 
 	t.Run("failed scan does not capture", func(t *testing.T) {
 		var calls atomic.Int32
-		s := newReviewCaptureTestServer(t, func(context.Context, string) error {
+		s := newReviewCaptureTestServer(t, func(context.Context, string, int64) error {
 			calls.Add(1)
 			return nil
 		})
@@ -102,9 +102,31 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 		assert.Equal(t, int32(0), calls.Load())
 	})
 
+	t.Run("a server replaced since the scan is not captured", func(t *testing.T) {
+		var incs []int64
+		done := make(chan struct{}, 2)
+		s := newReviewCaptureTestServer(t, func(_ context.Context, _ string, inc int64) error {
+			incs = append(incs, inc)
+			done <- struct{}{}
+			return nil
+		})
+		require.NoError(t, s.runtime.CommitConfig(s.runtime.Config()))
+		inc, ok := s.runtime.ServerIncarnation("srv")
+		require.True(t, ok)
+		require.NotZero(t, inc)
+		job := &scanner.ScanJob{ID: "job-1", ServerName: "srv", Status: "completed", Incarnation: inc + 1}
+		s.maybeCaptureReviewDefinitions(job)
+		_, busy := s.reviewCaptureInFlight.Load("srv")
+		assert.False(t, busy)
+		job.Incarnation = inc
+		s.maybeCaptureReviewDefinitions(job)
+		<-done
+		assert.Equal(t, []int64{inc}, incs, "the capture is bound to the scanned server")
+	})
+
 	t.Run("ineligible server does not capture", func(t *testing.T) {
 		var calls atomic.Int32
-		s := newReviewCaptureTestServer(t, func(context.Context, string) error {
+		s := newReviewCaptureTestServer(t, func(context.Context, string, int64) error {
 			calls.Add(1)
 			return nil
 		})

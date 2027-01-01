@@ -24,7 +24,8 @@ const reviewCaptureTimeout = 2 * time.Minute
 // approval records yet, and a completed baseline scan that already exported
 // tools (so the upstream was started and listed automatically; this adds no new
 // trust exposure). The capture itself is the existing inspection-only
-// RefreshServerTools path (no indexing, no tool routing).
+// RefreshServerTools path (no indexing, no tool routing), bound to the server
+// incarnation the job scanned.
 //
 // It never blocks the event loop: the capture runs on its own goroutine with a
 // bounded context, and a per-server single-flight guard collapses duplicate
@@ -35,7 +36,7 @@ func (s *Server) maybeCaptureReviewDefinitions(job *scanner.ScanJob) {
 		return
 	}
 	serverName := job.ServerName
-	if !s.runtime.ShouldCaptureReviewDefinitionsAfterScan(serverName) {
+	if !s.runtime.ShouldCaptureReviewDefinitionsAfterScan(serverName, job.Incarnation) {
 		return
 	}
 	// A re-protection job scanned stored contracts, not the live tool list this
@@ -48,13 +49,13 @@ func (s *Server) maybeCaptureReviewDefinitions(job *scanner.ScanJob) {
 	}
 	capture := s.reviewCaptureFn
 	if capture == nil {
-		capture = s.runtime.RefreshServerTools
+		capture = s.runtime.RefreshServerToolsAt
 	}
 	go func() {
 		defer s.reviewCaptureInFlight.Delete(serverName)
 		ctx, cancel := context.WithTimeout(context.Background(), reviewCaptureTimeout)
 		defer cancel()
-		if err := capture(ctx, serverName); err != nil {
+		if err := capture(ctx, serverName, job.Incarnation); err != nil {
 			s.logger.Info("automatic tool definition capture for review did not complete; use Fetch tool definitions",
 				zap.String("server", serverName), zap.Error(err))
 		}

@@ -28,7 +28,7 @@ func (m *mockUnquarantinerForAdmission) CheckAdmissionContracts(string, map[stri
 func TestAdmitScannedServer_Evidence(t *testing.T) {
 	good := func() *ScanJob {
 		return &ScanJob{ID: "j1", ServerName: "srv", Status: ScanJobStatusCompleted, ScanPass: ScanPassSecurityScan,
-			Admission: &AdmissionEvidence{Verdict: "clean", Complete: true, BundleDigest: CurrentBundleDigest()}}
+			Admission: &AdmissionEvidence{Verdict: "clean", Complete: true, BundleDigest: CurrentBundleDigest(), Generation: ServingGeneration()}}
 	}
 	cases := map[string]struct {
 		change func(*ScanJob)

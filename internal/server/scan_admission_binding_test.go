@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
@@ -143,4 +144,65 @@ func TestAdmission_RescansAreBounded(t *testing.T) {
 	fake.mu.Unlock()
 	s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
 	assert.Len(t, fake.startedScans(), maxAdmissionRescans)
+}
+
+// Spec 137 FR-010: the scan must have run under the policy and signatures that
+// are active, committed and applied when the server is released.
+func TestAdmission_BoundToTheScannerPolicy(t *testing.T) {
+	reset := func() {
+		scanner.SetBundleRuntime(nil, "")
+		scanner.ConfigureBundleFromConfig(nil, zap.NewNop())
+	}
+	signed := &config.SecurityConfig{RequireSignedBundle: true}
+	cases := map[string]struct {
+		change func()
+		admits bool
+	}{
+		"unchanged":                {change: func() {}, admits: true},
+		"another policy applied":   {change: func() { scanner.ConfigureBundleFromConfig(signed, zap.NewNop()) }},
+		"another policy committed": {change: func() { scanner.BeginPolicyCommit(signed) }},
+		"committed and put in force": {change: func() {
+			scanner.BeginPolicyCommit(signed)
+			scanner.ConfigureBundleFromConfig(signed, zap.NewNop())
+		}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			reset()
+			t.Cleanup(reset)
+			lister := &fakeLiveToolLister{connected: true, tools: []*config.ToolMetadata{benignTool()}}
+			s, svc := newScanIntegrationServer(t, lister, scanModeServer("srv", true))
+			holder := &holdingAdapter{serverUnquarantinerAdapter: &serverUnquarantinerAdapter{server: s}}
+			svc.SetServerUnquarantiner(holder)
+			jobs := decisionJobs(svc)
+			_, err := svc.StartScan(context.Background(), "srv", false, nil, "")
+			require.NoError(t, err)
+			job := <-jobs
+
+			tc.change()
+			err = svc.AdmitScannedServer(context.Background(), job)
+			stored, gerr := s.runtime.StorageManager().GetUpstreamServer("srv")
+			require.NoError(t, gerr)
+			assert.Equal(t, tc.admits, !stored.Quarantined)
+			if !tc.admits {
+				require.ErrorIs(t, err, scanner.ErrAdmissionOutdated)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, []bool{true}, holder.held, "the publication is held for the whole commit")
+			// Released: a new policy can be applied.
+			scanner.ConfigureBundleFromConfig(signed, zap.NewNop())
+		})
+	}
+}
+
+type holdingAdapter struct {
+	*serverUnquarantinerAdapter
+	held []bool
+}
+
+func (a *holdingAdapter) HoldUntilApprovalCommitted(release func()) bool {
+	ok := a.serverUnquarantinerAdapter.HoldUntilApprovalCommitted(release)
+	a.held = append(a.held, ok)
+	return ok
 }

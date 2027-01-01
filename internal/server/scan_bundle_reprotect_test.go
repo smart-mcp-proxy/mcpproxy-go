@@ -635,7 +635,7 @@ func TestReprotect_SettleOfACachedJobNeverStartsAReviewCapture(t *testing.T) {
 	s, _ := newReprotectServer(t, fake, nil,
 		&config.ServerConfig{Name: "gate", TrustMode: string(config.TrustModeScan), Enabled: true, Quarantined: true})
 	captured := make(chan string, 4)
-	s.reviewCaptureFn = func(_ context.Context, name string) error { captured <- name; return nil }
+	s.reviewCaptureFn = func(_ context.Context, name string, _ int64) error { captured <- name; return nil }
 
 	started := time.Now().Add(-time.Hour)
 	seed := func(id string, digest string) {

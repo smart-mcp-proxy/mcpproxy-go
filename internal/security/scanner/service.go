@@ -730,11 +730,12 @@ func (s *Service) StartScanFromCachedContracts(ctx context.Context, serverName, 
 		// job labelled with the old digest that the asynchronous detector
 		// scans with the new bundle. The job is bound to this snapshot and
 		// carries its digest.
+		gen := ServingGeneration()
 		check, info := s.activeBundle()
 		if bundleDigest != "" && info.FullDigest != bundleDigest {
 			return ErrBundleSuperseded
 		}
-		req.pinnedBundle = &pinnedBundle{check: check, info: info}
+		req.pinnedBundle = &pinnedBundle{check: check, info: info, gen: gen}
 		scanCtx.BundleDigest = info.FullDigest
 		var startErr error
 		job, startErr = s.engine.StartScanBound(ctx, req, callback)
@@ -2637,9 +2638,16 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 	if admission != nil {
 		baseSave := save
 		save = func() error {
-			if err := admission.checkHeld(); err != nil {
+			release, err := admission.checkHeld()
+			if err != nil {
 				return err
 			}
+			// The signatures the scan used stay active until the release from
+			// quarantine is on disk, not only until the baseline is.
+			if k, ok := s.unquarantiner.(ApprovalCommitHolder); ok && k.HoldUntilApprovalCommitted(release) {
+				return baseSave()
+			}
+			defer release()
 			return baseSave()
 		}
 	}
