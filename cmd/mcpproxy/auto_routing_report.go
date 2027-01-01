@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -62,6 +63,9 @@ func fetchAutoRouting(ctx context.Context, client *cliclient.Client, servedMode 
 	}
 	info, err := client.GetRouting(ctx)
 	if err != nil {
+		if errors.Is(err, cliclient.ErrUnauthorized) {
+			return nil, err
+		}
 		return &autoRoutingReport{Message: msgUnreadable}, errUnreadable(err)
 	}
 	return newAutoRoutingReport(info), nil

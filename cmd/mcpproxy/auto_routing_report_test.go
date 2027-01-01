@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -359,7 +360,9 @@ func TestDoctor_SlowDiagnosticsAreNoMissingDaemon(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	client := cliclient.NewClientWithAPIKey(srv.URL, routingTestKey, nil)
-	out, _ := captureStd(func() { assert.Error(t, runDoctorClientMode(ctx, client, zap.NewNop(), nil)) })
+	out, _ := captureStd(func() {
+		assert.Error(t, runDoctorClientMode(ctx, daemonDiscovery{}, config.DefaultConfig(), client, zap.NewNop(), nil))
+	})
 	assert.Equal(t, "Running", parseObject(t, out)["state"])
 }
 
@@ -691,4 +694,83 @@ func TestStatusResetKey_WritesTheFileItLoaded(t *testing.T) {
 	kept, err := os.ReadFile(invalid)
 	require.NoError(t, err)
 	assert.Equal(t, "{ not json", string(kept))
+}
+
+// An API key rotated between the daemon probe and the next request must still
+// exit 5 (ExitCodePermissionError) rather than falling back to exit 1.
+func TestAutoRouting_KeyRotatedAfterProbeExits5(t *testing.T) {
+	startRotating := func(t *testing.T, failPath string, allowFirstStatus bool) {
+		t.Helper()
+		var statusHits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set(reqcontext.RequestIDHeader, "r1")
+			if r.URL.Path == "/api/v1/status" {
+				n := statusHits.Add(1)
+				if n == 1 || (allowFirstStatus && n == 2) {
+					_, _ = w.Write([]byte(`{"success":true,"data":{"running":true,"routing_mode":"auto"}}`))
+					return
+				}
+				if failPath == "/api/v1/status" {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				_, _ = w.Write([]byte(`{"success":true,"data":{"running":true,"routing_mode":"auto"}}`))
+				return
+			}
+			if r.URL.Path == failPath {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			switch r.URL.Path {
+			case "/api/v1/diagnostics":
+				_, _ = w.Write([]byte(`{"success":true,"data":{"total_issues":0}}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		writeRoutingConfig(t, strings.TrimPrefix(srv.URL, "http://"), routingTestKey, "")
+	}
+
+	t.Run("status rotated before status fetch", func(t *testing.T) {
+		startRotating(t, "/api/v1/status", false)
+		out, code := runStatusCLI(t, "json")
+		var parsed map[string]any
+		require.NoError(t, json.Unmarshal([]byte(out), &parsed), out)
+		assert.Equal(t, "Unauthorized", parsed["state"])
+		assert.Equal(t, "api_key in the configuration file", parsed["credential_source"])
+		assert.NotContains(t, out, routingTestKey)
+		assert.Equal(t, ExitCodePermissionError, code)
+	})
+
+	t.Run("status rotated before routing fetch", func(t *testing.T) {
+		startRotating(t, "/api/v1/routing", true)
+		out, code := runStatusCLI(t, "table")
+		assert.Contains(t, out, "Unauthorized")
+		assert.NotContains(t, out, routingTestKey)
+		assert.Equal(t, ExitCodePermissionError, code)
+	})
+
+	t.Run("doctor rotated before diagnostics fetch", func(t *testing.T) {
+		startRotating(t, "/api/v1/diagnostics", false)
+		out, msg, code := runDoctorCLI(t, "json")
+		var parsed map[string]any
+		require.NoError(t, json.Unmarshal([]byte(out), &parsed), out)
+		assert.Equal(t, "Unauthorized", parsed["state"])
+		assert.Equal(t, "api_key in the configuration file", parsed["credential_source"])
+		assert.NotContains(t, out, routingTestKey)
+		assert.NotContains(t, msg, routingTestKey)
+		assert.Equal(t, ExitCodePermissionError, code)
+	})
+
+	t.Run("doctor rotated before routing fetch", func(t *testing.T) {
+		startRotating(t, "/api/v1/routing", true)
+		out, msg, code := runDoctorCLI(t, "json")
+		var parsed map[string]any
+		require.NoError(t, json.Unmarshal([]byte(out), &parsed), out)
+		assert.Equal(t, "Unauthorized", parsed["state"])
+		assert.NotContains(t, out, routingTestKey)
+		assert.NotContains(t, msg, routingTestKey)
+		assert.Equal(t, ExitCodePermissionError, code)
+	})
 }

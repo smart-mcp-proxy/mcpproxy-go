@@ -6549,6 +6549,9 @@ func configApplyResponse(result *internalRuntime.ConfigApplyResult) *contracts.C
 	}
 	if budget, ok := config.ContextBudgetFromEnvironment(); ok && slices.Contains(result.ChangedFields, "context_budget_tokens") {
 		response.OverriddenByEnvironment = map[string]int{"context_budget_tokens": budget}
+		if len(result.ChangedFields) == 1 {
+			response.AppliedImmediately = false
+		}
 	}
 	return response
 }
