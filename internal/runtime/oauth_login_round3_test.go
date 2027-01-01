@@ -103,7 +103,7 @@ func TestExchange_ConfigPublicationWaitsForTheExchange(t *testing.T) {
 		})
 	}
 
-	res, terr := svc.Exchange(rtToken(reg, code))
+	res, terr := svc.Exchange(context.Background(), rtToken(reg, code))
 	require.Nil(t, terr, "the exchange saw the config as it was when it started")
 	require.NotEmpty(t, res.AccessToken)
 	require.NoError(t, <-reloadDone)
@@ -125,7 +125,7 @@ func TestExchange_ReloadCompletedBeforeIsSeenAndRefused(t *testing.T) {
 	// Spec 149: the profile is deleted by an edit of the policy file.
 	editPolicyFile(t, rt, dropPolicyProfile("ro"))
 
-	_, terr := rt.OAuthLoginService().Exchange(rtToken(reg, code))
+	_, terr := rt.OAuthLoginService().Exchange(context.Background(), rtToken(reg, code))
 	requireInvalidGrant(t, terr)
 	gs, _ := rt.StorageManager().ListOAuthGrants()
 	assert.Empty(t, gs)
@@ -152,7 +152,7 @@ func TestExchange_ReplacementOfAnAlreadyBypassableBindingSucceeds(t *testing.T) 
 	rev, _ := fx.sm.ClientBindingRevision("cursor")
 	redirect, err := fx.svc.Approve(fx.ctx(), id, ApprovalChoice{BindingRevision: rev, ReplaceGrant: old.GrantID})
 	require.NoError(t, err, "no new bypassable binding: the guard has nothing to add")
-	res, terr := fx.svc.Exchange(fx.tokenInput(reg, oauthCodeOf(t, redirect)))
+	res, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, oauthCodeOf(t, redirect)))
 	require.Nil(t, terr)
 
 	live := 0
@@ -186,7 +186,7 @@ func TestExchangeAgainstConfigCommitsRevokeAndReloadDoesNotDeadlockOrRace(t *tes
 		for _, p := range ps {
 			p := p
 			wg.Add(1)
-			go func() { defer wg.Done(); _, _ = svc.Exchange(rtToken(p.reg, p.code)) }()
+			go func() { defer wg.Done(); _, _ = svc.Exchange(context.Background(), rtToken(p.reg, p.code)) }()
 		}
 		for i := 0; i < 4; i++ {
 			wg.Add(4)

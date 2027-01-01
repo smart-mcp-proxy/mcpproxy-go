@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -56,7 +57,7 @@ func TestOAuthApprove_BuiltinClientWithoutRecords(t *testing.T) {
 	redirect, err := fx.svc.Approve(fx.ctx(), id, ApprovalChoice{Client: ClientChoice{ID: "vscode"}, Profile: oauthStrp("ro")})
 	require.NoError(t, err)
 	fx.nothingStored() // approval stores nothing: the exchange is the commit
-	_, terr := fx.svc.Exchange(fx.tokenInput(reg, oauthCodeOf(t, redirect)))
+	_, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, oauthCodeOf(t, redirect)))
 	require.Nil(t, terr)
 	g := fx.grants()
 	require.Len(t, g, 1)

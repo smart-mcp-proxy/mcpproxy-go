@@ -23,7 +23,7 @@ func switchBrowserLogin(rt *Runtime, on bool) error {
 func rtLogin(t *testing.T, rt *Runtime, client string) (reg string, res TokenResult) {
 	t.Helper()
 	reg, code := rtApprovedNewClient(t, rt, client, "ro")
-	res, terr := rt.OAuthLoginService().Exchange(rtToken(reg, code))
+	res, terr := rt.OAuthLoginService().Exchange(context.Background(), rtToken(reg, code))
 	require.Nil(t, terr)
 	return reg, res
 }
@@ -50,7 +50,7 @@ func TestRefresh_SwitchOffCommitWaitsForTheRotation(t *testing.T) {
 			}
 		})
 	}
-	_, terr := svc.Refresh(TokenInput{Origin: oauthTestOrigin, RefreshToken: res.RefreshToken, ClientID: reg})
+	_, terr := svc.Refresh(context.Background(), TokenInput{Origin: oauthTestOrigin, RefreshToken: res.RefreshToken, ClientID: reg})
 	require.Nil(t, terr, "the refresh started before the switch-off")
 	require.NoError(t, <-done)
 	assert.False(t, svc.Enabled())
@@ -65,7 +65,7 @@ func TestRefresh_AfterSwitchOffLeavesTheGrantUntouched(t *testing.T) {
 	fx.svc.testHookBeforeRotateLock = func() { fx.cfg.MCPOAuthEnabled = false }
 
 	fx.clock.Advance(time.Hour)
-	_, terr := fx.svc.Refresh(TokenInput{Origin: oauthTestOrigin, RefreshToken: res.RefreshToken, ClientID: reg})
+	_, terr := fx.svc.Refresh(context.Background(), TokenInput{Origin: oauthTestOrigin, RefreshToken: res.RefreshToken, ClientID: reg})
 	requireInvalidGrant(t, terr)
 	after, _ := fx.sm.GetOAuthGrant(before.GrantID)
 	assert.Equal(t, before.RefreshHash, after.RefreshHash, "secrets not rotated")
@@ -94,7 +94,7 @@ func TestRefreshExchangeAndSwitchOffHammerDoesNotDeadlockOrRace(t *testing.T) {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					_, _ = svc.Refresh(TokenInput{Origin: oauthTestOrigin, RefreshToken: l.refresh, ClientID: l.reg})
+					_, _ = svc.Refresh(context.Background(), TokenInput{Origin: oauthTestOrigin, RefreshToken: l.refresh, ClientID: l.reg})
 				}()
 			}
 		}
