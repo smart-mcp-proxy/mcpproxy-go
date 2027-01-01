@@ -659,6 +659,23 @@ func (s *Server) handleGetScanFiles(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// ?job_id= names one scan (a dry run is never the server's latest scan).
+	// The job has one pass, so ?pass= does not apply.
+	if jobID := r.URL.Query().Get("job_id"); jobID != "" {
+		report, err := s.securityController.GetScanReportByJobID(r.Context(), jobID)
+		if err != nil || report == nil || report.ServerName != name {
+			s.writeError(w, r, http.StatusNotFound, "scan not found: "+jobID)
+			return
+		}
+		job := &scanner.ScanJob{ScanContext: report.ScanContext}
+		if auth.IsScopedCaller(r.Context()) {
+			s.writeSuccess(w, scanTotalsOf(job))
+			return
+		}
+		s.writeSuccess(w, buildFileTreePaginated(job, report, limit, offset, suspiciousOnly))
+		return
+	}
+
 	// Get scan status for the requested pass (default: pass 1 for consistency with scan context header)
 	if pass == 0 {
 		pass = 1 // Default to Pass 1 (security scan) to match the scan context shown in the UI

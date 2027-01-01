@@ -291,3 +291,70 @@ func TestDryRun_ScanReportByJobIDCarriesDryRunFlag(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, realReport.DryRun, "real scan report must carry dry_run=false")
 }
+
+// seedDeepPass stores a completed Pass-2 job with one finding.
+func seedDeepPass(t *testing.T, store *mockStorage, id string, at time.Time, dryRun bool) {
+	t.Helper()
+	require.NoError(t, store.SaveScanJob(&ScanJob{
+		ID: id, ServerName: "srv", Status: ScanJobStatusCompleted, ScanPass: ScanPassSupplyChainAudit,
+		StartedAt: at, CompletedAt: at.Add(time.Second), DryRun: dryRun,
+		ScannerStatuses: []ScannerJobStatus{{ScannerID: "trivy-mcp", Status: ScanJobStatusCompleted}},
+	}))
+	require.NoError(t, store.SaveScanReport(&ScanReport{ID: "report-" + id, JobID: id, ServerName: "srv", ScannerID: "trivy-mcp", ScannedAt: at,
+		Findings: []ScanFinding{{RuleID: "CVE-1", Title: "deep finding", Severity: SeverityHigh, Scanner: "trivy-mcp"}}}))
+}
+
+// A dry run schedules no deep scan, so the first one completed after it belongs
+// to a later real scan and is no part of its report.
+func TestDryRun_ReportTakesNothingFromALaterDeepScan(t *testing.T) {
+	svc, store, _ := newCachedScanService(t, &cachedScanProvider{info: &ServerInfo{Name: "srv"}})
+	svc.SetDeepScan(true, nil)
+	start := time.Now().Add(-time.Hour).UTC()
+	seedPassOne(t, store, "dry", start, true, false)
+	seedPassOne(t, store, "real", start.Add(10*time.Minute), false, false)
+	seedDeepPass(t, store, "deep", start.Add(20*time.Minute), false)
+	ctx := context.Background()
+
+	dry, err := svc.GetScanReportByJobID(ctx, "dry")
+	require.NoError(t, err)
+	assert.Empty(t, dry.Findings)
+	assert.False(t, dry.Pass2Complete)
+	assert.True(t, dry.ScannedAt.Before(start.Add(10*time.Minute)), "scanned_at is %s, from the later scan", dry.ScannedAt)
+	require.NotNil(t, dry.DeepScan)
+	assert.False(t, dry.DeepScan.Ran, "no deep scanner ran in the dry run")
+
+	real, err := svc.GetScanReportByJobID(ctx, "real")
+	require.NoError(t, err)
+	assert.Len(t, real.Findings, 1, "a real scan keeps its deep scan")
+	assert.True(t, real.Pass2Complete)
+}
+
+func TestDryRun_ReportDoesNotShowARealDeepScanAsRunning(t *testing.T) {
+	svc, store, _ := newCachedScanService(t, &cachedScanProvider{info: &ServerInfo{Name: "srv"}})
+	start := time.Now().Add(-time.Hour)
+	seedPassOne(t, store, "dry", start, true, false)
+	seedPassOne(t, store, "real", start.Add(time.Minute), false, false)
+	svc.engine.mu.Lock()
+	svc.engine.activeScans["srv"] = &ScanJob{ID: "deep", ServerName: "srv", ScanPass: ScanPassSupplyChainAudit, Status: ScanJobStatusRunning}
+	svc.engine.mu.Unlock()
+	ctx := context.Background()
+
+	dry, err := svc.GetScanReportByJobID(ctx, "dry")
+	require.NoError(t, err)
+	assert.False(t, dry.Pass2Running)
+	real, err := svc.GetScanReportByJobID(ctx, "real")
+	require.NoError(t, err)
+	assert.True(t, real.Pass2Running)
+}
+
+func TestRealScanReportSkipsADryRunDeepPass(t *testing.T) {
+	svc, store, _ := newCachedScanService(t, &cachedScanProvider{info: &ServerInfo{Name: "srv"}})
+	start := time.Now().Add(-time.Hour)
+	seedPassOne(t, store, "real", start, false, false)
+	seedDeepPass(t, store, "dry-deep", start.Add(time.Minute), true)
+
+	report, err := svc.GetScanReportByJobID(context.Background(), "real")
+	require.NoError(t, err)
+	assert.Empty(t, report.Findings)
+	assert.False(t, report.Pass2Complete)
+}

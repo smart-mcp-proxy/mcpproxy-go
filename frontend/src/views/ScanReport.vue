@@ -160,6 +160,7 @@
             ({{ report.deep_scan.scanners_failed!.map((f: { id: string; reason: string }) => f.id).join(', ') }}).
             This does not affect the baseline verdict shown above.
           </span>
+          <span v-else-if="report.dry_run && !report.deep_scan.ran" class="text-sm">No deep scan ran in this dry run.</span>
           <span v-else class="text-sm">Deep scan ran. Its findings are merged into the report above.</span>
         </div>
       </div>
@@ -501,7 +502,7 @@
            only. Restoring full content viewing would require persisting the
            extracted source alongside the scan record (separate spec). -->
       <div class="collapse collapse-arrow bg-base-100 shadow-md">
-        <input type="checkbox" :checked="filesExpanded" @change="onScannedFilesToggle" />
+        <input type="checkbox" data-testid="scanned-files-toggle" :checked="filesExpanded" @change="onScannedFilesToggle" />
         <div class="collapse-title font-medium flex items-center gap-2 flex-wrap">
           <span>Scanned Files</span>
           <span v-if="scanFilesMeta.total > 0" class="badge badge-sm badge-ghost">{{ scanFilesMeta.total }} {{ scanFilesMeta.total === 1 ? 'file' : 'files' }}</span>
@@ -521,7 +522,7 @@
           <div v-else>
             <!-- Controls: pass selector + suspicious-only filter -->
             <div class="flex flex-wrap items-center gap-3 mb-3 pb-3 border-b border-base-200">
-              <div class="join">
+              <div v-if="!report.dry_run" class="join" data-testid="scanned-files-pass">
                 <button
                   class="btn btn-xs join-item"
                   :class="scanFilesPass === 1 ? 'btn-active' : 'btn-ghost'"
@@ -702,9 +703,12 @@
                 <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
                 Review dangerous findings
               </button>
+              <!-- Reject deletes every scan of the server and its approval
+                   baseline, so a dry run does not offer it. -->
               <button
-                v-if="serverAdminState === 'quarantined'"
+                v-if="serverAdminState === 'quarantined' && !report.dry_run"
                 @click="rejectServer"
+                data-testid="scan-report-reject"
                 :disabled="actionLoading"
                 class="btn btn-outline btn-warning btn-sm"
                 title="Reject the scan and keep the server quarantined"
@@ -1133,6 +1137,8 @@ async function loadScanFiles(offset: number) {
       offset,
       scanFilesPass.value,
       suspiciousOnly.value,
+      // A dry run is never the server's latest scan, so it is asked for by id.
+      report.value.dry_run ? report.value.job_id : undefined,
     )
     if (response.success && response.data) {
       const incoming = (response.data.files as ScannedFile[]) || []

@@ -1936,6 +1936,7 @@ class APIService {
     offset = 0,
     pass = 1,
     suspiciousOnly = false,
+    jobId?: string,
   ): Promise<APIResponse<any>> {
     const params = new URLSearchParams({
       limit: String(limit),
@@ -1943,6 +1944,8 @@ class APIService {
       pass: String(pass),
     })
     if (suspiciousOnly) params.set('suspicious_only', 'true')
+    // Names one scan; without it the answer is the server's latest real scan.
+    if (jobId) params.set('job_id', jobId)
     return this.request<any>(
       `/api/v1/servers/${encodeURIComponent(serverName)}/scan/files?${params.toString()}`,
     )
