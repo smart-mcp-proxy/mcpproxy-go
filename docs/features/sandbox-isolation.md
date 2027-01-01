@@ -261,9 +261,9 @@ folders and cannot hide them.
   Two cases remain: a link on a local drive that leads to a share, and network folders
   in the `PATH` of Windows itself. MCPProxy checks that those exist when it sets up a
   server, in every isolation mode.
-- **Security scans** of an `npx` or `uvx` server read your shared cache or the
-  published package, not the copy in the server's own folder. The report says that the
-  copy may differ.
+- **Security scans** of an `npx` or `uvx` server read your shared cache, its
+  `working_dir` or the published package, not the copy in the server's own folder. The
+  report says that the copy may differ.
 - **uv can fail the first time it has to download Python** itself. Install Python
   first.
 - **The command and `env` together** are limited to about 24,000 characters.

@@ -39,10 +39,31 @@ func TestScanSaysThatTheServerRunsAnotherCopy(t *testing.T) {
 	}
 }
 
+// Without a cached copy the scanner reads the working_dir, which does not hold
+// the package either.
+func TestScanOfTheWorkingDirSaysThatThePackageMayDiffer(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	svc := NewService(newMockStorage(), NewRegistry(dir, zap.NewNop()), NewDockerRunner(zap.NewNop()), dir, zap.NewNop())
+	svc.SetServerInfoProvider(&scanSpyProvider{info: &ServerInfo{
+		Name: "srv", Protocol: "stdio", Command: "npx", Args: []string{"-y", "pkg"}, WorkingDir: t.TempDir(),
+	}})
+	svc.SetIsolationModeResolver(func(string) string { return "mxc" })
+	svc.SetDeepScan(true, nil)
+	job, err := svc.StartScan(context.Background(), "srv", true, nil, "")
+	require.NoError(t, err)
+	waitForScanIdle(t, svc, "srv")
+	require.Equal(t, "working_dir", job.ScanContext.SourceMethod)
+	require.True(t, job.ScanContext.SourceMayDiffer)
+}
+
 func TestScannedPackageMayDiffer(t *testing.T) {
-	for _, method := range []string{"npx_cache", "uvx_cache", "npm_pack", "pip_download"} {
-		require.True(t, scannedPackageMayDiffer("mxc", method), method)
-		require.False(t, scannedPackageMayDiffer("sandbox", method), method)
+	npx := &ServerInfo{Command: "npx", Args: []string{"-y", "pkg"}}
+	for _, method := range []string{"npx_cache", "uvx_cache", "npm_pack", "pip_download", "working_dir"} {
+		require.True(t, scannedPackageMayDiffer("mxc", method, npx), method)
+		require.False(t, scannedPackageMayDiffer("sandbox", method, npx), method)
 	}
-	require.False(t, scannedPackageMayDiffer("mxc", "working_dir"), "the server runs these files")
+	node := &ServerInfo{Command: "node", Args: []string{"server.js"}}
+	require.False(t, scannedPackageMayDiffer("mxc", "working_dir", node), "the server runs these files")
 }
