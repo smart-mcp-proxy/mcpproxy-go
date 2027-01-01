@@ -139,10 +139,6 @@ func (p *MCPProxyServer) recordTitleDivergence(ctx context.Context) {
 	s.pending = true
 	s.inflight++
 	l.diverged = srv
-	if b := autoBindingFrom(ctx); b != nil {
-		principal := resourcePrincipalKeyFor(ctx)
-		l.ended = func() { p.autoRouting.answerWritten(b, principal, listTools) }
-	}
 	if d.closed || d.timer != nil {
 		return // one pending rebuild covers every divergence before it
 	}

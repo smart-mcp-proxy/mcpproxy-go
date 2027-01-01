@@ -280,6 +280,8 @@ func TestTitleDivergence_AutoRoutingAnswerStillBeingWrittenGetsOneMore(t *testin
 
 	var hold atomic.Bool
 	answered, release := make(chan struct{}), make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(release) })
+	defer letGo() // before the fixture waits for the held request
 	srv := f.p.mainServer
 	srv.logger = zap.NewNop()
 	srv.idleSessions = newIdleSessions(func() time.Time { return f.clock })
@@ -317,7 +319,11 @@ func TestTitleDivergence_AutoRoutingAnswerStillBeingWrittenGetsOneMore(t *testin
 			quiet = true
 		}
 	}
-	close(release)
+	// The client follows the notice and is answered before the old answer ends.
+	_, fresh := c.rpc("tools/list", `{}`)
+	require.Contains(t, fresh, "Zebra one")
+	expectSilence(t, stream)
+	letGo()
 	require.NotContains(t, <-done, "Zebra one")
 	expectNotice(t, stream, toolsChanged)
 

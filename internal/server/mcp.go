@@ -1097,8 +1097,10 @@ func NewMCPProxyServer(
 
 // Close gracefully shuts down the MCP proxy server and releases resources
 func (p *MCPProxyServer) Close() error {
-	p.stopDirectRebuildRetry()
+	// Closed first: the next call takes the rebuild lock, so a scheduled
+	// rebuild either finished by then or finds itself closed.
 	p.titleDivergence.close()
+	p.stopDirectRebuildRetry()
 	if p.profileNotifier != nil {
 		p.profileNotifier.close()
 	}

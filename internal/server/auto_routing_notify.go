@@ -55,12 +55,14 @@ func (r *autoRouter) listed(ctx context.Context, b *autoBinding, kind listKind, 
 	r.wakeBinding(b)
 }
 
-// answerWritten counts the last answer of a credential again once its request
-// ended: a notice sent while the answer was still being written may have been
-// read first, so the streams compare that answer with the listing once more.
-func (r *autoRouter) answerWritten(b *autoBinding, principal string, kind listKind) {
+// answerWritten records an answer again once its request ended. It is the one
+// the client read last: a notice, or the answer to a newer list request, may
+// have overtaken it. The streams compare it with the listing once more.
+func (r *autoRouter) answerWritten(b *autoBinding, principal string, kind listKind, hash string) {
 	b.mu.Lock()
-	b.seenBy(principal).rev[kind]++
+	s := b.seenBy(principal)
+	s.hash[kind] = hash
+	s.rev[kind]++
 	b.mu.Unlock()
 	r.wakeBinding(b)
 }
