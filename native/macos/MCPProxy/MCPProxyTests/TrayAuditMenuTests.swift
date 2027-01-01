@@ -483,6 +483,12 @@ final class TrayAuditMenuTests: XCTestCase {
 
         let titles = topLevelTitles(host)
         XCTAssertTrue(titles.contains("Open MCPProxy Window"), "\(titles)")
+        let main = host.menu?.item(withTitle: "Open MCPProxy Window")
+        XCTAssertTrue(main?.target === controller)
+        XCTAssertEqual(main?.action, NSSelectorFromString("openMainWindow"))
+        XCTAssertEqual(host.menu?.item(withTitle: "Settings...")?.action,
+                       NSSelectorFromString("showSettingsWindow"))
+        XCTAssertEqual(host.menu?.items.filter { $0.action == main?.action }.count, 1)
         XCTAssertTrue(titles.contains("Open Web UI in Browser"), "\(titles)")
     }
 

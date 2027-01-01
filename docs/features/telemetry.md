@@ -36,7 +36,7 @@ MCPProxy sends a **daily heartbeat** containing only aggregate, non-identifying 
 | `wizard_shown` | `true` | Whether the onboarding wizard ever rendered for this install (schema v7). Makes "shown but ignored" measurable |
 | `wizard_connect_step` | `completed_external` | Onboarding connect-step outcome — fixed enum, widened in v7 (see below) |
 | `web_ui_opened` | `12` | Lifetime count of embedded Web UI entrypoint serves (schema v7) |
-| `surface_requests` | `{"mcp":55,"cli":0,"webui":50,"tray":3400,"tray_window":120,"unknown":0}` | Which of our own surfaces sent requests in the window. `tray_window` counts the macOS app's requests made while one of its windows was open |
+| `surface_requests` | `{"mcp":55,"cli":0,"webui":50,"tray":3400,"tray_window":120,"tray_menu_opened":4,"main_window_opened":1,"settings_window_opened":0,"unknown":0}` | Which of our own surfaces sent requests in the window. `tray_window` counts the macOS app's requests made while one of its windows was open |
 | `days_since_install` | `14` | Whole-day age of the install (schema v7). A day count, never a timestamp |
 | `active_days_30d` | `5` | Distinct UTC days with process activity in the trailing 30 days (schema v7). Only the count — never the per-day breakdown |
 | `previous_shutdown` | `clean` | How the previous process instance ended — fixed enum `clean` / `crash`, absent on first run (schema v7) |
@@ -58,6 +58,31 @@ The `server_protocol_counts` map uses a **fixed enum of keys** (`stdio`, `http`,
 The `docker_cli_source` field is likewise a **fixed enum** (`path`, `bundled`, `login_shell`, `absent`); the resolved path is never transmitted.
 
 Docker isolation failures surface in `error_code_counts_24h` via three stable diagnostic codes (schema v5): `MCPX_DOCKER_CLI_NOT_FOUND` (isolation requested but the `docker` binary is unresolved — issue #696), `MCPX_DOCKER_EXEC_NOT_FOUND` (the image lacks the interpreter the server needs, e.g. `uvx` missing in `python:3.11`), and `MCPX_DOCKER_OCI_RUNTIME` (OCI runtime / architecture-mismatch failures).
+
+### macOS menu and window actions
+
+Three optional counters in `surface_requests` describe actions during a heartbeat interval.
+They are independent of request volume and window visibility.
+
+| Key | What increments it |
+| --- | --- |
+| `tray_menu_opened` | Opening the top-level status menu. Submenus and menu refreshes are excluded. |
+| `main_window_opened` | Choosing **Open MCPProxy Window** in that menu, including bringing an existing window forward. Dock reopen, navigation, Settings and Sparkle updates never increment it. |
+| `settings_window_opened` | Asking to show or focus Settings through the tray, app menu, keyboard shortcut or in-app navigation. |
+
+The app sends three unsigned counts in that order in `X-MCPProxy-Tray-Actions` on
+the next ordinary tray API request. No extra request is made. Counts stay in memory
+and are restored after a refused connection or missing socket. Exiting before
+delivery or an ambiguous failure such as a timeout can lose counts. The header carries no window titles,
+timestamps or identifiers.
+
+For adoption reports, use only heartbeat events with these keys. A zero means
+the app reported no such action. Missing keys mean no compatible batch arrived.
+Group by installation over the entire period before checking for positive counts.
+For example, Settings without an explicit main-window click means positive
+`settings_window_opened` and zero `main_window_opened` across those events.
+An update window alone leaves all three counts at zero. There is no dedicated
+update counter, so `tray_window` alone cannot identify an update.
 
 ### Diagnostic error codes: events vs standing state (schema v11)
 
