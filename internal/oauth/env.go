@@ -57,5 +57,5 @@ func (e Env) transport() http.RoundTripper {
 
 // client returns an *http.Client on the environment's transport.
 func (e Env) client(timeout time.Duration) *http.Client {
-	return &http.Client{Transport: e.transport(), Timeout: timeout}
+	return &http.Client{Transport: e.transport(), Timeout: timeout, CheckRedirect: CredentialCheckRedirect}
 }

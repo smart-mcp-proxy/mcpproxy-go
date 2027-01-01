@@ -1258,7 +1258,11 @@ func (c *Client) refreshTokenWithStoredCredentials(ctx context.Context, tokenEnd
 
 	// The instance's gated transport (FR-024): a retired instance sends no
 	// refresh token and no client secret.
-	httpClient := c.Gate().HTTPClient(30 * time.Second)
+	httpClient := &http.Client{
+		Transport:     c.Gate().HTTPTransport(),
+		Timeout:       30 * time.Second,
+		CheckRedirect: oauth.CredentialCheckRedirect,
+	}
 	sentAt := time.Now()
 	resp, err := httpClient.Do(req)
 	// GH #1827: this request does not pass the OAuth transport wrapper, so
@@ -1275,6 +1279,11 @@ func (c *Client) refreshTokenWithStoredCredentials(ctx context.Context, tokenEnd
 		return nil, fmt.Errorf("failed to send refresh request: %w", err)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		// Its body is a web page, not an OAuth answer.
+		return nil, &oauth.RefreshHTTPError{Status: resp.StatusCode, Detail: "the token endpoint redirected the request; redirects are not followed"}
+	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
