@@ -2443,7 +2443,11 @@ func (m *CallbackServerManager) stopCallbackServerLocked(serverName string, fall
 	// and the next login could not reuse it. After Shutdown, Serve returns at
 	// once, so this wait is short.
 	if server.served != nil {
-		<-server.served
+		select {
+		case <-server.served:
+		case <-ctx.Done():
+			logger.Warn("OAuth callback server did not release its port in time")
+		}
 	}
 
 	// Drop any registered waiters. They unblock on their own context deadline;
