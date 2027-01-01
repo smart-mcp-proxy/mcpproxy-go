@@ -85,6 +85,61 @@ func TestMXCEnforcesFileRules(t *testing.T) {
 	assert.NotContains(t, out, "dummy-secret")
 }
 
+// One file can be hidden while its neighbours stay readable.
+func TestMXCHidesSingleFiles(t *testing.T) {
+	requireMXC(t)
+	root, work, _ := mxcTestFolders(t)
+	secret, neighbour := filepath.Join(root, "secret.key"), filepath.Join(root, "neighbour.txt")
+	require.NoError(t, os.WriteFile(secret, []byte("dummy-secret"), 0o600))
+	require.NoError(t, os.WriteFile(neighbour, []byte("readable"), 0o600))
+
+	out := runMXC(t, MXCSpec{
+		WorkingDir: work, Hidden: []string{secret},
+		Command: `type "` + neighbour + `"& type "` + secret + `"`,
+	}, "")
+	assert.Contains(t, out, "readable")
+	assert.NotContains(t, out, "dummy-secret")
+}
+
+// A rule holds for the file itself, whatever name leads to it.
+func TestMXCHiddenPathsThroughOtherNames(t *testing.T) {
+	requireMXC(t)
+	root, work, _ := mxcTestFolders(t)
+	data := filepath.Join(root, "long data folder")
+	require.NoError(t, os.Mkdir(data, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(data, "secret.txt"), []byte("dummy-secret"), 0o600))
+	link := filepath.Join(work, "link")
+	out, err := exec.Command("cmd.exe", "/c", "mklink", "/J", link, data).CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	names := map[string]string{"junction": link}
+	if short := shortPath(t, data); !strings.EqualFold(short, data) {
+		names["short name"] = short
+	}
+	for name, dir := range names {
+		t.Run(name, func(t *testing.T) {
+			secret := filepath.Join(dir, "secret.txt")
+			require.FileExists(t, secret)
+			out := runMXC(t, MXCSpec{WorkingDir: work, Hidden: []string{data}, Command: "type " + secret}, "")
+			assert.Contains(t, out, "denied")
+			assert.NotContains(t, out, "dummy-secret")
+		})
+	}
+	if len(names) == 1 {
+		t.Log("short names are off on this drive, so only the junction was tested")
+	}
+}
+
+func shortPath(t *testing.T, path string) string {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	require.NoError(t, err)
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	_, err = windows.GetShortPathName(name, &buf[0], uint32(len(buf)))
+	require.NoError(t, err)
+	return windows.UTF16ToString(buf)
+}
+
 func TestMXCPassesInputAndOnlyGivenVariables(t *testing.T) {
 	requireMXC(t)
 	_, work, data := mxcTestFolders(t)

@@ -74,13 +74,47 @@ func TestMXCCommandRefuses(t *testing.T) {
 	}
 }
 
-func TestMXCHidesDefaultAndConfiguredLogs(t *testing.T) {
-	data, custom := t.TempDir(), t.TempDir()
+func TestMXCHidesFoldersAndKeys(t *testing.T) {
+	data, custom, certs, audit := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	key := filepath.Join(t.TempDir(), "tls.key")
 	standard, err := logs.GetLogDir()
 	require.NoError(t, err)
-	hidden, err := mxcHidden(&config.Config{DataDir: data, Logging: &config.LogConfig{LogDir: custom}})
+	home, err := os.UserHomeDir()
 	require.NoError(t, err)
-	assert.Subset(t, hidden, []string{data, standard, custom})
+	hidden, err := mxcHidden(&config.Config{
+		DataDir:  data,
+		Logging:  &config.LogConfig{LogDir: custom},
+		TLS:      &config.TLSConfig{CertsDir: certs, KeyFile: key},
+		AuditLog: &config.AuditLogConfig{Path: filepath.Join(audit, "audit.log")},
+	})
+	require.NoError(t, err)
+	assert.Subset(t, hidden, []string{
+		data, filepath.Join(home, config.DefaultDataDir), standard, custom, certs, audit, key,
+	})
+}
+
+// The logger expands "~/", so the rule must name the same folder.
+func TestMXCHidesLogsInTheHomeFolder(t *testing.T) {
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	hidden, err := mxcHidden(&config.Config{DataDir: t.TempDir(), Logging: &config.LogConfig{LogDir: "~/proxy-logs"}})
+	require.NoError(t, err)
+	assert.Contains(t, hidden, filepath.Join(home, "proxy-logs"))
+}
+
+// A dotfiles setup links the config file to a file in another folder.
+func TestMXCHidesTheTargetOfALinkedConfig(t *testing.T) {
+	data, dotfiles := t.TempDir(), t.TempDir()
+	target := filepath.Join(dotfiles, "real.json")
+	require.NoError(t, os.WriteFile(target, []byte("{}"), 0o600))
+	if err := os.Symlink(target, filepath.Join(data, config.ConfigFileName)); err != nil {
+		t.Skip("this user cannot create file links: ", err)
+	}
+	dotfiles, err := filepath.EvalSymlinks(dotfiles)
+	require.NoError(t, err)
+	hidden, err := mxcHidden(&config.Config{DataDir: data})
+	require.NoError(t, err)
+	assert.Subset(t, hidden, []string{data, dotfiles})
 }
 
 func TestMXCNetworkMode(t *testing.T) {

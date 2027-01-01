@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -232,11 +233,12 @@ func mxcHiddenPaths(paths []string) ([]string, error) {
 			}
 		}
 		if windowsPathWithin(home, target) {
-			return nil, fmt.Errorf("mcpproxy's settings are in %s, which holds your home folder, so the server cannot run without reading them; move them to a folder of their own", path)
+			return nil, fmt.Errorf("mcpproxy keeps its own files in %s, which holds your home folder, so the server cannot run without reading them; move them to a folder of their own", path)
 		}
-		hidden = append(hidden, path)
-		if !strings.EqualFold(target, path) {
-			hidden = append(hidden, target)
+		for _, path := range []string{path, target} {
+			if !slices.ContainsFunc(hidden, func(folder string) bool { return windowsPathWithin(path, folder) }) {
+				hidden = append(hidden, path)
+			}
 		}
 	}
 	return hidden, nil

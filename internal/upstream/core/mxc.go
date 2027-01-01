@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 
 	"go.uber.org/zap"
@@ -69,18 +71,46 @@ func (c *Client) mxcCommand(ctx context.Context, env []string, listens bool) (*s
 	})
 }
 
-// mxcHidden returns mcpproxy's own folders, which hold its keys and logs.
+// mxcHidden returns mcpproxy's own folders and files, which hold its keys,
+// settings and logs.
 func mxcHidden(cfg *config.Config) ([]string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
 	// http.log stays in the default folder when log_dir names another one.
 	logDir, err := logs.GetLogDir()
 	if err != nil {
 		return nil, err
 	}
-	hidden := []string{cfg.DataDir, filepath.Dir(cfg.ConfigFilePathForPolicy()), logDir}
+	// The default data directory can belong to another mcpproxy.
+	hidden := []string{cfg.DataDir, filepath.Join(home, config.DefaultDataDir), logDir}
 	if cfg.Logging != nil && cfg.Logging.LogDir != "" {
-		hidden = append(hidden, cfg.Logging.LogDir)
+		if logDir, err = logs.ExpandLogDir(cfg.Logging.LogDir); err != nil {
+			return nil, err
+		}
+		hidden = append(hidden, logDir)
 	}
-	return hidden, nil
+	if cfg.TLS != nil && cfg.TLS.CertsDir != "" {
+		hidden = append(hidden, cfg.TLS.CertsDir)
+	}
+
+	// Backups of these files lie next to them, and next to the file that a
+	// link leads to.
+	files := []string{cfg.ConfigFilePathForPolicy()}
+	if cfg.AuditLog != nil && cfg.AuditLog.Path != "" {
+		files = append(files, cfg.AuditLog.Path)
+	}
+	for _, file := range files {
+		hidden = append(hidden, filepath.Dir(file))
+		target, err := filepath.EvalSymlinks(file)
+		if err == nil {
+			hidden = append(hidden, filepath.Dir(target))
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return append(hidden, config.PrivateFiles(cfg)...), nil
 }
 
 // mxcNetworkMode gives network_mode the meaning it has for a container: with

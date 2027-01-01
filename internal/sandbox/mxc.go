@@ -44,7 +44,8 @@ type MXCSpec struct {
 	// WorkingDir is writable. When it is empty, the server starts in its own
 	// folder.
 	WorkingDir string
-	// Hidden are mcpproxy's own folders, which the server must not read.
+	// Hidden are mcpproxy's own folders and files, which the server must not
+	// read.
 	Hidden  []string
 	Network MXCNetwork
 }
