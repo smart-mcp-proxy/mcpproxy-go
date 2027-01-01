@@ -446,7 +446,7 @@ func (s *Server) handleSecurityApprove(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if req.ApproveTitles != nil {
+	if bytes.Contains(bytes.ToLower(body), []byte(`"approve_titles"`)) {
 		// The same strictness as tools/approve: a repeated field is
 		// ambiguous, and a title is approved only on a bound request.
 		if key, dup, err := jsonDuplicateKey(body); err != nil || dup {
