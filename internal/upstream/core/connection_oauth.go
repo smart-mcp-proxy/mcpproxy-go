@@ -1802,19 +1802,20 @@ func (c *Client) armIssuerCheck(ctx context.Context, h *uptransport.OAuthHandler
 	}
 	source := oauth.IssuerSourceDiscovered
 	configuredURL := ""
-	switch {
-	case oauth.ServedSyntheticMetadata(oauthConfig):
-		source = oauth.IssuerSourceSynthetic
-	case c.config.OAuth != nil && c.config.OAuth.AuthServerMetadataURL != "":
+	waived := false
+	if c.config.OAuth != nil && c.config.OAuth.AuthServerMetadataURL != "" {
 		source = oauth.IssuerSourceConfigured
 		configuredURL = c.config.OAuth.AuthServerMetadataURL
+	}
+	if snap := oauth.ConfigSnapshot(oauthConfig); snap != nil {
+		source, waived = snap.Expected.Source, snap.Expected.MetadataWaived
 	}
 	exp := oauth.IssuerExpectation{
 		Expected: oauth.ExpectedIssuerFromMetadata(source, meta.Issuer, meta.AuthorizationResponseIssParameterSupported,
 			configuredURL, meta.AuthorizationEndpoint, meta.TokenEndpoint, meta.RegistrationEndpoint),
 		Skip: c.config.OAuth != nil && c.config.OAuth.SkipIssuerValidation != nil && *c.config.OAuth.SkipIssuerValidation,
 	}
-	exp.Expected.MetadataWaived = oauth.MetadataIssuerWaived(oauthConfig)
+	exp.Expected.MetadataWaived = waived
 	var ch <-chan oauth.CallbackResult
 	if cb != nil {
 		ch = cb.RegisterArmedState(state, exp)
