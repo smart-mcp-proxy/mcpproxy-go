@@ -131,7 +131,6 @@ type CounterRegistry struct {
 
 	// Locked maps for variable-cardinality counters.
 	mu              sync.RWMutex
-	trayActions     trayActions
 	builtinCalls    map[string]int64
 	restEndpoints   map[string]map[string]int64 // method+template -> status class -> count
 	errorCategories map[ErrorCategory]int64
@@ -553,7 +552,6 @@ func (r *CounterRegistry) Snapshot() RegistrySnapshot {
 
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	r.trayActions.writeTo(snap.SurfaceCounts)
 
 	for k, v := range r.builtinCalls {
 		snap.BuiltinToolCalls[k] = v
@@ -620,8 +618,6 @@ func (r *CounterRegistry) Drain() RegistrySnapshot {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.trayActions.writeTo(snap.SurfaceCounts)
-	r.trayActions = trayActions{}
 	for k, v := range r.builtinCalls {
 		snap.BuiltinToolCalls[k] = v
 	}
@@ -705,7 +701,7 @@ func (r *CounterRegistry) HasPendingCounters() bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	if r.trayActions.measured || len(r.builtinCalls) > 0 || len(r.restEndpoints) > 0 ||
+	if len(r.builtinCalls) > 0 || len(r.restEndpoints) > 0 ||
 		len(r.errorCategories) > 0 || len(r.doctorChecks) > 0 {
 		return true
 	}
@@ -745,7 +741,6 @@ func (r *CounterRegistry) Reset() {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.trayActions = trayActions{}
 	r.builtinCalls = make(map[string]int64)
 	r.restEndpoints = make(map[string]map[string]int64)
 	r.errorCategories = make(map[ErrorCategory]int64)
@@ -796,29 +791,4 @@ func SortedOAuthProviderTypes(types []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// Keep all deltas together across heartbeat drains. A zero batch identifies
-// a capable app, whereas older clients leave all three keys absent.
-type trayActions struct {
-	measured             bool
-	menu, main, settings int64
-}
-
-// RecordTrayActions adds a fixed batch from the macOS app.
-func (r *CounterRegistry) RecordTrayActions(menu, main, settings uint16) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.trayActions.measured = true
-	r.trayActions.menu += int64(menu)
-	r.trayActions.main += int64(main)
-	r.trayActions.settings += int64(settings)
-}
-
-func (a trayActions) writeTo(counts map[string]int64) {
-	if a.measured {
-		counts["tray_menu_opened"] = a.menu
-		counts["main_window_opened"] = a.main
-		counts["settings_window_opened"] = a.settings
-	}
 }

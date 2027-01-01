@@ -52,7 +52,6 @@ func TestHeartbeatIDStaysStableUntilAccepted(t *testing.T) {
 	// This event happens after the first window was detached. It must not leak
 	// into the retry or be erased when that retry is accepted.
 	svc.Registry().RecordSurface(SurfaceCLI)
-	svc.Registry().RecordTrayActions(2, 1, 0)
 	// A live config replacement may rotate the anonymous install ID. The
 	// counter-window ID must remain stable so the receiver's globally unique
 	// heartbeat_id still deduplicates an accepted-but-response-lost retry.
@@ -96,16 +95,6 @@ func TestHeartbeatIDStaysStableUntilAccepted(t *testing.T) {
 	if got[0].SurfaceRequests[SurfaceCLI.String()] != 0 || got[1].SurfaceRequests[SurfaceCLI.String()] != 0 {
 		t.Fatalf("event recorded after drain leaked into retry window: first=%d retry=%d",
 			got[0].SurfaceRequests[SurfaceCLI.String()], got[1].SurfaceRequests[SurfaceCLI.String()])
-	}
-	for i, payload := range got[:2] {
-		if _, ok := payload.SurfaceRequests["main_window_opened"]; ok {
-			t.Fatalf("tray actions leaked into heartbeat %d", i)
-		}
-	}
-	for key, want := range map[string]int64{"tray_menu_opened": 2, "main_window_opened": 1, "settings_window_opened": 0} {
-		if n, ok := got[2].SurfaceRequests[key]; !ok || n != want {
-			t.Errorf("next heartbeat %s = %d (present %t), want %d", key, n, ok, want)
-		}
 	}
 	if got[2].SurfaceRequests[SurfaceCLI.String()] != 1 {
 		t.Fatalf("event recorded during retry was lost: next cli=%d, want 1", got[2].SurfaceRequests[SurfaceCLI.String()])

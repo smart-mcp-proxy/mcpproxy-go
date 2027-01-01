@@ -59,14 +59,11 @@ final class MenuOpenNetworkTests: XCTestCase {
         let requestsBefore = source.totalCallCount
 
         // The real sequence.
-        _ = TrayActions.shared.take()
-        controller.menuWillOpen(NSMenu()) // A submenu must not count.
         controller.menuWillOpen(menu)
         // A poll lands while the user is reading the menu: the in-place branch.
         state.usageTimeline = [UsageBucket(start: Date(), calls: 13, errors: 0, totalRespBytes: 0)]
         controller.rebuildMenu()
         controller.menuDidClose(menu)
-        XCTAssertEqual(TrayActions.shared.take().header, "1,0,0")
 
         // A fetch kicked off from the menu path would be started in a Task, so
         // give the run loop long enough for one to land. Without this the test
