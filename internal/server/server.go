@@ -5863,6 +5863,17 @@ func (a *serverUnquarantinerAdapter) CommitServerApprovalAt(serverName string, i
 	return a.server.runtime.CommitServerApprovalAt(serverName, inc, blocks, expected, by, commit)
 }
 
+// CommitServerApprovalTitlesAt is CommitServerApprovalAt with the Spec 137
+// title intent.
+func (a *serverUnquarantinerAdapter) CommitServerApprovalTitlesAt(serverName string, inc int64, blocks []string, expected map[string]string, titles []string, by string, commit func() error) (int, error) {
+	if a.server == nil || a.server.runtime == nil {
+		return 0, fmt.Errorf("title approval unavailable: runtime not initialized")
+	}
+	out, err := a.server.runtime.CommitServerApprovalTitlesAt(serverName, inc, blocks, expected, titles, by, commit)
+	return out.TitlesApproved, err
+}
+
+var _ scanner.ServerTitleApprovalCommitter = (*serverUnquarantinerAdapter)(nil)
 var _ scanner.IncarnationServerApprovalCommitter = (*serverUnquarantinerAdapter)(nil)
 var _ scanner.ToolBlockRecorder = (*serverUnquarantinerAdapter)(nil)
 var _ scanner.ToolApprovalLocker = (*serverUnquarantinerAdapter)(nil)

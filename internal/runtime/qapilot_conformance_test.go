@@ -151,6 +151,19 @@ func (h *qapilotHarness) apply(a qapilot.Action) error {
 		if errors.As(err, &stale) {
 			err = nil
 		}
+	case qapilot.ActReleaseWithTitles:
+		records, lerr := rt.storageManager.ListToolApprovals(qapilotServer)
+		require.NoError(h.t, lerr)
+		expected := map[string]string{}
+		for _, rec := range records {
+			expected[rec.ToolName] = reviewFingerprint(rec)
+		}
+		inc, _ := rt.ServerIncarnation(qapilotServer)
+		_, err = rt.CommitServerApprovalTitlesAt(qapilotServer, inc, nil, expected, a.Names, "admin", func() error { return nil })
+		var stale *toolreview.StaleToolReviewError
+		if errors.As(err, &stale) {
+			err = nil
+		}
 	case qapilot.ActRestart:
 		// Persist the live config the way the daemon does, close, reopen.
 		require.NoError(h.t, config.SaveConfig(rt.Config(), h.cfgPath))

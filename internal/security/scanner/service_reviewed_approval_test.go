@@ -145,3 +145,51 @@ func TestApproveServerReviewed_FinishCarriesRequestContext(t *testing.T) {
 	require.NotNil(t, u.finishCtx)
 	assert.Equal(t, "operator", u.finishCtx.Value(key{}))
 }
+
+type titledApprover struct {
+	reviewedApprover
+	gotTitles []string
+	gotInc    int64
+}
+
+func (u *titledApprover) CaptureApprovalIncarnation(_ string, expected int64) (int64, error) {
+	return expected, nil
+}
+
+func (u *titledApprover) WithServerApprovalLockAt(_ string, _ int64, fn func() error) error {
+	return fn()
+}
+
+func (u *titledApprover) UnquarantineServerAt(name string, _ int64) error {
+	return u.UnquarantineServer(name)
+}
+
+func (u *titledApprover) CommitServerApprovalTitlesAt(serverName string, inc int64, blocks []string, expected map[string]string, titles []string, by string, commit func() error) (int, error) {
+	u.gotTitles, u.gotInc = titles, inc
+	_, err := u.CommitServerApproval(serverName, blocks, expected, by, commit)
+	return len(titles), err
+}
+
+// Spec 137 FR-012: the title intent reaches the one commit section; a core
+// that cannot approve titles refuses instead of dropping them.
+func TestApproveServerReviewedWithTitles(t *testing.T) {
+	svc, store, _ := newTestService(t)
+	u := &titledApprover{}
+	svc.SetServerUnquarantiner(u)
+	expected := map[string]string{"a": "rv3-a"}
+	n, err := svc.ApproveServerReviewedWithTitlesAt(context.Background(), "qs-server", true, "api", nil, expected, []string{"a"}, 7)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Equal(t, []string{"a"}, u.gotTitles)
+	assert.Equal(t, int64(7), u.gotInc)
+	assert.Equal(t, expected, u.gotExpected)
+	assert.Equal(t, []string{"commit-section", "finish"}, u.steps)
+
+	old := &reviewedApprover{}
+	svc.SetServerUnquarantiner(old)
+	_, err = svc.ApproveServerReviewedWithTitlesAt(context.Background(), "other", true, "api", nil, expected, []string{"a"}, 0)
+	require.ErrorContains(t, err, "not supported")
+	assert.Empty(t, old.steps)
+	_, err = store.GetIntegrityBaseline("other")
+	assert.Error(t, err, "nothing was written")
+}

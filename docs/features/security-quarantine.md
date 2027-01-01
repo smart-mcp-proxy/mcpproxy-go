@@ -928,7 +928,8 @@ adopted right away and under `manual` it stays withheld.
 
 **Approving a title.** Only a review-bound approval that names the tool's
 title approves it: `POST /api/v1/servers/{id}/tools/approve` with
-`expected_hashes` and `approve_titles`, or `mcpproxy review approve <server>
+`expected_hashes` and `approve_titles`, the same two fields on a server
+approval (`POST /api/v1/servers/{id}/security/approve`), or `mcpproxy review approve <server>
 --approve-titles`, which prints every title it will approve (approved and
 pending value, scan findings) before the confirmation, also under `--yes`.
 Approvals without it (`mcpproxy tools approve`, the MCP `quarantine_security`
@@ -937,6 +938,11 @@ approve contracts only. The review fingerprint (`current_hash`, now `rv3-…`)
 covers the live titles, so a title that changes after you opened the review
 makes the approval fail as out of date. An `rv2-` fingerprint from a review
 opened before the upgrade is refused the same way; reload the review.
+
+A server approval writes the titles it names in the storage transaction that
+clears the quarantine: if the approval fails, no title is approved. A tool
+held as `changed` cannot be named there, because a server approval does not
+approve changed tools.
 
 **Invalid titles.** A title longer than 256 characters, or containing a
 control character, a line break or a bidirectional override, is never shown

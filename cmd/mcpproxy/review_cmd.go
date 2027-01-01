@@ -87,37 +87,15 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 			// --yes.
 			var titled []reviewToolState
 			if approveTitles {
-				// From a saved file, targets are chosen by eligibility and
-				// fingerprint; their text always comes from the live review.
-				titled = reviewPendingTitles(state.tools, tools, fromReview == "")
-				if fromReview != "" {
-					// The saved file says the server was trusted; the core
-					// says whether it still is. A saved file may also have
-					// lost a pending field: the titles printed come from the
-					// core's current administrator review, bound to the
-					// saved fingerprints.
-					live, err := reviewServerState(server)
-					if err != nil {
-						return err
-					}
-					if live.quarantined {
-						return fmt.Errorf("--approve-titles applies to a trusted server's review; server '%s' is quarantined now", server)
-					}
-					if len(titled) > 0 {
-						if titled, err = reviewTitlesFromLive(titled, live.tools); err != nil {
-							return err
-						}
-					}
+				var err error
+				if titled, err = reviewTitlesToApprove(server, state, state.tools, tools, fromReview != ""); err != nil {
+					return err
 				}
 				if err := printReviewTitles(server, titled); err != nil {
 					return err
 				}
 				if len(titled) > 0 {
-					names := make([]string, 0, len(titled))
-					for _, t := range titled {
-						names = append(names, t.Name)
-					}
-					body["approve_titles"] = names
+					body["approve_titles"] = reviewToolNames(titled)
 				}
 			}
 			if expected := reviewExpectedHashes(state.tools, append(append([]reviewToolState(nil), reachable...), titled...)); expected != nil {
@@ -187,9 +165,6 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 			}
 			return err
 		}
-		if approveTitles {
-			return fmt.Errorf("--approve-titles applies to a trusted server's review; approve the server first, then run 'mcpproxy review approve %s --approve-titles'", server)
-		}
 		body := map[string]interface{}{"force": force}
 		// The binding covers every reviewed tool (blocked ones included;
 		// extra names are ignored by the core), {} for an empty review.
@@ -226,6 +201,20 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 				body["block"] = block
 			}
 			prompt, summary = reviewApproveWording(server, len(state.tools), allowed, block, all)
+			// Spec 137 FR-012: the titles printed here are approved in the
+			// same commit as the server, or the whole approval is refused.
+			if approveTitles {
+				titled, err := reviewServerApprovalTitles(server, state, block, fromReview != "")
+				if err != nil {
+					return err
+				}
+				if len(titled) > 0 {
+					if _, ok := body["expected_hashes"]; !ok {
+						return fmt.Errorf("this core does not support title approval (no review fingerprints)")
+					}
+					body["approve_titles"] = reviewToolNames(titled)
+				}
+			}
 			if !yes {
 				printReviewReachable(server, reviewReachableAfterServerApproval(state.tools, block))
 			}
@@ -431,15 +420,16 @@ type reviewToolState struct {
 	// sends it back in expected_hashes. Empty on a core that predates it.
 	CurrentHash string `json:"current_hash"`
 	// Spec 137: the tool's titles (administrator view of the review).
-	TitlePending             bool                 `json:"title_pending"`
-	ConfigDenied             bool                 `json:"config_denied"`
-	TitleApprovable          bool                 `json:"title_approvable"`
-	ApprovedTitle            string               `json:"approved_title"`
-	PendingTitle             string               `json:"pending_title"`
-	TitleEvidence            *reviewTitleEvidence `json:"title_evidence"`
-	ApprovedAnnotationsTitle string               `json:"approved_annotations_title"`
-	PendingAnnotationsTitle  string               `json:"pending_annotations_title"`
-	AnnotationsTitleEvidence *reviewTitleEvidence `json:"annotations_title_evidence"`
+	TitlePending              bool                 `json:"title_pending"`
+	ConfigDenied              bool                 `json:"config_denied"`
+	TitleApprovable           bool                 `json:"title_approvable"`
+	TitleApprovableWithServer bool                 `json:"title_approvable_with_server"`
+	ApprovedTitle             string               `json:"approved_title"`
+	PendingTitle              string               `json:"pending_title"`
+	TitleEvidence             *reviewTitleEvidence `json:"title_evidence"`
+	ApprovedAnnotationsTitle  string               `json:"approved_annotations_title"`
+	PendingAnnotationsTitle   string               `json:"pending_annotations_title"`
+	AnnotationsTitleEvidence  *reviewTitleEvidence `json:"annotations_title_evidence"`
 }
 
 // reviewTitleEvidence is why a title is withheld (Spec 137 FR-010).
@@ -472,6 +462,81 @@ func reviewPendingTitles(tools []reviewToolState, only []string, requireText boo
 		out = append(out, t)
 	}
 	return out
+}
+
+// reviewTitlesToApprove picks the titles of tools that --approve-titles
+// names. From a saved file, targets are chosen by eligibility and
+// fingerprint; their text always comes from the live review.
+func reviewTitlesToApprove(server string, state reviewServerStateResult, tools []reviewToolState, only []string, saved bool) ([]reviewToolState, error) {
+	titled := reviewPendingTitles(tools, only, !saved)
+	if !saved {
+		return titled, nil
+	}
+	// The saved file says whether the server was quarantined; the core says
+	// whether it still is. A saved file may also have lost a pending field:
+	// the titles printed come from the core's current administrator review,
+	// bound to the saved fingerprints.
+	live, err := reviewServerState(server)
+	if err != nil {
+		return nil, err
+	}
+	if live.quarantined != state.quarantined {
+		now := "no longer quarantined"
+		if live.quarantined {
+			now = "quarantined now"
+		}
+		return nil, fmt.Errorf("the saved review is out of date: server '%s' is %s; save it again with 'mcpproxy review show %s -o json'", server, now, server)
+	}
+	if len(titled) == 0 {
+		return nil, nil
+	}
+	return reviewTitlesFromLive(titled, live.tools)
+}
+
+// reviewServerApprovalTitles is --approve-titles on a quarantined server: the
+// nameable titles of the tools the approval allows, printed. A pending title
+// of an allowed tool that cannot be approved now refuses the command instead
+// of approving the server without what was asked for.
+func reviewServerApprovalTitles(server string, state reviewServerStateResult, block []string, saved bool) ([]reviewToolState, error) {
+	blocked := make(map[string]bool, len(block))
+	for _, n := range block {
+		blocked[n] = true
+	}
+	var allowed []reviewToolState
+	for _, t := range state.tools {
+		if blocked[t.Name] || t.Disabled || t.ConfigDenied {
+			continue
+		}
+		if t.TitlePending && !t.TitleApprovable {
+			return nil, fmt.Errorf("the title of tool %q cannot be approved together with server '%s' now; leave the tool out with --except, or approve the server without --approve-titles", cliSafeText(t.Name), server)
+		}
+		allowed = append(allowed, t)
+	}
+	titled, err := reviewTitlesToApprove(server, state, allowed, nil, saved)
+	if err != nil {
+		return nil, err
+	}
+	return titled, printReviewTitles(server, titled)
+}
+
+func reviewToolNames(tools []reviewToolState) []string {
+	names := make([]string, 0, len(tools))
+	for _, t := range tools {
+		names = append(names, t.Name)
+	}
+	return names
+}
+
+// reviewTitleEligibility makes TitleApprovable say whether the title can be
+// named in the request this server's review leads to: the core reports a
+// quarantined server's titles in a field of their own.
+func reviewTitleEligibility(quarantined bool, tools []reviewToolState) []reviewToolState {
+	if quarantined {
+		for i := range tools {
+			tools[i].TitleApprovable = tools[i].TitleApprovableWithServer
+		}
+	}
+	return tools
 }
 
 // reviewTitlesFromLive replaces each saved titled tool with the core's
@@ -737,7 +802,7 @@ func reviewStateFromFile(path, server string) (reviewServerStateResult, error) {
 		// reviewed server.
 		return reviewServerStateResult{}, newFlagValidationError("--from-review %s has a negative server incarnation; save the review again with 'mcpproxy review show %s -o json'", path, server)
 	}
-	return reviewServerStateResult{quarantined: review.Server.Quarantined, incarnation: review.Server.Incarnation, tools: *review.Tools}, nil
+	return reviewServerStateResult{quarantined: review.Server.Quarantined, incarnation: review.Server.Incarnation, tools: reviewTitleEligibility(review.Server.Quarantined, *review.Tools)}, nil
 }
 
 func reviewServerState(server string) (reviewServerStateResult, error) {
@@ -771,7 +836,7 @@ func reviewServerState(server string) (reviewServerStateResult, error) {
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return reviewServerStateResult{}, err
 	}
-	return reviewServerStateResult{quarantined: envelope.Data.Server.Quarantined, incarnation: envelope.Data.Server.Incarnation, tools: envelope.Data.Tools}, nil
+	return reviewServerStateResult{quarantined: envelope.Data.Server.Quarantined, incarnation: envelope.Data.Server.Incarnation, tools: reviewTitleEligibility(envelope.Data.Server.Quarantined, envelope.Data.Tools)}, nil
 }
 
 // reviewApproveSelection resolves which tools a quarantined-server approval
