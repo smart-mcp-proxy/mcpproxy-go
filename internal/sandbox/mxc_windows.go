@@ -129,25 +129,21 @@ func mxcLauncherEnv() []string {
 	return env
 }
 
-// findMXC returns wxc-exec.exe from MXC_BIN_DIR or else from PATH. LookPath
-// refuses a program in the current folder.
+// findMXC returns wxc-exec.exe from MXC_BIN_DIR and never from PATH: a server
+// could put its own wxc-exec.exe in a PATH folder that it can write to. Every
+// server is checked against the same file, so none that runs can write to it.
 func findMXC() (string, error) {
 	const install = "install MXC from https://github.com/microsoft/mxc/releases and set " + mxcBinDirEnv + " to its bin folder"
-	var path string
-	if dir := os.Getenv(mxcBinDirEnv); dir != "" {
-		if !filepath.IsAbs(dir) {
-			return "", fmt.Errorf("%s must be a full path, and it is %s", mxcBinDirEnv, dir)
-		}
-		path = filepath.Join(dir, mxcArch(), mxcExecutable)
-		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-			return "", fmt.Errorf("%s does not exist; %s", path, install)
-		}
-	} else {
-		found, err := exec.LookPath(mxcExecutable)
-		if err != nil {
-			return "", fmt.Errorf("%s was not found; %s", mxcExecutable, install)
-		}
-		path = found
+	dir := os.Getenv(mxcBinDirEnv)
+	if dir == "" {
+		return "", fmt.Errorf("%s is not set; %s", mxcBinDirEnv, install)
+	}
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("%s must be a full path, and it is %s", mxcBinDirEnv, dir)
+	}
+	path := filepath.Join(dir, mxcArch(), mxcExecutable)
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s does not exist; %s", path, install)
 	}
 	return path, requireRealPath(path)
 }

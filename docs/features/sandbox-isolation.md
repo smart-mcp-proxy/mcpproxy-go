@@ -165,8 +165,8 @@ its own and off by default: `mode: sandbox` and `enabled: true` never start MXC.
    [MXC releases](https://github.com/microsoft/mxc/releases), or take the `bin`
    folder of the npm package `@microsoft/mxc-sdk`.
 3. Set the environment variable `MXC_BIN_DIR` to the full path of the folder that
-   holds `x64` and `arm64`. Without it, MCPProxy looks for `wxc-exec.exe` in
-   `PATH`.
+   holds `x64` and `arm64`. MCPProxy does not look in `PATH`. Choose a folder that
+   only you and programs you trust can change.
 4. Set the mode, and give the server a `working_dir` if it must change your files:
 
 ```json

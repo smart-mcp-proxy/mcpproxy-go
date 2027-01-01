@@ -20,7 +20,7 @@ import (
 // that is set up and does not work fails the test.
 func requireMXC(t *testing.T) {
 	t.Helper()
-	if _, err := exec.LookPath(mxcExecutable); os.Getenv(mxcBinDirEnv) == "" && errors.Is(err, exec.ErrNotFound) {
+	if os.Getenv(mxcBinDirEnv) == "" {
 		t.Skip("MXC is not set up; set " + mxcBinDirEnv)
 	}
 	binary, err := findMXC()
@@ -145,6 +145,16 @@ func TestMXCWorkingDirKeepsItsName(t *testing.T) {
 
 	require.NoError(t, windows.CloseHandle(folder))
 	assert.NoError(t, os.Rename(parent, parent+"2"))
+}
+
+// A server can write to folders that are in PATH.
+func TestMXCIsNotTakenFromPath(t *testing.T) {
+	_, work, _ := mxcTestFolders(t)
+	require.NoError(t, os.WriteFile(filepath.Join(work, mxcExecutable), nil, 0o600))
+	t.Setenv("PATH", work)
+	t.Setenv(mxcBinDirEnv, "")
+	_, err := findMXC()
+	require.ErrorContains(t, err, mxcBinDirEnv+" is not set")
 }
 
 func TestMXCRefusesLinks(t *testing.T) {
