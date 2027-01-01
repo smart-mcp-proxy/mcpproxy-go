@@ -143,6 +143,31 @@ func TestMXCHidesLogsInTheHomeFolder(t *testing.T) {
 	assert.Contains(t, hidden, filepath.Join(home, "proxy-logs"))
 }
 
+// A client that is kept after a hot reload still writes to the old log folder.
+// No server may read it, also one that was added after the change.
+func TestMXCHidesTheOldLogFolderAfterAReload(t *testing.T) {
+	before, after := t.TempDir(), t.TempDir()
+	newClient := func(name, logDir string) *Client {
+		global := &config.Config{DataDir: t.TempDir(), Logging: &config.LogConfig{LogDir: logDir, Level: "info"}}
+		c, err := NewClient(name, &config.ServerConfig{Name: name, Protocol: "stdio", Command: "unused"},
+			zap.NewNop(), global.Logging, global, nil, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.upstreamLogCloser.Close() })
+		return c
+	}
+	kept, added := newClient("kept", before), newClient("added", after)
+	kept.SetGlobalConfig(added.globalConfig)
+	kept.adoptLiveConfig()
+	kept.upstreamLogger.Info("after the reload")
+	require.FileExists(t, filepath.Join(before, logs.ServerLogFilename("kept")))
+
+	for _, c := range []*Client{kept, added} {
+		hidden, err := mxcHidden(c.launchConfig)
+		require.NoError(t, err)
+		assert.Subset(t, hidden, []string{before, after}, c.config.Name)
+	}
+}
+
 // A dotfiles setup links the config file to a file in another folder.
 func TestMXCHidesTheTargetOfALinkedConfig(t *testing.T) {
 	data, dotfiles := t.TempDir(), t.TempDir()

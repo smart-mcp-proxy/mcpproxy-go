@@ -222,7 +222,9 @@ never falls back to running it unconfined.
 
 - The data directory, and the default one (`~/.mcpproxy`) if you use another.
 - The folder of the config file. If that file is a link, also the folder it leads to.
-- The logs, the folder of `audit_log.path`, and `tls.certs_dir`.
+- The logs, the folder of `audit_log.path`, and `tls.certs_dir`. After a change of
+  `logging.log_dir`, the old folder stays hidden until MCPProxy restarts, because
+  running loggers still write to it.
 - The files for the API key, the OAuth token key, `tls.key_file`, `policy_file` and
   `security.tpa_bundle_path`.
 - The file behind each link that lies directly in one of these folders, such as a

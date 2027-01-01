@@ -92,6 +92,9 @@ func mxcHidden(cfg *config.Config) ([]string, error) {
 	}
 	// The default data directory can belong to another mcpproxy.
 	hidden := []string{cfg.DataDir, filepath.Join(home, config.DefaultDataDir), logDir}
+	// After a change of log_dir, loggers that already run still write to the
+	// old folder. This server's own log is only one of them.
+	hidden = append(hidden, logs.UsedDirs()...)
 	if cfg.Logging != nil && cfg.Logging.LogDir != "" {
 		if logDir, err = logs.ExpandLogDir(cfg.Logging.LogDir); err != nil {
 			return nil, err
