@@ -53,14 +53,21 @@ const (
 const reasonToolTitlesChanged = "tool_titles_changed"
 
 // SetTitleRepublisher installs the MCP layer's listener for title changes
-// (Spec 137 FR-017a). It is called with the server's approval lock held, so it
+// (Spec 137 FR-017a): changed is false for a capture that left the titles agents
+// see as they were. It is called with the server's approval lock held, so it
 // must not block.
-func (r *Runtime) SetTitleRepublisher(f func(server string)) {
+func (r *Runtime) SetTitleRepublisher(f func(server string, changed bool)) {
 	if f == nil {
 		r.titleRepublisher.Store(nil)
 		return
 	}
 	r.titleRepublisher.Store(&f)
+}
+
+func (r *Runtime) reportTitles(server string, changed bool) {
+	if f := r.titleRepublisher.Load(); f != nil {
+		(*f)(server, changed)
+	}
 }
 
 // titleGateState is the process-local half of FR-008/FR-010b: which tools
@@ -697,6 +704,8 @@ func (r *Runtime) captureTitlesHeld(serverName string, tools []*config.ToolMetad
 	}
 	if listingChanged {
 		r.emitServersChanged(reasonToolTitlesChanged, map[string]any{"server": serverName})
+	} else {
+		r.reportTitles(serverName, false)
 	}
 }
 

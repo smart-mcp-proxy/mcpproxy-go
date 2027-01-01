@@ -263,10 +263,8 @@ func eventWithoutDetectorPayload(evt Event) Event {
 func (r *Runtime) emitServersChanged(reason string, extra map[string]any) {
 	// Before the event: events can be dropped, this call cannot.
 	if reason == reasonToolTitlesChanged {
-		if f := r.titleRepublisher.Load(); f != nil {
-			server, _ := extra["server"].(string)
-			(*f)(server)
-		}
+		server, _ := extra["server"].(string)
+		r.reportTitles(server, true)
 	}
 	if hook := r.serversChangedHook.Load(); hook != nil {
 		(*hook)(reason, extra)

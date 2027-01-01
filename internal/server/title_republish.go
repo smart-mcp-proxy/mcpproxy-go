@@ -20,7 +20,8 @@ import (
 // The retries are limited, like those of scheduleDirectRebuildRetryLocked:
 // every rebuild lists all servers and restarts their discovery interval, so
 // endless ones would keep the periodic discovery from ever running. A server
-// given up on stays pending; any later rebuild that lists it publishes it.
+// given up on stays pending: any later rebuild that lists it publishes it, and
+// the next capture of its tools, changed or not, starts the retries again.
 //
 // One rebuild publishes every direct surface from one catalog while holding
 // directRefreshMu, so one acknowledgement covers them all.
@@ -137,12 +138,21 @@ func (r *titleRepublish) close() {
 	}
 }
 
-// RequestTitleRepublish notes that the titles agents see for server changed.
-// It never blocks and takes no other lock.
-func (p *MCPProxyServer) RequestTitleRepublish(server string) {
+// RequestTitleRepublish notes that the titles agents see for server changed,
+// or (changed false) that its tools were captured without such a change: then
+// only a server the worker gave up on is tried again. It never blocks and
+// takes no other lock.
+func (p *MCPProxyServer) RequestTitleRepublish(server string, changed bool) {
 	r := &p.titleRepublish
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if !changed {
+		if _, behind := r.pending[server]; behind && r.timer == nil {
+			r.delay, r.tries = 0, 0
+			r.armLocked(r.nextDelayLocked(), p.republishTitles)
+		}
+		return
+	}
 	r.seq++
 	if r.pending == nil {
 		r.pending = map[string]uint64{}

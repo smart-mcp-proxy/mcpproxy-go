@@ -975,8 +975,8 @@ call again.
 client that was answered without a title which then comes back gets
 `notifications/tools/list_changed`, so it lists the tools again. If an
 internal update event is lost, or the server cannot be listed at first,
-mcpproxy retries the title change for about two and a half minutes. After that
-the next update of the tool listing publishes it.
+mcpproxy retries the title change for about two and a half minutes, and again
+after each later discovery of that server's tools.
 
 **After a restart** no title is served until the first discovery of the tool
 in the new process. **After a failed title write** the tool's titles are

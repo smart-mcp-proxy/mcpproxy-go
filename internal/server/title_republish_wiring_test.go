@@ -64,7 +64,10 @@ func TestTitleRepublish_PublishesWhileTheEventLoopIsStuck(t *testing.T) {
 	}, 20*time.Second, 50*time.Millisecond)
 
 	stuck.Store(true)
-	env.proxyServer.routingEventsCh <- runtime.Event{Type: "test.pause"}
+	select {
+	case env.proxyServer.routingEventsCh <- runtime.Event{Type: "test.pause"}:
+	case <-entered: // another event got there first
+	}
 	<-entered // no event handler is still running
 	setTitle("List all items")
 	require.NoError(t, env.proxyServer.runtime.DiscoverAndIndexTools(context.Background()))

@@ -41,7 +41,7 @@ func TestTitleRepublish_LostEventStillPublishesAndNotifies(t *testing.T) {
 	f.loseTitle(t)
 
 	f.setTitle("Create issue")
-	f.p.RequestTitleRepublish("gh") // and no servers.changed
+	f.p.RequestTitleRepublish("gh", true) // and no servers.changed
 
 	for _, srv := range []*mcpserver.MCPServer{f.p.directServer, f.single.server} {
 		require.Eventually(t, func() bool { return f.told(srv) == 1 }, 5*time.Second, 5*time.Millisecond)
@@ -58,7 +58,7 @@ func TestTitleRepublish_RebuiltByTheEventIsNotRebuiltAgain(t *testing.T) {
 	t.Cleanup(f.p.titleRepublish.close)
 	f.loseTitle(t)
 	f.setTitle("Create issue")
-	f.p.RequestTitleRepublish("gh")
+	f.p.RequestTitleRepublish("gh", true)
 	require.Equal(t, 1, f.p.titleRepublish.behind())
 	f.p.RefreshDirectModeTools()
 	require.Zero(t, f.p.titleRepublish.behind())
@@ -96,7 +96,7 @@ func TestTitleRepublish_RetriesUntilTheServerWasListed(t *testing.T) {
 				return works(ctx)
 			})
 			f.setTitle("Create issue")
-			f.p.RequestTitleRepublish("gh")
+			f.p.RequestTitleRepublish("gh", true)
 			require.Eventually(t, func() bool { return f.p.titleRepublish.behind() == 0 }, 5*time.Second, 5*time.Millisecond)
 			assert.Contains(t, f.list(t, f.p.directServer, nil), "Create issue")
 		})
@@ -114,8 +114,8 @@ func TestTitleRepublish_OtherServerUnlistedDoesNotMatter(t *testing.T) {
 		tools, _, err := works(ctx)
 		return tools, []string{"other"}, err
 	})
-	f.p.RequestTitleRepublish("gh")
-	f.p.RequestTitleRepublish("other")
+	f.p.RequestTitleRepublish("gh", true)
+	f.p.RequestTitleRepublish("other", true)
 	f.p.RefreshDirectModeTools()
 	assert.Equal(t, 1, f.p.titleRepublish.behind())
 }
@@ -126,8 +126,8 @@ func TestTitleRepublish_ChangeDuringARebuildStaysPending(t *testing.T) {
 	f := newDivergenceFixture(t)
 	f.p.titleRepublish.base = time.Hour
 	t.Cleanup(f.p.titleRepublish.close)
-	f.p.RequestTitleRepublish("gh")
-	f.p.directRebuildPause = func() { f.p.RequestTitleRepublish("gh") }
+	f.p.RequestTitleRepublish("gh", true)
+	f.p.directRebuildPause = func() { f.p.RequestTitleRepublish("gh", true) }
 	f.setTitle("")
 	f.p.RefreshDirectModeTools()
 	f.p.directRebuildPause = nil
@@ -139,9 +139,9 @@ func TestTitleRepublish_ChangeDuringARebuildStaysPending(t *testing.T) {
 func TestTitleRepublish_ClosedStartsNothing(t *testing.T) {
 	f := newDivergenceFixture(t)
 	f.p.titleRepublish.base = time.Millisecond
-	f.p.RequestTitleRepublish("gh")
+	f.p.RequestTitleRepublish("gh", true)
 	require.NoError(t, f.p.Close())
-	f.p.RequestTitleRepublish("gh")
+	f.p.RequestTitleRepublish("gh", true)
 	f.p.titleRepublish.mu.Lock()
 	defer f.p.titleRepublish.mu.Unlock()
 	assert.Nil(t, f.p.titleRepublish.timer)
@@ -166,7 +166,7 @@ func TestTitleRepublish_NewChangeDoesNotWaitOutTheBackoff(t *testing.T) {
 	r.base, r.delay = 20*time.Millisecond, time.Hour
 	r.armLocked(r.delay, f.p.republishTitles)
 	r.mu.Unlock()
-	f.p.RequestTitleRepublish("gh")
+	f.p.RequestTitleRepublish("gh", true)
 	require.Eventually(t, func() bool { return r.behind() == 0 }, 5*time.Second, 5*time.Millisecond)
 }
 
@@ -177,12 +177,12 @@ func TestTitleRepublish_ExpiredRunKeepsTheNewerTimer(t *testing.T) {
 	r := &f.p.titleRepublish
 	r.base = time.Hour
 	t.Cleanup(r.close)
-	f.p.RequestTitleRepublish("gh")
+	f.p.RequestTitleRepublish("gh", true)
 	r.mu.Lock()
 	old := r.timer
 	r.mu.Unlock()
 	f.p.RefreshDirectModeTools()
-	f.p.RequestTitleRepublish("gh")
+	f.p.RequestTitleRepublish("gh", true)
 	f.p.republishTitles(old)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -191,8 +191,8 @@ func TestTitleRepublish_ExpiredRunKeepsTheNewerTimer(t *testing.T) {
 	assert.Len(t, r.pending, 1)
 }
 
-// A server that never lists is given up on, and a later rebuild that lists it
-// still settles the change.
+// A server that never lists is given up on, and its next capture starts the
+// retries again.
 func TestTitleRepublish_GivesUpOnAServerThatNeverLists(t *testing.T) {
 	f := newDivergenceFixture(t)
 	r := &f.p.titleRepublish
@@ -202,7 +202,7 @@ func TestTitleRepublish_GivesUpOnAServerThatNeverLists(t *testing.T) {
 	t.Cleanup(f.p.stopDirectRebuildRetry)
 	works := f.p.directDiscovery
 	f.discovery(func(context.Context) ([]*config.ToolMetadata, []string, error) { return nil, []string{"gh"}, nil })
-	f.p.RequestTitleRepublish("gh")
+	f.p.RequestTitleRepublish("gh", true)
 	require.Eventually(t, func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -213,7 +213,13 @@ func TestTitleRepublish_GivesUpOnAServerThatNeverLists(t *testing.T) {
 	assert.Nil(t, r.timer, "no further retry")
 	r.mu.Unlock()
 	require.Equal(t, 1, r.behind())
+
+	// It lists again with unchanged tools: no event, only a capture.
 	f.discovery(works)
-	f.p.RefreshDirectModeTools()
-	assert.Zero(t, r.behind())
+	f.p.RequestTitleRepublish("other", false)
+	r.mu.Lock()
+	assert.Nil(t, r.timer, "a server that is not behind starts nothing")
+	r.mu.Unlock()
+	f.p.RequestTitleRepublish("gh", false)
+	require.Eventually(t, func() bool { return r.behind() == 0 }, 5*time.Second, 5*time.Millisecond)
 }
