@@ -126,6 +126,9 @@ func WrapMXC(ctx context.Context, spec MXCSpec) (*MXCCommand, error) {
 // cmd.exe expands %NAME%, splits at & and allows only 8191 characters, so it
 // starts only what Windows cannot: .cmd and .bat files and its own commands.
 func mxcCommandLine(spec MXCSpec, cwd string, env []string) (string, error) {
+	if !onLocalDrive(spec.Command) {
+		return "", fmt.Errorf("the command %s is not on a local drive; copy the program to this PC", spec.Command)
+	}
 	if program := findMXCProgram(spec.Command, cwd, env); program != "" {
 		return windows.ComposeCommandLine(append([]string{program}, spec.Args...)), nil
 	}
@@ -139,6 +142,7 @@ func mxcCommandLine(spec MXCSpec, cwd string, env []string) (string, error) {
 // findMXCProgram finds command as cmd.exe does: in the current folder and then
 // in the server's PATH. It returns "" when that is not an .exe or .com file.
 // The result runs in the sandbox, so a server gains nothing by replacing it.
+// The search itself runs outside it, so it leaves out network folders.
 func findMXCProgram(command, cwd string, env []string) string {
 	lookup := func(name string) string {
 		for _, entry := range env {
@@ -154,7 +158,11 @@ func findMXCProgram(command, cwd string, env []string) string {
 			folders = []string{""}
 		}
 	} else {
-		folders = append(folders, filepath.SplitList(lookup("PATH"))...)
+		for _, folder := range filepath.SplitList(lookup("PATH")) {
+			if onLocalDrive(folder) {
+				folders = append(folders, folder)
+			}
+		}
 	}
 	extensions := lookup("PATHEXT")
 	if extensions == "" {
@@ -178,6 +186,18 @@ func findMXCProgram(command, cwd string, env []string) string {
 		}
 	}
 	return ""
+}
+
+// onLocalDrive is false for a network share, a mapped network drive and a
+// device path. It asks Windows only for the type of a drive letter and does not
+// open the path itself.
+func onLocalDrive(path string) bool {
+	volume := strings.TrimPrefix(filepath.VolumeName(filepath.FromSlash(path)), `\\?\`)
+	if len(volume) != 2 || volume[1] != ':' {
+		return volume == ""
+	}
+	root, err := windows.UTF16PtrFromString(volume + `\`)
+	return err == nil && windows.GetDriveType(root) != windows.DRIVE_REMOTE
 }
 
 // mxcLauncherEnv is the environment of wxc-exec.exe itself.

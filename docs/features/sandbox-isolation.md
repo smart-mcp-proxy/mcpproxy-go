@@ -253,6 +253,12 @@ folders and cannot hide them.
 - **A `working_dir`** is refused if it holds your home folder, `wxc-exec.exe` or
   `mcpproxy.exe`, if it overlaps the hidden files above, if its path goes through a
   link, or if it is on a network share.
+- **Programs on a network share** or a mapped network drive are refused as `command`,
+  and the search for the program skips such folders in `PATH`. MCPProxy searches outside
+  the sandbox, so it would contact the other machine even with `network_mode: none`.
+  Two cases remain: a link on a local drive that leads to a share, and network folders
+  in the `PATH` of Windows itself. MCPProxy checks that those exist when it sets up a
+  server, in every isolation mode.
 - **Security scans** of an `npx` or `uvx` server read your shared cache or the
   published package, not the copy in the server's own folder. The report says that the
   copy may differ.

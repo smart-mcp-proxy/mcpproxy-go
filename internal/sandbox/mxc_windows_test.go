@@ -287,6 +287,33 @@ func TestMXCCommandLine(t *testing.T) {
 	}
 }
 
+// mcpproxy looks the program up outside the sandbox, so network_mode does not
+// hold there. It must not contact a server that a path names.
+func TestMXCLooksUpProgramsOnLocalDrivesOnly(t *testing.T) {
+	root, work, _ := mxcTestFolders(t)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "tool.exe"), nil, 0o600))
+	share := `\\localhost\` + root[:1] + `$` + root[2:]
+
+	for _, command := range []string{
+		filepath.Join(share, "tool.exe"),
+		filepath.ToSlash(filepath.Join(share, "tool.exe")),
+		`\\?\UNC` + share[1:] + `\tool.exe`,
+		`\\.\UNC` + share[1:] + `\tool.exe`,
+	} {
+		_, err := mxcCommandLine(MXCSpec{Command: command}, work, nil)
+		require.ErrorContains(t, err, "is not on a local drive", command)
+	}
+	local, err := mxcCommandLine(MXCSpec{Command: `\\?\` + filepath.Join(root, "tool.exe")}, work, nil)
+	require.NoError(t, err)
+	assert.Contains(t, local, "tool.exe")
+
+	if _, err := os.Stat(filepath.Join(share, "tool.exe")); err != nil {
+		t.Skip("this user cannot open the administrative share, which PATH needs here: ", err)
+	}
+	assert.Empty(t, findMXCProgram("tool", work, []string{"PATH=" + share}))
+	assert.True(t, strings.EqualFold(filepath.Join(root, "tool.exe"), findMXCProgram("tool", work, []string{"PATH=" + share + ";" + root})))
+}
+
 // A process that the probe leaves behind must not hold up the server's start.
 func TestMXCProbeDoesNotWaitForLeftoverProcesses(t *testing.T) {
 	system, err := windows.GetSystemDirectory()
