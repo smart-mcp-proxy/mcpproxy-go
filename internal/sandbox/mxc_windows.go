@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/winjob"
 )
 
 const (
@@ -221,13 +224,35 @@ func mxcArch() string {
 func probeMXC(ctx context.Context, binary string) error {
 	ctx, cancel := context.WithTimeout(ctx, mxcProbeTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "--probe")
-	cmd.Dir = filepath.Dir(binary)
-	out, err := cmd.Output()
+	out, err := runBounded(exec.CommandContext(ctx, binary, "--probe"))
 	if err != nil {
 		return fmt.Errorf("%s --probe failed: %w", binary, err)
 	}
 	return checkMXCProbe(out)
+}
+
+// runBounded returns what cmd prints. The job ends every process that cmd
+// starts, and WaitDelay ends the wait for one that keeps the output open.
+func runBounded(cmd *exec.Cmd) ([]byte, error) {
+	job, err := winjob.New()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = job.Close() }()
+	var out bytes.Buffer
+	cmd.Dir, cmd.Env, cmd.Stdout = filepath.Dir(cmd.Path), mxcLauncherEnv(), &out
+	cmd.WaitDelay = time.Second
+	winjob.MarkSuspended(cmd)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	if err := job.AssignAndResume(cmd.Process.Pid); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil, err
+	}
+	err = cmd.Wait()
+	return out.Bytes(), err
 }
 
 // mxcFolders returns the parent of the servers' own folders. No server can

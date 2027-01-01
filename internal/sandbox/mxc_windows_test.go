@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -269,6 +270,18 @@ func TestMXCCommandLine(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, got, `cmd.exe" /d /s /c "`+command+` x"`)
 	}
+}
+
+// A process that the probe leaves behind must not hold up the server's start.
+func TestMXCProbeDoesNotWaitForLeftoverProcesses(t *testing.T) {
+	system, err := windows.GetSystemDirectory()
+	require.NoError(t, err)
+	// cmd.exe ends at once, and ping keeps its output open for 30 seconds.
+	cmd := exec.Command(filepath.Join(system, "cmd.exe"), "/d", "/c", "start /b ping -n 30 127.0.0.1")
+	start := time.Now()
+	_, err = runBounded(cmd)
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), 10*time.Second)
 }
 
 // Two mcpproxy programs can have a server of the same name. Neither may change
