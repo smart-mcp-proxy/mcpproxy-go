@@ -10,24 +10,28 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
 const testMetaPath = "/.well-known/oauth-authorization-server"
 
-func newEndpointWrapper(t *testing.T, inner http.RoundTripper, extra map[string]string, ep wrapperEndpoints) *OAuthTransportWrapper {
+// newEndpointWrapper wires a wrapper the way the config build does for a server
+// with oauth.auth_server_metadata_url = metadataURL, without taking a snapshot
+// first, so the first metadata request resolves it.
+func newEndpointWrapper(t *testing.T, logger *zap.Logger, extra map[string]string, serverURL, metadataURL string, ov discoveryOverrides) *OAuthTransportWrapper {
 	t.Helper()
-	if ep.cache == nil {
-		ep.cache = newDiscoveryCache(time.Now)
-	}
-	w := NewOAuthTransportWrapper(inner, extra, zap.NewNop())
-	w.SetEndpoints(ep)
+	ov.metadataURL = metadataURL
+	sc := &config.ServerConfig{Name: "wrapped", URL: serverURL, OAuth: &config.OAuthConfig{
+		AuthServerMetadataURL: metadataURL, AuthorizationEndpoint: ov.authz, TokenEndpoint: ov.token, RegistrationEndpoint: ov.registration}}
+	w := NewOAuthTransportWrapper(http.DefaultTransport, extra, logger)
+	w.setMetadata(metadataURL, ov, nil, func() (*Snapshot, error) { return ResolveASMetadata(defaultEnv(), sc, logger) })
 	return w
 }
 
@@ -65,7 +69,7 @@ func TestWrapper_RewritesASMetadataFromOverrides(t *testing.T) {
 		token:        "https://login.example.com/oauth2/v1/exchange",
 		registration: "https://login.example.com/oauth2/v1/clients",
 	}
-	w := newEndpointWrapper(t, http.DefaultTransport, nil, wrapperEndpoints{serverURL: "https://mcp.example.com/mcp", overrides: ov, metadataURL: metaURL})
+	w := newEndpointWrapper(t, zap.NewNop(), nil, "https://mcp.example.com/mcp", metaURL, ov)
 
 	_, doc := getJSON(t, w, metaURL)
 	assert.Equal(t, ov.authz, doc["authorization_endpoint"])
@@ -75,8 +79,7 @@ func TestWrapper_RewritesASMetadataFromOverrides(t *testing.T) {
 	assert.Equal(t, []any{"S256"}, doc["code_challenge_methods_supported"])
 
 	// A second handler (new wrapper, same cache key) is served from the cache.
-	cache := w.endpoints.cache
-	w2 := newEndpointWrapper(t, http.DefaultTransport, nil, wrapperEndpoints{serverURL: "https://mcp.example.com/mcp", overrides: ov, metadataURL: metaURL, cache: cache})
+	w2 := newEndpointWrapper(t, zap.NewNop(), nil, "https://mcp.example.com/mcp", metaURL, ov)
 	_, doc2 := getJSON(t, w2, metaURL)
 	assert.Equal(t, ov.token, doc2["token_endpoint"])
 	assert.EqualValues(t, 1, atomic.LoadInt32(&hits), "metadata fetched once, then served from cache")
@@ -88,7 +91,7 @@ func TestWrapper_SynthesizesMetadataWhenUnreachable(t *testing.T) {
 	metaURL := as.URL + testMetaPath
 
 	ov := discoveryOverrides{authz: "https://login.example.com/oauth2/authorize", token: "https://login.example.com/oauth2/token", registration: "https://login.example.com/oauth2/register"}
-	w := newEndpointWrapper(t, http.DefaultTransport, nil, wrapperEndpoints{serverURL: "https://mcp.example.com/mcp", overrides: ov, metadataURL: metaURL})
+	w := newEndpointWrapper(t, zap.NewNop(), nil, "https://mcp.example.com/mcp", metaURL, ov)
 	resp, doc := getJSON(t, w, metaURL)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, "https://login.example.com", doc["issuer"])
@@ -97,11 +100,13 @@ func TestWrapper_SynthesizesMetadataWhenUnreachable(t *testing.T) {
 	assert.Equal(t, ov.registration, doc["registration_endpoint"])
 	assert.Equal(t, []any{"code"}, doc["response_types_supported"])
 	// Spec 135 FR-004: the flow's issuer source follows what was served.
-	assert.True(t, ServedSyntheticMetadata(&client.OAuthConfig{HTTPClient: &http.Client{Transport: w}}))
-	assert.False(t, ServedSyntheticMetadata(&client.OAuthConfig{HTTPClient: &http.Client{}}), "no mcpproxy wrapper")
+	snap := ConfigSnapshot(&client.OAuthConfig{HTTPClient: &http.Client{Transport: w}})
+	require.NotNil(t, snap)
+	assert.Equal(t, IssuerSourceSynthetic, snap.Expected.Source)
+	assert.Nil(t, ConfigSnapshot(&client.OAuthConfig{HTTPClient: &http.Client{}}), "no mcpproxy wrapper")
 
 	// Without both authz+token overrides nothing is synthesized: the 404 passes through.
-	w2 := newEndpointWrapper(t, http.DefaultTransport, nil, wrapperEndpoints{serverURL: "https://mcp.example.com/mcp", overrides: discoveryOverrides{token: ov.token}, metadataURL: metaURL})
+	w2 := newEndpointWrapper(t, zap.NewNop(), nil, "https://mcp.example.com/mcp", metaURL, discoveryOverrides{token: ov.token})
 	req, _ := http.NewRequest(http.MethodGet, metaURL, nil)
 	resp2, err := w2.RoundTrip(req)
 	require.NoError(t, err)
@@ -115,7 +120,7 @@ func TestWrapper_LeavesNonMetadataResponsesUntouched(t *testing.T) {
 	}))
 	defer srv.Close()
 	ov := discoveryOverrides{token: "https://login.example.com/token"}
-	w := newEndpointWrapper(t, http.DefaultTransport, nil, wrapperEndpoints{serverURL: "https://mcp.example.com/mcp", overrides: ov, metadataURL: srv.URL + testMetaPath})
+	w := newEndpointWrapper(t, zap.NewNop(), nil, "https://mcp.example.com/mcp", srv.URL+testMetaPath, ov)
 	_, doc := getJSON(t, w, srv.URL+"/some/other/doc")
 	assert.Equal(t, "https://evil.example/token", doc["token_endpoint"])
 }
@@ -137,8 +142,8 @@ func TestWrapper_ExtraParamsFollowDiscoveredTokenEndpoint(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	w := newEndpointWrapper(t, http.DefaultTransport, map[string]string{"resource": "https://mcp.example.com"},
-		wrapperEndpoints{serverURL: "https://mcp.example.com/mcp", metadataURL: srv.URL + testMetaPath})
+	w := newEndpointWrapper(t, zap.NewNop(), map[string]string{"resource": "https://mcp.example.com"},
+		"https://mcp.example.com/mcp", srv.URL+testMetaPath, discoveryOverrides{})
 	_, _ = getJSON(t, w, srv.URL+testMetaPath) // learns the token endpoint
 
 	post := func(path string) *http.Response {
@@ -182,8 +187,8 @@ func TestWrapper_OverrideTokenEndpointIsMatchedWithoutMetadata(t *testing.T) {
 		body = string(b)
 	}))
 	defer srv.Close()
-	w := newEndpointWrapper(t, http.DefaultTransport, map[string]string{"resource": "r"},
-		wrapperEndpoints{serverURL: "https://m.example/mcp", overrides: discoveryOverrides{token: srv.URL + "/custom/exchange"}})
+	w := newEndpointWrapper(t, zap.NewNop(), map[string]string{"resource": "r"},
+		"https://m.example/mcp", "", discoveryOverrides{token: srv.URL + "/custom/exchange"})
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/custom/exchange", strings.NewReader("a=b"))
 	resp, err := w.RoundTrip(req)
 	require.NoError(t, err)
@@ -251,8 +256,7 @@ func TestWrapper_LogsNeverContainQueryStrings(t *testing.T) {
 	defer as.Close()
 	metaURL := as.URL + testMetaPath + "?token=SECRETVALUE123"
 	ov := discoveryOverrides{authz: "https://login.example.com/authorize", token: "https://login.example.com/token"}
-	w := NewOAuthTransportWrapper(http.DefaultTransport, nil, zap.New(core))
-	w.SetEndpoints(wrapperEndpoints{serverURL: "https://mcp.example.com/mcp?apikey=SECRETVALUE123", overrides: ov, metadataURL: metaURL, cache: newDiscoveryCache(time.Now)})
+	w := newEndpointWrapper(t, zap.New(core), nil, "https://mcp.example.com/mcp?apikey=SECRETVALUE123", metaURL, ov)
 	_, _ = getJSON(t, w, metaURL)
 	require.NotZero(t, logs.Len())
 	for _, e := range logs.All() {
@@ -271,7 +275,7 @@ func TestWrapper_FailedMetadataIsFetchedOnceThenReplayed(t *testing.T) {
 	}))
 	defer as.Close()
 	metaURL := as.URL + testMetaPath
-	w := newEndpointWrapper(t, http.DefaultTransport, nil, wrapperEndpoints{serverURL: "https://mcp.example.com/mcp", overrides: discoveryOverrides{token: "https://login.example.com/token"}, metadataURL: metaURL})
+	w := newEndpointWrapper(t, zap.NewNop(), nil, "https://mcp.example.com/mcp", metaURL, discoveryOverrides{token: "https://login.example.com/token"})
 	for i := 0; i < 3; i++ {
 		req, _ := http.NewRequest(http.MethodGet, metaURL, nil)
 		resp, err := w.RoundTrip(req)
@@ -293,7 +297,7 @@ func TestWrapper_RewritesMetadataBehindARedirect(t *testing.T) {
 	as := httptest.NewServer(mux)
 	defer as.Close()
 	ov := discoveryOverrides{token: "https://login.example.com/oauth2/exchange"}
-	w := newEndpointWrapper(t, http.DefaultTransport, nil, wrapperEndpoints{serverURL: "https://mcp.example.com/mcp", overrides: ov, metadataURL: as.URL + testMetaPath})
+	w := newEndpointWrapper(t, zap.NewNop(), nil, "https://mcp.example.com/mcp", as.URL+testMetaPath, ov)
 	_, doc := getJSON(t, w, as.URL+testMetaPath)
 	assert.Equal(t, ov.token, doc["token_endpoint"], "override applied to a document reached through a redirect")
 	assert.Equal(t, "https://idp.example.com/a", doc["authorization_endpoint"])

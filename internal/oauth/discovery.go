@@ -284,7 +284,7 @@ func discoverProtectedResourceMetadata(env Env, metadataURL string, timeout time
 		logger.Debug("⚠️ Non-200 status code from metadata endpoint",
 			zap.String("url", logSafeURL(metadataURL)),
 			zap.Int("status_code", resp.StatusCode))
-		return nil, fmt.Errorf("metadata endpoint returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("metadata endpoint returned %w", errHTTPStatus(resp.StatusCode))
 	}
 
 	raw, err := readBoundedDoc(resp.Body)

@@ -243,6 +243,24 @@ looked up only at addresses that contain the path. The document of the bare
 origin is no longer used for it. OpenID Connect addresses
 (`/.well-known/openid-configuration`) are tried after the OAuth ones.
 
+#### When there is no metadata document
+
+MCPProxy does this search itself, once for each connection: a connection keeps
+the document it started with. If the server answers that no document exists and
+no endpoint is configured, MCPProxy uses the default endpoints of the
+authorization server's host (`/authorize`, `/token`, `/register`). It does not
+guess them when:
+
+- the authorization server URL has a path, because the host never published
+  endpoints for that path;
+- a server is failing (no answer, 5xx, 429) or the document is incomplete. The
+  lookup is repeated when a sign-in or a token refresh needs it.
+
+An access token that is still valid keeps working in both cases; a token
+refresh fails until the metadata can be read. If the
+provider publishes no metadata, set `oauth.authorization_endpoint` and
+`oauth.token_endpoint`.
+
 `skip_issuer_validation` accepts a document that names another issuer, with a
 warning, and sign-ins on it are not protected against mix-up. It does not lift
 the other refusals.
