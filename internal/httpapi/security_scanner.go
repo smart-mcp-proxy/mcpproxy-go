@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -380,6 +382,18 @@ type securityApproveRequest struct {
 	// Ignored while the server's upstream_instructions is "off". Present but
 	// empty is a mismatch, never "no binding".
 	ExpectedInstructionsHash *string `json:"expected_instructions_hash,omitempty" extensions:"x-nullable"`
+	// ApproveTitles is the Spec 137 FR-012 title intent: the tools whose
+	// pending titles the client displayed in this confirmation. Only a bound
+	// request (expected_hashes) may carry it. The titles are approved
+	// together with the server; one target that cannot be approved refuses
+	// the whole request. Absent or empty approves no title.
+	ApproveTitles titleIntent `json:"approve_titles,omitempty"`
+}
+
+// titledSecurityApprover is the review-bound server approval with the title
+// intent (scanner.Service implements it).
+type titledSecurityApprover interface {
+	ApproveServerReviewedWithTitlesAt(ctx context.Context, serverName string, force bool, approvedBy string, blocks []string, expected map[string]string, titles []string, expectedIncarnation int64) (int, error)
 }
 
 // reviewedSecurityApprover is the review-bound server approval of the
@@ -391,7 +405,7 @@ type reviewedSecurityApprover interface {
 
 // handleSecurityApprove godoc
 // @Summary Approve a server after security review
-// @Description Saves the integrity baseline and optionally blocks selected tools atomically before unquarantining the server. With expected_hashes (tool name -> the review's current_hash; {} for an empty review) the approval is bound to the reviewed definitions: when a tool the approval would make reachable (pending, or approved and enabled, minus block) changed or appeared since the review, or a block target no longer exists, the response is 409 review_out_of_date, nothing is written and the server stays quarantined. Tools listed after the approval wait for review. With expected_instructions_hash (Spec 146) the current upstream instructions text is approved together with the server; when it changed since the review the response is 409 review_out_of_date with stale.instructions "changed" and nothing is written. The response adds instructions_pending and instructions_off.
+// @Description Saves the integrity baseline and optionally blocks selected tools atomically before unquarantining the server. With expected_hashes (tool name -> the review's current_hash; {} for an empty review) the approval is bound to the reviewed definitions: when a tool the approval would make reachable (pending, or approved and enabled, minus block) changed or appeared since the review, or a block target no longer exists, the response is 409 review_out_of_date, nothing is written and the server stays quarantined. Tools listed after the approval wait for review. With expected_instructions_hash (Spec 146) the current upstream instructions text is approved together with the server; when it changed since the review the response is 409 review_out_of_date with stale.instructions "changed" and nothing is written. The response adds instructions_pending and instructions_off. approve_titles (bound requests only, Spec 137) names the tools whose pending titles the client showed: they are approved in the same commit as the server and counted in titles_approved; a named tool that is missing, changed, blocked or has no pending title refuses the whole approval with 409 review_out_of_date.
 // @Tags security
 // @Accept json
 // @Produce json
@@ -416,11 +430,40 @@ func (s *Server) handleSecurityApprove(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req securityApproveRequest
+	var body []byte
 	if r.Body != nil {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		var err error
+		if body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, approveToolsBodyMaxBytes)); err != nil {
 			s.writeError(w, r, http.StatusBadRequest, "Invalid request body")
 			return
 		}
+		if err := json.NewDecoder(bytes.NewReader(body)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			msg := "Invalid request body"
+			if errors.Is(err, errTitleIntentEntry) {
+				msg = err.Error()
+			}
+			s.writeError(w, r, http.StatusBadRequest, msg)
+			return
+		}
+	}
+	if bytes.Contains(bytes.ToLower(body), []byte(`"approve_titles"`)) {
+		// The same strictness as tools/approve: a repeated field is
+		// ambiguous, and a title is approved only on a bound request.
+		if key, dup, err := jsonDuplicateKey(body); err != nil || dup {
+			s.writeError(w, r, http.StatusBadRequest, fmt.Sprintf("Invalid request body: duplicate or malformed field %q", key))
+			return
+		}
+	}
+	if len(req.ApproveTitles) > 0 {
+		if req.ExpectedHashes == nil {
+			s.writeError(w, r, http.StatusBadRequest, "approve_titles requires expected_hashes: only a review-bound approval can approve titles")
+			return
+		}
+		if req.ExpectedIncarnation < 0 {
+			s.writeError(w, r, http.StatusBadRequest, "expected_incarnation must not be negative")
+			return
+		}
+		req.ApproveTitles = uniqueStrings(req.ApproveTitles)
 	}
 
 	if req.ExpectedInstructionsHash != nil {
@@ -429,7 +472,15 @@ func (s *Server) handleSecurityApprove(w http.ResponseWriter, r *http.Request) {
 
 	// Use "api" as the approver since we don't have user context in personal edition
 	var approveErr error
-	if req.ExpectedHashes != nil {
+	titlesApproved := -1
+	if len(req.ApproveTitles) > 0 {
+		titled, ok := s.securityController.(titledSecurityApprover)
+		if !ok {
+			s.writeError(w, r, http.StatusBadRequest, errTitleIntentUnsupported.Error())
+			return
+		}
+		titlesApproved, approveErr = titled.ApproveServerReviewedWithTitlesAt(r.Context(), name, req.Force, "api", req.Block, req.ExpectedHashes, req.ApproveTitles, req.ExpectedIncarnation)
+	} else if req.ExpectedHashes != nil {
 		reviewed, ok := s.securityController.(reviewedSecurityApprover)
 		if !ok {
 			s.writeError(w, r, http.StatusServiceUnavailable, "Review-bound security approval is unavailable")
@@ -460,7 +511,7 @@ func (s *Server) handleSecurityApprove(w http.ResponseWriter, r *http.Request) {
 			s.writeSkillsError(w, r, http.StatusUnprocessableEntity, "instructions_unusable", approveErr.Error())
 			return
 		}
-		if errors.Is(approveErr, scanner.ErrToolApprovalBlockNotFound) {
+		if errors.Is(approveErr, scanner.ErrToolApprovalBlockNotFound) || errors.Is(approveErr, internalRuntime.ErrTitleIntentInvalid) {
 			s.writeError(w, r, http.StatusBadRequest, approveErr.Error())
 			return
 		}
@@ -483,6 +534,9 @@ func (s *Server) handleSecurityApprove(w http.ResponseWriter, r *http.Request) {
 		outcome.addTo(response)
 	} else {
 		response["outcome_unavailable"] = true
+	}
+	if titlesApproved >= 0 {
+		response["titles_approved"] = titlesApproved
 	}
 	s.addInstructionsOutcome(response, name)
 	s.writeSuccess(w, response)
@@ -603,6 +657,23 @@ func (s *Server) handleGetScanFiles(w http.ResponseWriter, r *http.Request) {
 		if parsed, err := strconv.Atoi(p); err == nil && (parsed == 1 || parsed == 2) {
 			pass = parsed
 		}
+	}
+
+	// ?job_id= names one scan (a dry run is never the server's latest scan).
+	// The job has one pass, so ?pass= does not apply.
+	if jobID := r.URL.Query().Get("job_id"); jobID != "" {
+		report, err := s.securityController.GetScanReportByJobID(r.Context(), jobID)
+		if err != nil || report == nil || report.ServerName != name {
+			s.writeError(w, r, http.StatusNotFound, "scan not found: "+jobID)
+			return
+		}
+		job := &scanner.ScanJob{ScanContext: report.ScanContext}
+		if auth.IsScopedCaller(r.Context()) {
+			s.writeSuccess(w, scanTotalsOf(job))
+			return
+		}
+		s.writeSuccess(w, buildFileTreePaginated(job, report, limit, offset, suspiciousOnly))
+		return
 	}
 
 	// Get scan status for the requested pass (default: pass 1 for consistency with scan context header)

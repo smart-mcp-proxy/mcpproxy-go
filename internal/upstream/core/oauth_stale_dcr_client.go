@@ -30,7 +30,7 @@ func (c *Client) authorizeProbeClient() *http.Client {
 	if authorizeProbeHTTPClient != nil {
 		return authorizeProbeHTTPClient
 	}
-	return &http.Client{Transport: c.Gate().HTTPTransport()}
+	return &http.Client{Transport: c.Gate().HTTPTransport(), CheckRedirect: oauth.CredentialCheckRedirect}
 }
 
 // applyExtraParamsToAuthURL appends the extra OAuth parameters (RFC 8707

@@ -44,6 +44,9 @@ const (
 	describeErrPendingApproval = "pending_approval"
 	describeErrChanged         = "changed"
 	describeErrDisabled        = "disabled"
+	// describeErrServerUnavailable: the id's server is in the caller's reach
+	// but not usable now (Spec 128 FR-009).
+	describeErrServerUnavailable = "server_unavailable"
 )
 
 // describeNotFoundRemediation is the standard "gone between listing and
@@ -409,9 +412,18 @@ func (p *MCPProxyServer) handleDescribeToolOnSurface(ctx context.Context, reques
 	definitions := make([]map[string]interface{}, 0, len(ids))
 	idErrors := make([]map[string]interface{}, 0)
 	var defServers []string
+	outcomes := p.describeOutcomesFor(ctx, surface, ids)
 	for _, id := range ids {
+		outcome, final := outcomes.answer(id)
+		if final {
+			idErrors = append(idErrors, outcome)
+			continue
+		}
 		meta, opts, directDisplayName, idErr := p.resolveDescribeDefinition(ctx, surface, id)
 		if idErr != nil {
+			if outcome != nil {
+				idErr = outcome
+			}
 			idErrors = append(idErrors, idErr)
 			continue
 		}

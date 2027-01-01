@@ -291,6 +291,23 @@ type IncarnationServerApprovalCommitter interface {
 	CommitServerApprovalAt(serverName string, inc int64, blocks []string, expected map[string]string, by string, commit func() error) (int, error)
 }
 
+// ServerTitleApprovalCommitter is CommitServerApprovalAt with the Spec 137
+// title intent: titles names the tools whose pending titles the operator was
+// shown. They are approved together with the server or not at all.
+// titlesApproved counts the tools whose titles were approved.
+type ServerTitleApprovalCommitter interface {
+	CommitServerApprovalTitlesAt(serverName string, inc int64, blocks []string, expected map[string]string, titles []string, by string, commit func() error) (titlesApproved int, err error)
+}
+
+// titleIntentKey carries a server approval's title intent from the exported
+// method to the commit.
+type titleIntentKey struct{}
+
+type serverTitleIntent struct {
+	titles   []string
+	approved int
+}
+
 // Service coordinates scanner management, scan execution, and approval workflow
 type Service struct {
 	storage        Storage
@@ -2271,8 +2288,10 @@ func (s *Service) GetScanReportByJobID(ctx context.Context, jobID string) (*Aggr
 	// If this is a Pass 1 job, try to find and merge companion Pass 2 results.
 	// The companion is resolved via the lightweight scan-job index, so this does
 	// NOT deserialize the full per-server scan history (MCP-2205).
+	// A dry run schedules no Pass 2, so one that ran after it, or runs now,
+	// belongs to a real scan.
 	var companionPass2 *ScanJob
-	if job.ScanPass == ScanPassSecurityScan || job.ScanPass == 0 {
+	if !job.DryRun && (job.ScanPass == ScanPassSecurityScan || job.ScanPass == 0) {
 		if companionID := s.findCompanionPass2JobID(job); companionID != "" {
 			pass2Reports, err := s.storage.ListScanReportsByJob(companionID)
 			if err == nil {
@@ -2322,8 +2341,8 @@ func (s *Service) GetScanReportByJobID(ctx context.Context, jobID string) (*Aggr
 }
 
 // findCompanionPass2JobID returns the ID of the Pass-2 (supply-chain audit) job
-// that companions the given Pass-1 job: the earliest completed Pass-2 job that
-// started after it. It reads the lightweight scan-job metadata index rather than
+// that companions the given real Pass-1 job: the earliest completed Pass-2 job
+// that started after it and is not a dry run. It reads the lightweight scan-job metadata index rather than
 // the full job records, so its cost is independent of scan-output size and the
 // report path no longer slows down as a server accrues scan history (MCP-2205).
 // Returns "" when no companion exists.
@@ -2339,7 +2358,7 @@ func (s *Service) findCompanionPass2JobID(pass1 *ScanJob) string {
 
 	var best *ScanJobMeta
 	for _, m := range metas {
-		if m.ScanPass != ScanPassSupplyChainAudit || m.Status != ScanJobStatusCompleted {
+		if m.ScanPass != ScanPassSupplyChainAudit || m.Status != ScanJobStatusCompleted || m.DryRun {
 			continue
 		}
 		if !m.StartedAt.After(pass1.StartedAt) {
@@ -2461,6 +2480,15 @@ func (s *Service) ApproveServerReviewed(ctx context.Context, serverName string, 
 // the incarnation current when the call starts.
 func (s *Service) ApproveServerReviewedAt(ctx context.Context, serverName string, force bool, approvedBy string, blocks []string, expected map[string]string, expectedIncarnation int64) error {
 	return s.approveServerBlocks(ctx, serverName, force, approvedBy, blocks, expected, expectedIncarnation)
+}
+
+// ApproveServerReviewedWithTitlesAt is ApproveServerReviewedAt that also
+// approves the pending titles of the named tools (Spec 137 FR-012), in the
+// same commit. It returns the number of tools whose titles were approved.
+func (s *Service) ApproveServerReviewedWithTitlesAt(ctx context.Context, serverName string, force bool, approvedBy string, blocks []string, expected map[string]string, titles []string, expectedIncarnation int64) (int, error) {
+	intent := &serverTitleIntent{titles: titles}
+	err := s.approveServerBlocks(context.WithValue(ctx, titleIntentKey{}, intent), serverName, force, approvedBy, blocks, expected, expectedIncarnation)
+	return intent.approved, err
 }
 
 func (s *Service) approveServerBlocks(ctx context.Context, serverName string, force bool, approvedBy string, blocks []string, expected map[string]string, expectedIncarnation int64) error {
@@ -2598,6 +2626,14 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 	} else if aggReport != nil {
 		for _, r := range aggReport.Reports {
 			baseline.ScanReportIDs = append(baseline.ScanReportIDs, r.ID)
+		}
+	}
+
+	titleIntent, _ := ctx.Value(titleIntentKey{}).(*serverTitleIntent)
+	if titleIntent != nil && len(titleIntent.titles) > 0 {
+		_, reviewed := s.unquarantiner.(ReviewedServerApprover)
+		if _, ok := s.unquarantiner.(ServerTitleApprovalCommitter); !ok || !reviewed || !bound {
+			return fmt.Errorf("title approval is not supported for server %q by this core", serverName)
 		}
 	}
 
@@ -2757,7 +2793,10 @@ func (s *Service) approveServerReviewed(ctx context.Context, approver ReviewedSe
 		blockNames = append(blockNames, block.ToolName)
 	}
 	var commitErr error
-	if ic, ok := approver.(IncarnationServerApprovalCommitter); ok && bound {
+	titleIntent, _ := ctx.Value(titleIntentKey{}).(*serverTitleIntent)
+	if tc, ok := approver.(ServerTitleApprovalCommitter); ok && titleIntent != nil && len(titleIntent.titles) > 0 {
+		titleIntent.approved, commitErr = tc.CommitServerApprovalTitlesAt(serverName, inc, blockNames, expected, titleIntent.titles, approvedBy, save)
+	} else if ic, ok := approver.(IncarnationServerApprovalCommitter); ok && bound {
 		// Spec 116 FR-014 + Spec 117 FR-011: the incarnation is checked
 		// first, under the approval lock, then the fingerprints.
 		_, commitErr = ic.CommitServerApprovalAt(serverName, inc, blockNames, expected, approvedBy, save)

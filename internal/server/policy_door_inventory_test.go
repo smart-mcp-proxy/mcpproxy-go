@@ -29,6 +29,9 @@ var policyListingDecideSites = map[string]string{
 	"mcp_describe_direct.go directEntryVisibleToSession": "describe_tool",
 	"mcp_direct_scope.go directPolicyExcludedForListing": "listing (direct tools/list)",
 	"mcp_visibility.go toolVisibleToSession":             "listing",
+	"mcp_visibility.go toolPolicyExcluded":               "helper of the listings; its callers are classified too",
+	"mcp_visibility.go unknownToolMayBeExcluded":         "describe_tool (no dispatch)",
+	"server_outcomes_describe.go answer":                 "describe_tool",
 	"mcp_visibility.go indexedToolVisible":               "listing",
 	"mcp_visibility.go usageStatEligible":                "listing (usage stats)",
 	"preflight_glue.go ProfileToolDecision":              "preflight (dry run)",
@@ -109,10 +112,11 @@ func serverFuncCalls(t *testing.T) map[string]map[string]int {
 func TestPolicyDoorInventory(t *testing.T) {
 	calls := serverFuncCalls(t)
 
-	// Every .Decide / .DecideCall site is classified.
+	// Every .Decide / .DecideCall site is classified. toolPolicyExcluded wraps
+	// a bare Decide, so a call to it counts as one.
 	var unclassified []string
 	for key, c := range calls {
-		if c["Decide"] == 0 && c["DecideCall"] == 0 {
+		if c["Decide"] == 0 && c["DecideCall"] == 0 && c["toolPolicyExcluded"] == 0 {
 			continue
 		}
 		if _, ok := policyListingDecideSites[key]; !ok {
@@ -132,7 +136,7 @@ func TestPolicyDoorInventory(t *testing.T) {
 	// No dispatching door keeps a bare Decide.
 	for _, door := range policyCallDoors {
 		for _, key := range []string{door.decideIn, door.askIn} {
-			if calls[key]["Decide"] > 0 {
+			if calls[key]["Decide"] > 0 || calls[key]["toolPolicyExcluded"] > 0 {
 				t.Errorf("door %s: %s still calls a bare Decide", door.door, key)
 			}
 		}

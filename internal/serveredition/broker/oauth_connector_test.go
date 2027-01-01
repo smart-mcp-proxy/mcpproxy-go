@@ -303,6 +303,27 @@ func TestOAuthConnector_Complete_TokenEndpointError(t *testing.T) {
 	}
 }
 
+// Spec 135 FR-010: the token request carries the authorization code and the
+// client secret, so a redirect of it is an error and is not followed.
+func TestOAuthConnector_Complete_TokenRedirectNotFollowed(t *testing.T) {
+	m := newMockTokenServer(t) // a token endpoint that would answer
+	redirecting := httptest.NewServer(http.RedirectHandler(m.srv.URL, http.StatusTemporaryRedirect))
+	t.Cleanup(redirecting.Close)
+	store := newConnectorTestStore(t)
+	c, _ := NewOAuthConnector(store, connectorTestConfig(redirecting.URL), zap.NewNop(), nil)
+
+	_, state, _ := c.BuildAuthorizationURL("user-alice")
+	if _, err := c.Complete(context.Background(), state, "code"); err == nil || !strings.Contains(err.Error(), "307") {
+		t.Errorf("want an error naming the redirect status, got %v", err)
+	}
+	if m.lastForm != nil {
+		t.Error("the redirect target received the token request")
+	}
+	if _, err := store.Get("user-alice", c.ServerKey()); err == nil {
+		t.Error("nothing should be stored after a redirect")
+	}
+}
+
 // TestOAuthConnector_Complete_TokenEndpointError_NoBodyLeak proves that a
 // non-200 token-endpoint response body — which an upstream AS controls and could
 // stuff with access/refresh tokens or echoed input — never reaches the error

@@ -612,11 +612,20 @@ func (p *MCPProxyServer) singleServerDescribeHandler(name string) mcpserver.Tool
 	prefix := name + "__"
 	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if args, ok := request.Params.Arguments.(map[string]any); ok {
-			if ids, ok := args["tool_ids"].([]any); ok {
+			check, _ := args["check"].(bool)
+			// A definition batch over the limit is refused by the handler: no
+			// visibility lookups for it. check mode has a higher limit and does none.
+			if ids, ok := args["tool_ids"].([]any); ok && (check || len(ids) <= maxDescribeToolIDs) {
 				cat := p.loadDirectCatalog()
+				confinedCtx := withDescribeConfinedServer(ctx, name)
 				ownTool := func(tool string) bool {
 					e, ok := cat.LookupCanonicalForAuth(name+":"+tool, func(e *directCatalogEntry) bool { return e.ServerName == name })
-					return ok && e != nil && e.ServerName == name
+					if !ok || e == nil || e.ServerName != name {
+						return false
+					}
+					// A tool this caller may not see must not change how the id is
+					// read. check mode reports on held tools, so it keeps them.
+					return check || p.directEntryVisibleToSession(confinedCtx, e)
 				}
 				qualified := make([]any, len(ids))
 				for i, id := range ids {

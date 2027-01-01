@@ -1738,7 +1738,7 @@ PR: #2128 #2135 #2141
 | Spec 108 profiles v3: scoped profiles, client binding, scope-aware observability | In progress | P1 | 194/195 (99%) | [108-profiles-v3](./specs/108-profiles-v3/) |  |
 | Spec 109 navigation, scope filters and cross-surface UX consistency | In progress | P1 | 257/258 (100%) | [109-ux-navigation-consistency](./specs/109-ux-navigation-consistency/) |  |
 | Spec 133 admin_action audit events: who changed the rules, on the JSONL audit line | In progress | P1 | 28/67 (42%) | [133-admin-action-audit](./specs/133-admin-action-audit/) |  |
-| Spec 135 OAuth client hardening: issuer checks on upstream sign-in (mix-up defence) | In progress | P1 | 20/39 (51%) | [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) |  |
+| Spec 135 OAuth client hardening: issuer checks on upstream sign-in (mix-up defence) | In progress | P1 | 21/39 (54%) | [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) |  |
 | Planning/docs truth automation | In progress | P2 | — |  |  |
 | Spec 137 preserve the new tool listing fields (titles, icons, output schema) with review and withholding | In progress | P2 | — | [137-tool-listing-fields](./specs/137-tool-listing-fields/) |  |
 | Discovery-quality eval harness (Spec 065 second half) | In progress | P3 | — | [065-evaluation-foundation](./specs/065-evaluation-foundation/) |  |
@@ -1752,7 +1752,7 @@ PR: #2128 #2135 #2141
 | Spec 148 tool-authoring quality report, kept apart from security | In review |  | — |  | #2223 |
 | MCP Router importer (E4) | In review |  | — |  | #1710 |
 | Candidate: Spec 152 configuration as code | In review |  | — |  | #2411 |
-| Spec 128 server outcomes on retrieve_tools and tools/list (unavailable servers in reach, fixed vocabulary) | Todo | P1 | 23/28 (82%) | [128-server-list-outcomes](./specs/128-server-list-outcomes/) |  |
+| Spec 128 server outcomes on retrieve_tools and tools/list (unavailable servers in reach, fixed vocabulary) | Todo | P1 | 27/28 (96%) | [128-server-list-outcomes](./specs/128-server-list-outcomes/) |  |
 | Spec 129 per-user upstream credentials (server edition): user slots, RFC 8693 / Entra OBO, injected oauth_connect | Todo | P1 | — | [129-per-user-upstream-credentials](./specs/129-per-user-upstream-credentials/) |  |
 | Windows native tray app `MCP-43` | Todo | P2 | — |  |  |
 | Remote access tunnel (feature-flagged MVP, spec 089) | Todo | P2 | — | [089-remote-access-tunnel](./specs/089-remote-access-tunnel/) |  |
@@ -1946,14 +1946,14 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [124-session-failure-timeline](./specs/124-session-failure-timeline/) | `in-flight` | 66/74 (89%) |
 | [125-skills-over-mcp](./specs/125-skills-over-mcp/) | `shipped` | 51/51 (100%) |
 | [127-profile-argument-rules](./specs/127-profile-argument-rules/) | — | — |
-| [128-server-list-outcomes](./specs/128-server-list-outcomes/) | `in-flight` | 23/28 (82%) |
+| [128-server-list-outcomes](./specs/128-server-list-outcomes/) | `shipped` | 27/28 (96%) |
 | [129-per-user-upstream-credentials](./specs/129-per-user-upstream-credentials/) | — | — |
 | [130-skills-review-ux](./specs/130-skills-review-ux/) | `shipped` | 9/9 (100%) |
 | [131-skills-card-ux](./specs/131-skills-card-ux/) | `shipped` | 7/7 (100%) |
 | [132-client-oauth-login](./specs/132-client-oauth-login/) | `in-flight` | 65/72 (90%) |
 | [133-admin-action-audit](./specs/133-admin-action-audit/) | `in-flight` | 28/67 (42%) |
 | [134-webui-simplify](./specs/134-webui-simplify/) | — | — |
-| [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) | `in-flight` | 20/39 (51%) |
+| [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) | `in-flight` | 21/39 (54%) |
 | [136-tool-labels](./specs/136-tool-labels/) | — | — |
 | [137-tool-listing-fields](./specs/137-tool-listing-fields/) | — | — |
 | [138-tasks-extension](./specs/138-tasks-extension/) | `in-flight` | 9/32 (28%) |

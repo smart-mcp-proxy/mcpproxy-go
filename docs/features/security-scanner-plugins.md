@@ -210,7 +210,7 @@ built-in scanner's text. Administrators read everything as written.
 | `POST` | `/api/v1/servers/{name}/scan` | Start a scan (body: `{"scanners": [...], "dry_run": false}`) |
 | `GET`  | `/api/v1/servers/{name}/scan/status` | Current/latest scan job with per-scanner statuses |
 | `GET`  | `/api/v1/servers/{name}/scan/report` | Aggregated report (add `?include_sarif=true` for raw SARIF) |
-| `GET`  | `/api/v1/servers/{name}/scan/files` | Source-resolution preview (source_method, path, file list) |
+| `GET`  | `/api/v1/servers/{name}/scan/files` | Source-resolution preview (source_method, path, file list) of the latest real scan; `?job_id=` names one scan of the server instead, such as a dry run, and marks files with the findings of that scan's report |
 | `POST` | `/api/v1/servers/{name}/scan/cancel` | Cancel the current scan |
 | `GET`  | `/api/v1/security/scans` | Scan history across all servers |
 | `GET`  | `/api/v1/security/scans/{jobId}/report` | Fetch a specific scan's aggregated report |
@@ -222,7 +222,8 @@ A scan started with `"dry_run": true` is history only. It analyses the tool
 definitions MCPProxy already stored and never connects, restarts or lists the
 server. It does not change the server's scan verdict, its report or its review,
 and it cannot approve anything. Read its result by the job id the start call
-returned (`/security/scans/{jobId}/report`). It is refused while another scan of
+returned (`/security/scans/{jobId}/report`). That report never includes a
+background supply-chain audit (Pass 2): a dry run starts none. It is refused while another scan of
 the server runs.
 A server with no stored definitions gives a failed run, never a clean one.
 

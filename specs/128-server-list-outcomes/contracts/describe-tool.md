@@ -12,6 +12,7 @@ server is in reach and unavailable, and whose tool the profile does not exclude:
 |---|---|
 | server out of reach, or not configured | as today (`not_found`), never `server_unavailable` |
 | tool excluded by the profile | plain `not_found`, no case-correction hint, with or without an index document |
+| tool not in the state snapshot, and the profile would exclude that name for some annotations (`max_tier`, `unannotated: deny`) | plain `not_found`, the same as an excluded tool |
 | server not connected; tool indexed, held, quarantined or unknown | the entry above, equal except for `id` |
 | server connected but not `ready`; the tool returns its definition today | the definition, as today |
 | server connected but not `ready`; any other tool name, held or unknown | the entry above, equal except for `id` |

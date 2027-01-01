@@ -268,6 +268,9 @@ func (w *OAuthTransportWrapper) roundTripParams(req *http.Request, authz, tokenR
 	if err != nil {
 		return resp, err
 	}
+	if req.Method == http.MethodPost {
+		refuseRedirect(resp)
+	}
 
 	if tokenReq {
 		bodyErr := w.normalizeTokenResponse(req, resp)
@@ -277,6 +280,27 @@ func (w *OAuthTransportWrapper) roundTripParams(req *http.Request, authz, tokenR
 	}
 
 	return resp, nil
+}
+
+// redirectRefused stands in for the body of a redirect that is not followed.
+const redirectRefused = "the endpoint redirected the request; redirects are not followed"
+
+// refuseRedirect makes a redirect of a token or registration request read as
+// what it is (Spec 135 FR-010). Its body is not an OAuth answer: an
+// "invalid_client" in it must not clear the stored registration. Without a
+// Location, net/http returns the response whatever the address looked like.
+func refuseRedirect(resp *http.Response) {
+	if resp.StatusCode < 300 || resp.StatusCode > 399 {
+		return
+	}
+	if resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	resp.Body = io.NopCloser(strings.NewReader(redirectRefused))
+	resp.ContentLength = int64(len(redirectRefused))
+	for _, h := range []string{"Location", "Content-Encoding", "Content-Length", "Content-Type"} {
+		resp.Header.Del(h)
+	}
 }
 
 // maxTokenResponseBodyBytes caps how much of a token response body is buffered

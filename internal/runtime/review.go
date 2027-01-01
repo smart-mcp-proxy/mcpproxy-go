@@ -185,15 +185,18 @@ type ReviewTool struct {
 	// TitleApprovable: the pending titles can be named in approve_titles now
 	// (pending, not blocked, not config-denied, listed by the latest capture
 	// of this process). Clients name only such tools.
-	TitleApprovable          bool                       `json:"title_approvable,omitempty"`
-	ApprovedTitle            string                     `json:"approved_title,omitempty"`
-	PendingTitle             string                     `json:"pending_title,omitempty"`
-	TitleInvalid             *storage.TitleInvalid      `json:"title_invalid,omitempty"`
-	TitleEvidence            *storage.TitleHoldEvidence `json:"title_evidence,omitempty"`
-	ApprovedAnnotationsTitle string                     `json:"approved_annotations_title,omitempty"`
-	PendingAnnotationsTitle  string                     `json:"pending_annotations_title,omitempty"`
-	AnnotationsTitleInvalid  *storage.TitleInvalid      `json:"annotations_title_invalid,omitempty"`
-	AnnotationsTitleEvidence *storage.TitleHoldEvidence `json:"annotations_title_evidence,omitempty"`
+	TitleApprovable bool `json:"title_approvable,omitempty"`
+	// TitleApprovableWithServer: the server is quarantined and the pending
+	// titles can be named in approve_titles of its security/approve request.
+	TitleApprovableWithServer bool                       `json:"title_approvable_with_server,omitempty"`
+	ApprovedTitle             string                     `json:"approved_title,omitempty"`
+	PendingTitle              string                     `json:"pending_title,omitempty"`
+	TitleInvalid              *storage.TitleInvalid      `json:"title_invalid,omitempty"`
+	TitleEvidence             *storage.TitleHoldEvidence `json:"title_evidence,omitempty"`
+	ApprovedAnnotationsTitle  string                     `json:"approved_annotations_title,omitempty"`
+	PendingAnnotationsTitle   string                     `json:"pending_annotations_title,omitempty"`
+	AnnotationsTitleInvalid   *storage.TitleInvalid      `json:"annotations_title_invalid,omitempty"`
+	AnnotationsTitleEvidence  *storage.TitleHoldEvidence `json:"annotations_title_evidence,omitempty"`
 }
 
 // ForScopedCaller returns the agent-safe projection of a review (Spec 137
@@ -213,7 +216,7 @@ func (sr *ServerReview) ForScopedCaller() *ServerReview {
 		t.ApprovedAnnotationsTitle, t.PendingAnnotationsTitle, t.AnnotationsTitleInvalid, t.AnnotationsTitleEvidence = "", "", nil, nil
 		// Whether this process has observed the title is administrator
 		// state, not something the scoped caller's listing shows.
-		t.TitleApprovable = false
+		t.TitleApprovable, t.TitleApprovableWithServer = false, false
 		t.CurrentHash = ""
 		out.Tools[i] = t
 	}
@@ -460,6 +463,7 @@ func (r *Runtime) GetServerReview(ctx context.Context, serverName string) (*Serv
 		tool.TitlePending = titles.Pending()
 		tool.ConfigDenied = r.IsToolConfigDenied(serverName, record.ToolName)
 		tool.TitleApprovable = r.TitleApprovable(record)
+		tool.TitleApprovableWithServer = r.TitleApprovableWithServer(record)
 		tool.ApprovedTitle, tool.PendingTitle, tool.TitleInvalid, tool.TitleEvidence = titles.ApprovedTitle, titles.PendingTitle, titles.TitleInvalid, titles.TitleEvidence
 		tool.ApprovedAnnotationsTitle, tool.PendingAnnotationsTitle, tool.AnnotationsTitleInvalid, tool.AnnotationsTitleEvidence = titles.ApprovedAnnotationsTitle, titles.PendingAnnotationsTitle, titles.AnnotationsTitleInvalid, titles.AnnotationsEvidence
 		if record.PreviousDescription != "" || record.PreviousSchema != "" || record.PreviousOutputSchema != "" || record.PreviousAnnotations != nil {

@@ -124,7 +124,7 @@ func NewOAuthConnector(store CredentialStore, cfg ConnectorConfig, logger *zap.L
 		store:     store,
 		cfg:       cfg,
 		serverKey: oauth.GenerateServerKey(cfg.ServerName, cfg.ServerURL),
-		client:    &http.Client{Timeout: 30 * time.Second},
+		client:    &http.Client{Timeout: 30 * time.Second, CheckRedirect: oauth.CredentialCheckRedirect},
 		logger:    logger.Named("oauth-connector").With(zap.String("server", cfg.ServerName)),
 		audit:     audit,
 		pending:   make(map[string]*pendingFlow),

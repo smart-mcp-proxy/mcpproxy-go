@@ -112,6 +112,27 @@ does not change the listing. Clients that ignore `_meta` do not see the entries.
 `auto` routing does not count them against `context_budget_tokens`, so that a
 server that is down for a moment does not change the surface a client gets.
 
+`describe_tool` gives the same reason for a tool on such a server, instead of
+"not found":
+
+```json
+{
+  "id": "jira:create_issue",
+  "error": "server_unavailable",
+  "status": "error",
+  "remediation": "This server is not working. Ask the user to check it in MCPProxy."
+}
+```
+
+Every other tool name on that server that the caller's profile allows gets the
+same answer, so it does not say whether the tool exists. A server that is
+connected but not fully usable (one tool asked for a sign-in, for example) still
+returns the definitions it can. A tool that the caller's profile excludes stays
+"not found". Under a profile with an operation limit (`max_tier`) or with
+`unannotated: deny`, this includes every tool that MCPProxy does not know yet,
+such as all tools of a server that has not connected since the start. This applies to the default endpoint and to
+`/mcp/s/<server>`, not to `/mcp/all` and not to `check: true`.
+
 A disabled server stays on the list. If you keep many of them, each search costs
 a few hundred extra tokens: give the client a profile without those servers, or
 set `"agent_server_outcomes": false`

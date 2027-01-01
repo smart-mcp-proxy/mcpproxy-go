@@ -149,6 +149,11 @@ type CommitTx struct {
 	quarantineDecided map[string]bool
 
 	hooks []approvalHook
+	// titleApprovals are staged by an approval hook and written in this
+	// commit's storage transaction (Spec 137 FR-012), under the title gate
+	// of titleApprovalServer.
+	titleApprovalServer string
+	titleApprovals      []storage.ToolTitleApproval
 
 	reconcile       bool
 	replacedConfig  bool
@@ -951,6 +956,17 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		}
 	}
 
+	// Titles a hook staged are written by step 6, so they force the storage
+	// transaction even when no row changes (an already trusted server).
+	if len(tx.titleApprovals) > 0 {
+		if batch == nil {
+			releaseLocks()
+			return nil, nil, errors.New("tool titles cannot be approved: the configuration storage is unavailable")
+		}
+		batch.TitleApprovals = tx.titleApprovals
+		storageNeeded = true
+	}
+
 	// Step 5: disk.
 	var prevDisk diskState
 	diskWritten := false
@@ -987,7 +1003,16 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 			serr = fault(reason)
 		}
 		if serr == nil {
-			purgeReports, serr = r.storageManager.ApplyServerCommitWithReport(batch)
+			apply := func() error {
+				var aerr error
+				purgeReports, aerr = r.storageManager.ApplyServerCommitWithReport(batch)
+				return aerr
+			}
+			if len(batch.TitleApprovals) > 0 {
+				serr = r.withServerTitleGate(tx.titleApprovalServer, batch.TitleApprovals, apply)
+			} else {
+				serr = apply()
+			}
 		}
 		if serr != nil {
 			if diskWritten {
