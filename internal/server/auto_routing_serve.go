@@ -108,6 +108,9 @@ func (r *autoRouter) newSurface(rung autoroute.Rung) *mcpserver.MCPServer {
 	opts = append(opts, r.p.completionOptions()...)
 	srv := mcpserver.NewMCPServer("mcpproxy-go", mcpServerVersion(), opts...)
 	watchClientRoots(srv, r.p.upstreamManager)
+	if rung != autoroute.RetrieveCompact {
+		r.p.titleDivergence.track(srv)
+	}
 	return srv
 }
 
@@ -348,7 +351,12 @@ func (p *MCPProxyServer) installAutoRoutingHooks() {
 	})
 	p.hooks.AddAfterListTools(func(ctx context.Context, _ any, _ *mcp.ListToolsRequest, result *mcp.ListToolsResult) {
 		if b := autoBindingFrom(ctx); b != nil && result != nil {
-			p.autoRouting.listed(ctx, b, listTools, hashJSON(result.Tools))
+			hash := hashJSON(result.Tools)
+			p.autoRouting.listed(ctx, b, listTools, hash)
+			if l, ok := ctx.Value(titleListingKey{}).(*titleListing); ok && l.diverged != nil {
+				principal := resourcePrincipalKeyFor(ctx)
+				l.ended = func() { p.autoRouting.answerWritten(b, principal, listTools, hash) }
+			}
 		}
 	})
 	p.hooks.AddAfterListPrompts(func(ctx context.Context, _ any, _ *mcp.ListPromptsRequest, result *mcp.ListPromptsResult) {
