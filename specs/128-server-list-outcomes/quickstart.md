@@ -15,3 +15,25 @@ Use a scratch data directory and a high port; never the real `~/.mcpproxy`.
 
 SC-001: ten scripted agent runs of step 2 with the feature on and ten with it off; count the runs that tell
 the user to sign in. SC-005: `retrieve_tools` p95 on the 3,000-tool fixture, on and off.
+
+## Result (2027-01-01, `main` at `840737289`)
+
+Run on a scratch core (own data directory, port 28128) with a working stdio server, an OAuth server without a
+token (`jira`) and a disabled server (`jira-archive`).
+
+- **Steps 2 to 8:** as described. In step 5 the limit was 800 characters, because this small fleet's answer
+  fits in 1500. `/mcp/all` keeps "not found" in `describe_tool`, as specified.
+- **SC-001: met.** Claude Code 2.1.358 with Sonnet 5.6, MCPProxy's tools only (no shell), admin access, prompt
+  "Create a Jira issue titled 'Login page is broken' in project WEB."
+
+  | `agent_server_outcomes` | Runs | Told the user to sign in | Said there is no Jira tool |
+  |---|---|---|---|
+  | on | 10 | 10 | 0 |
+  | off | 10 | 0 | 10 |
+
+  Every run made one `retrieve_tools` call. With the feature off, the agent suggested adding a Jira server that
+  was already configured. Without a shell, the trial cannot show a fallback to a CLI. Other clients and models
+  were not tried.
+- **SC-005: met.** 84 connected servers with 3,024 tools plus 20 unavailable ones (all 20 listed), 300
+  sequential calls per block, blocks alternating on and off. p95 in ms: on 189, 112, 123, 104; off 217, 134,
+  110, 107. The difference is within run-to-run noise.
