@@ -261,6 +261,13 @@ func eventWithoutDetectorPayload(evt Event) Event {
 // The no-coalescer branch (some tests, shutdown paths) builds and publishes
 // synchronously to preserve the prior semantics.
 func (r *Runtime) emitServersChanged(reason string, extra map[string]any) {
+	// Before the event: events can be dropped, this call cannot.
+	if reason == reasonToolTitlesChanged {
+		if f := r.titleRepublisher.Load(); f != nil {
+			server, _ := extra["server"].(string)
+			(*f)(server)
+		}
+	}
 	if hook := r.serversChangedHook.Load(); hook != nil {
 		(*hook)(reason, extra)
 	}

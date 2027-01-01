@@ -575,6 +575,9 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 	// directly, not through the event loop another rebuild can hold.
 	if server.runtime != nil {
 		server.runtime.SetResourcesRefresher(mcpProxy.RequestResourcesRefresh)
+		// Spec 137 FR-017a: a title change is published even if its
+		// servers.changed event is dropped.
+		server.runtime.SetTitleRepublisher(mcpProxy.RequestTitleRepublish)
 		if um := mcpProxy.upstreamManager; um != nil {
 			um.SetResourceUpdatedCallback(mcpProxy.onUpstreamResourceUpdated)
 		}

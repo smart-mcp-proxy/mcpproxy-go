@@ -127,7 +127,9 @@ func (p *MCPProxyServer) buildDirectModeTools() ([]mcpserver.ServerTool, *direct
 		// discovery filters "no catalog yet, do not deny" at exactly the moment
 		// upstream discovery is failing, flipping them from deny-on-miss to
 		// allow-everything.
-		return p.withDirectBuiltins(nil), emptyDirectCatalog(mode, p.logger), nil
+		cat := emptyDirectCatalog(mode, p.logger)
+		cat.failed = true
+		return p.withDirectBuiltins(nil), cat, nil
 	}
 
 	// Spec 137 FR-017: the live listing may carry titles no review
@@ -1699,7 +1701,10 @@ func (p *MCPProxyServer) RefreshDirectModeTools() {
 // directRefreshMu — split out so the reload guard can hold the lock across its
 // drift check and the rebuild that check authorizes.
 func (p *MCPProxyServer) refreshDirectModeToolsLocked() {
+	titlesUpTo := p.titleRepublish.started()
 	directTools, cat, unlisted := p.buildDirectModeTools()
+	// Deferred: the changes count as published only once every surface is.
+	defer func() { p.titleRepublish.published(titlesUpTo, cat.failed, unlisted, p.republishTitles) }()
 	// Arm or clear the retry before the unchanged short-circuit below: a
 	// rebuild that changed nothing can still have a server that failed to list.
 	p.scheduleDirectRebuildRetryLocked(unlisted)

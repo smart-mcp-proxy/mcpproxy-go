@@ -203,6 +203,9 @@ type Runtime struct {
 	// resourcesRefresher is the MCP layer's coalesced rebuild request
 	// (SetResourcesRefresher); nil until the MCP layer is built.
 	resourcesRefresher atomic.Pointer[func()]
+	// titleRepublisher is told the server whose emitted titles changed
+	// (SetTitleRepublisher); nil until the MCP layer is built.
+	titleRepublisher atomic.Pointer[func(server string)]
 	// truncator is swapped on config hot-reload (tool_response_limit) while the
 	// MCP serving path reads it via Truncator(). An atomic.Pointer makes the
 	// swap/read race-free (#861) and independent of r.mu, so the accessor stays

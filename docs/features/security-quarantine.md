@@ -973,7 +973,9 @@ call again.
 **Direct tool listings.** The title is checked again when `/mcp/all`,
 `/mcp/s/<server>` or `/mcp` (direct or auto routing) answers `tools/list`. A
 client that was answered without a title which then comes back gets
-`notifications/tools/list_changed`, so it lists the tools again.
+`notifications/tools/list_changed`, so it lists the tools again. A title change
+is retried until it has been published on these addresses, also when an
+internal update event was lost or the server could not be listed at first.
 
 **After a restart** no title is served until the first discovery of the tool
 in the new process. **After a failed title write** the tool's titles are
