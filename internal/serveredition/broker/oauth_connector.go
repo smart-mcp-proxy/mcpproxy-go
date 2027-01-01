@@ -127,7 +127,7 @@ func NewOAuthConnector(store CredentialStore, cfg ConnectorConfig, logger *zap.L
 		store:     store,
 		cfg:       cfg,
 		serverKey: oauth.GenerateServerKey(cfg.ServerName, cfg.ServerURL),
-		client:    &http.Client{Timeout: 30 * time.Second, CheckRedirect: oauth.CredentialCheckRedirect},
+		client:    &http.Client{Transport: oauth.GuardedTransport(nil), Timeout: 30 * time.Second, CheckRedirect: oauth.CredentialCheckRedirect},
 		logger:    logger.Named("oauth-connector").With(zap.String("server", cfg.ServerName)),
 		audit:     audit,
 		pending:   make(map[string]*pendingFlow),
@@ -258,7 +258,7 @@ func (c *OAuthConnector) Complete(ctx context.Context, state, code string) (*Ups
 		"client_id":     {c.cfg.ClientID},
 		"code_verifier": {flow.verifier},
 	}
-	tok, err := c.postToken(ctx, form)
+	tok, err := c.postToken(ctx, form, code, flow.verifier)
 	if err != nil {
 		c.emitConnect(ctx, flow.userID, "token endpoint exchange failed")
 		return nil, err
@@ -303,10 +303,12 @@ type oauthTokenResponse struct {
 
 // postToken sends a form-encoded request to the upstream token endpoint and
 // decodes the response. The gateway authenticates with client_secret when set.
-func (c *OAuthConnector) postToken(ctx context.Context, form url.Values) (*oauthTokenResponse, error) {
+func (c *OAuthConnector) postToken(ctx context.Context, form url.Values, code, verifier string) (*oauthTokenResponse, error) {
 	if c.cfg.ClientSecret != "" {
 		form.Set("client_secret", c.cfg.ClientSecret)
 	}
+	ctx = oauth.WithTokenSend(ctx, oauth.SendExchange, c.cfg.TokenEndpoint, c.cfg.ClientID, c.cfg.ClientSecret,
+		oauth.SentCredential{Name: "code", Value: code}, oauth.SentCredential{Name: "code_verifier", Value: verifier})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("oauth connector: build token request: %w", err)

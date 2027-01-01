@@ -243,7 +243,7 @@ func TestRecoverStaleDCRClient_Helper(t *testing.T) {
 		extra := map[string]string{"client_id": "operator-supplied"}
 		authURL = c.applyExtraParamsToAuthURL(authURL, extra)
 
-		got, err := c.recoverStaleDCRClient(ctx, h, "dead-client", authURL, "st", "cc", extra, "")
+		got, err := c.recoverStaleDCRClient(ctx, h, expectationOf(t, h), "dead-client", authURL, "st", "cc", extra, "")
 		require.NoError(t, err)
 		assert.Equal(t, authURL, got)
 		assert.EqualValues(t, 0, f.srv.Server.AuthorizeGETCount())
@@ -257,7 +257,7 @@ func TestRecoverStaleDCRClient_Helper(t *testing.T) {
 		extra := map[string]string{"audience": "aud-1"}
 		authURL = c.applyExtraParamsToAuthURL(authURL, extra)
 
-		got, err := c.recoverStaleDCRClient(ctx, h, "dead-client", authURL, "st", "cc", extra, "corr")
+		got, err := c.recoverStaleDCRClient(ctx, h, expectationOf(t, h), "dead-client", authURL, "st", "cc", extra, "corr")
 		require.NoError(t, err)
 		newID := clientIDOf(t, got)
 		assert.NotEqual(t, "dead-client", newID)
@@ -285,7 +285,7 @@ func TestRecoverStaleDCRClient_StoredURIWithPasswordNotLogged(t *testing.T) {
 	}
 	authURL, err := h.GetAuthorizationURL(t.Context(), "st", "cc")
 	require.NoError(t, err)
-	_, err = c.recoverStaleDCRClient(t.Context(), h, "old-client", authURL, "st", "cc", nil, "corr")
+	_, err = c.recoverStaleDCRClient(t.Context(), h, expectationOf(t, h), "old-client", authURL, "st", "cc", nil, "corr")
 	require.NoError(t, err)
 
 	lines := logs.FilterMessageSnippet("cannot be used for this sign-in").All()
@@ -320,7 +320,7 @@ func TestRecoverStaleDCRClient_ReviewRound1(t *testing.T) {
 		authURL, err := h.GetAuthorizationURL(ctx, "st", "cc")
 		require.NoError(t, err)
 
-		_, err = c.recoverStaleDCRClient(ctx, h, "dead-client", authURL, "st", "cc", nil, "corr")
+		_, err = c.recoverStaleDCRClient(ctx, h, expectationOf(t, h), "dead-client", authURL, "st", "cc", nil, "corr")
 		require.Error(t, err, "a structured retry error, not a URL with yet another client")
 		assert.Equal(t, "winner-client", f.storedClientID(t))
 		assert.EqualValues(t, 0, f.srv.Server.RegistrationCount())
@@ -340,7 +340,7 @@ func TestRecoverStaleDCRClient_ReviewRound1(t *testing.T) {
 		extra := map[string]string{"client_id": "dead-client"}
 		authURL = c.applyExtraParamsToAuthURL(authURL, extra)
 
-		got, err := c.recoverStaleDCRClient(ctx, h, "dead-client", authURL, "st", "cc", extra, "")
+		got, err := c.recoverStaleDCRClient(ctx, h, expectationOf(t, h), "dead-client", authURL, "st", "cc", extra, "")
 		require.NoError(t, err)
 		assert.Equal(t, authURL, got)
 		assert.EqualValues(t, 0, f.srv.Server.AuthorizeGETCount())
@@ -377,7 +377,7 @@ func TestRecoverStaleDCRClient_ReviewRound2(t *testing.T) {
 		authURL, err := h.GetAuthorizationURL(ctx, "st", "cc")
 		require.NoError(t, err)
 
-		_, err = c.recoverStaleDCRClient(ctx, h, "dead-client", authURL, "st", "cc", nil, "corr")
+		_, err = c.recoverStaleDCRClient(ctx, h, expectationOf(t, h), "dead-client", authURL, "st", "cc", nil, "corr")
 		require.Error(t, err, "sign in again: another login's registration is now stored")
 		assert.Equal(t, "concurrent-winner", f.storedClientID(t))
 	})
@@ -406,7 +406,7 @@ func TestRecoverStaleDCRClient_ReviewRound2(t *testing.T) {
 		authURL, err := h.GetAuthorizationURL(ctx, "st", "cc")
 		require.NoError(t, err)
 
-		_, err = c.recoverStaleDCRClient(ctx, h, "dead-client", authURL, "st", "cc", nil, "corr")
+		_, err = c.recoverStaleDCRClient(ctx, h, expectationOf(t, h), "dead-client", authURL, "st", "cc", nil, "corr")
 		require.Error(t, err)
 		assert.Equal(t, "", f.storedClientID(t), "the rejected registration is removed")
 		assert.EqualValues(t, 0, f.srv.Server.RegistrationCount())
@@ -758,7 +758,7 @@ func TestRecoverStaleDCRClient_ClearedConcurrentlyReRegisters(t *testing.T) {
 	})
 	t.Cleanup(restore)
 
-	recovered, err := c.recoverStaleDCRClient(ctx, h, "dead-client", authURL, "st", "cc", nil, "corr")
+	recovered, err := c.recoverStaleDCRClient(ctx, h, expectationOf(t, h), "dead-client", authURL, "st", "cc", nil, "corr")
 	require.NoError(t, err, "a registration cleared (not replaced) meanwhile must not stop the sign-in")
 	newID := clientIDOf(t, recovered)
 	assert.NotEmpty(t, newID)

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 )
 
 // connectorTestConfig returns a ConnectorConfig pointed at the given token and
@@ -402,4 +405,21 @@ func mustQuery(t *testing.T, rawURL, key string) string {
 		t.Fatalf("missing query param %q in %q", key, rawURL)
 	}
 	return v
+}
+
+// Spec 135 plan D0: the connector's client sends no POST that was not marked.
+func TestOAuthConnector_ClientIsGuarded(t *testing.T) {
+	m := newMockTokenServer(t)
+	c := newTestConnector(t, connectorTestConfig(m.srv.URL))
+	resp, err := c.client.PostForm(m.srv.URL, url.Values{"client_secret": {"s"}})
+	if resp != nil {
+		resp.Body.Close()
+	}
+	var refused *oauth.SendRefusedError
+	if !errors.As(err, &refused) {
+		t.Fatalf("want a refused send, got %v", err)
+	}
+	if m.lastForm != nil {
+		t.Fatal("the request reached the token endpoint")
+	}
 }

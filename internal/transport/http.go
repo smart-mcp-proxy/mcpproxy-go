@@ -201,6 +201,7 @@ func (cfg *HTTPTransportConfig) oauthConfigForGate() client.OAuthConfig {
 	oc := *cfg.OAuthConfig
 	if cfg.Gate != nil && oc.HTTPClient == nil {
 		oc.HTTPClient = cfg.Gate.HTTPClient(30 * time.Second)
+		oc.HTTPClient.Transport = oauth.GuardedTransport(oc.HTTPClient.Transport)
 		oc.HTTPClient.CheckRedirect = oauth.CredentialCheckRedirect
 	}
 	return oc

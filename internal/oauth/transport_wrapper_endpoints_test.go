@@ -283,3 +283,25 @@ func TestWrapper_RewritesMetadataBehindARedirect(t *testing.T) {
 	assert.Equal(t, "https://idp.example.com/a", doc["authorization_endpoint"])
 	assert.Equal(t, []any{"x"}, doc["scopes_supported"])
 }
+
+// Spec 135 plan D0: a provider that serves both endpoints at one URL gets the
+// extra parameters in the token form, never in the query.
+func TestWrapper_SharedEndpointKeepsExtraParamsOutOfTheQuery(t *testing.T) {
+	var query, body string
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		query, body = r.URL.RawQuery, string(b)
+		_, _ = rw.Write([]byte(`{"access_token":"x","token_type":"Bearer"}`))
+	}))
+	defer srv.Close()
+	w := newEndpointWrapper(t, zap.NewNop(), map[string]string{"api_key": "k"}, "https://mcp.example.com/mcp", "",
+		discoveryOverrides{authz: srv.URL + "/oauth", token: srv.URL + "/oauth"})
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/oauth", strings.NewReader("grant_type=refresh_token"))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := w.RoundTrip(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Empty(t, query)
+	assert.Contains(t, body, "api_key=k")
+}

@@ -199,14 +199,14 @@ func (w *OAuthTransportWrapper) RoundTrip(req *http.Request) (*http.Response, er
 	if tokenReq && !isJSONBody(req) {
 		// GH #1827: every token request leaves one line after it returns:
 		// grant type, the refresh flight that sent it, status and duration.
-		authz := len(w.extraParams) > 0 && w.matchesAuthorization(req) // one answer for injection and log
+		// Never the query, even where both endpoints share a URL.
 		grantType, parsed := peekTokenGrantType(req)
-		if v, ok := w.extraParams["grant_type"]; ok && parsed && !authz {
+		if v, ok := w.extraParams["grant_type"]; ok && parsed {
 			grantType = tokenRequestGrantType(v) // what injectFormParams sends
 		}
 		start := time.Now()
 		var obs tokenResponseObs
-		resp, err := w.roundTripParams(req, authz, tokenReq, &obs)
+		resp, err := w.roundTripParams(req, false, tokenReq, &obs)
 		logErr := err
 		if logErr == nil {
 			logErr = obs.bodyErr // a 2xx whose body was cut short
@@ -214,7 +214,7 @@ func (w *OAuthTransportWrapper) RoundTrip(req *http.Request) (*http.Response, er
 		LogTokenRequest(req.Context(), w.logger, grantType, obs.status, logErr, time.Since(start))
 		return resp, err
 	}
-	return w.roundTripParams(req, len(w.extraParams) > 0 && w.matchesAuthorization(req), tokenReq, nil)
+	return w.roundTripParams(req, !tokenReq && len(w.extraParams) > 0 && w.matchesAuthorization(req), tokenReq, nil)
 }
 
 // tokenResponseObs is what a token request's log line reports about the
