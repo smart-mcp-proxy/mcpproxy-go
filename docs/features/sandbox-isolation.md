@@ -181,8 +181,8 @@ its own and off by default: `mode: sandbox` and `enabled: true` never start MXC.
 ```
 
 A server that is already running keeps its isolation until it starts again. After a
-change to the global `docker_isolation.mode`, restart your servers. An automatic
-reconnect also uses the new mode.
+change to the global `docker_isolation.mode`, or to where MCPProxy keeps its own
+files, restart your servers. An automatic reconnect also uses the new settings.
 
 **A server that MXC cannot protect does not start.** That includes a missing
 `wxc-exec.exe` and an older Windows. Its `last_error` says what to do. MCPProxy
@@ -200,9 +200,9 @@ never falls back to running it unconfined.
 | Programs on this PC over `localhost` | No (`network_mode: host` allows it) | Yes |
 
 - **Own folder.** Each server has one in `%LOCALAPPDATA%\mcpproxy\mxc`, and a second
-  MCPProxy with its own data directory uses other ones. It is the
-  current folder when there is no `working_dir`. MCPProxy does not delete it when
-  you remove the server.
+  MCPProxy with its own data directory uses other ones. It is the current folder when
+  there is no `working_dir`. MCPProxy does not delete it when you remove the server.
+  Delete it yourself before you give the same name to another server.
 - **`npx` and `uvx`** work. Their downloads go to the server's own folder, not to
   your shared caches, because you also run what is in those outside the sandbox.
   So the first start downloads again. A variable in the server's `env`, such as
@@ -225,6 +225,8 @@ never falls back to running it unconfined.
 - The logs, the folder of `audit_log.path`, and `tls.certs_dir`.
 - The files for the API key, the OAuth token key, `tls.key_file`, `policy_file` and
   `security.tpa_bundle_path`.
+- The file behind each link that lies directly in one of these folders, such as a
+  `config.db` that you moved.
 
 If you run a second MCPProxy with its own data directory, this one does not know its
 folders and cannot hide them.

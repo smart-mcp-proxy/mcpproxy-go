@@ -139,6 +139,21 @@ func TestMXCHiddenPathsThroughOtherNames(t *testing.T) {
 	}
 }
 
+// A file in a hidden folder can be a link itself, and its target has a path
+// of its own.
+func TestMXCHidesTheTargetsOfLinkedFiles(t *testing.T) {
+	requireMXC(t)
+	root, work, data := mxcTestFolders(t)
+	secret := filepath.Join(root, "moved.db")
+	require.NoError(t, os.WriteFile(secret, []byte("dummy-secret"), 0o600))
+	if err := os.Symlink(secret, filepath.Join(data, "config.db")); err != nil {
+		t.Skip("this user cannot create file links: ", err)
+	}
+	out := runMXC(t, MXCSpec{WorkingDir: work, Hidden: []string{data}, ShellCommand: "type " + secret}, "")
+	assert.Contains(t, out, "denied")
+	assert.NotContains(t, out, "dummy-secret")
+}
+
 func shortPath(t *testing.T, path string) string {
 	t.Helper()
 	name, err := windows.UTF16PtrFromString(path)

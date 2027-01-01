@@ -290,7 +290,30 @@ func realHome() (string, error) {
 	return realPath(home)
 }
 
+// linkedFiles returns the files that links directly in dir lead to, such as a
+// database that was moved to another drive.
+func linkedFiles(dir string) ([]string, error) {
+	entries, _ := os.ReadDir(dir) // dir can be a file, or missing
+	var files []string
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		if info, err := os.Stat(path); err != nil || info.IsDir() {
+			continue
+		}
+		target, err := realPath(path)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, target)
+	}
+	return files, nil
+}
+
 // mxcHiddenPaths returns each path and, when a link leads to it, its target.
+// It adds the files that links in a hidden folder lead to.
 // MXC refuses a rule for a path without a parent folder, so a missing path
 // moves up to the first missing folder.
 func mxcHiddenPaths(paths []string) ([]string, error) {
@@ -319,7 +342,11 @@ func mxcHiddenPaths(paths []string) ([]string, error) {
 		if windowsPathWithin(home, target) {
 			return nil, fmt.Errorf("mcpproxy keeps its own files in %s, which holds your home folder, so the server cannot run without reading them; move them to a folder of their own", path)
 		}
-		for _, path := range []string{path, target} {
+		linked, err := linkedFiles(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range append([]string{path, target}, linked...) {
 			if !slices.ContainsFunc(hidden, func(folder string) bool { return windowsPathWithin(path, folder) }) {
 				hidden = append(hidden, path)
 			}
