@@ -306,3 +306,30 @@ func TestResolver_GetProbeStaysOnOrigin(t *testing.T) {
 	assert.Nil(t, snap)
 	assert.Zero(t, hits.Load())
 }
+
+// RFC 9728 §3.3: metadata advertised on the GET probe is used only when it is
+// about this server, as mcp-go required when it read that challenge itself.
+func TestResolver_GetProbeMetadataForAnotherResource(t *testing.T) {
+	resetDiscoveryStateForTest(t)
+	var base string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/sse" && r.Method == http.MethodGet:
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/custom-prm"`, base))
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.URL.Path == "/sse":
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		case r.URL.Path == "/custom-prm":
+			_, _ = fmt.Fprintf(w, `{"resource":"https://other.example/sse","authorization_servers":["%s/tenant"]}`, base)
+		case r.URL.Path == wkAS+"/tenant":
+			_, _ = fmt.Fprintf(w, `{"issuer":"%[1]s/tenant","authorization_endpoint":"%[1]s/a","token_endpoint":"%[1]s/t"}`, base)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	base = srv.URL
+	snap, err := ResolveASMetadata(defaultEnv(), &config.ServerConfig{Name: "sse-other", URL: base + "/sse"}, zap.NewNop())
+	require.Error(t, err)
+	assert.Nil(t, snap)
+}
