@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode"
 )
 
 // Auth-broker modes (spec 074, FR-001/FR-003).
@@ -89,8 +90,8 @@ func (a *AuthBrokerConfig) Validate() error {
 		// server can send would refuse every login (RFC 8414 §2).
 		u, err := url.Parse(a.Issuer)
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
-			u.User != nil || strings.ContainsAny(a.Issuer, "?#") {
-			return fmt.Errorf("auth_broker.issuer must be an http(s) URL without credentials, query or fragment")
+			u.User != nil || strings.ContainsAny(a.Issuer, "?#") || strings.ContainsFunc(a.Issuer, unicode.IsSpace) {
+			return fmt.Errorf("auth_broker.issuer must be an http(s) URL without credentials, query, fragment or spaces")
 		}
 	}
 	return nil

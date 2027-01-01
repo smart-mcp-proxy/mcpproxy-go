@@ -201,6 +201,8 @@ func TestAuthBroker_Issuer(t *testing.T) {
 		"https://idp.example.com#x":      false,
 		"https://u:p@idp.example.com":    false,
 		" https://idp.example.com":       false,
+		"https://idp.example.com/t ":     false,
+		"https://idp.example.com/a\tb":   false,
 	} {
 		b := connectBroker()
 		b.Issuer = issuer

@@ -89,7 +89,7 @@ Stored credentials are scoped per user — one user's credential is never visibl
 3. The authorization code is exchanged at `token_endpoint` using the bound PKCE verifier; the resulting credential is stored **encrypted, per user**, tagged `ObtainedVia=connect_flow`.
 4. That is where the flow ends. The credential is **not** refreshed and **not** injected into any request. Once its access token expires the status becomes `expired`; the user runs the connect flow again to store a fresh one.
 
-If `issuer` is set and the callback carries another `iss`, or an empty one, the flow ends with `connect_failed`, nothing is stored and no code is sent to `token_endpoint`. The audit reason is `issuer_mismatch`. A callback without `iss` is accepted: many servers do not send it. Without `issuer`, `iss` is not checked.
+If `issuer` is set and the callback carries another `iss`, or an empty one, the flow ends with `connect_failed`, nothing is stored and no code is sent to `token_endpoint`. The audit reason is `connect denied: issuer_mismatch`. A callback without `iss` is accepted: many servers do not send it. Without `issuer`, the value of `iss` is not checked. A callback that repeats `iss` is always refused.
 
 A denied consent (`error=access_denied`) clears the pending flow and stores nothing.
 

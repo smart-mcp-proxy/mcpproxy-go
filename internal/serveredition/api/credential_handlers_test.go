@@ -556,7 +556,8 @@ func issuerCallback(t *testing.T, issuer, query string) (credErr string, exchang
 	loc, err := url.Parse(w.Header().Get("Location"))
 	require.NoError(t, err)
 
-	cb := "/api/v1/user/credentials/connect-srv/callback?" + strings.ReplaceAll(query, "STATE", url.QueryEscape(loc.Query().Get("state")))
+	state := url.QueryEscape(loc.Query().Get("state"))
+	cb := "/api/v1/user/credentials/connect-srv/callback?" + strings.ReplaceAll(query, "STATE", state)
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, cb, http.NoBody))
 	require.Equal(t, http.StatusFound, w.Code)
@@ -568,6 +569,13 @@ func issuerCallback(t *testing.T, issuer, query string) (credErr string, exchang
 		reason = sink.last().Reason
 	}
 	assert.NotContains(t, reason, "evil.example")
+	if strings.HasSuffix(reason, "issuer_mismatch") {
+		// The refusal used the flow up: the same state cannot finish it.
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/user/credentials/connect-srv/callback?code=c&state="+state+"&iss="+url.QueryEscape(issuer), http.NoBody))
+		assert.Contains(t, w.Header().Get("Location"), "connect_failed")
+		assert.Zero(t, calls.Load())
+	}
 	return loc.Query().Get("credential_error"), calls.Load(), reason, getErr == nil
 }
 
