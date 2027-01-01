@@ -1865,6 +1865,12 @@ func (s *Server) Shutdown() error {
 	// writes to the store once Close begins.
 	s.unwireTPABundleLifecycle()
 
+	// Spec 137: no title rebuild starts once the runtime begins to close.
+	if s.mcpProxy != nil {
+		s.mcpProxy.titleDivergence.close()
+		s.mcpProxy.titleRepublish.close()
+	}
+
 	if err := s.runtime.Close(); err != nil {
 		s.logger.Error("Failed to close runtime", zap.Error(err))
 	}

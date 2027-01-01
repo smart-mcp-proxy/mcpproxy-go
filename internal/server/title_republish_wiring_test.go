@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,10 +22,13 @@ import (
 func TestTitleRepublish_PublishesWhileTheEventLoopIsStuck(t *testing.T) {
 	var stuck atomic.Bool
 	release := make(chan struct{})
+	entered := make(chan struct{})
+	var once sync.Once
 	// Set before the server starts and cleared after it stopped (cleanups run
 	// last in, first out), so the listener never races these writes.
 	routingListenerBeforeEvent = func(runtime.Event) {
 		if stuck.Load() {
+			once.Do(func() { close(entered) })
 			<-release
 		}
 	}
@@ -60,6 +64,8 @@ func TestTitleRepublish_PublishesWhileTheEventLoopIsStuck(t *testing.T) {
 	}, 20*time.Second, 50*time.Millisecond)
 
 	stuck.Store(true)
+	env.proxyServer.routingEventsCh <- runtime.Event{Type: "test.pause"}
+	<-entered // no event handler is still running
 	setTitle("List all items")
 	require.NoError(t, env.proxyServer.runtime.DiscoverAndIndexTools(context.Background()))
 	require.Eventually(t, func() bool { return listedTitle(t, c) == "List all items" }, 20*time.Second, 50*time.Millisecond)

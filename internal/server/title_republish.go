@@ -13,18 +13,22 @@ import (
 // registered tools had already lost the title, nothing else would bring it
 // back until an unrelated rebuild. The runtime therefore also reports each
 // change here by a direct call. The server stays pending until a rebuild that
-// started after the change has listed it, and a worker rebuilds while any
-// server is pending. Normally the event's own rebuild gets there first and
-// the worker finds nothing to do.
+// started after the change has listed it, and a worker retries the rebuild.
+// Normally the event's own rebuild gets there first and the worker finds
+// nothing to do.
+//
+// The retries are limited, like those of scheduleDirectRebuildRetryLocked:
+// every rebuild lists all servers and restarts their discovery interval, so
+// endless ones would keep the periodic discovery from ever running. A server
+// given up on stays pending; any later rebuild that lists it publishes it.
 //
 // One rebuild publishes every direct surface from one catalog while holding
 // directRefreshMu, so one acknowledgement covers them all.
 
 const (
 	defaultTitleRepublishDelay = 500 * time.Millisecond
-	// maxTitleRepublishDelay caps the backoff. A connected server that never
-	// lists its tools stays pending, and each attempt lists every server.
-	maxTitleRepublishDelay = 5 * time.Minute
+	maxTitleRepublishDelay     = 30 * time.Second
+	titleRepublishLimit        = 10 // about two and a half minutes
 )
 
 // titleRepublish holds the servers with an unpublished title change. The zero
@@ -36,6 +40,7 @@ type titleRepublish struct {
 	mu      sync.Mutex
 	seq     uint64
 	pending map[string]uint64 // server -> seq of its latest change
+	tries   int               // runs scheduled since the latest change
 	timer   *time.Timer
 	due     time.Time     // when timer fires
 	delay   time.Duration // the last delay used; 0 = none yet
@@ -57,7 +62,8 @@ func (r *titleRepublish) nextDelayLocked() time.Duration {
 }
 
 // armLocked schedules fire after d unless it is already due by then.
-func (r *titleRepublish) armLocked(d time.Duration, fire func()) {
+// fire gets the timer it runs for.
+func (r *titleRepublish) armLocked(d time.Duration, fire func(*time.Timer)) {
 	if r.closed {
 		return
 	}
@@ -69,7 +75,15 @@ func (r *titleRepublish) armLocked(d time.Duration, fire func()) {
 		r.timer.Stop()
 	}
 	r.due = due
-	r.timer = time.AfterFunc(d, fire)
+	r.tries++
+	var timer *time.Timer
+	timer = time.AfterFunc(d, func() {
+		r.mu.Lock() // orders this read of timer after its assignment
+		own := timer
+		r.mu.Unlock()
+		fire(own)
+	})
+	r.timer = timer
 }
 
 // behind is the number of servers with an unpublished change.
@@ -88,7 +102,7 @@ func (r *titleRepublish) started() uint64 {
 
 // published acknowledges a rebuild that began at upto. failed means it listed
 // no server at all; unlisted are the connected servers it could not list.
-func (r *titleRepublish) published(upto uint64, failed bool, unlisted []string, fire func()) {
+func (r *titleRepublish) published(upto uint64, failed bool, unlisted []string, fire func(*time.Timer)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.pending) == 0 {
@@ -100,14 +114,14 @@ func (r *titleRepublish) published(upto uint64, failed bool, unlisted []string, 
 		}
 	}
 	if len(r.pending) == 0 {
-		r.delay = 0
+		r.delay, r.tries = 0, 0
 		if r.timer != nil {
 			r.timer.Stop()
 			r.timer = nil
 		}
 		return
 	}
-	if r.timer == nil {
+	if r.timer == nil && r.tries < titleRepublishLimit {
 		r.armLocked(r.nextDelayLocked(), fire)
 	}
 }
@@ -135,19 +149,22 @@ func (p *MCPProxyServer) RequestTitleRepublish(server string) {
 	}
 	r.pending[server] = r.seq
 	// A new change does not wait out the backoff of an older one.
-	r.delay = 0
+	r.delay, r.tries = 0, 0
 	r.armLocked(r.nextDelayLocked(), p.republishTitles)
 }
 
 // republishTitles is the worker's run. It gives up its slot only once it holds
 // the rebuild lock, so changes reported behind a slow rebuild share one run.
-func (p *MCPProxyServer) republishTitles() {
+func (p *MCPProxyServer) republishTitles(timer *time.Timer) {
 	p.directRefreshMu.Lock()
 	defer p.directRefreshMu.Unlock()
 	r := &p.titleRepublish
 	r.mu.Lock()
-	r.timer = nil
-	idle := r.closed || len(r.pending) == 0
+	// A timer replaced while this run waited for the lock has its own run.
+	idle := r.closed || r.timer != timer || len(r.pending) == 0
+	if r.timer == timer {
+		r.timer = nil
+	}
 	r.mu.Unlock()
 	if !idle {
 		p.refreshDirectModeToolsLocked()

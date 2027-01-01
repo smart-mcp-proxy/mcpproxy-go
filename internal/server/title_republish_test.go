@@ -67,7 +67,10 @@ func TestTitleRepublish_RebuiltByTheEventIsNotRebuiltAgain(t *testing.T) {
 		t.Error("rebuilt although the title is published")
 		return nil, nil, nil
 	})
-	f.p.republishTitles()
+	f.p.titleRepublish.mu.Lock()
+	timer := f.p.titleRepublish.timer
+	f.p.titleRepublish.mu.Unlock()
+	f.p.republishTitles(timer)
 }
 
 // A rebuild that could not list the server, or anything at all, published
@@ -165,4 +168,52 @@ func TestTitleRepublish_NewChangeDoesNotWaitOutTheBackoff(t *testing.T) {
 	r.mu.Unlock()
 	f.p.RequestTitleRepublish("gh")
 	require.Eventually(t, func() bool { return r.behind() == 0 }, 5*time.Second, 5*time.Millisecond)
+}
+
+// An expired run that was still waiting for the rebuild lock leaves a newer
+// timer alone: clearing it would start a second retry chain.
+func TestTitleRepublish_ExpiredRunKeepsTheNewerTimer(t *testing.T) {
+	f := newDivergenceFixture(t)
+	r := &f.p.titleRepublish
+	r.base = time.Hour
+	t.Cleanup(r.close)
+	f.p.RequestTitleRepublish("gh")
+	r.mu.Lock()
+	old := r.timer
+	r.mu.Unlock()
+	f.p.RefreshDirectModeTools()
+	f.p.RequestTitleRepublish("gh")
+	f.p.republishTitles(old)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	require.NotNil(t, r.timer)
+	assert.NotSame(t, old, r.timer)
+	assert.Len(t, r.pending, 1)
+}
+
+// A server that never lists is given up on, and a later rebuild that lists it
+// still settles the change.
+func TestTitleRepublish_GivesUpOnAServerThatNeverLists(t *testing.T) {
+	f := newDivergenceFixture(t)
+	r := &f.p.titleRepublish
+	r.base = time.Millisecond
+	f.p.directRetryBase = time.Hour
+	t.Cleanup(r.close)
+	t.Cleanup(f.p.stopDirectRebuildRetry)
+	works := f.p.directDiscovery
+	f.discovery(func(context.Context) ([]*config.ToolMetadata, []string, error) { return nil, []string{"gh"}, nil })
+	f.p.RequestTitleRepublish("gh")
+	require.Eventually(t, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.tries == titleRepublishLimit && r.timer == nil
+	}, 20*time.Second, 5*time.Millisecond)
+	f.p.RefreshDirectModeTools()
+	r.mu.Lock()
+	assert.Nil(t, r.timer, "no further retry")
+	r.mu.Unlock()
+	require.Equal(t, 1, r.behind())
+	f.discovery(works)
+	f.p.RefreshDirectModeTools()
+	assert.Zero(t, r.behind())
 }
