@@ -943,6 +943,20 @@ func (r *Runtime) TitleApprovable(rec *storage.ToolApprovalRecord) bool {
 	return ok && !r.toolConfigDeniedHeld(rec.ServerName, rec.ToolName) && !r.serverQuarantinedInStorage(rec.ServerName)
 }
 
+// TitleApprovableWithServer reports whether rec's pending titles can be named
+// in approve_titles of a quarantined server's bound approval now. A changed
+// tool is not: a server approval never approves its contract.
+func (r *Runtime) TitleApprovableWithServer(rec *storage.ToolApprovalRecord) bool {
+	if rec == nil || rec.Status == storage.ToolApprovalStatusChanged {
+		return false
+	}
+	inc, _ := r.ServerIncarnation(rec.ServerName)
+	r.titleGate.gate(rec.ServerName).mu.RLock()
+	ok := r.titleApprovableLocked(rec, inc)
+	r.titleGate.gate(rec.ServerName).mu.RUnlock()
+	return ok && !r.toolConfigDeniedHeld(rec.ServerName, rec.ToolName) && r.serverQuarantinedInStorage(rec.ServerName)
+}
+
 // Pending reports whether either title is awaiting review.
 func (v ToolTitleReview) Pending() bool {
 	return v.PendingTitle != "" || v.PendingAnnotationsTitle != ""

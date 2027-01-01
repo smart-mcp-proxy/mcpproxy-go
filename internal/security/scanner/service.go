@@ -291,6 +291,23 @@ type IncarnationServerApprovalCommitter interface {
 	CommitServerApprovalAt(serverName string, inc int64, blocks []string, expected map[string]string, by string, commit func() error) (int, error)
 }
 
+// ServerTitleApprovalCommitter is CommitServerApprovalAt with the Spec 137
+// title intent: titles names the tools whose pending titles the operator was
+// shown. They are approved together with the server or not at all.
+// titlesApproved counts the tools whose titles were approved.
+type ServerTitleApprovalCommitter interface {
+	CommitServerApprovalTitlesAt(serverName string, inc int64, blocks []string, expected map[string]string, titles []string, by string, commit func() error) (titlesApproved int, err error)
+}
+
+// titleIntentKey carries a server approval's title intent from the exported
+// method to the commit.
+type titleIntentKey struct{}
+
+type serverTitleIntent struct {
+	titles   []string
+	approved int
+}
+
 // Service coordinates scanner management, scan execution, and approval workflow
 type Service struct {
 	storage        Storage
@@ -2462,6 +2479,15 @@ func (s *Service) ApproveServerReviewedAt(ctx context.Context, serverName string
 	return s.approveServerBlocks(ctx, serverName, force, approvedBy, blocks, expected, expectedIncarnation)
 }
 
+// ApproveServerReviewedWithTitlesAt is ApproveServerReviewedAt that also
+// approves the pending titles of the named tools (Spec 137 FR-012), in the
+// same commit. It returns the number of tools whose titles were approved.
+func (s *Service) ApproveServerReviewedWithTitlesAt(ctx context.Context, serverName string, force bool, approvedBy string, blocks []string, expected map[string]string, titles []string, expectedIncarnation int64) (int, error) {
+	intent := &serverTitleIntent{titles: titles}
+	err := s.approveServerBlocks(context.WithValue(ctx, titleIntentKey{}, intent), serverName, force, approvedBy, blocks, expected, expectedIncarnation)
+	return intent.approved, err
+}
+
 func (s *Service) approveServerBlocks(ctx context.Context, serverName string, force bool, approvedBy string, blocks []string, expected map[string]string, expectedIncarnation int64) error {
 	if len(blocks) == 0 {
 		return s.approveServer(ctx, serverName, force, approvedBy, nil, expected, expectedIncarnation, nil)
@@ -2597,6 +2623,14 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 	} else if aggReport != nil {
 		for _, r := range aggReport.Reports {
 			baseline.ScanReportIDs = append(baseline.ScanReportIDs, r.ID)
+		}
+	}
+
+	titleIntent, _ := ctx.Value(titleIntentKey{}).(*serverTitleIntent)
+	if titleIntent != nil && len(titleIntent.titles) > 0 {
+		_, reviewed := s.unquarantiner.(ReviewedServerApprover)
+		if _, ok := s.unquarantiner.(ServerTitleApprovalCommitter); !ok || !reviewed || !bound {
+			return fmt.Errorf("title approval is not supported for server %q by this core", serverName)
 		}
 	}
 
@@ -2749,7 +2783,10 @@ func (s *Service) approveServerReviewed(ctx context.Context, approver ReviewedSe
 		blockNames = append(blockNames, block.ToolName)
 	}
 	var commitErr error
-	if ic, ok := approver.(IncarnationServerApprovalCommitter); ok && bound {
+	titleIntent, _ := ctx.Value(titleIntentKey{}).(*serverTitleIntent)
+	if tc, ok := approver.(ServerTitleApprovalCommitter); ok && titleIntent != nil && len(titleIntent.titles) > 0 {
+		titleIntent.approved, commitErr = tc.CommitServerApprovalTitlesAt(serverName, inc, blockNames, expected, titleIntent.titles, approvedBy, save)
+	} else if ic, ok := approver.(IncarnationServerApprovalCommitter); ok && bound {
 		// Spec 116 FR-014 + Spec 117 FR-011: the incarnation is checked
 		// first, under the approval lock, then the fingerprints.
 		_, commitErr = ic.CommitServerApprovalAt(serverName, inc, blockNames, expected, approvedBy, save)

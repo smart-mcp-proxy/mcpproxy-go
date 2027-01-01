@@ -50,6 +50,7 @@ type mockSecurityController struct {
 	reviewedCalls    int
 	reviewedExpected map[string]string
 	reviewedInc      int64
+	reviewedTitles   []string
 
 	// Spec 101 TPA bundle surface (methods in security_bundle_test.go).
 	bundle bundleMock
@@ -159,6 +160,12 @@ func (m *mockSecurityController) ApproveServerReviewedAt(_ context.Context, _ st
 	m.approvedForce = force
 	m.approvedBlocks = append([]string(nil), blocks...)
 	return m.approveErr
+}
+
+func (m *mockSecurityController) ApproveServerReviewedWithTitlesAt(ctx context.Context, serverName string, force bool, approvedBy string, blocks []string, expected map[string]string, titles []string, inc int64) (int, error) {
+	m.reviewedTitles = append([]string(nil), titles...)
+	err := m.ApproveServerReviewedAt(ctx, serverName, force, approvedBy, blocks, expected, inc)
+	return len(titles), err
 }
 
 func (m *mockSecurityController) RejectServer(_ context.Context, serverName string) error {
