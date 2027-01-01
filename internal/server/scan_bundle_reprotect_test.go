@@ -495,7 +495,7 @@ func TestReprotect_SettleOfACachedJobNeverAutoApprovesAServer(t *testing.T) {
 			ScanContext: &scanner.ScanContext{BundleDigest: reprotectDigestA}},
 		&scanner.ScanSummary{Status: "clean"})
 
-	s.maybeAutoApproveScanSettled(context.Background(), "gate")
+	s.maybeAutoApproveScanSettled(context.Background(), fake.jobs["gate"])
 
 	assert.Empty(t, fake.approvedServers(), "a clean re-protection job over stored contracts must not unquarantine a server")
 
@@ -504,7 +504,7 @@ func TestReprotect_SettleOfACachedJobNeverAutoApprovesAServer(t *testing.T) {
 	fake.setScanResult("gate",
 		&scanner.ScanJob{ServerName: "gate", ScanPass: scanner.ScanPassSecurityScan, Status: scanner.ScanJobStatusCompleted},
 		&scanner.ScanSummary{Status: "clean"})
-	s.maybeAutoApproveScanSettled(context.Background(), "gate")
+	s.maybeAutoApproveScanSettled(context.Background(), fake.jobs["gate"])
 	assert.Equal(t, []string{"gate"}, fake.approvedServers())
 }
 
@@ -650,7 +650,7 @@ func TestReprotect_SettleOfACachedJobNeverStartsAReviewCapture(t *testing.T) {
 	}
 
 	seed("cached", reprotectDigestA)
-	s.maybeCaptureReviewDefinitions("gate", "completed")
+	s.maybeCaptureReviewDefinitions(fake.jobs["gate"])
 	select {
 	case name := <-captured:
 		t.Fatalf("a re-protection job's settle started a capture for %s", name)
@@ -658,7 +658,7 @@ func TestReprotect_SettleOfACachedJobNeverStartsAReviewCapture(t *testing.T) {
 	}
 
 	seed("live", "")
-	s.maybeCaptureReviewDefinitions("gate", "completed")
+	s.maybeCaptureReviewDefinitions(fake.jobs["gate"])
 	select {
 	case name := <-captured:
 		assert.Equal(t, "gate", name)

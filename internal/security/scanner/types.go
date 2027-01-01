@@ -218,6 +218,12 @@ type ScanJob struct {
 	// a scan that outlives a remove and re-add leaves nothing for the
 	// replacement. 0 for a job started without a committed view.
 	Incarnation int64 `json:"incarnation,omitempty"`
+	// Admission is the in-process baseline evidence of this run. In memory
+	// only: an admission is decided when the job completes.
+	Admission *AdmissionEvidence `json:"-"`
+	// AdmissionRescans is how many scans in a row were out of date before
+	// this one was started to replace them. In memory only.
+	AdmissionRescans int `json:"-"`
 
 	// done is closed by the engine once the scan goroutine has returned (after
 	// the terminal callback). Snapshots share the channel. Nil for a job that
@@ -519,6 +525,10 @@ type ScanReport struct {
 	// output cannot quote one. Absent on every other output: a caller that is
 	// not an administrator then gets counts and severities only.
 	InputTitleFree bool `json:"input_title_free,omitempty"`
+
+	// admission is set by the in-process baseline scanner; the engine copies
+	// it to the job.
+	admission *AdmissionEvidence
 }
 
 // AggregatedReport combines results from all scanners for a single scan job

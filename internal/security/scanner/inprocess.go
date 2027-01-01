@@ -259,17 +259,19 @@ type toolDef struct {
 // the cross-server shadowing check a real multi-server RegistryView; nil/empty
 // means only the scanned server's tools are in view (no cross-server detection).
 func inProcessToolScan(toolsJSON []byte, serverName string, peerTools map[string][]toolDef, scannerID string) []ScanFinding {
-	return inProcessToolScanPinned(toolsJSON, serverName, peerTools, scannerID, nil)
+	findings, _, _ := inProcessToolScanPinned(toolsJSON, serverName, peerTools, scannerID, nil)
+	return findings
 }
 
 // inProcessToolScanPinned is inProcessToolScan over a pinned bundle snapshot
-// (nil = resolve the active bundle now).
-func inProcessToolScanPinned(toolsJSON []byte, serverName string, peerTools map[string][]toolDef, scannerID string, pin *pinnedBundle) []ScanFinding {
+// (nil = resolve the active bundle now). complete and bundleDigest are those of
+// detectEngineFindings; a document without readable tools is never complete.
+func inProcessToolScanPinned(toolsJSON []byte, serverName string, peerTools map[string][]toolDef, scannerID string, pin *pinnedBundle) (findings []ScanFinding, complete bool, bundleDigest string) {
 	var doc struct {
 		Tools []toolDef `json:"tools"`
 	}
 	if err := json.Unmarshal(toolsJSON, &doc); err != nil || len(doc.Tools) == 0 {
-		return nil
+		return nil, false, ""
 	}
 
 	return detectEngineFindings(doc.Tools, serverName, peerTools, scannerID, pin)
@@ -282,7 +284,10 @@ func inProcessToolScanPinned(toolsJSON []byte, serverName string, peerTools map[
 // what lets shadowing.cross_server fire end-to-end (it only emits when a
 // collision/reference points at a *different* server). Findings are filtered to
 // the scanned server so a peer's own issues aren't reported under this scan.
-func detectEngineFindings(tools []toolDef, serverName string, peerTools map[string][]toolDef, scannerID string, pin *pinnedBundle) []ScanFinding {
+//
+// complete is false when a check failed or the bundle was missing or ran with
+// degraded coverage; bundleDigest names the bundle used.
+func detectEngineFindings(tools []toolDef, serverName string, peerTools map[string][]toolDef, scannerID string, pin *pinnedBundle) (findings []ScanFinding, complete bool, bundleDigest string) {
 	views := make([]detect.ToolView, 0, len(tools))
 	for _, t := range tools {
 		views = append(views, toolView(serverName, t))
@@ -307,7 +312,14 @@ func detectEngineFindings(tools []toolDef, serverName string, peerTools map[stri
 	// loaded once (embedded default) at package init; if the bundle failed to
 	// load we log and continue WITHOUT it — a bundle problem must never break
 	// scanning. A live bundle is the expected path.
-	bundleCheck := defaultBundleCheckOr(pin)
+	// One snapshot: the check that scans and the coverage reported with it.
+	var bundleCheck *BundleCheck
+	var bundleInfo BundleInfo
+	if pin != nil {
+		bundleCheck, bundleInfo = pin.check, pin.info
+	} else {
+		bundleCheck, bundleInfo = activeBundleSnapshot()
+	}
 	if bundleCheck != nil {
 		engineChecks = append(engineChecks, bundleCheck)
 	}
@@ -329,7 +341,8 @@ func detectEngineFindings(tools []toolDef, serverName string, peerTools map[stri
 		}
 		out = append(out, detectFindingToScanFinding(f))
 	}
-	return out
+	complete = bundleCheck != nil && !bundleInfo.CoverageDegraded && result.Coverage.ChecksFailed == 0
+	return out, complete, bundleInfo.FullDigest
 }
 
 // toolView projects a parsed tool definition onto a detect.ToolView tagged with
@@ -445,7 +458,7 @@ func (e *Engine) runInProcessScanner(s *ScannerPlugin, req ScanRequest) (*ScanRe
 		data = fileData
 	}
 
-	findings := inProcessToolScanPinned(data, req.ServerName, peerToolDefs(req.PeerTools), s.ID, req.pinnedBundle)
+	findings, complete, bundleDigest := inProcessToolScanPinned(data, req.ServerName, peerToolDefs(req.PeerTools), s.ID, req.pinnedBundle)
 	// Findings already carry threat_type/threat_level; this is a no-op safety
 	// net consistent with how Docker scanner output is normalized.
 	ClassifyAllFindings(findings)
@@ -453,6 +466,15 @@ func (e *Engine) runInProcessScanner(s *ScannerPlugin, req ScanRequest) (*ScanRe
 	report.RiskScore = CalculateRiskScore(findings)
 	// Never for the disk fallback: that file is not the verified export.
 	report.InputTitleFree = req.ToolDefinitions != nil && definitionsTitleFree(req.ToolDefinitions, req.PeerTools)
+
+	contracts, readable := admissionContracts(data)
+	verdict, _ := deriveBaselineVerdict(findings)
+	report.admission = &AdmissionEvidence{
+		Verdict:      verdict,
+		Complete:     complete && readable && report.InputTitleFree,
+		BundleDigest: bundleDigest,
+		Contracts:    contracts,
+	}
 
 	logs.Stdout = fmt.Sprintf("in-process tool-description scan: %d finding(s)", len(findings))
 	return report, logs, nil

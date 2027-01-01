@@ -115,7 +115,8 @@ func (f *fakeSecurityScanner) GetScanSummary(_ context.Context, serverName strin
 	return f.summaries[serverName]
 }
 
-func (f *fakeSecurityScanner) ApproveServer(_ context.Context, serverName string, _ bool, _ string) error {
+func (f *fakeSecurityScanner) AdmitScannedServer(_ context.Context, job *scanner.ScanJob) error {
+	serverName := job.ServerName
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.approveErr != nil {
@@ -327,7 +328,7 @@ func TestMaybeAutoApproveScanSettled(t *testing.T) {
 		fake.summaries["srv"] = &scanner.ScanSummary{Status: "clean"}
 		s := newAdmissionTestServer(t, fake, scanModeServer("srv", true))
 
-		s.maybeAutoApproveScanSettled(context.Background(), "srv")
+		s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
 
 		assert.Equal(t, []string{"srv"}, fake.approvedServers())
 	})
@@ -339,7 +340,7 @@ func TestMaybeAutoApproveScanSettled(t *testing.T) {
 		require.Equal(t, config.TrustModeScan, defaulted.EffectiveTrustMode(), "precondition: the default tier is scan")
 		s := newAdmissionTestServer(t, fake, defaulted)
 
-		s.maybeAutoApproveScanSettled(context.Background(), "srv")
+		s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
 
 		assert.Empty(t, fake.approvedServers(), "only an explicit trust_mode: scan admits a server on a clean scan")
 	})
@@ -350,7 +351,7 @@ func TestMaybeAutoApproveScanSettled(t *testing.T) {
 		// No servers in config → findServerConfig returns nil.
 		s := newAdmissionTestServer(t, fake)
 
-		s.maybeAutoApproveScanSettled(context.Background(), "ghost")
+		s.maybeAutoApproveScanSettled(context.Background(), completedScan("ghost"))
 
 		assert.Empty(t, fake.approvedServers())
 	})
@@ -361,7 +362,7 @@ func TestMaybeAutoApproveScanSettled(t *testing.T) {
 		manual := &config.ServerConfig{Name: "srv", TrustMode: string(config.TrustModeManual), Quarantined: true}
 		s := newAdmissionTestServer(t, fake, manual)
 
-		s.maybeAutoApproveScanSettled(context.Background(), "srv")
+		s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
 
 		assert.Empty(t, fake.approvedServers())
 	})
@@ -371,7 +372,7 @@ func TestMaybeAutoApproveScanSettled(t *testing.T) {
 		// No summary entry → GetScanSummary returns nil → verdict "".
 		s := newAdmissionTestServer(t, fake, scanModeServer("srv", true))
 
-		s.maybeAutoApproveScanSettled(context.Background(), "srv")
+		s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
 
 		assert.Empty(t, fake.approvedServers())
 	})
@@ -383,7 +384,7 @@ func TestMaybeAutoApproveScanSettled(t *testing.T) {
 		s := newAdmissionTestServer(t, fake, scanModeServer("srv", true))
 
 		assert.NotPanics(t, func() {
-			s.maybeAutoApproveScanSettled(context.Background(), "srv")
+			s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
 		})
 		assert.Empty(t, fake.approvedServers())
 	})
@@ -394,7 +395,7 @@ func TestMaybeAutoApproveScanSettled(t *testing.T) {
 		fake.hasBaseline["srv"] = true // already approved once
 		s := newAdmissionTestServer(t, fake, scanModeServer("srv", true))
 
-		s.maybeAutoApproveScanSettled(context.Background(), "srv")
+		s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
 
 		assert.Empty(t, fake.approvedServers(), "a re-quarantine of a previously-approved server must not be silently overridden")
 	})
@@ -459,4 +460,9 @@ func TestMaybeStartAdmissionScans(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		assert.Empty(t, fake.startedScans())
 	})
+}
+
+// completedScan is a finished real scan of name, as the decision hook gets it.
+func completedScan(name string) *scanner.ScanJob {
+	return &scanner.ScanJob{ID: "scan-" + name, ServerName: name, Status: scanner.ScanJobStatusCompleted, ScanPass: scanner.ScanPassSecurityScan}
 }

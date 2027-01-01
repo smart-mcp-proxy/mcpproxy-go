@@ -115,13 +115,14 @@ type blockingApprover struct {
 	calls   atomic.Int32
 }
 
-func (b *blockingApprover) ApproveServer(ctx context.Context, name string, force bool, by string) error {
+func (b *blockingApprover) AdmitScannedServer(ctx context.Context, job *scanner.ScanJob) error {
+	name := job.ServerName
 	if name == "stuck" {
 		b.calls.Add(1)
 		b.entered <- name
 		<-b.release
 	}
-	return b.fakeSecurityScanner.ApproveServer(ctx, name, force, by)
+	return b.fakeSecurityScanner.AdmitScannedServer(ctx, job)
 }
 
 // While one approval is stuck, another server is decided, and a second clean
