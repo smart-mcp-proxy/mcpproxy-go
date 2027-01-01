@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"context"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -12,8 +13,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 )
 
 // Spec 135 FR-010: a request that carries a code, refresh token or client
@@ -51,6 +54,63 @@ func TestCredentialCheckRedirect_PostNotFollowed(t *testing.T) {
 	}
 }
 
+// A redirect of a token or registration request is not an OAuth answer: an
+// error code in its body must not count, since invalid_client would clear the
+// stored client registration. A broken Location still yields the status.
+func TestWrapper_RedirectBodyIsNotAnOAuthError(t *testing.T) {
+	for _, location := range []string{"/moved", "http://[broken"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", location)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+		}))
+		metadataURL, issuer := metadataServer(t, srv.URL)
+		h := transport.NewOAuthHandler(transport.OAuthConfig{
+			ClientID: "cid",
+			HTTPClient: &http.Client{
+				Transport:     NewOAuthTransportWrapper(http.DefaultTransport, nil, zap.NewNop()),
+				CheckRedirect: CredentialCheckRedirect,
+			},
+			AuthServerMetadataURL: metadataURL,
+			CredentialsIssuer:     issuer,
+		})
+		_, err := h.RefreshToken(context.Background(), "r")
+		srv.Close()
+		require.Error(t, err)
+		class, status := ClassifyRefreshError(err)
+		assert.Equal(t, RefreshClassOther, class, "%v", err)
+		assert.Equal(t, http.StatusTemporaryRedirect, status, "%v", err)
+		assert.ErrorContains(t, err, "redirects are not followed")
+	}
+}
+
+// metadataServer serves authorization server metadata whose endpoints are on
+// endpoints.
+func metadataServer(t *testing.T, endpoints string) (metadataURL, issuer string) {
+	t.Helper()
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"response_types_supported":["code"]}`,
+			srv.URL, endpoints+"/authorize", endpoints+"/token")
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL + "/.well-known/oauth-authorization-server", srv.URL
+}
+
+// Discovery asks the MCP server without credentials, with a POST. A server
+// that redirects /mcp to /mcp/ must still be discovered.
+func TestDiscoveryProbe_FollowsRedirect(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", http.RedirectHandler("/mcp/", http.StatusPermanentRedirect))
+	mux.HandleFunc("/mcp/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	resp, err := defaultEnv().client(0).Post(srv.URL+"/mcp", "application/json", strings.NewReader("{}"))
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+}
+
 // Every HTTP client built in the packages that send OAuth credentials states
 // its redirect policy: Go's default re-sends a POST body to another host on a
 // 307 or 308.
@@ -60,7 +120,8 @@ func TestOAuthHTTPClientsHaveCheckRedirect(t *testing.T) {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		require.NoError(t, err)
 		for _, name := range files {
-			if strings.HasSuffix(name, "_test.go") {
+			// Env.client only sends requests without credentials: discovery.
+			if strings.HasSuffix(name, "_test.go") || name == "env.go" {
 				continue
 			}
 			fset := token.NewFileSet()
@@ -84,7 +145,7 @@ func TestOAuthHTTPClientsHaveCheckRedirect(t *testing.T) {
 			})
 		}
 	}
-	assert.GreaterOrEqual(t, clients, 6, "the scan found the clients")
+	assert.GreaterOrEqual(t, clients, 5, "the scan found the clients")
 }
 
 func isSelector(e ast.Expr, pkg, name string) bool {
