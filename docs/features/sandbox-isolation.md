@@ -180,8 +180,9 @@ its own and off by default: `mode: sandbox` and `enabled: true` never start MXC.
 }
 ```
 
-After a change to the global `docker_isolation.mode`, restart the servers that are
-already running.
+A server that is already running keeps its isolation until it starts again. After a
+change to the global `docker_isolation.mode`, restart your servers. An automatic
+reconnect also uses the new mode.
 
 **A server that MXC cannot protect does not start.** That includes a missing
 `wxc-exec.exe` and an older Windows. Its `last_error` says what to do. MCPProxy
@@ -192,18 +193,24 @@ never falls back to running it unconfined.
 | | `mxc` on Windows | `sandbox` on Linux |
 |---|---|---|
 | Write | `working_dir`, a folder of its own, and a temporary folder that MXC makes for each start | `working_dir`, the temp folder and the shared package caches |
-| Read | Everything you can read, **except** the data directory, the folder of the config file, and the logs | Everything you can read |
+| Read | Everything you can read, **except** [MCPProxy's own files](#what-stays-hidden) | Everything you can read |
 | Admin socket or pipe | Blocked | Reachable while `enable_socket` is on |
-| Internet and local network | Yes (`network_mode: none` turns it off) | Yes |
+| Internet | Yes. `network_mode: none` [turns it off](#what-does-not-work) | Yes |
+| Other devices on your local network | [Do not rely on it](#what-does-not-work), in either direction | Yes |
 | Programs on this PC over `localhost` | No (`network_mode: host` allows it) | Yes |
 
-- **Own folder.** Each server has one in `%LOCALAPPDATA%\mcpproxy\mxc`. It is the
+- **Own folder.** Each server has one in `%LOCALAPPDATA%\mcpproxy\mxc`, and a second
+  MCPProxy with its own data directory uses other ones. It is the
   current folder when there is no `working_dir`. MCPProxy does not delete it when
   you remove the server.
 - **`npx` and `uvx`** work. Their downloads go to the server's own folder, not to
   your shared caches, because you also run what is in those outside the sandbox.
   So the first start downloads again. A variable in the server's `env`, such as
   `npm_config_cache`, wins over this.
+- **Arguments** reach a program unchanged, so `%NAME%` stays as it is. Use
+  `${env:NAME}` in the config instead. Only `.cmd` and `.bat` files, such as `npx`,
+  start through `cmd.exe`, as without MXC. It expands `%NAME%`, can change quotes, and
+  allows 8,191 characters. To avoid that, start `node` with the path of the script.
 - **`network_mode`** takes `bridge` (the default), `host` or `none`. Any other
   value is refused. The other container settings, such as `memory_limit`, `image`
   and `extra_args`, have no effect.
@@ -211,16 +218,40 @@ never falls back to running it unconfined.
   MCPProxy connects to them over a local port. They can then reach other programs
   on this PC too.
 
+### What stays hidden
+
+- The data directory, and the default one (`~/.mcpproxy`) if you use another.
+- The folder of the config file. If that file is a link, also the folder it leads to.
+- The logs, the folder of `audit_log.path`, and `tls.certs_dir`.
+- The files for the API key, the OAuth token key, `tls.key_file`, `policy_file` and
+  `security.tpa_bundle_path`.
+
+If you run a second MCPProxy with its own data directory, this one does not know its
+folders and cannot hide them.
+
 ### What does not work
 
 - **Other private files stay readable**, such as `~/.ssh` and your projects. With
   internet access, a server can send them away. Use `docker` for servers that you
   do not trust.
+- **The network rules have gaps in MXC itself:**
+  - MXC's documentation says that the default mode blocks private addresses. On a test
+    PC, one in another subnet was still reachable. So do not count on the default mode
+    to protect devices on your network, or to reach them.
+  - With `network_mode: none`, a server can still send data out through the Windows
+    `WebClient` service while that service runs
+    ([microsoft/mxc#1930](https://github.com/microsoft/mxc/issues/1930)).
+  - On some Windows builds, MCPProxy cannot connect to an HTTP or SSE server in MXC,
+    even with `network_mode: host`, and its start times out
+    ([microsoft/mxc#2055](https://github.com/microsoft/mxc/issues/2055)).
 - **`docker` commands** are refused. Set `isolation.mode: none` for them if the
   global mode is `mxc`.
 - **A `working_dir`** is refused if it holds your home folder, `wxc-exec.exe` or
-  `mcpproxy.exe`, if it overlaps MCPProxy's own folders, if its path goes through a
+  `mcpproxy.exe`, if it overlaps the hidden files above, if its path goes through a
   link, or if it is on a network share.
+- **Security scans** of an `npx` or `uvx` server read your shared cache or the
+  published package, not the copy in the server's own folder. The report says that the
+  copy may differ.
 - **uv can fail the first time it has to download Python** itself. Install Python
   first.
 - **The command and `env` together** are limited to about 24,000 characters.
