@@ -1499,6 +1499,9 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 		p.hooks.AddBeforeCallTool(func(ctx context.Context, _ any, _ *mcp.CallToolRequest) {
 			setDirectRequestKind(ctx, directRequestKindCall)
 		})
+		p.hooks.AddAfterListTools(func(ctx context.Context, _ any, request *mcp.ListToolsRequest, result *mcp.ListToolsResult) {
+			p.attachListOutcomes(ctx, request, result)
+		})
 		opts = append(opts, mcpserver.WithHooks(p.hooks))
 	}
 	// Advertise prompts on every routing-mode server, not just the default

@@ -119,6 +119,16 @@ func stripDirectToolStampFilter(_ context.Context, tools []mcp.Tool) []mcp.Tool 
 	return out
 }
 
+// directProfileScope resolves the profile the direct discovery filters apply.
+// At tools/list the caller passes a listOnlyProfileResolution context.
+func (p *MCPProxyServer) directProfileScope(ctx context.Context) (name string, scope *profile.ProfileScope, idx *profileIndex) {
+	name, scope, idx = p.resolveActiveProfileWithIndex(ctx)
+	if res := p.ResolveProfileV3(ctx, idx); res.Scope != nil {
+		name, scope = res.Name, res.Scope
+	}
+	return name, scope, idx
+}
+
 // directIdentityInScope is directEntryInScope's identity-only twin: the same
 // scope+tier predicate, evaluated against a bare (owner, tier) pair rather
 // than a *directCatalogEntry, so a caller resolving through a stamp (Spec 105
@@ -370,12 +380,7 @@ func (p *MCPProxyServer) filterDirectModeToolsForAuth(ctx context.Context, tools
 	if !isDirectCallTimeRequest(ctx) {
 		resolveCtx = listOnlyProfileResolution(ctx)
 	}
-	profileName, profileScope, profileIdx := p.resolveActiveProfileWithIndex(resolveCtx)
-	profileResolution := p.ResolveProfileV3(resolveCtx, profileIdx)
-	if profileResolution.Scope != nil {
-		profileName = profileResolution.Name
-		profileScope = profileResolution.Scope
-	}
+	profileName, profileScope, profileIdx := p.directProfileScope(resolveCtx)
 	isScopedAgent := isScopeRestrictedCaller(authCtx)
 	var policy *profile.CompiledPolicy
 	if profileName != "" {
