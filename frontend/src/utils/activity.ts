@@ -1426,6 +1426,7 @@ export function profileChangeLabel(metadata: Record<string, any> | undefined | n
     case 'lock': return 'Locked client'
     case 'unlock': return 'Unlocked client'
     case 'rotate': return 'Rotated client credential'
+    case 'credential_delete': return `Deleted ${what}`
     case '': return ''
     default: return humaniseType(change)
   }
@@ -1442,10 +1443,12 @@ export function profileChangeActor(metadata: Record<string, any> | undefined | n
   return [surface ? `via ${surface}` : '', kind].filter(Boolean).join(' · ')
 }
 
-// The one-line summary of a credential lifecycle record (issue/revoke), or ''
+const CREDENTIAL_LIFECYCLE_CHANGES = ['issue', 'revoke', 'credential_delete']
+
+// The one-line summary of a credential lifecycle record (issue/revoke/delete), or ''
 // for any other profile_change, so the table keeps its existing rendering.
 export function credentialLifecycleSummary(metadata: Record<string, any> | undefined | null): string {
-  if (!metadata || (metadata.change !== 'issue' && metadata.change !== 'revoke')) return ''
+  if (!metadata || !CREDENTIAL_LIFECYCLE_CHANGES.includes(metadata.change)) return ''
   const who = metadata.client_id || metadata.token_name || ''
   const parts = [`${profileChangeLabel(metadata)} ${who}`.trim()]
   if (metadata.profile) parts.push(`→ ${metadata.profile}`)
@@ -1459,6 +1462,12 @@ export function credentialLifecycleSummary(metadata: Record<string, any> | undef
 export function credentialLifecycleLinks(metadata: Record<string, any> | undefined | null): { identity?: { path: string; query: Record<string, string> }; profile?: string } {
   if (!metadata) return {}
   const out: { identity?: { path: string; query: Record<string, string> }; profile?: string } = {}
+  // A deleted credential has no identity link: its token is gone, and so is a
+  // client that had nothing else.
+  if (metadata.change === 'credential_delete') {
+    if (metadata.profile) out.profile = String(metadata.profile)
+    return out
+  }
   if (metadata.client_id) out.identity = { path: '/clients', query: { client: String(metadata.client_id) } }
   else if (metadata.token_name) out.identity = { path: '/clients', query: { tab: 'tokens', token: String(metadata.token_name) } }
   if (metadata.profile) out.profile = String(metadata.profile)
