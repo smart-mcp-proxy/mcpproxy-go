@@ -175,8 +175,9 @@ type CallbackServer struct {
 	// to DefaultRedirectPath; a pinned `oauth.redirect_uri` can override it.
 	Path   string
 	logger *zap.Logger
-	// listener is closed by stopCallbackServerLocked itself, see there.
-	listener net.Listener
+	// served is closed when the serving goroutine has ended, and so when the
+	// port is free.
+	served chan struct{}
 
 	waitersMu         sync.Mutex
 	waiters           map[string]chan CallbackResult
@@ -1905,7 +1906,7 @@ func (m *CallbackServerManager) StartCallbackServerOnHost(serverName string, bin
 		BindHost:    bindHost,
 		Path:        path,
 		logger:      logger.With(zap.String("server", serverName), zap.String("bind_host", bindHost), zap.Int("port", port), zap.String("path", path)),
-		listener:    listener,
+		served:      make(chan struct{}),
 		waiters:     make(map[string]chan CallbackResult),
 	}
 
@@ -1936,6 +1937,7 @@ func (m *CallbackServerManager) StartCallbackServerOnHost(serverName string, bin
 
 	// Start the server using the existing listener
 	go func() {
+		defer close(callbackServer.served)
 		defer listener.Close()
 		callbackServer.logger.Info("Starting OAuth callback server")
 
@@ -2438,9 +2440,10 @@ func (m *CallbackServerManager) stopCallbackServerLocked(serverName string, fall
 	}
 	// Shutdown closes only listeners Serve has registered. When the serving
 	// goroutine has not run yet, the port would stay bound after this returns
-	// and the next login could not reuse it. A second close is harmless.
-	if server.listener != nil {
-		_ = server.listener.Close()
+	// and the next login could not reuse it. After Shutdown, Serve returns at
+	// once, so this wait is short.
+	if server.served != nil {
+		<-server.served
 	}
 
 	// Drop any registered waiters. They unblock on their own context deadline;

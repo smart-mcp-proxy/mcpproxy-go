@@ -12,7 +12,8 @@ import (
 // TestStopCallbackServer_FreesPortBeforeReturning: the next login asks for the
 // same port, so stopping must not leave the close to the serving goroutine.
 // http.Server.Shutdown closes only listeners Serve has already registered. One
-// P keeps the serving goroutine from running between start and stop.
+// P makes it likely that the serving goroutine has not run before the stop;
+// the repetitions make a pass without the wait practically impossible.
 func TestStopCallbackServer_FreesPortBeforeReturning(t *testing.T) {
 	old := runtime.GOMAXPROCS(1)
 	t.Cleanup(func() { runtime.GOMAXPROCS(old) })
