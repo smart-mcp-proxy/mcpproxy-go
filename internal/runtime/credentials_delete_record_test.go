@@ -67,5 +67,6 @@ func TestCredentialsService_DeleteToken_RevokedAndClientRecords(t *testing.T) {
 	row = ch[len(ch)-1]
 	assert.Equal(t, "credential_delete", row["change"])
 	assert.Equal(t, "my-worker", row["client_id"])
+	assert.Equal(t, "ro", row["profile"], "the row keeps the profile the key was pinned to")
 	assert.Equal(t, CredentialKindClient, row["diff"].(map[string]interface{})["credential_kind"])
 }

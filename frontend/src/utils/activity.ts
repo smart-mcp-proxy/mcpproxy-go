@@ -1462,9 +1462,14 @@ export function credentialLifecycleSummary(metadata: Record<string, any> | undef
 export function credentialLifecycleLinks(metadata: Record<string, any> | undefined | null): { identity?: { path: string; query: Record<string, string> }; profile?: string } {
   if (!metadata) return {}
   const out: { identity?: { path: string; query: Record<string, string> }; profile?: string } = {}
+  // A deleted credential has no identity link: its token is gone, and so is a
+  // client that had nothing else.
+  if (metadata.change === 'credential_delete') {
+    if (metadata.profile) out.profile = String(metadata.profile)
+    return out
+  }
   if (metadata.client_id) out.identity = { path: '/clients', query: { client: String(metadata.client_id) } }
-  // A deleted token is no longer in the Tokens view.
-  else if (metadata.token_name && metadata.change !== 'credential_delete') out.identity = { path: '/clients', query: { tab: 'tokens', token: String(metadata.token_name) } }
+  else if (metadata.token_name) out.identity = { path: '/clients', query: { tab: 'tokens', token: String(metadata.token_name) } }
   if (metadata.profile) out.profile = String(metadata.profile)
   return out
 }

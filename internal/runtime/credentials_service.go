@@ -1331,7 +1331,11 @@ func (s *CredentialsService) DeleteToken(ctx context.Context, a Actor, name stri
 		}
 		return nil, err
 	}
-	view := ViewOf(deleted, s.cfg(), s.now())
+	deletedAt := s.now()
+	if !deleted.CommittedAt.IsZero() {
+		deletedAt = deleted.CommittedAt // the state it had when it was deleted
+	}
+	view := ViewOf(deleted, s.cfg(), deletedAt)
 	s.writeLifecycle(ctx, a, profile.ChangeCredentialDelete, view, map[string]interface{}{"state": view.State})
 	if deleted.Kind != auth.KindClient {
 		var changes []audit.Change
