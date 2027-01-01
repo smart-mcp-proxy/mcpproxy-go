@@ -768,6 +768,14 @@ meaning — the server approval is done — so check `still_pending` and
 `still_changed` to know whether every tool is usable. When the tool state
 cannot be read back it returns `outcome_unavailable: true` instead of counts.
 
+A bound server approval may also carry `approve_titles`, the tools whose
+pending titles the client showed. In the review of a quarantined server those
+tools have `title_approvable_with_server: true`. The titles are approved in the
+same commit as the server and counted in `titles_approved`. A named tool that
+is missing, changed, blocked, not listed now or without a pending title
+refuses the whole approval with `409 review_out_of_date`; `approve_titles`
+without `expected_hashes`, or naming a tool that `block` also names, is `400`.
+
 #### POST /api/v1/servers/{name}/tools/block
 
 Atomically **block** tools = approve **and** disable them in a single server-side

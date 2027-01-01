@@ -390,6 +390,25 @@ func (s *Server) ApproveAll() []string {
 	return promoted
 }
 
+// ReleaseWithTitles is the review-bound server approval with the title intent
+// (Spec 137 FR-012). Every named tool must be one whose title can be approved
+// with the server (not blocked, not changed, listed, with a pending title),
+// or the whole approval is refused and nothing changes.
+func (s *Server) ReleaseWithTitles(names ...string) bool {
+	for _, name := range names {
+		t := s.Tools[name]
+		if t == nil || t.Disabled || t.Status == StatusChanged || !t.Observed || !t.titlePending() {
+			return false
+		}
+	}
+	s.SetQuarantined(false)
+	s.BaselineDecided = true // a server approval records the tool baseline
+	for _, name := range names {
+		s.Tools[name].ApprovedTitle = s.Tools[name].CurrentTitle
+	}
+	return true
+}
+
 // SetQuarantined flips the server-level quarantine flag. Releasing a server
 // is baseline trust (docs/features/security-quarantine.md "Approving a
 // server"): every pending record is promoted to approved for its current

@@ -259,7 +259,8 @@ const serverApprovalPromotedBy = "system:server-approval-baseline"
 // stays quarantined: those are fail-safe (a quarantined server exposes no
 // tool, and a retry validates the same fingerprints, which ignore status).
 func (r *Runtime) CommitServerApproval(serverName string, blocks []string, expected map[string]string, by string, commit func() error) (int, error) {
-	return r.commitServerApproval(serverName, 0, false, blocks, expected, by, commit)
+	out, err := r.commitServerApproval(serverName, 0, false, blocks, expected, nil, by, commit)
+	return out.Approved, err
 }
 
 // CommitServerApprovalAt is CommitServerApproval bound to a server
@@ -269,14 +270,42 @@ func (r *Runtime) CommitServerApproval(serverName string, blocks []string, expec
 // committed (the server stays quarantined). The removal commit purges the
 // marker under the same lock.
 func (r *Runtime) CommitServerApprovalAt(serverName string, inc int64, blocks []string, expected map[string]string, by string, commit func() error) (int, error) {
-	return r.commitServerApproval(serverName, inc, true, blocks, expected, by, commit)
+	out, err := r.commitServerApproval(serverName, inc, true, blocks, expected, nil, by, commit)
+	return out.Approved, err
 }
 
-func (r *Runtime) commitServerApproval(serverName string, inc int64, bound bool, blocks []string, expected map[string]string, by string, commit func() error) (int, error) {
+// CommitServerApprovalTitlesAt is CommitServerApprovalAt with the title
+// intent of Spec 137 FR-012: titles names the tools whose pending titles the
+// client showed in this confirmation. Every name is checked under the lock
+// before anything is written. The titles are then written in the storage
+// transaction that clears the quarantine, so a failed approval approves none.
+func (r *Runtime) CommitServerApprovalTitlesAt(serverName string, inc int64, blocks []string, expected map[string]string, titles []string, by string, commit func() error) (TitleApprovalOutcome, error) {
+	if len(titles) > 0 {
+		if expected == nil {
+			return TitleApprovalOutcome{}, errTitleIntentUnbound
+		}
+		if r.storageManager == nil {
+			return TitleApprovalOutcome{}, errors.New("tool titles cannot be approved: storage is unavailable")
+		}
+		blocked := make(map[string]bool, len(blocks))
+		for _, n := range blocks {
+			blocked[n] = true
+		}
+		for _, n := range titles {
+			if blocked[n] {
+				return TitleApprovalOutcome{}, fmt.Errorf("%w: it names %q, which the same request blocks", ErrTitleIntentInvalid, n)
+			}
+		}
+	}
+	return r.commitServerApproval(serverName, inc, true, blocks, expected, titles, by, commit)
+}
+
+func (r *Runtime) commitServerApproval(serverName string, inc int64, bound bool, blocks []string, expected map[string]string, titles []string, by string, commit func() error) (TitleApprovalOutcome, error) {
 	if by == "" {
 		by = "unknown"
 	}
 	promoted := 0
+	var staged []stagedTitleApproval
 	_, err := r.Commit("security_approve", func(tx *CommitTx) error {
 		tx.EventExtra(map[string]any{"server": serverName, "quarantined": false})
 		// A clean-scan admission was decided before this commit; the trust mode
@@ -303,34 +332,39 @@ func (r *Runtime) commitServerApproval(serverName string, inc int64, bound bool,
 					return err
 				}
 			}
-			n, err := r.commitServerApprovalHeld(serverName, blocks, expected, by, commit)
-			promoted = n
+			n, st, err := r.commitServerApprovalHeld(serverName, blocks, expected, titles, by, commit)
+			promoted, staged = n, st
+			tx.titleApprovalServer = serverName
+			for _, s := range st {
+				tx.titleApprovals = append(tx.titleApprovals, s.write)
+			}
 			return err
 		})
 	})
 	if err != nil {
 		var stale *toolreview.StaleToolReviewError
 		if errors.As(err, &stale) {
-			return 0, stale
+			return TitleApprovalOutcome{}, stale
 		}
-		return 0, err
+		return TitleApprovalOutcome{}, err
 	}
+	r.publishServerTitleApprovals(serverName, staged)
 	r.notifyToolsApproved(serverName, promoted, serverApprovalPromotedBy)
 	if promoted > 0 {
 		r.logger.Info("Server approval promoted the reviewed pending tools",
 			zap.String("server", serverName), zap.Int("count", promoted), zap.Bool("bound", expected != nil))
 	}
-	return promoted, nil
+	return TitleApprovalOutcome{Approved: promoted, TitlesApproved: len(staged)}, nil
 }
 
 // commitServerApprovalHeld is CommitServerApproval's locked part. Caller holds
 // serverName's tool-approval lock.
-func (r *Runtime) commitServerApprovalHeld(serverName string, blocks []string, expected map[string]string, by string, commit func() error) (int, error) {
+func (r *Runtime) commitServerApprovalHeld(serverName string, blocks []string, expected map[string]string, titles []string, by string, commit func() error) (int, []stagedTitleApproval, error) {
 	if r.storageManager == nil {
 		if commit == nil {
-			return 0, nil
+			return 0, nil, nil
 		}
-		return 0, commit()
+		return 0, nil, commit()
 	}
 	// Spec 117 FR-018: no server approval while the server's latest capture
 	// is incomplete; the server stays quarantined. A bound request answers
@@ -340,16 +374,16 @@ func (r *Runtime) commitServerApprovalHeld(serverName string, blocks []string, e
 		dirtyErr = r.reviewBindingDirtyHeld
 	}
 	if err := dirtyErr(serverName); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	records, err := r.storageManager.ListToolApprovals(serverName)
 	if err != nil {
-		return 0, fmt.Errorf("read tool approvals for %s: %w", serverName, err)
+		return 0, nil, fmt.Errorf("read tool approvals for %s: %w", serverName, err)
 	}
 	var validated map[string]struct{}
 	if expected != nil {
 		if err := r.serverApprovalBindingError(serverName, records, blocks, expected); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		validated = make(map[string]struct{}, len(records))
 		for _, rec := range records {
@@ -358,15 +392,18 @@ func (r *Runtime) commitServerApprovalHeld(serverName string, blocks []string, e
 			}
 		}
 	}
+	if err := r.validateServerTitleTargetsHeld(serverName, titles, expected); err != nil {
+		return 0, nil, err
+	}
 	if err := r.writeToolBaselineMarker(serverName, toolreview.BaselineDecision{
 		Source: toolreview.BaselineSourceServerApproval,
 		By:     by,
 	}); err != nil {
-		return 0, fmt.Errorf("record tool baseline decision for %s: %w", serverName, err)
+		return 0, nil, fmt.Errorf("record tool baseline decision for %s: %w", serverName, err)
 	}
 	if commit != nil {
 		if err := commit(); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 	}
 	// Re-list: the commit turned the block targets into approved+disabled
@@ -375,7 +412,7 @@ func (r *Runtime) commitServerApprovalHeld(serverName string, blocks []string, e
 	// present at this commit.
 	after, err := r.storageManager.ListToolApprovals(serverName)
 	if err != nil {
-		return 0, fmt.Errorf("read tool approvals for %s after the approval commit: %w", serverName, err)
+		return 0, nil, fmt.Errorf("read tool approvals for %s after the approval commit: %w", serverName, err)
 	}
 	var pending []string
 	for _, rec := range after {
@@ -389,10 +426,14 @@ func (r *Runtime) commitServerApprovalHeld(serverName string, blocks []string, e
 		}
 		pending = append(pending, rec.ToolName)
 	}
-	if len(pending) == 0 {
-		return 0, nil
+	promoted := 0
+	if len(pending) > 0 {
+		if promoted, err = r.approveToolsLocked(serverName, pending, serverApprovalPromotedBy, true); err != nil {
+			return promoted, nil, err
+		}
 	}
-	return r.approveToolsLocked(serverName, pending, serverApprovalPromotedBy, true)
+	staged, err := r.stageServerTitleApprovalsHeld(serverName, titles)
+	return promoted, staged, err
 }
 
 // FinishServerApproval runs the part of a security (server) approval that

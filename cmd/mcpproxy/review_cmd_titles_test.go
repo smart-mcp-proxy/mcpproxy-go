@@ -59,13 +59,84 @@ func TestReviewApproveTitles_ToolsLimitsTitles(t *testing.T) {
 	assert.NotContains(t, body, "approve_titles", "titles are named only for tools the request approves")
 }
 
-func TestReviewApproveTitles_QuarantinedServerRefused(t *testing.T) {
+// quarantinedTitleReview: "a" and "b" have pending titles, "c" has none.
+const quarantinedTitleReview = `{"server":{"name":"q","quarantined":true,"incarnation":7,"definitions_captured":true},"tools":[` +
+	`{"name":"a","tier":"read","approval_status":"pending","default_allowed":true,"current_hash":"rv3-a","title_pending":true,"title_approvable_with_server":true,"pending_title":"Alpha"},` +
+	`{"name":"b","tier":"write","approval_status":"pending","current_hash":"rv3-b","title_pending":true,"title_approvable_with_server":true,"pending_title":"Beta"},` +
+	`{"name":"c","tier":"read","approval_status":"pending","default_allowed":true,"current_hash":"rv3-c"}]}`
+
+func quarantinedTitleDaemon(t *testing.T) *bindingDaemon {
+	t.Helper()
 	d := &bindingDaemon{}
-	d.setReview("q", true, [3]string{"a", "pending", "rv3-a"})
+	d.setReview("q", true, [3]string{"a", "pending", "rv3-a"}, [3]string{"b", "pending", "rv3-b"}, [3]string{"c", "pending", "rv3-c"})
+	d.reviews["q"] = quarantinedTitleReview
 	d.start(t)
+	return d
+}
+
+// On a quarantined server the printed titles of the allowed tools travel in
+// the server approval itself; a blocked tool's title is neither printed nor
+// named.
+func TestReviewApproveTitles_QuarantinedServer(t *testing.T) {
+	d := quarantinedTitleDaemon(t)
+	out, err := runReviewApprove(t, "table", nil, "q", "--approve-titles", "--yes")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"a" title: "(none)" -> "Alpha"`)
+	assert.NotContains(t, out, "Beta")
+	require.Len(t, d.posts(), 1, "one atomic call")
+	assert.True(t, strings.HasSuffix(d.posts()[0].path, "/security/approve"))
+	body := lastBody(t, d)
+	assert.Equal(t, []any{"a"}, body["approve_titles"])
+	assert.Equal(t, []any{"b"}, body["block"])
+
+	_, err = runReviewApprove(t, "table", nil, "q", "--all", "--approve-titles", "--yes")
+	require.NoError(t, err)
+	assert.Equal(t, []any{"a", "b"}, lastBody(t, d)["approve_titles"])
+
+	_, err = runReviewApprove(t, "table", nil, "q", "--all", "--yes")
+	require.NoError(t, err)
+	assert.NotContains(t, lastBody(t, d), "approve_titles", "--yes alone approves no title")
+}
+
+// A pending title that cannot be approved with the server (or a core that
+// predates it) refuses the command: the server is not approved without what
+// the flag asked for.
+func TestReviewApproveTitles_QuarantinedServerRefusesUnapprovable(t *testing.T) {
+	d := quarantinedTitleDaemon(t)
+	d.reviews["q"] = strings.ReplaceAll(quarantinedTitleReview, `"title_approvable_with_server":true,`, "")
 	_, err := runReviewApprove(t, "table", nil, "q", "--approve-titles", "--yes")
-	require.Error(t, err)
+	require.ErrorContains(t, err, "cannot be approved together with server")
 	assert.Empty(t, d.posts(), "nothing is written")
+}
+
+// A changed tool stays held after a server approval, so its pending title is
+// left out and does not stop the approval of the others.
+func TestReviewApproveTitles_QuarantinedServerSkipsChanged(t *testing.T) {
+	d := quarantinedTitleDaemon(t)
+	d.reviews["q"] = strings.Replace(quarantinedTitleReview,
+		`"name":"b","tier":"write","approval_status":"pending","current_hash":"rv3-b","title_pending":true,"title_approvable_with_server":true`,
+		`"name":"b","tier":"write","approval_status":"changed","current_hash":"rv3-b","title_pending":true`, 1)
+	require.Contains(t, d.reviews["q"], `"changed"`)
+	_, err := runReviewApprove(t, "table", nil, "q", "--all", "--approve-titles", "--yes")
+	require.NoError(t, err)
+	body := lastBody(t, d)
+	assert.Equal(t, []any{"a"}, body["approve_titles"])
+	assert.NotContains(t, body, "block", "the changed tool is not blocked either")
+}
+
+func TestReviewApproveTitles_QuarantinedFromReview(t *testing.T) {
+	d := quarantinedTitleDaemon(t)
+	file := filepath.Join(t.TempDir(), "r.json")
+	require.NoError(t, os.WriteFile(file, []byte(quarantinedTitleReview), 0o600))
+	_, err := runReviewApprove(t, "table", nil, "q", "--from-review", file, "--approve-titles", "--yes")
+	require.NoError(t, err)
+	assert.Equal(t, []any{"a"}, lastBody(t, d)["approve_titles"])
+
+	before := len(d.posts())
+	d.reviews["q"] = strings.Replace(quarantinedTitleReview, `"quarantined":true`, `"quarantined":false`, 1)
+	_, err = runReviewApprove(t, "table", nil, "q", "--from-review", file, "--approve-titles", "--yes")
+	require.ErrorContains(t, err, "no longer quarantined")
+	assert.Len(t, d.posts(), before, "nothing is written")
 }
 
 // A tool the core does not mark title_approvable (its tool is no longer

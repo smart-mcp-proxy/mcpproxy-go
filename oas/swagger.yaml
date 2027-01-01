@@ -7002,6 +7002,17 @@ components:
       type: object
     httpapi.securityApproveRequest:
       properties:
+        approve_titles:
+          description: |-
+            ApproveTitles is the Spec 137 FR-012 title intent: the tools whose
+            pending titles the client displayed in this confirmation. Only a bound
+            request (expected_hashes) may carry it. The titles are approved
+            together with the server; one target that cannot be approved refuses
+            the whole request. Absent or empty approves no title.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         block:
           items:
             type: string
@@ -15281,7 +15292,11 @@ paths:
         upstream instructions text is approved together with the server; when it changed
         since the review the response is 409 review_out_of_date with stale.instructions
         "changed" and nothing is written. The response adds instructions_pending and
-        instructions_off.'
+        instructions_off. approve_titles (bound requests only, Spec 137) names the
+        tools whose pending titles the client showed: they are approved in the same
+        commit as the server and counted in titles_approved; a named tool that is
+        missing, changed, blocked or has no pending title refuses the whole approval
+        with 409 review_out_of_date.'
       parameters:
       - description: Server name
         in: path

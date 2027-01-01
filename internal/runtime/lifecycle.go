@@ -1868,6 +1868,11 @@ func (r *Runtime) applyInventoryGuarded(ctx context.Context, serverName string, 
 		}
 		if inv.mode == inventoryDefinitions && !inv.unpublished {
 			recovered = r.clearReviewDirtyHeld(serverName, inv.capture.Seq)
+			if inv.capture.Seq != 0 {
+				// Spec 137 FR-017a: the upstream itself listed these tools. A
+				// re-applied snapshot says nothing about whether it can.
+				r.reportTitles(serverName, false)
+			}
 		}
 		return nil
 	}

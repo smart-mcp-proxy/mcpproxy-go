@@ -207,6 +207,7 @@ func TestAdmissionScanRealExportPath(t *testing.T) {
 	t.Run("green: scan runs, settles clean, auto-approves and unquarantines", func(t *testing.T) {
 		lister := &fakeLiveToolLister{connected: true, tools: []*config.ToolMetadata{benignTool()}}
 		s, svc := newScanIntegrationServer(t, lister, scanModeServer("q-srv", true))
+		jobs := decisionJobs(svc)
 
 		job, err := svc.StartScan(context.Background(), "q-srv", false, nil, "")
 		require.NoError(t, err, "a quarantined but connected server must be scannable")
@@ -214,9 +215,8 @@ func TestAdmissionScanRealExportPath(t *testing.T) {
 
 		assert.Equal(t, "clean", waitForVerdict(t, svc, "q-srv"))
 
-		// The settle handler is what the EventTypeSecurityScanSettled subscriber
-		// calls; drive it directly (no event loop in this test).
-		s.maybeAutoApproveScanSettled(context.Background(), "q-srv")
+		// Drive the decision directly, on the job the scanner hands to its hook.
+		s.maybeAutoApproveScanSettled(context.Background(), <-jobs)
 
 		stored, err := s.runtime.StorageManager().GetUpstreamServer("q-srv")
 		require.NoError(t, err)
@@ -228,6 +228,7 @@ func TestAdmissionScanRealExportPath(t *testing.T) {
 	t.Run("red: poisoned tool stays quarantined with a TPA finding", func(t *testing.T) {
 		lister := &fakeLiveToolLister{connected: true, tools: []*config.ToolMetadata{poisonedTool()}}
 		s, svc := newScanIntegrationServer(t, lister, scanModeServer("q-poison", true))
+		jobs := decisionJobs(svc)
 
 		job, err := svc.StartScan(context.Background(), "q-poison", false, nil, "")
 		require.NoError(t, err)
@@ -235,7 +236,7 @@ func TestAdmissionScanRealExportPath(t *testing.T) {
 
 		assert.Equal(t, "dangerous", waitForVerdict(t, svc, "q-poison"))
 
-		s.maybeAutoApproveScanSettled(context.Background(), "q-poison")
+		s.maybeAutoApproveScanSettled(context.Background(), <-jobs)
 
 		stored, err := s.runtime.StorageManager().GetUpstreamServer("q-poison")
 		require.NoError(t, err)
