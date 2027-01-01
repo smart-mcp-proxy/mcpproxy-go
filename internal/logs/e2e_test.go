@@ -1,7 +1,7 @@
 package logs
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -288,8 +288,9 @@ func TestE2E_MCPProxyWithLogging(t *testing.T) {
 	err = os.WriteFile(configFile, configBytes, 0644)
 	require.NoError(t, err)
 
-	// Run mcpproxy with the config
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// Run mcpproxy with the config. The limit only bounds a binary that never
+	// gets going: a busy CI runner can need several seconds to start it.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, binaryName,
@@ -298,49 +299,56 @@ func TestE2E_MCPProxyWithLogging(t *testing.T) {
 		"--log-level", "debug",
 		"--log-to-file")
 
-	// Capture output
-	stdout, err := cmd.StdoutPipe()
-	require.NoError(t, err)
-	stderr, err := cmd.StderrPipe()
-	require.NoError(t, err)
+	// Read output only after exited is closed. WaitDelay ends the wait even if
+	// a child of the binary keeps the output open.
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	cmd.WaitDelay = 5 * time.Second
 
 	// Start the command
 	err = cmd.Start()
 	require.NoError(t, err)
 
-	// Read some output to ensure it's running
+	var waitErr error
+	exited := make(chan struct{})
 	go func() {
-		scanner := bufio.NewScanner(stdout)
-		for scanner.Scan() {
-			line := scanner.Text()
-			t.Logf("STDOUT: %s", line)
-		}
+		waitErr = cmd.Wait()
+		close(exited)
 	}()
-
-	go func() {
-		scanner := bufio.NewScanner(stderr)
-		for scanner.Scan() {
-			line := scanner.Text()
-			t.Logf("STDERR: %s", line)
-		}
-	}()
-
-	// Wait a bit for the server to start
-	time.Sleep(3 * time.Second)
-
-	// Kill the process
-	if cmd.Process != nil {
-		_ = cmd.Process.Kill()
-	}
-
-	// Wait for the command to finish
-	_ = cmd.Wait()
 
 	// Because the config sets a non-default data_dir (tempDir) and no
 	// --log-dir was given, logs are co-located under <data-dir>/logs rather
 	// than the shared OS-standard location (MCP-2250). This keeps test/e2e
 	// runs from polluting the real ~/Library/Logs/mcpproxy/main.log.
 	logFilePath := filepath.Join(tempDir, "logs", "mcpproxy-e2e-binary.log")
+
+	// Wait for the startup lines, not for a fixed time.
+	startupLines := []string{"Log directory configured", "Starting mcpproxy |"}
+	started := func() bool {
+		content, readErr := os.ReadFile(logFilePath)
+		if readErr != nil {
+			return false
+		}
+		for _, line := range startupLines {
+			if !strings.Contains(string(content), line) {
+				return false
+			}
+		}
+		return true
+	}
+	for running := true; running && !started(); {
+		select {
+		case <-exited: // it ended, or ctx killed it
+			running = false
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+
+	// Kill the process and wait for it to finish
+	_ = cmd.Process.Kill()
+	<-exited
+	t.Logf("mcpproxy ended with %v, output:\n%s", waitErr, output.String())
+
 	_, err = os.Stat(logFilePath)
 	assert.NoError(t, err, "Log file should be created under <data-dir>/logs by mcpproxy binary")
 
@@ -358,7 +366,7 @@ func TestE2E_MCPProxyWithLogging(t *testing.T) {
 		require.NoError(t, err)
 
 		contentStr := string(content)
-		assert.Contains(t, contentStr, "Starting mcpproxy", "Log should contain startup message")
+		assert.Contains(t, contentStr, "Starting mcpproxy |", "Log should contain startup message")
 		assert.Contains(t, contentStr, "Log directory configured", "Log should contain directory info")
 	}
 }
