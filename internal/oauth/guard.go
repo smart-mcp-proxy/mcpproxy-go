@@ -178,13 +178,13 @@ func (sc SendContext) check(req *http.Request) (*http.Request, string) {
 	}
 
 	if sc.Op == SendRegister {
-		if len(req.Header.Values("Authorization")) > 0 {
+		if authorizationValues(req.Header) > 0 {
 			return nil, "it carries an unexpected Authorization header"
 		}
 		return req, ""
 	}
 
-	if n := len(req.Header.Values("Authorization")); n > 0 {
+	if n := authorizationValues(req.Header); n > 0 {
 		id, secret, ok := req.BasicAuth()
 		if ok {
 			id, secret, ok = unescapeBasic(id, secret)
@@ -215,6 +215,18 @@ func (sc SendContext) check(req *http.Request) (*http.Request, string) {
 	out.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 	out.ContentLength = int64(len(body))
 	return out, ""
+}
+
+// authorizationValues counts them under every spelling: net/http sends a key
+// that is not in canonical form too.
+func authorizationValues(h http.Header) int {
+	n := 0
+	for k, v := range h {
+		if strings.EqualFold(k, "Authorization") {
+			n += len(v)
+		}
+	}
+	return n
 }
 
 func (sc SendContext) lists(name, value string) bool {

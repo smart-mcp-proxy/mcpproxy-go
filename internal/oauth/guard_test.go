@@ -96,6 +96,10 @@ func TestGuard_Send(t *testing.T) {
 			r.SetBasicAuth("cid", "s3cr3t")
 			r.Header.Add("Authorization", "Bearer x")
 		}, reason: "Authorization"},
+		"other case authorization": {sc: refreshContext(), body: "refresh_token=rt", edit: func(r *http.Request) {
+			r.SetBasicAuth("cid", "s3cr3t")
+			r.Header["authorization"] = []string{"Bearer x"}
+		}, reason: "Authorization"},
 		"not a form":             {sc: refreshContext(), body: "{}", edit: func(r *http.Request) { r.Header.Set("Content-Type", "application/json") }, reason: "form"},
 		"broken form":            {sc: refreshContext(), body: "client_id=%zz", reason: "form"},
 		"registration":           {sc: &SendContext{Op: SendRegister, Endpoint: "https://as.example/register"}, url: "https://as.example/register", body: `{"client_name":"x"}`},
