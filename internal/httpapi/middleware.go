@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -73,8 +74,13 @@ func SurfaceClassifierMiddleware(getReg RegistryGetter) func(http.Handler) http.
 			if getReg != nil {
 				reg := getReg()
 				telemetry.RecordSurfaceOn(reg, surface)
-				if surface == telemetry.SurfaceTray && r.Header.Get(XMCPProxyTrayWindowHeader) == "1" {
-					telemetry.RecordSurfaceOn(reg, telemetry.SurfaceTrayWindow)
+				if surface == telemetry.SurfaceTray && reg != nil {
+					if values := r.Header.Values("X-MCPProxy-Tray-Actions"); len(values) == 1 {
+						recordTrayActions(reg, values[0])
+					}
+					if r.Header.Get(XMCPProxyTrayWindowHeader) == "1" {
+						telemetry.RecordSurfaceOn(reg, telemetry.SurfaceTrayWindow)
+					}
 				}
 			}
 			next.ServeHTTP(w, r)
@@ -355,4 +361,25 @@ func GetLogger(ctx context.Context) *zap.SugaredLogger {
 		return logger
 	}
 	return zap.NewNop().Sugar()
+}
+
+// The app piggybacks unsigned menu, main and Settings deltas on regular
+// requests. Reject the entire batch if any field is invalid. No dynamic keys.
+func recordTrayActions(reg *telemetry.CounterRegistry, raw string) {
+	if len(raw) < 5 || len(raw) > 17 {
+		return
+	}
+	fields := strings.Split(raw, ",")
+	var counts [3]uint16
+	if len(fields) != len(counts) {
+		return
+	}
+	for i, field := range fields {
+		n, err := strconv.ParseUint(field, 10, 16)
+		if err != nil {
+			return
+		}
+		counts[i] = uint16(n)
+	}
+	reg.RecordTrayActions(counts[0], counts[1], counts[2])
 }
