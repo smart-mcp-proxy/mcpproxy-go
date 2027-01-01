@@ -203,6 +203,10 @@ type Runtime struct {
 	// resourcesRefresher is the MCP layer's coalesced rebuild request
 	// (SetResourcesRefresher); nil until the MCP layer is built.
 	resourcesRefresher atomic.Pointer[func()]
+	// titleRepublisher is told the server whose emitted titles changed, or
+	// that was listed afresh (SetTitleRepublisher); nil until the MCP layer is
+	// built.
+	titleRepublisher atomic.Pointer[func(server string, changed bool)]
 	// truncator is swapped on config hot-reload (tool_response_limit) while the
 	// MCP serving path reads it via Truncator(). An atomic.Pointer makes the
 	// swap/read race-free (#861) and independent of r.mu, so the accessor stays
@@ -479,6 +483,8 @@ type Runtime struct {
 	// policyWork joins the policy store's background work (the boot mirror
 	// write, a deferred fold, a watcher reload) in Close.
 	policyWork policyWorkGroup
+	// titleWork tracks title decisions that follow a config commit.
+	titleWork policyWorkGroup
 	// pinStoreOverride replaces the storage manager as the target of a token
 	// pin rewrite (UpdateConfig); tests inject failures through it.
 	pinStoreOverride ProfilePinStore
@@ -1380,6 +1386,8 @@ func (r *Runtime) Close() error {
 	r.instructions.shutdown()
 	// Spec 149: no policy write (config mirror, revision) lands after Close.
 	r.policyWork.closeAndWait()
+	// Spec 137: nor does a title decision that follows a config commit.
+	r.titleWork.closeAndWait()
 
 	r.mu.Lock()
 	if r.appCancel != nil {

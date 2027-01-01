@@ -291,6 +291,23 @@ type IncarnationServerApprovalCommitter interface {
 	CommitServerApprovalAt(serverName string, inc int64, blocks []string, expected map[string]string, by string, commit func() error) (int, error)
 }
 
+// ServerTitleApprovalCommitter is CommitServerApprovalAt with the Spec 137
+// title intent: titles names the tools whose pending titles the operator was
+// shown. They are approved together with the server or not at all.
+// titlesApproved counts the tools whose titles were approved.
+type ServerTitleApprovalCommitter interface {
+	CommitServerApprovalTitlesAt(serverName string, inc int64, blocks []string, expected map[string]string, titles []string, by string, commit func() error) (titlesApproved int, err error)
+}
+
+// titleIntentKey carries a server approval's title intent from the exported
+// method to the commit.
+type titleIntentKey struct{}
+
+type serverTitleIntent struct {
+	titles   []string
+	approved int
+}
+
 // Service coordinates scanner management, scan execution, and approval workflow
 type Service struct {
 	storage        Storage
@@ -1525,6 +1542,8 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 		SourceDir:     sourceDir,
 		ScanPass:      ScanPassSecurityScan,
 		IsolationMode: s.resolveIsolationMode(serverName),
+
+		AdmissionRescans: AdmissionRescansFrom(ctx),
 	}
 
 	// Build scan context for transparency
@@ -2460,15 +2479,24 @@ func (s *Service) ApproveServerReviewedAt(ctx context.Context, serverName string
 	return s.approveServerBlocks(ctx, serverName, force, approvedBy, blocks, expected, expectedIncarnation)
 }
 
+// ApproveServerReviewedWithTitlesAt is ApproveServerReviewedAt that also
+// approves the pending titles of the named tools (Spec 137 FR-012), in the
+// same commit. It returns the number of tools whose titles were approved.
+func (s *Service) ApproveServerReviewedWithTitlesAt(ctx context.Context, serverName string, force bool, approvedBy string, blocks []string, expected map[string]string, titles []string, expectedIncarnation int64) (int, error) {
+	intent := &serverTitleIntent{titles: titles}
+	err := s.approveServerBlocks(context.WithValue(ctx, titleIntentKey{}, intent), serverName, force, approvedBy, blocks, expected, expectedIncarnation)
+	return intent.approved, err
+}
+
 func (s *Service) approveServerBlocks(ctx context.Context, serverName string, force bool, approvedBy string, blocks []string, expected map[string]string, expectedIncarnation int64) error {
 	if len(blocks) == 0 {
-		return s.approveServer(ctx, serverName, force, approvedBy, nil, expected, expectedIncarnation)
+		return s.approveServer(ctx, serverName, force, approvedBy, nil, expected, expectedIncarnation, nil)
 	}
 	approvalBlocks, err := toolApprovalBlocks(blocks, approvedBy)
 	if err != nil {
 		return err
 	}
-	return s.approveServer(ctx, serverName, force, approvedBy, approvalBlocks, expected, expectedIncarnation)
+	return s.approveServer(ctx, serverName, force, approvedBy, approvalBlocks, expected, expectedIncarnation, nil)
 }
 
 // ApproveServerAt is ApproveServerWithBlocks (toolNames may be empty) bound
@@ -2488,7 +2516,7 @@ func (s *Service) ApproveServerWithBlocks(ctx context.Context, serverName string
 	if err != nil {
 		return err
 	}
-	return s.approveServer(ctx, serverName, force, approvedBy, blocks, nil, 0)
+	return s.approveServer(ctx, serverName, force, approvedBy, blocks, nil, 0, nil)
 }
 
 // toolApprovalBlocks validates and deduplicates block names.
@@ -2508,7 +2536,9 @@ func toolApprovalBlocks(toolNames []string, approvedBy string) ([]ToolApprovalBl
 	return blocks, nil
 }
 
-func (s *Service) approveServer(ctx context.Context, serverName string, force bool, approvedBy string, blocks []ToolApprovalBlock, expected map[string]string, expectedIncarnation int64) error {
+// approveServer is every scanner approval. admission is set for an automatic
+// first admission only.
+func (s *Service) approveServer(ctx context.Context, serverName string, force bool, approvedBy string, blocks []ToolApprovalBlock, expected map[string]string, expectedIncarnation int64, admission *admissionBinding) error {
 	// Spec 116 FR-014: bind the approval to the server identity it reviews.
 	binder, bound := s.unquarantiner.(ApprovalIncarnationBinder)
 	var inc int64
@@ -2517,6 +2547,11 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 		if inc, err = binder.CaptureApprovalIncarnation(serverName, expectedIncarnation); err != nil {
 			return err
 		}
+	}
+	if admission != nil && inc != 0 && admission.job.Incarnation != inc {
+		// Only a job that names no server identity gets here (inc is the
+		// job's own otherwise).
+		return fmt.Errorf("%w: scan %s is not bound to the current server %q", ErrAdmissionOutdated, admission.job.ID, serverName)
 	}
 
 	// Get latest scan report
@@ -2576,9 +2611,26 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 	}
 
 	// Store report IDs
-	if aggReport != nil {
+	if admission != nil {
+		// The baseline names the scan that admitted the server, not the latest.
+		reports, err := s.storage.ListScanReportsByJob(admission.job.ID)
+		if err != nil {
+			return fmt.Errorf("read the reports of scan %s: %w", admission.job.ID, err)
+		}
+		for _, r := range reports {
+			baseline.ScanReportIDs = append(baseline.ScanReportIDs, r.ID)
+		}
+	} else if aggReport != nil {
 		for _, r := range aggReport.Reports {
 			baseline.ScanReportIDs = append(baseline.ScanReportIDs, r.ID)
+		}
+	}
+
+	titleIntent, _ := ctx.Value(titleIntentKey{}).(*serverTitleIntent)
+	if titleIntent != nil && len(titleIntent.titles) > 0 {
+		_, reviewed := s.unquarantiner.(ReviewedServerApprover)
+		if _, ok := s.unquarantiner.(ServerTitleApprovalCommitter); !ok || !reviewed || !bound {
+			return fmt.Errorf("title approval is not supported for server %q by this core", serverName)
 		}
 	}
 
@@ -2614,6 +2666,15 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 				return err
 			}
 			return keeper.KeepInstructionsReviewHeld(serverName)
+		}
+	}
+	if admission != nil {
+		baseSave := save
+		save = func() error {
+			if err := admission.checkHeld(); err != nil {
+				return err
+			}
+			return baseSave()
 		}
 	}
 	if approver, ok := s.unquarantiner.(ReviewedServerApprover); ok {
@@ -2722,7 +2783,10 @@ func (s *Service) approveServerReviewed(ctx context.Context, approver ReviewedSe
 		blockNames = append(blockNames, block.ToolName)
 	}
 	var commitErr error
-	if ic, ok := approver.(IncarnationServerApprovalCommitter); ok && bound {
+	titleIntent, _ := ctx.Value(titleIntentKey{}).(*serverTitleIntent)
+	if tc, ok := approver.(ServerTitleApprovalCommitter); ok && titleIntent != nil && len(titleIntent.titles) > 0 {
+		titleIntent.approved, commitErr = tc.CommitServerApprovalTitlesAt(serverName, inc, blockNames, expected, titleIntent.titles, approvedBy, save)
+	} else if ic, ok := approver.(IncarnationServerApprovalCommitter); ok && bound {
 		// Spec 116 FR-014 + Spec 117 FR-011: the incarnation is checked
 		// first, under the approval lock, then the fingerprints.
 		_, commitErr = ic.CommitServerApprovalAt(serverName, inc, blockNames, expected, approvedBy, save)
@@ -3565,14 +3629,27 @@ func (s *Service) withDivergentIngestedContracts(serverName string, live []map[s
 	return out, nil
 }
 
-// scanContractKey identifies a tool contract by name, description and
+// scanSafetyHints is hash.SafetyHints of an exported annotation set.
+func scanSafetyHints(annotations interface{}) string {
+	if annotations == nil {
+		return ""
+	}
+	var a config.ToolAnnotations
+	raw, err := json.Marshal(annotations)
+	if err != nil || json.Unmarshal(raw, &a) != nil {
+		return ""
+	}
+	return hash.SafetyHints(a.ReadOnlyHint, a.DestructiveHint, a.IdempotentHint, a.OpenWorldHint)
+}
+
+// scanContractKey identifies a tool contract by name, description, safety hints and
 // normalized input and output schemas — an output-schema-only divergence is
 // a divergence too (Sol r1 P1), since the detector scans output schemas.
 func scanContractKey(tool map[string]interface{}) string {
 	name, _ := tool["name"].(string)
 	description, _ := tool["description"].(string)
 	return name + "\x00" + hash.ToolDefinitionDigest(description, normalizedScanJSON(tool["inputSchema"])) +
-		"\x00" + normalizedScanJSON(tool["outputSchema"])
+		"\x00" + normalizedScanJSON(tool["outputSchema"]) + "\x00" + scanSafetyHints(tool["annotations"])
 }
 
 // normalizedScanJSON renders an exported schema value as normalized JSON ("" when absent).

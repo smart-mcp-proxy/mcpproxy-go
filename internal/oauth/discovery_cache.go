@@ -372,24 +372,25 @@ func cachedASMetadataDoc(c *discoveryCache, serverURL string, ov discoveryOverri
 	})
 }
 
-// oauthCheckRedirect is the redirect policy of every OAuth HTTP client
-// (Spec 113 FR-027a): credentials (code, refresh token, client secret) are never
-// re-sent in clear text or to another origin.
-func oauthCheckRedirect(req *http.Request, via []*http.Request) error {
+// CredentialCheckRedirect is the redirect policy of every OAuth HTTP client.
+// A POST carries credentials (code, refresh token, client secret, registration)
+// and follows no redirect: the caller gets the redirect as the endpoint's
+// answer (Spec 135 FR-010). A GET is never downgraded to clear text (Spec 113
+// FR-027a).
+func CredentialCheckRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("stopped after 10 redirects")
 	}
 	if len(via) == 0 {
 		return nil
 	}
-	first := via[0]
+	if via[0].Method == http.MethodPost {
+		return http.ErrUseLastResponse
+	}
 	prev := via[len(via)-1]
 	if strings.EqualFold(prev.URL.Scheme, "https") && strings.EqualFold(req.URL.Scheme, "http") &&
 		!config.IsLoopbackHost(req.URL.Hostname()) {
 		return errors.New("refusing OAuth redirect from https to http on a non-loopback host")
-	}
-	if first.Method == http.MethodPost && !sameOrigin(first.URL, req.URL) {
-		return errors.New("refusing cross-origin redirect of an OAuth POST")
 	}
 	return nil
 }

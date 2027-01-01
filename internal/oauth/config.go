@@ -1569,7 +1569,7 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 	httpClient := &http.Client{
 		Transport:     wrapper,
 		Timeout:       30 * time.Second,
-		CheckRedirect: oauthCheckRedirect,
+		CheckRedirect: CredentialCheckRedirect,
 	}
 
 	// Check if static OAuth credentials are provided in config

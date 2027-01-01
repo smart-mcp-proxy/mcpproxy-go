@@ -47,6 +47,29 @@ const (
 	titleApprovedByReviewer = "reviewer"
 )
 
+// reasonToolTitlesChanged is the servers.changed reason for a change of the
+// titles agents see. emitServersChanged also reports it to the title
+// republisher, so a dropped event does not lose it.
+const reasonToolTitlesChanged = "tool_titles_changed"
+
+// SetTitleRepublisher installs the MCP layer's listener for title changes
+// (Spec 137 FR-017a): changed is false after each fresh listing
+// of the server was applied, whatever its titles. It is called with the server's approval lock held, so it
+// must not block.
+func (r *Runtime) SetTitleRepublisher(f func(server string, changed bool)) {
+	if f == nil {
+		r.titleRepublisher.Store(nil)
+		return
+	}
+	r.titleRepublisher.Store(&f)
+}
+
+func (r *Runtime) reportTitles(server string, changed bool) {
+	if f := r.titleRepublisher.Load(); f != nil {
+		(*f)(server, changed)
+	}
+}
+
 // titleGateState is the process-local half of FR-008/FR-010b: which tools
 // this process has observed (per server incarnation) and which are suppressed
 // after a failed title write. Each server has its own gate (FR-008: one
@@ -624,7 +647,7 @@ func (r *Runtime) captureTitlesHeld(serverName string, tools []*config.ToolMetad
 		lt := liveTitlesOf(tool)
 		rec.CurrentTitle, rec.CurrentTitleInvalid = lt.top, lt.topInvalid
 		rec.CurrentAnnotationsTitle, rec.CurrentAnnotationsTitleInvalid = lt.ann, lt.annInvalid
-		approvals := r.decideRecordTitles(rec, gate)
+		approvals, release, scanErr := r.decideRecordTitlesBound(rec, gate)
 		withheld := withheldEvents(beforeTop, beforeAnn, rec)
 		changed := snapTop(rec) != beforeTop || snapAnn(rec) != beforeAnn
 
@@ -640,6 +663,11 @@ func (r *Runtime) captureTitlesHeld(serverName string, tools []*config.ToolMetad
 		}
 		nowServable := r.titleGate.servableLocked(serverName, toolName, inc)
 		r.titleGate.gate(serverName).mu.Unlock()
+		release()
+		if scanErr != nil {
+			r.logger.Debug("Tool title not decided; the next capture or scan decides it",
+				zap.String("server", serverName), zap.String("tool", toolName), zap.Error(scanErr))
+		}
 
 		// A suppression that starts or ends moves a pending title in or out
 		// of the review queue.
@@ -680,7 +708,7 @@ func (r *Runtime) captureTitlesHeld(serverName string, tools []*config.ToolMetad
 		r.emitReviewChanged(serverName)
 	}
 	if listingChanged {
-		r.emitServersChanged("tool_titles_changed", map[string]any{"server": serverName})
+		r.emitServersChanged(reasonToolTitlesChanged, map[string]any{"server": serverName})
 	}
 }
 
@@ -733,7 +761,7 @@ func (r *Runtime) dropTitleObservationsIfSkippedHeld(serverName string, tools []
 		r.emitReviewChanged(serverName)
 	}
 	if listingChanged {
-		r.emitServersChanged("tool_titles_changed", map[string]any{"server": serverName})
+		r.emitServersChanged(reasonToolTitlesChanged, map[string]any{"server": serverName})
 	}
 }
 
@@ -750,16 +778,20 @@ func (s titleSnapshot) emitted() string {
 // now-approved record's titles follow FR-010. Caller holds the server's
 // approval lock. Records this process has not observed are decided too; the
 // observation gate still keeps them off agent surfaces until a capture.
-func (r *Runtime) reevaluateTitlesHeld(serverName string, names []string) {
+//
+// The error joins the titles that could not be written or decided.
+func (r *Runtime) reevaluateTitlesHeld(serverName string, names []string) error {
 	if r.storageManager == nil || len(names) == 0 {
-		return
+		return nil
 	}
+	var errs []error
 	gate := r.resolveToolQuarantineGate(serverName)
 	inc, _ := r.ServerIncarnation(serverName)
 	reviewChanged, listingChanged := false, false
 	for _, name := range names {
 		rec, err := r.storageManager.GetToolApproval(serverName, name)
 		if err != nil {
+			errs = append(errs, fmt.Errorf("read titles of %s/%s: %w", serverName, name, err))
 			continue
 		}
 		// A suppressed tool's stored live titles may be older than the
@@ -774,9 +806,13 @@ func (r *Runtime) reevaluateTitlesHeld(serverName string, names []string) {
 		beforeTop, beforeAnn := snapTop(rec), snapAnn(rec)
 		wasPending := recordTitlesPending(rec)
 		bt, ba := emittedOf(rec)
-		approvals := r.decideRecordTitles(rec, gate)
+		approvals, release, scanErr := r.decideRecordTitlesBound(rec, gate)
 		withheld := withheldEvents(beforeTop, beforeAnn, rec)
+		if scanErr != nil {
+			errs = append(errs, fmt.Errorf("decide titles of %s/%s: %w", serverName, name, scanErr))
+		}
 		if snapTop(rec) == beforeTop && snapAnn(rec) == beforeAnn {
+			release()
 			continue
 		}
 		r.titleGate.gate(serverName).mu.Lock()
@@ -787,11 +823,13 @@ func (r *Runtime) reevaluateTitlesHeld(serverName string, names []string) {
 		err = r.writeTitlesLocked(rec, false)
 		nowServable := r.titleGate.servableLocked(serverName, name, inc)
 		r.titleGate.gate(serverName).mu.Unlock()
+		release()
 		if !wasServable {
 			bt, ba = "", ""
 		}
 		if err != nil {
-			r.logger.Warn("Tool title write failed after approval",
+			errs = append(errs, fmt.Errorf("write titles of %s/%s: %w", serverName, name, err))
+			r.logger.Warn("Tool title write failed after a re-evaluation",
 				zap.String("server", serverName), zap.String("tool", name), zap.Error(err))
 			if wasPending {
 				reviewChanged = true
@@ -817,8 +855,13 @@ func (r *Runtime) reevaluateTitlesHeld(serverName string, names []string) {
 		r.emitReviewChanged(serverName)
 	}
 	if listingChanged {
-		r.emitServersChanged("tool_titles_changed", map[string]any{"server": serverName})
+		r.emitServersChanged(reasonToolTitlesChanged, map[string]any{"server": serverName})
 	}
+	err := errors.Join(errs...)
+	if err != nil {
+		r.logger.Debug("Some tool titles were not re-decided", zap.String("server", serverName), zap.Error(err))
+	}
+	return err
 }
 
 // EmittedToolTitles returns the titles agents may see for a tool (FR-008):
@@ -898,6 +941,20 @@ func (r *Runtime) TitleApprovable(rec *storage.ToolApprovalRecord) bool {
 	// the durable server row (a commit may have written a deny rule it has
 	// not published yet).
 	return ok && !r.toolConfigDeniedHeld(rec.ServerName, rec.ToolName) && !r.serverQuarantinedInStorage(rec.ServerName)
+}
+
+// TitleApprovableWithServer reports whether rec's pending titles can be named
+// in approve_titles of a quarantined server's bound approval now. A changed
+// tool is not: a server approval never approves its contract.
+func (r *Runtime) TitleApprovableWithServer(rec *storage.ToolApprovalRecord) bool {
+	if rec == nil || rec.Status == storage.ToolApprovalStatusChanged {
+		return false
+	}
+	inc, _ := r.ServerIncarnation(rec.ServerName)
+	r.titleGate.gate(rec.ServerName).mu.RLock()
+	ok := r.titleApprovableLocked(rec, inc)
+	r.titleGate.gate(rec.ServerName).mu.RUnlock()
+	return ok && !r.toolConfigDeniedHeld(rec.ServerName, rec.ToolName) && r.serverQuarantinedInStorage(rec.ServerName)
 }
 
 // Pending reports whether either title is awaiting review.
@@ -1303,7 +1360,7 @@ func (r *Runtime) approveToolsReviewedTitles(serverName string, toolNames []stri
 			others = append(others, n)
 		}
 	}
-	r.reevaluateTitlesHeld(serverName, others)
+	_ = r.reevaluateTitlesHeld(serverName, others) // logged there
 	unlock()
 	unlock = nil
 
@@ -1329,7 +1386,7 @@ func (r *Runtime) approveToolsReviewedTitles(serverName string, toolNames []stri
 	}
 	// A contract-only promotion changes no title agents see.
 	if titlesWritten > 0 || titleTools > 0 || lostEmitted {
-		r.emitServersChanged("tool_titles_changed", map[string]any{"server": serverName})
+		r.emitServersChanged(reasonToolTitlesChanged, map[string]any{"server": serverName})
 	}
 	r.notifyToolsApproved(serverName, approved, approvedBy)
 	return TitleApprovalOutcome{Approved: approved, TitlesApproved: titleTools}, writeErr

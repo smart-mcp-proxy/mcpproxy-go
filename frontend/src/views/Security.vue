@@ -414,10 +414,23 @@
                     </span>
                   </td>
                   <td>
-                    <span class="badge badge-sm" :class="scanStatusBadge(scan.status)">
-                      <span v-if="scan.status === 'running'" class="loading loading-spinner loading-xs mr-1"></span>
-                      {{ scan.status }}
-                    </span>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="badge badge-sm" :class="scanStatusBadge(scan.status)">
+                        <span v-if="scan.status === 'running'" class="loading loading-spinner loading-xs mr-1"></span>
+                        {{ scan.status }}
+                      </span>
+                      <span
+                        v-if="scan.dry_run"
+                        data-testid="dry-run-badge"
+                        class="badge badge-sm badge-outline badge-info"
+                        title="History only — does not affect the server's verdict or approval"
+                      >
+                        Dry run
+                      </span>
+                    </div>
+                    <div v-if="scan.dry_run" data-testid="dry-run-note" class="text-xs text-base-content/60 mt-1">
+                      Does not affect approval
+                    </div>
                   </td>
                   <td>
                     <span :class="{ 'font-bold': (scan.findings_count || 0) > 0 }">{{ scan.findings_count || 0 }}</span>

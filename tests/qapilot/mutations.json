@@ -478,6 +478,24 @@
      ]
     }
    ]
+  },
+  {
+   "id": "M26",
+   "title": "A bound server approval skips the check of the titles it names",
+   "requirement": "QP-22",
+   "file": "internal/runtime/tool_approval_review.go",
+   "find": "\tif err := r.validateServerTitleTargetsHeld(serverName, titles, expected); err != nil {\n",
+   "replace": "\tif err := r.validateServerTitleTargetsHeld(serverName, titles, expected); err != nil && serverName == \"\" {\n",
+   "required": true,
+   "tests": [
+    {
+     "package": "./internal/runtime",
+     "run": "TestQAPilot_Scenarios",
+     "detect": [
+      "TestQAPilot_Scenarios"
+     ]
+    }
+   ]
   }
  ]
 }

@@ -197,7 +197,8 @@ func TestWrapper_OverrideTokenEndpointIsMatchedWithoutMetadata(t *testing.T) {
 }
 
 // T150 / FR-027a: redirect policy.
-func TestOAuthCheckRedirect(t *testing.T) {
+// The POST rule is in TestCredentialCheckRedirect_PostNotFollowed.
+func TestCredentialCheckRedirect_Get(t *testing.T) {
 	mk := func(method, from, to string) (*http.Request, []*http.Request) {
 		fu, _ := url.Parse(from)
 		tu, _ := url.Parse(to)
@@ -210,15 +211,12 @@ func TestOAuthCheckRedirect(t *testing.T) {
 	}{
 		{"https->http public refused", "GET", "https://idp.example.com/x", "http://idp.example.com/y", true},
 		{"https->http loopback ok", "GET", "https://idp.example.com/x", "http://127.0.0.1:9/y", false},
-		{"cross-origin token POST refused", "POST", "https://idp.example.com/token", "https://evil.example/token", true},
-		{"same-origin POST ok", "POST", "https://idp.example.com/token", "https://idp.example.com/oauth2/token", false},
 		{"cross-origin GET ok", "GET", "https://idp.example.com/meta", "https://other.example.com/meta", false},
-		{"scheme change on a POST is a different origin", "POST", "http://idp.example.com/token", "https://idp.example.com/token", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			req, via := mk(c.method, c.a, c.b)
-			err := oauthCheckRedirect(req, via)
+			err := CredentialCheckRedirect(req, via)
 			if c.wantErr {
 				assert.Error(t, err)
 			} else {
@@ -228,25 +226,7 @@ func TestOAuthCheckRedirect(t *testing.T) {
 	}
 	req, via := mk("GET", "https://a.example/", "https://a.example/b")
 	via = append(via, via[0], via[0], via[0], via[0], via[0], via[0], via[0], via[0], via[0], via[0])
-	assert.Error(t, oauthCheckRedirect(req, via), "stops after 10 redirects")
-}
-
-func TestOAuthHTTPClient_SameOriginRedirectOfTokenPostWorks(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/token" {
-			http.Redirect(rw, r, "/token2", http.StatusTemporaryRedirect)
-			return
-		}
-		b, _ := io.ReadAll(r.Body)
-		_, _ = rw.Write(b)
-	}))
-	defer srv.Close()
-	c := &http.Client{Transport: http.DefaultTransport, CheckRedirect: oauthCheckRedirect}
-	resp, err := c.Post(srv.URL+"/token", "application/x-www-form-urlencoded", strings.NewReader("a=b"))
-	require.NoError(t, err)
-	b, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	assert.Equal(t, "a=b", string(b))
+	assert.Error(t, CredentialCheckRedirect(req, via), "stops after 10 redirects")
 }
 
 // T146 / FR-030: URLs the wrapper logs never carry a query string.

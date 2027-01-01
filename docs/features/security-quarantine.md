@@ -641,6 +641,13 @@ new-server admission and tool-change approval (superseding the binary
 | `scan` (default) | Quarantined. Set **explicitly**, a fail-closed automatic TPA scan admits it on a clean verdict. Left unset (the default tier), the server stays quarantined until a person approves it: server release stays human unless you opt in | New tools and **changed** tool contracts are auto-approved when the offline scan verdict is clean with full coverage (spec 119) **and** the structural gate finds nothing (spec 120): any safety-hint change in either direction, a new required parameter, a type change, an enum member added or an enum dropped, a loosened or removed constraint, a default or const added or changed, a new parameter that carries a default, const or enum, an output-schema change, or a dispatch-tier change with an equal hash is held whatever the verdict ([details](#structural-gate)). A finding or an uncovered tool is held for review with the evidence attached. A paraphrased rug pull that scans clean and changes nothing structural is admitted: that is the accepted residual risk of the default tier — use `manual` on servers where it is not acceptable |
 | `manual` | Quarantined for human review | Every change held for review, including input-schema-only changes, an added output schema, an added description and annotation-hint flips (see [What quarantine does and does not cover](#what-quarantine-does-and-does-not-cover)); a clean scan verdict is recorded as evidence and approves nothing |
 
+**What admits a new server under `trust_mode: scan`.** The automatic release rests on one completed scan, and on nothing else:
+
+- The built-in tool scanner of that scan must have read every tool definition, with full signature coverage, and found nothing. A scan run only with external scanners never admits a server.
+- When the server is released, every tool that would become callable must match a definition that scan read: name, description, both schemas and the safety hints. Titles are reviewed separately and do not count.
+- If a tool was added or changed since, or another signature bundle became active, the server stays quarantined and is scanned again. After three such scans in a row it waits for a person.
+- Dry runs and re-protection scans never admit a server.
+
 Config field: per-server `trust_mode`; REST: `trust_mode` on
 `POST/PATCH/GET /api/v1/servers`; CLI: `mcpproxy upstream add --trust-mode`.
 
@@ -926,9 +933,18 @@ the contract without the title intent (below) approves the contract only; the
 title is then decided by the table above, so under `scan` a clean title is
 adopted right away and under `manual` it stays withheld.
 
+**When a withheld title is decided again.** On every discovery, and also,
+without waiting for one: after a change of `quarantine_enabled` or of the
+server's `trust_mode`, after the tool's contract is approved, when a scan of
+the server finishes (a dry run does not count), and after a new signature
+bundle is activated. A title that is already approved is never withdrawn by
+this. A clean scan adopts a title only while the signatures it used are still
+the active ones; if they change at that moment, the title is scanned again.
+
 **Approving a title.** Only a review-bound approval that names the tool's
 title approves it: `POST /api/v1/servers/{id}/tools/approve` with
-`expected_hashes` and `approve_titles`, or `mcpproxy review approve <server>
+`expected_hashes` and `approve_titles`, the same two fields on a server
+approval (`POST /api/v1/servers/{id}/security/approve`), or `mcpproxy review approve <server>
 --approve-titles`, which prints every title it will approve (approved and
 pending value, scan findings) before the confirmation, also under `--yes`.
 Approvals without it (`mcpproxy tools approve`, the MCP `quarantine_security`
@@ -937,6 +953,11 @@ approve contracts only. The review fingerprint (`current_hash`, now `rv3-…`)
 covers the live titles, so a title that changes after you opened the review
 makes the approval fail as out of date. An `rv2-` fingerprint from a review
 opened before the upgrade is refused the same way; reload the review.
+
+A server approval writes the titles it names in the storage transaction that
+clears the quarantine: if the approval fails, no title is approved. A tool
+held as `changed` cannot be named there, because a server approval does not
+approve changed tools.
 
 **Invalid titles.** A title longer than 256 characters, or containing a
 control character, a line break or a bidirectional override, is never shown
@@ -973,7 +994,10 @@ call again.
 **Direct tool listings.** The title is checked again when `/mcp/all`,
 `/mcp/s/<server>` or `/mcp` (direct or auto routing) answers `tools/list`. A
 client that was answered without a title which then comes back gets
-`notifications/tools/list_changed`, so it lists the tools again.
+`notifications/tools/list_changed`, so it lists the tools again. If an
+internal update event is lost, or the server cannot be listed at first,
+mcpproxy retries the title change for about two and a half minutes, and again
+after each later discovery of that server's tools.
 
 **After a restart** no title is served until the first discovery of the tool
 in the new process. **After a failed title write** the tool's titles are

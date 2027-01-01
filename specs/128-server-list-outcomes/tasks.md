@@ -51,9 +51,9 @@
 **Goal**: result `_meta` on surfaces that list upstream tools.
 **Independent test**: direct `tools/list` with one connecting server in reach; `_meta` set, `tools` bytes unchanged.
 
-- [ ] T021 [US3] Write failing tests in `internal/server/server_outcomes_list_test.go`: direct, single-server (own server only), `auto` direct rungs, profile URL; request with a cursor carries nothing; default, call-tool and code-execution surfaces never carry it; `tools` bytes equal; `set_profile` choice does not change the listing's reach; a client bound to one profile that lists on another allowed profile URL sees only servers of the URL profile; agent and pinned tokens; both switches
-- [ ] T022 [US3] Move the listing scope of `filterDirectModeToolsForAuth` in `internal/server/mcp_direct_scope.go` into a helper both use, then implement the hook in `internal/server/server_outcomes_list.go` and register it with the other hooks in `internal/server/mcp_routing.go`
-- [ ] T023 [P] [US3] Document the `_meta` keys in `docs/features/agent-instructions.md`
+- [x] T021 [US3] Write failing tests in `internal/server/server_outcomes_list_test.go`: direct, single-server (own server only), `auto` direct rungs, profile URL; request with a cursor carries nothing; default, call-tool and code-execution surfaces never carry it; `tools` bytes equal; `set_profile` choice does not change the listing's reach; a client bound to one profile that lists on another allowed profile URL sees only servers of the URL profile; agent and pinned tokens; both switches
+- [x] T022 [US3] Move the listing scope of `filterDirectModeToolsForAuth` in `internal/server/mcp_direct_scope.go` into a helper both use, then implement the hook in `internal/server/server_outcomes_list.go` and register it with the other hooks in `internal/server/mcp_routing.go`
+- [x] T023 [P] [US3] Document the `_meta` keys in `docs/features/agent-instructions.md`
 
 **Checkpoint**: slice 2 PR.
 
@@ -62,10 +62,10 @@
 **Goal**: `server_unavailable` for an in-reach id on an unavailable server.
 **Independent test**: a disconnected server; two ids, one real and one invented, differ only in `id`.
 
-- [ ] T024 [US4] Write failing tests in `internal/server/server_outcomes_describe_test.go` for every row of `contracts/describe-tool.md`, on both surfaces; the same denied id with and without its index document, byte for byte, also with an admitted sibling that differs only in case; an indexed held tool and an unknown name give the same answer (equal but for the id), on a disconnected server and on a connected one that is `sign_in_required`; on the latter a usable tool still returns its definition; the case-correction hint is unchanged for a ready server
-- [ ] T025 [US4] Move the scope and policy gates of `toolVisibleToSession` into a shared helper in `internal/server/mcp_visibility.go` with no behaviour change
-- [ ] T026 [US4] Implement the outcome step in `internal/server/mcp_describe_tool.go` and in `singleServerDescribeHandler` in `internal/server/mcp_single_server.go`
-- [ ] T027 [P] [US4] Document the answer in `docs/features/agent-instructions.md`
+- [X] T024 [US4] Write failing tests in `internal/server/server_outcomes_describe_test.go` for every row of `contracts/describe-tool.md`, on both surfaces; the same denied id with and without its index document, byte for byte, also with an admitted sibling that differs only in case; an indexed held tool and an unknown name give the same answer (equal but for the id), on a disconnected server and on a connected one that is `sign_in_required`; on the latter a usable tool still returns its definition; the case-correction hint is unchanged for a ready server
+- [X] T025 [US4] Move the scope and policy gates of `toolVisibleToSession` into a shared helper in `internal/server/mcp_visibility.go` with no behaviour change
+- [X] T026 [US4] Implement the outcome step in `internal/server/mcp_describe_tool.go` and in `singleServerDescribeHandler` in `internal/server/mcp_single_server.go`
+- [X] T027 [P] [US4] Document the answer in `docs/features/agent-instructions.md`
 
 **Checkpoint**: slice 3 PR.
 

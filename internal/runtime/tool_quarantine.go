@@ -119,25 +119,10 @@ func calculateToolApprovalHashV4(toolName, description, schemaJSON, outputSchema
 // read/write routing (call_tool_read vs call_tool_write) and review tiers, so a
 // flip is a contract change the approval gate must see (RT-03).
 func safetyHintsFingerprint(annotations *config.ToolAnnotations) string {
-	readOnly, destructive, idempotent, openWorld := false, true, false, true
-	if annotations != nil {
-		if annotations.ReadOnlyHint != nil {
-			readOnly = *annotations.ReadOnlyHint
-		}
-		if annotations.DestructiveHint != nil {
-			destructive = *annotations.DestructiveHint
-		}
-		if annotations.IdempotentHint != nil {
-			idempotent = *annotations.IdempotentHint
-		}
-		if annotations.OpenWorldHint != nil {
-			openWorld = *annotations.OpenWorldHint
-		}
-	}
-	if !readOnly && destructive && !idempotent && openWorld {
+	if annotations == nil {
 		return ""
 	}
-	return fmt.Sprintf("readOnly=%t,destructive=%t,idempotent=%t,openWorld=%t", readOnly, destructive, idempotent, openWorld)
+	return hash.SafetyHints(annotations.ReadOnlyHint, annotations.DestructiveHint, annotations.IdempotentHint, annotations.OpenWorldHint)
 }
 
 // storedSafetyHintsMatch reports whether a record's stored annotation snapshot
@@ -2980,7 +2965,7 @@ func (r *Runtime) approveToolsLocked(serverName string, toolNames []string, appr
 			// The records committed before the failure still get their
 			// titles decided.
 			if !pendingOnly {
-				r.reevaluateTitlesHeld(serverName, approvedNames)
+				_ = r.reevaluateTitlesHeld(serverName, approvedNames) // logged there
 			}
 			return approved, err
 		}
@@ -2992,7 +2977,7 @@ func (r *Runtime) approveToolsLocked(serverName string, toolNames []string, appr
 	// server approval's pre-commit promotion (pendingOnly): those titles are
 	// decided by the next capture, after the commit.
 	if !pendingOnly {
-		r.reevaluateTitlesHeld(serverName, approvedNames)
+		_ = r.reevaluateTitlesHeld(serverName, approvedNames) // logged there
 	}
 	return approved, nil
 }
@@ -3690,7 +3675,7 @@ func (r *Runtime) blockToolsLocked(serverName string, toolNames []string, blocke
 	// FR-010 like any other contract approval (Spec 137 review round 29),
 	// also when a later record fails.
 	var committed []string
-	defer func() { r.reevaluateTitlesHeld(serverName, committed) }()
+	defer func() { _ = r.reevaluateTitlesHeld(serverName, committed) }()
 	for _, toolName := range toolNames {
 		record, err := r.storageManager.GetToolApproval(serverName, toolName)
 		if err != nil {

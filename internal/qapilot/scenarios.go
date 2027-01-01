@@ -24,6 +24,9 @@ const (
 	// ActApproveTitles is the review-bound approval with the Spec 137 title
 	// intent naming Names (fingerprints from the current review).
 	ActApproveTitles ActionKind = "approve_titles"
+	// ActReleaseWithTitles is the review-bound server approval whose title
+	// intent names Names (Spec 137 FR-012).
+	ActReleaseWithTitles ActionKind = "release_with_titles"
 )
 
 // Action is one step of a scenario.
@@ -58,6 +61,8 @@ func (s *Server) Apply(a Action) {
 		s.Restart()
 	case ActApproveTitles:
 		s.ApproveTitles(a.Names...)
+	case ActReleaseWithTitles:
+		s.ReleaseWithTitles(a.Names...)
 	}
 }
 
@@ -164,6 +169,10 @@ func block(name string) Action       { return Action{Kind: ActBlockTool, Names: 
 func unblock(name string) Action     { return Action{Kind: ActUnblockTool, Names: []string{name}} }
 func approveTitles(names ...string) Action {
 	return Action{Kind: ActApproveTitles, Names: names}
+}
+
+func releaseWithTitles(names ...string) Action {
+	return Action{Kind: ActReleaseWithTitles, Names: names}
 }
 
 var (
@@ -296,6 +305,9 @@ func init() {
 		Scenario{ID: "S37", Title: "scan: a held changed record's clean title waits for the contract; an unbound approval approves the contract and the title scan then adopts it; the intent is refused for a blocked tool",
 			Requirements: []string{"QP-21", "QP-22"}, Setup: scanTrusted,
 			Steps: []Action{discover("t1", Benign, "t2", Benign), discover("t1", Malicious.WithTitle(TitleCreate), "t2", Benign.WithTitle(TitleCreate)), approve("t1"), block("t2"), approveTitles("t2"), discover("t1", Malicious.WithTitle(TitleCreate), "t2", Benign.WithTitle(TitleCreate))}},
+		Scenario{ID: "S38", Title: "manual, quarantined: a bound server approval approves the pending contracts and only the titles it names; naming a tool without a pending title refuses the whole approval",
+			Requirements: []string{"QP-22"}, Setup: manualQuarantined,
+			Steps: []Action{discover("t1", titled, "t2", titled, "t3", Benign), releaseWithTitles("t1", "t3"), releaseWithTitles("t1"), discover("t1", titled, "t2", titled, "t3", Benign), act(ActQuarantine), discover("t1", titled, "t2", titled, "t3", Benign), releaseWithTitles("t2")}},
 	)
 }
 

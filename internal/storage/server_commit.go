@@ -74,6 +74,59 @@ type ServerCommitBatch struct {
 	// transaction instead of being purged (server_rename.go). The old name
 	// must be in Removes, the new one saved and neither replaced.
 	Renames map[string]string
+	// TitleApprovals are tool titles a review-bound server approval approves
+	// with this commit (Spec 137 FR-012).
+	TitleApprovals []ToolTitleApproval
+}
+
+// ToolTitleApproval approves a tool's two live titles. Title and
+// AnnotationsTitle are the live values the reviewed fingerprint covered; a
+// record that no longer holds both aborts the commit. An empty or invalid
+// live value approves nothing for that field.
+type ToolTitleApproval struct {
+	ServerName       string
+	ToolName         string
+	Title            string
+	AnnotationsTitle string
+}
+
+// approveToolTitlesTx writes only the title fields of each named record.
+func approveToolTitlesTx(tx *bbolt.Tx, approvals []ToolTitleApproval) error {
+	if len(approvals) == 0 {
+		return nil
+	}
+	bucket := tx.Bucket([]byte(ToolApprovalBucket))
+	if bucket == nil {
+		return ErrToolApprovalNotFound
+	}
+	for _, a := range approvals {
+		key := []byte(ToolApprovalKey(a.ServerName, a.ToolName))
+		data := bucket.Get(key)
+		if data == nil {
+			return fmt.Errorf("approve titles of %s: %w", key, ErrToolApprovalNotFound)
+		}
+		rec := &ToolApprovalRecord{}
+		if err := rec.UnmarshalBinary(data); err != nil {
+			return fmt.Errorf("approve titles of %s: %w", key, err)
+		}
+		if rec.CurrentTitle != a.Title || rec.CurrentAnnotationsTitle != a.AnnotationsTitle {
+			return fmt.Errorf("%w: the titles of %s changed inside the approval", ErrInvariant, key)
+		}
+		if rec.CurrentTitleInvalid == nil && rec.CurrentTitle != "" {
+			rec.ApprovedTitle, rec.TitleHeldEvidence = rec.CurrentTitle, nil
+		}
+		if rec.CurrentAnnotationsTitleInvalid == nil && rec.CurrentAnnotationsTitle != "" {
+			rec.ApprovedAnnotationsTitle, rec.AnnotationsTitleHeldEvidence = rec.CurrentAnnotationsTitle, nil
+		}
+		out, err := rec.MarshalBinary()
+		if err != nil {
+			return err
+		}
+		if err := bucket.Put(key, out); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // StoredServer is one upstreams row as a config entry plus its stamp.
@@ -235,6 +288,9 @@ func (m *Manager) ApplyServerCommitWithReport(b *ServerCommitBatch) (map[string]
 			if err := bucket.Put([]byte(record.ID), data); err != nil {
 				return err
 			}
+		}
+		if err := approveToolTitlesTx(tx, b.TitleApprovals); err != nil {
+			return err
 		}
 		meta, err := tx.CreateBucketIfNotExists([]byte(MetaBucket))
 		if err != nil {

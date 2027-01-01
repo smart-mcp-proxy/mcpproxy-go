@@ -235,16 +235,7 @@ func (p *MCPProxyServer) directEntryVisibleToSession(ctx context.Context, entry 
 	// describe-only (never consulted by the actual dispatch path), so unlike
 	// the list filter it needs no call-time exception — describe always
 	// applies the policy in full.
-	if view.name != "" && view.index != nil {
-		if policy := view.index.PolicyFor(view.name); policy != nil {
-			annotations, found := p.EffectiveAnnotations(entry.ServerName, entry.ToolName)
-			intrinsic := profile.IntrinsicTier(annotations, found)
-			if admitted, _, _ := policy.Decide(entry.ServerName, entry.ToolName, intrinsic); !admitted {
-				return false
-			}
-		}
-	}
-	return true
+	return !p.toolPolicyExcluded(view, entry.ServerName, entry.ToolName)
 }
 
 // suggestDirectToolID corrects an id that differs from a listed one only by

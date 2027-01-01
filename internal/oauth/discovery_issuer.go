@@ -230,7 +230,7 @@ func metadataCheckRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) > 0 && !sameOrigin(via[0].URL, req.URL) {
 		return metadataRefusal(via[0].URL.Scheme+"://"+via[0].URL.Host, "the metadata request was redirected to another origin")
 	}
-	return oauthCheckRedirect(req, via)
+	return CredentialCheckRedirect(req, via)
 }
 
 // findWorkingMetadataDoc tries the well-known URLs of issuerURL and returns
