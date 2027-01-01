@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -526,4 +527,99 @@ func TestCredentialsCallback_StrictParse_RepeatedCodeRejectedFlowKept(t *testing
 	cred, err := store.Get(testUserID, sk)
 	require.NoError(t, err, "the pending flow survived the rejected callbacks")
 	assert.Equal(t, "NEW-ACCESS", cred.AccessToken)
+}
+
+// issuerCallback starts a connect flow on a server whose auth_broker.issuer is
+// issuer, sends one callback (STATE replaced by the real state) and returns the
+// credential_error the browser sees, the number of code exchanges and the
+// reason of the audit event.
+func issuerCallback(t *testing.T, issuer, query string) (credErr string, exchanges int32, reason string, connected bool) {
+	t.Helper()
+	store := credTestStore(t)
+	var calls atomic.Int32
+	tok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"t","token_type":"Bearer"}`))
+	}))
+	t.Cleanup(tok.Close)
+	srv := brokerHTTPServer("connect-srv", config.AuthBrokerModeOAuthConnect)
+	srv.AuthBroker.TokenEndpoint = tok.URL
+	srv.AuthBroker.Issuer = issuer
+	sink := &testRecordingSink{}
+	h := NewCredentialHandlers(store, []*config.ServerConfig{srv}, sink, zap.NewNop().Sugar())
+	r := credRouter(t, h, defaultAuthContext())
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/user/credentials/connect-srv/connect", http.NoBody))
+	require.Equal(t, http.StatusFound, w.Code)
+	loc, err := url.Parse(w.Header().Get("Location"))
+	require.NoError(t, err)
+
+	cb := "/api/v1/user/credentials/connect-srv/callback?" + strings.ReplaceAll(query, "STATE", url.QueryEscape(loc.Query().Get("state")))
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, cb, http.NoBody))
+	require.Equal(t, http.StatusFound, w.Code)
+	assert.NotContains(t, w.Header().Get("Location"), "evil.example", "the received iss is never echoed")
+	loc, err = url.Parse(w.Header().Get("Location"))
+	require.NoError(t, err)
+	_, getErr := store.Get(testUserID, serverKeyFor(srv))
+	if len(sink.events) > 0 {
+		reason = sink.last().Reason
+	}
+	assert.NotContains(t, reason, "evil.example")
+	return loc.Query().Get("credential_error"), calls.Load(), reason, getErr == nil
+}
+
+// Spec 135 US7: with auth_broker.issuer set, a present iss must equal it
+// exactly; an absent one is accepted, because static config cannot say that
+// the server sends it.
+func TestBroker_Iss_Set(t *testing.T) {
+	const issuer = "https://as.example.com/tenant"
+	for name, tc := range map[string]struct {
+		iss string
+		ok  bool
+	}{
+		"correct":          {"&iss=" + url.QueryEscape(issuer), true},
+		"absent":           {"", true},
+		"wrong":            {"&iss=https%3A%2F%2Fevil.example", false},
+		"empty":            {"&iss=", false},
+		"trailing slash":   {"&iss=" + url.QueryEscape(issuer+"/"), false},
+		"repeated correct": {"&iss=" + url.QueryEscape(issuer) + "&iss=" + url.QueryEscape(issuer), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			credErr, exchanges, reason, connected := issuerCallback(t, issuer, "code=c&state=STATE"+tc.iss)
+			assert.Equal(t, tc.ok, connected)
+			if tc.ok {
+				assert.Empty(t, credErr)
+				assert.EqualValues(t, 1, exchanges)
+				return
+			}
+			assert.Equal(t, "connect_failed", credErr)
+			assert.Zero(t, exchanges, "the code is not sent to the token endpoint")
+			if name != "repeated correct" { // refused by the strict parse, which leaves the flow alone
+				assert.Equal(t, "connect denied: issuer_mismatch", reason)
+			}
+		})
+	}
+}
+
+// With no issuer configured there is nothing to compare iss with.
+func TestBroker_Iss_Unset(t *testing.T) {
+	credErr, exchanges, _, connected := issuerCallback(t, "", "code=c&state=STATE&iss=https%3A%2F%2Fevil.example")
+	assert.Empty(t, credErr)
+	assert.EqualValues(t, 1, exchanges)
+	assert.True(t, connected)
+}
+
+// An error from the wrong issuer is not reported as the provider's answer.
+func TestBroker_Iss_ErrorWithWrongIss(t *testing.T) {
+	const issuer = "https://as.example.com"
+	credErr, _, reason, _ := issuerCallback(t, issuer, "error=access_denied&state=STATE&iss=https%3A%2F%2Fevil.example")
+	assert.Equal(t, "connect_failed", credErr)
+	assert.Equal(t, "connect denied: issuer_mismatch", reason)
+
+	credErr, _, reason, _ = issuerCallback(t, issuer, "error=access_denied&state=STATE&iss="+url.QueryEscape(issuer))
+	assert.Equal(t, "access_denied", credErr)
+	assert.Equal(t, "connect denied: access_denied", reason)
 }

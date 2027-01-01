@@ -42,6 +42,9 @@ type ConnectorConfig struct {
 	// AuthorizationEndpoint is the upstream AS authorize URL the user is
 	// redirected to for consent.
 	AuthorizationEndpoint string
+	// Issuer is the upstream AS issuer identifier, compared with the iss
+	// parameter of the callback (Spec 135 US7). Empty: nothing to compare.
+	Issuer string
 	// TokenEndpoint is the upstream AS token URL used to exchange the auth code
 	// and to refresh.
 	TokenEndpoint string
@@ -214,6 +217,21 @@ func (c *OAuthConnector) BuildAuthorizationURL(userID string) (authURL, state st
 		sep = "&"
 	}
 	return c.cfg.AuthorizationEndpoint + sep + params.Encode(), state, nil
+}
+
+// CheckIssuer applies RFC 9207 to a callback query when the operator named the
+// issuer (Spec 135 US7): a present iss must equal it exactly. An absent one is
+// accepted, because static config cannot say that the server sends it. Callers
+// run it before they report the response's error or exchange its code.
+func (c *OAuthConnector) CheckIssuer(q url.Values) error {
+	if c.cfg.Issuer == "" {
+		return nil
+	}
+	_, err := oauth.DecideAuthorizationResponseIssuer(q, oauth.ExpectedIssuer{
+		Issuer: c.cfg.Issuer,
+		Source: oauth.IssuerSourceConfigured,
+	}, false)
+	return err
 }
 
 // Complete handles a successful callback. It validates state (must be a known,

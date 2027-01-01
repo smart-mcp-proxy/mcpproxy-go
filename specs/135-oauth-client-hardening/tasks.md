@@ -106,7 +106,7 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 
 ## Phase 9: User Story 7 — broker `iss` (PR-3, P3, plan D6)
 
-- [ ] T033 [US7] `AuthBrokerConfig.Issuer` → `ConnectorConfig.Issuer`; decision before the error branch (`internal/config/`, `internal/serveredition/broker/oauth_connector.go`, `internal/serveredition/api/credential_handlers.go`); tests `TestBroker_Iss_{Set,Unset,ErrorWithWrongIss}` (`-tags server`)
+- [x] T033 [US7] `AuthBrokerConfig.Issuer` → `ConnectorConfig.Issuer`; decision before the error branch (`internal/config/`, `internal/serveredition/broker/oauth_connector.go`, `internal/serveredition/api/credential_handlers.go`); tests `TestBroker_Iss_{Set,Unset,ErrorWithWrongIss}` (`-tags server`)
 
 ## Phase 10: Surfaces and polish (PR-3, FR-017–FR-018, plan D7)
 

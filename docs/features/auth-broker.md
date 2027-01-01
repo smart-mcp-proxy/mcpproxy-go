@@ -57,6 +57,7 @@ The block lives under a server entry in the config file:
 | `mode` | yes | Must be `oauth_connect`. |
 | `token_endpoint` | yes | Upstream authorization-server token endpoint where the authorization code is exchanged. |
 | `authorization_endpoint` | yes | Upstream authorization-server *authorize* URL the user is redirected to for consent. |
+| `issuer` | no | Issuer identifier of the upstream authorization server, for example `https://auth.example.com/tenant`. When set, an `iss` parameter in the callback must equal it exactly (RFC 9207). Write it as the server publishes it: a trailing slash counts. |
 | `resource` | no | RFC 8707 audience the resulting token is scoped to. |
 | `scopes` | no | Scopes requested for the upstream credential. |
 | `client_id` | no¹ | Identifies the gateway to the token/authorization endpoint. |
@@ -87,6 +88,8 @@ Stored credentials are scoped per user — one user's credential is never visibl
 2. On the upstream's callback, `state` is validated as a **known, unexpired, single-use** pending flow (10-minute TTL) bound to the initiating user — confused-deputy / replay hardening.
 3. The authorization code is exchanged at `token_endpoint` using the bound PKCE verifier; the resulting credential is stored **encrypted, per user**, tagged `ObtainedVia=connect_flow`.
 4. That is where the flow ends. The credential is **not** refreshed and **not** injected into any request. Once its access token expires the status becomes `expired`; the user runs the connect flow again to store a fresh one.
+
+If `issuer` is set and the callback carries another `iss`, or an empty one, the flow ends with `connect_failed`, nothing is stored and no code is sent to `token_endpoint`. The audit reason is `issuer_mismatch`. A callback without `iss` is accepted: many servers do not send it. Without `issuer`, `iss` is not checked.
 
 A denied consent (`error=access_denied`) clears the pending flow and stores nothing.
 
