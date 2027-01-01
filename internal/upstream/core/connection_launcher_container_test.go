@@ -30,6 +30,11 @@ const (
 	foreignCID  = "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0"
 )
 
+// failedLaunchWait is how long a launch whose URL never answers is given. The
+// fake docker must have written its --cidfile by then, also on a loaded
+// machine.
+const failedLaunchWait = 2 * time.Second
+
 // newLaunchedDockerClient returns a client for a user's `docker run` behind
 // an HTTP URL on a free port, with its main log observed, and a private
 // launcher directory (the cidfile lives there).
@@ -62,9 +67,10 @@ func freeAddr(t *testing.T) string {
 	return addr
 }
 
-// listenOnceRunStarts listens on addr once `docker run` has started, standing
-// in for the container's published port: the port check before the launch
-// sees it free. Receive the listener on the test goroutine.
+// listenOnceRunStarts listens on addr once `docker run` runs its container,
+// standing in for the container's published port: the port check before the
+// launch sees it free, and, as with Docker, the port answers only after the
+// --cidfile was written. Needs runWritesCID. Receive the listener on the test goroutine.
 func listenOnceRunStarts(fd *fakeDocker, addr string) <-chan net.Listener {
 	return listenOnceRunsStart(fd, addr, 1)
 }
@@ -78,8 +84,8 @@ func listenOnceRunsStart(fd *fakeDocker, addr string, n int) <-chan net.Listener
 		// address can be briefly busy: wait and retry on a deadline, not a
 		// fixed number of polls.
 		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
-			raw, _ := os.ReadFile(fd.logPath)
-			if strings.Count("\n"+string(raw), "\nrun ") >= n {
+			raw, _ := os.ReadFile(fd.runCIDPath + ".ready")
+			if strings.Count(string(raw), "\n") >= n {
 				if ln, err := net.Listen("tcp", addr); err == nil {
 					ch <- ln
 					return
@@ -152,7 +158,7 @@ func TestLauncherDockerRun_DisconnectRemovesTheContainer(t *testing.T) {
 func TestLauncherDockerRun_FailedLaunchRemovesTheContainer(t *testing.T) {
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, launchedCID)
-	c, _ := newLaunchedDockerClient(t, freeAddr(t), 300*time.Millisecond)
+	c, _ := newLaunchedDockerClient(t, freeAddr(t), failedLaunchWait)
 
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())
@@ -167,7 +173,7 @@ func TestLauncherDockerRun_LateCidfileStillRemoved(t *testing.T) {
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, launchedCID)
 	fd.runWritesCIDLate(t)
-	c, _ := newLaunchedDockerClient(t, freeAddr(t), 300*time.Millisecond)
+	c, _ := newLaunchedDockerClient(t, freeAddr(t), failedLaunchWait)
 
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())
@@ -180,7 +186,7 @@ func TestLauncherDockerRun_FailedStopStillRemoves(t *testing.T) {
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, launchedCID)
 	fd.failVerbs(t, "stop")
-	c, logs := newLaunchedDockerClient(t, freeAddr(t), 300*time.Millisecond)
+	c, logs := newLaunchedDockerClient(t, freeAddr(t), failedLaunchWait)
 
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())
@@ -218,7 +224,7 @@ func TestLauncherDockerRun_ForgedCidfileLeavesOtherContainerAlone(t *testing.T) 
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, launchedCID)
 	fd.runForgesCID(t, foreignCID, "/elsewhere/other.cid")
-	c, logs := newLaunchedDockerClient(t, freeAddr(t), 300*time.Millisecond)
+	c, logs := newLaunchedDockerClient(t, freeAddr(t), failedLaunchWait)
 
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())
@@ -303,7 +309,7 @@ func TestLaunchedContainer_UncheckedContainerKeepsItsCidfile(t *testing.T) {
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, launchedCID)
 	fd.failVerbs(t, "inspect")
-	c, logs := newLaunchedDockerClient(t, freeAddr(t), 300*time.Millisecond)
+	c, logs := newLaunchedDockerClient(t, freeAddr(t), failedLaunchWait)
 
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())
@@ -339,7 +345,7 @@ func TestIsFullContainerID(t *testing.T) {
 func TestLauncherDockerRun_NonIDCidfileRunsNoDocker(t *testing.T) {
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, "users-own-name")
-	c, logs := newLaunchedDockerClient(t, freeAddr(t), 300*time.Millisecond)
+	c, logs := newLaunchedDockerClient(t, freeAddr(t), failedLaunchWait)
 
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())
