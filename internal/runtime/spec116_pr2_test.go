@@ -247,9 +247,12 @@ func TestRemoval_T2_12_LateIdentityRegistrationDropped(t *testing.T) {
 	_, err = rt.Commit("remove_server", func(tx *CommitTx) error { return tx.RemoveServer("acme") })
 	require.NoError(t, err)
 	close(release)
-	assert.Never(t, func() bool {
-		return purgetest.Counts(t, rt.storageManager, "acme")[purgetest.Identities] > 0
-	}, time.Second, 10*time.Millisecond, "the late worker must not register an identity for the removed server")
+	// Polled here, not with assert.Never: that returns while its last check
+	// still runs, and the check then reads a closed database.
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		require.Zero(t, purgetest.Counts(t, rt.storageManager, "acme")[purgetest.Identities],
+			"the late worker must not register an identity for the removed server")
+	}
 }
 
 // T2.7 (regression coverage of PR1's D15 check): a review capture taken from
