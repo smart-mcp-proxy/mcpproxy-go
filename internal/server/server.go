@@ -241,7 +241,7 @@ type Server struct {
 	// stream of servers.changed events does not restart the scan. Guarded by
 	// admissionScanMu.
 	admissionScanMu     sync.Mutex
-	admissionScanKicked map[serverInstance]bool
+	admissionScanKicked map[string]int64 // name -> incarnation
 
 	// Automatic tool definition capture after a settled scan (see
 	// review_capture.go). reviewCaptureFn defaults to
@@ -468,7 +468,7 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 		listenersDone:       make(chan struct{}),
 		idleSessions:        newIdleSessions(time.Now),
 		observability:       obsManager,
-		admissionScanKicked: make(map[serverInstance]bool),
+		admissionScanKicked: make(map[string]int64),
 
 		infoScanKnown:         make(map[string]bool),
 		infoScanQueued:        make(map[string]bool),
@@ -1523,13 +1523,12 @@ func (s *Server) maybeStartAdmissionScan(ctx context.Context, sc *config.ServerC
 	}
 	name := sc.Name
 	inc, _ := s.ServerIncarnation(name)
-	key := serverInstance{name, inc}
 	s.admissionScanMu.Lock()
-	if s.admissionScanKicked[key] {
+	if kicked, ok := s.admissionScanKicked[name]; ok && kicked == inc {
 		s.admissionScanMu.Unlock()
 		return
 	}
-	s.admissionScanKicked[key] = true
+	s.admissionScanKicked[name] = inc
 	s.admissionScanMu.Unlock()
 
 	s.logger.Info("triggering admission baseline scan for scan-mode server (spec 086 FR-011)",
@@ -1540,7 +1539,9 @@ func (s *Server) maybeStartAdmissionScan(ctx context.Context, sc *config.ServerC
 				zap.String("server", name),
 				zap.Error(err))
 			s.admissionScanMu.Lock()
-			delete(s.admissionScanKicked, key)
+			if s.admissionScanKicked[name] == inc {
+				delete(s.admissionScanKicked, name)
+			}
 			s.admissionScanMu.Unlock()
 		}
 	}()
