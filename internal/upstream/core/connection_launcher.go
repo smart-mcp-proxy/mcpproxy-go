@@ -55,30 +55,41 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	if c.config.URL == "" {
 		return fmt.Errorf("launcher requires url for transport %q", c.transportType)
 	}
+	c.adoptLiveConfig()
 	if c.launcherHandle != nil {
 		// The child kept running for sign-in (DisconnectForReconnect left
 		// it): connect to it. A fresh copy would be a different process,
 		// and one that is its own authorization server would not know the
 		// token the login just obtained from this one.
 		c.launcherKeptForSignIn = false
+		exited := false
 		select {
 		case <-c.launcherHandle.Done():
-			// Its container may still run: remove it before the relaunch's
-			// port check, without holding c.mu (connecting keeps another
-			// connect out meanwhile). A disconnect meanwhile found nothing
-			// to stop, so the relaunch must not start what it tore down.
-			child := c.takeLauncherLocked()
-			gen := c.teardownGen
-			c.mu.Unlock()
-			forgetCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			child.forget(forgetCtx, c.logger, c.config.Name)
-			cancel()
-			c.mu.Lock()
-			if c.teardownGen != gen {
-				return errLaunchAbandoned
-			}
+			exited = true
 		default:
-			return nil
+			if c.usesMXC() == c.RunsInMXC() {
+				return nil
+			}
+			// The isolation mode changed to or from MXC since the child
+			// started, so it has to start again.
+		}
+		// Its container may still run: remove it before the relaunch's
+		// port check, without holding c.mu (connecting keeps another
+		// connect out meanwhile). A disconnect meanwhile found nothing
+		// to stop, so the relaunch must not start what it tore down.
+		child := c.takeLauncherLocked()
+		gen := c.teardownGen
+		c.mu.Unlock()
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if exited {
+			child.forget(stopCtx, c.logger, c.config.Name)
+		} else {
+			child.stop(stopCtx, c.logger, c.config.Name)
+		}
+		cancel()
+		c.mu.Lock()
+		if c.teardownGen != gen {
+			return errLaunchAbandoned
 		}
 	}
 	if err := validateWorkingDir(c.config.WorkingDir); err != nil {

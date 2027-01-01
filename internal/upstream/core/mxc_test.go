@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,7 +29,7 @@ func newMXCTestClient(t *testing.T) (c *Client, marker string) {
 			Name: "s", Command: "mkdir", Args: []string{marker},
 			Isolation: &config.IsolationConfig{Mode: &mode, NetworkMode: "host"},
 		},
-		globalConfig: &config.Config{DataDir: t.TempDir()},
+		launchConfig: &config.Config{DataDir: t.TempDir()},
 		logger:       zap.NewNop(),
 		envManager:   secureenv.NewManager(nil),
 	}, marker
@@ -48,6 +50,34 @@ func TestMXCNeverFallsBack(t *testing.T) {
 		require.ErrorContains(t, err, "the server was not started")
 		assert.Nil(t, cmd)
 	})
+}
+
+// A child that was kept for a sign-in started before the global mode changed.
+// The connect after the sign-in must not go to that unconfined process.
+func TestMXCReplacesAChildKeptForSignIn(t *testing.T) {
+	t.Setenv("MXC_BIN_DIR", t.TempDir())
+	port := strconv.Itoa(freeLoopbackPort(t))
+	c := newRetireCoreClient(t, &config.ServerConfig{
+		Name: "kept", Protocol: "http", Enabled: true, URL: "http://127.0.0.1:" + port + "/mcp",
+		Command: os.Args[0], Args: []string{"-test.run=^TestLauncherOAuthServerHelper$"},
+		Env: map[string]string{launcherOAuthHelperPort: port},
+	}, nil)
+	t.Cleanup(func() { _ = c.Disconnect() })
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	require.NoError(t, c.StartLauncherForSignIn(ctx))
+	child := c.launcherHandle
+
+	c.SetGlobalConfig(&config.Config{
+		DataDir:         t.TempDir(),
+		DockerIsolation: &config.DockerIsolationConfig{Mode: config.IsolationModeMXC, NetworkMode: "host"},
+	})
+	require.ErrorContains(t, c.Connect(ctx), "the server was not started")
+	select {
+	case <-child.Done():
+	case <-time.After(15 * time.Second):
+		t.Fatal("the unconfined child still runs")
+	}
 }
 
 // A refused start must not change what is reported for another server.
@@ -74,7 +104,7 @@ func TestMXCCommandRefuses(t *testing.T) {
 		"local port without host network": {func(c *Client) {
 			c.config.Isolation.NetworkMode = ""
 		}, true, "over a local port"},
-		"unknown folders": {func(c *Client) { c.globalConfig = nil }, false, "own folders are not known"},
+		"unknown folders": {func(c *Client) { c.launchConfig = nil }, false, "own folders are not known"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, _ := newMXCTestClient(t)

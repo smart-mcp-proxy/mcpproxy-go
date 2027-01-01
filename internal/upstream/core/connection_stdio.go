@@ -97,6 +97,7 @@ func (c *Client) connectStdio(ctx context.Context) error {
 	var cidFile string
 
 	// Check if this will be a Docker command (either explicit or through isolation)
+	c.adoptLiveConfig()
 	useMXC := c.usesMXC()
 	c.runsInMXC.Store(false)
 	willUseDocker := !useMXC && isDockerRunCommand(c.config.Command, args)

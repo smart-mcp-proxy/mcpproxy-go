@@ -2420,6 +2420,8 @@ func (mc *Client) SetGlobalConfig(cfg *config.Config) {
 			base = cfg.OAuthCallbackBaseURL
 		}
 		mc.coreClient.SetDefaultOAuthCallbackBaseURL(base)
+		// A reconnect keeps this core client, so it needs the new isolation.
+		mc.coreClient.SetGlobalConfig(cfg)
 	}
 }
 

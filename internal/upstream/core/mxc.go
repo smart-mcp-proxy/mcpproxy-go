@@ -22,8 +22,8 @@ const mxcDocs = "https://docs.mcpproxy.app/features/sandbox-isolation/#windows-w
 // depend on isolationManager, which is nil without a docker_isolation block.
 func (c *Client) usesMXC() bool {
 	var global *config.DockerIsolationConfig
-	if c.globalConfig != nil {
-		global = c.globalConfig.DockerIsolation
+	if c.launchConfig != nil {
+		global = c.launchConfig.DockerIsolation
 	}
 	return config.ResolveIsolation(global, c.config).Mode == config.IsolationModeMXC
 }
@@ -50,10 +50,10 @@ func (c *Client) mxcCommand(ctx context.Context, env []string, listens bool) (*s
 	if isDockerRunCommand(c.config.Command, c.config.Args) {
 		return nil, errors.New("a docker command cannot run in MXC; set isolation.mode to \"none\" for this server, which already has its own container")
 	}
-	if c.globalConfig == nil {
+	if c.launchConfig == nil {
 		return nil, errors.New("mcpproxy's own folders are not known")
 	}
-	network, err := mxcNetworkMode(c.globalConfig.DockerIsolation, c.config)
+	network, err := mxcNetworkMode(c.launchConfig.DockerIsolation, c.config)
 	if err != nil {
 		return nil, err
 	}
@@ -61,13 +61,13 @@ func (c *Client) mxcCommand(ctx context.Context, env []string, listens bool) (*s
 		return nil, errors.New("mcpproxy reaches this server over a local port; set isolation.network_mode to \"host\" for it")
 	}
 
-	hidden, err := mxcHidden(c.globalConfig)
+	hidden, err := mxcHidden(c.launchConfig)
 	if err != nil {
 		return nil, err
 	}
 	return sandbox.WrapMXC(ctx, sandbox.MXCSpec{
 		Name:       c.config.Name,
-		DataDir:    c.globalConfig.DataDir,
+		DataDir:    c.launchConfig.DataDir,
 		Command:    shellwrap.CmdString(c.config.Command, c.config.Args),
 		Env:        env,
 		WorkingDir: c.config.WorkingDir,
