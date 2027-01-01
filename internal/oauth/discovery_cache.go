@@ -338,7 +338,7 @@ func httpFetchRaw(env Env, metadataURL string, timeout time.Duration) ([]byte, e
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+		return nil, errHTTPStatus(resp.StatusCode)
 	}
 	return readBoundedDoc(resp.Body)
 }

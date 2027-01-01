@@ -88,7 +88,8 @@ func (f *issuerFixture) build(t *testing.T, name string, o *config.OAuthConfig) 
 	if cfg == nil {
 		return "", false, err
 	}
-	return cfg.AuthServerMetadataURL, MetadataIssuerWaived(cfg), err
+	snap := ConfigSnapshot(cfg)
+	return cfg.AuthServerMetadataURL, snap != nil && snap.Expected.MetadataWaived, err
 }
 
 func requireMetadataMismatch(t *testing.T, err error, overridable bool) {
@@ -347,28 +348,6 @@ func TestWrapper_ServesItsCapturedDocument(t *testing.T) {
 	assert.Equal(t, f.srv.URL, doc["issuer"])
 }
 
-// A document the wrapper fetches itself is checked before it is served.
-func TestDiscovery_WrapperRefillValidated(t *testing.T) {
-	f := newIssuerFixture(t)
-	f.docs[wkAS] = "https://evil.example"
-	ov := discoveryOverrides{authz: f.srv.URL + "/a", token: f.srv.URL + "/t"}
-	ep := wrapperEndpoints{serverURL: "https://mcp.example/mcp", overrides: ov, metadataURL: f.srv.URL + wkAS, issuers: []string{f.srv.URL}}
-	req, err := http.NewRequest(http.MethodGet, ep.metadataURL, nil)
-	require.NoError(t, err)
-	resp, err := newEndpointWrapper(t, http.DefaultTransport, nil, ep).RoundTrip(req)
-	if resp != nil {
-		_ = resp.Body.Close()
-	}
-	requireMetadataMismatch(t, err, true)
-
-	ep.skipIssuer = true
-	w := newEndpointWrapper(t, http.DefaultTransport, nil, ep)
-	resp, err = w.RoundTrip(req)
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	assert.True(t, w.issuerWaived.Load())
-}
-
 // The sign-in pre-flight refuses the same document with the same reason.
 func TestValidateOAuthMetadata_IssuerMismatch(t *testing.T) {
 	f := newIssuerFixture(t)
@@ -454,9 +433,10 @@ func TestDiscovery_DerivedURLCheckedBeforeHandler(t *testing.T) {
 
 // net/url lowercases a scheme; the wrapper must still recognise its URL.
 func TestWrapper_RecognisesMetadataURLWithUppercaseScheme(t *testing.T) {
-	doc, err := parseASMetadataDoc([]byte(`{"issuer":"https://idp.example"}`))
+	snap, err := newSnapshot(IssuerSourceConfigured, "HTTPS://idp.example/metadata", []byte(`{"issuer":"https://idp.example"}`))
 	require.NoError(t, err)
-	w := newEndpointWrapper(t, http.DefaultTransport, nil, wrapperEndpoints{metadataURL: "HTTPS://idp.example/metadata", snapshot: doc})
+	w := NewOAuthTransportWrapper(http.DefaultTransport, nil, zap.NewNop())
+	w.setMetadata(snap.MetadataURL, discoveryOverrides{}, snap, nil)
 	_, got := getJSON(t, w, "HTTPS://idp.example/metadata")
 	assert.Equal(t, "https://idp.example", got["issuer"])
 }

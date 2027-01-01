@@ -1391,62 +1391,27 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 	//   OAuth metadata at: https://auth.smithery.ai/.well-known/oauth-authorization-server/googledrive
 	// - Cloudflare: Same domain for MCP and OAuth
 	//   OAuth metadata at: https://logs.mcp.cloudflare.com/.well-known/oauth-authorization-server
-	var authServerMetadataURL string
-	var asDoc *asMetadataDoc
-	issuerWaived := false
-	switch {
-	case ov.metadataURL != "":
-		// Spec 113 FR-024: an explicit auth_server_metadata_url replaces discovery.
-		authServerMetadataURL = ov.metadataURL
-		doc, err := configuredMetadataDoc(env, serverConfig, ov, 10*time.Second)
-		if asMetadataRefusal(err) != nil {
-			return nil, err
-		}
-		if err != nil {
-			logger.Warn("Configured oauth.auth_server_metadata_url could not be fetched",
-				zap.String("server", serverConfig.Name),
-				zap.String("metadata_url", logSafeURL(ov.metadataURL)),
-				logSafeErrorField(err))
-		} else {
-			asDoc = doc
-		}
-		logger.Info("Using configured OAuth metadata URL",
-			zap.String("server", serverConfig.Name),
-			zap.String("metadata_url", logSafeURL(ov.metadataURL)))
-	case serverConfig.URL != "":
-		// Spec 135 FR-006: a refused document stops here. No handler exists
-		// yet, so nothing is registered and no endpoint is guessed instead.
-		var refusal error
-		authServerMetadataURL, asDoc, issuerWaived, refusal = preflightMetadataURL(env, serverConfig, ov, logger)
-		if refusal != nil {
-			return nil, refusal
-		}
-	default:
-		logger.Info("Skipping OAuth metadata URL - no server URL configured",
-			zap.String("server", serverConfig.Name))
+	//
+	// Without a snapshot the metadata is not available now. The config is
+	// still built, because a stored access token needs none of it; the wrapper
+	// resolves again when mcp-go asks for the metadata.
+	snapshot, resolveErr := ResolveASMetadata(env, serverConfig, logger)
+	if asMetadataRefusal(resolveErr) != nil {
+		return nil, resolveErr
 	}
-
-	// FR-024: with any endpoint override mcp-go must always be given a metadata
-	// URL, otherwise it falls back to its in-memory /authorize, /token, /register
-	// defaults. The wrapper answers that URL (rewritten, or synthetic when unreachable).
-	snapshot := asDoc
-	var derivedIssuers []string
-	if authServerMetadataURL == "" {
-		authServerMetadataURL = derivedMetadataURL(ov)
-		if authServerMetadataURL != "" {
-			derivedIssuers = []string{strings.TrimSuffix(authServerMetadataURL, wellKnownASSuffix)}
-			logger.Info("Using RFC 8414 metadata URL derived from the endpoint override origin",
-				zap.String("server", serverConfig.Name),
-				zap.String("metadata_url", logSafeURL(authServerMetadataURL)))
-			doc, waived, err := derivedMetadataDoc(env, serverConfig, ov, authServerMetadataURL, derivedIssuers, 5*time.Second)
-			if err != nil {
-				return nil, err
-			}
-			if waived {
-				warnMetadataIssuerWaived(logger, serverConfig.Name, derivedIssuers[0], authServerMetadataURL, doc.meta.Issuer)
-			}
-			snapshot, issuerWaived = doc, waived
-		}
+	authServerMetadataURL := handlerMetadataURL(serverConfig, ov)
+	var published *OAuthServerMetadata
+	if snapshot != nil {
+		authServerMetadataURL = snapshot.MetadataURL
+		published = snapshot.published
+		logger.Info("Using OAuth metadata URL",
+			zap.String("server", serverConfig.Name),
+			zap.String("issuer_source", string(snapshot.Expected.Source)),
+			zap.String("metadata_url", logSafeURL(authServerMetadataURL)))
+	} else {
+		logger.Warn("OAuth metadata is not available; it is looked up again when a sign-in or refresh needs it",
+			zap.String("server", serverConfig.Name),
+			logSafeErrorField(resolveErr))
 	}
 
 	// Start callback server first to get the exact port (as documented in successful approach)
@@ -1546,14 +1511,14 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 
 	// FR-020: the PRM-derived scope list gains offline_access when the AS
 	// advertises it; explicit oauth.scopes and AS-derived scopes are never touched.
-	if asDoc != nil {
-		if scopeSource == "prm" && containsString(asDoc.meta.ScopesSupported, "offline_access") && !containsString(scopes, "offline_access") {
+	if published != nil {
+		if scopeSource == "prm" && containsString(published.ScopesSupported, "offline_access") && !containsString(scopes, "offline_access") {
 			scopes = append(scopes, "offline_access")
 			logger.Info("Requesting offline_access (advertised by the authorization server) so the login can be refreshed",
 				zap.String("server", serverConfig.Name))
 		}
 		// FR-021
-		warnIfNoRefreshGrant(logger, serverConfig.Name, asDoc.meta)
+		warnIfNoRefreshGrant(logger, serverConfig.Name, published)
 	}
 
 	// Use persistent token store to persist tokens across daemon restarts if storage is available
@@ -1594,21 +1559,16 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 	}
 
 	wrapper := NewOAuthTransportWrapper(env.transport(), extraParams, logger)
-	// Effective endpoints: the discovered ones first, then the operator's overrides
-	// on top, so extra_params injection matches the real URLs (FR-025).
-	if asDoc != nil {
-		wrapper.learnEndpoints(asDoc.meta.AuthorizationEndpoint, asDoc.meta.TokenEndpoint)
+	lateEnv := env
+	lateEnv.Ctx = nil // the build context ends with the connection attempt
+	lateConfig := *serverConfig
+	if lateConfig.OAuth != nil {
+		oauthBlock := *lateConfig.OAuth
+		lateConfig.OAuth = &oauthBlock
 	}
-	wrapper.SetEndpoints(wrapperEndpoints{
-		serverURL:   serverConfig.URL,
-		overrides:   ov,
-		metadataURL: authServerMetadataURL,
-		cache:       globalDiscoveryCache,
-		snapshot:    snapshot,
-		issuers:     derivedIssuers,
-		skipIssuer:  skipIssuerValidation(serverConfig),
+	wrapper.setMetadata(authServerMetadataURL, ov, snapshot, func() (*Snapshot, error) {
+		return ResolveASMetadata(lateEnv, &lateConfig, logger)
 	})
-	wrapper.issuerWaived.Store(issuerWaived)
 	httpClient := &http.Client{
 		Transport:     wrapper,
 		Timeout:       30 * time.Second,
@@ -2650,6 +2610,19 @@ type metadataPreflight struct {
 // refused document (*MetadataIssuerMismatchError); a server without a usable
 // document yields an empty URL and no error.
 func preflightMetadataURL(env Env, serverConfig *config.ServerConfig, ov discoveryOverrides, logger *zap.Logger) (string, *asMetadataDoc, bool, error) {
+	res, err := cachedPreflight(env, serverConfig, ov, logger)
+	if asMetadataRefusal(err) != nil {
+		return "", nil, false, err
+	}
+	if err != nil {
+		return "", nil, false, nil
+	}
+	return res.url, res.doc, res.waived, nil
+}
+
+// cachedPreflight is the discovery behind preflightMetadataURL. Its error is a
+// refusal or a *noMetadataError.
+func cachedPreflight(env Env, serverConfig *config.ServerConfig, ov discoveryOverrides, logger *zap.Logger) (metadataPreflight, error) {
 	key := preflightKey(serverConfig, ov)
 	v, err := globalDiscoveryCache.doWith(key, serverConfig.URL, func() (any, time.Duration, []discoverySeed, error) {
 		// First, try to discover the auth server URL from Protected Resource Metadata
@@ -2657,17 +2630,25 @@ func preflightMetadataURL(env Env, serverConfig *config.ServerConfig, ov discove
 		// The well-known metadata first: discoverAuthServerURL sends an
 		// unauthenticated POST, which some servers count as a failed login.
 		var authServerURL string
+		// Without a clear answer about the Protected Resource Metadata, the
+		// authorization server may be elsewhere.
+		prmUnclear := env.ctx().Err() != nil
 		if prm := wellKnownPRM(env, serverConfig.URL, ov, 5*time.Second, logger); prm != nil {
 			if len(prm.AuthorizationServers) > 0 {
 				authServerURL = prm.AuthorizationServers[0]
 			}
 		} else {
-			authServerURL = discoverAuthServerURL(env, serverConfig.URL, 5*time.Second, func(prmURL string) (*ProtectedResourceMetadata, error) {
+			var unclear bool
+			authServerURL, unclear = discoverAuthServerURL(env, serverConfig.URL, 5*time.Second, func(prmURL string) (*ProtectedResourceMetadata, error) {
 				// Record the advertised PRM URL so a later 401 that advertises a
 				// different one invalidates this result (FR-026).
 				globalDiscoveryCache.noteResourceMetadataURL(serverConfig.URL, prmURL)
 				return cachedPRM(env, serverConfig.URL, ov, prmURL, 5*time.Second)
 			})
+			prmUnclear = prmUnclear || unclear
+			if _, err := cachedPRM(env, serverConfig.URL, ov, wellKnownPRMURL(serverConfig.URL), 5*time.Second); err != nil && !saysNoDocument(err) {
+				prmUnclear = true
+			}
 		}
 		urlToUse := serverConfig.URL
 		if authServerURL != "" {
@@ -2689,10 +2670,14 @@ func preflightMetadataURL(env Env, serverConfig *config.ServerConfig, ov discove
 			return nil, 0, nil, err
 		}
 		if err != nil {
-			logger.Warn("Could not find working OAuth metadata URL, will rely on auto-discovery",
+			logger.Warn("Could not find working OAuth metadata URL",
 				zap.String("server", serverConfig.Name),
 				zap.String("url_tried", logSafeURL(urlToUse)),
 				logSafeErrorField(err))
+			var none *noMetadataError
+			if prmUnclear && errors.As(err, &none) {
+				none.absent = false
+			}
 			return nil, 0, nil, err
 		}
 		if waived {
@@ -2714,19 +2699,17 @@ func preflightMetadataURL(env Env, serverConfig *config.ServerConfig, ov discove
 		seeds := []discoverySeed{{key: asDocKey(serverConfig.URL, ov, workingURL), val: doc}}
 		return metadataPreflight{url: workingURL, doc: doc, waived: waived}, ttl, seeds, nil
 	})
-	if asMetadataRefusal(err) != nil {
-		return "", nil, false, err
-	}
 	if err != nil {
-		return "", nil, false, nil
+		return metadataPreflight{}, err
 	}
 	res, _ := v.(metadataPreflight)
-	return res.url, res.doc, res.waived, nil
+	return res, nil
 }
 
 // derivedMetadataURL builds the RFC 8414 well-known URL from the origin of the
-// first endpoint override that is set (authorization, token, registration).
-func derivedMetadataURL(ov discoveryOverrides) string {
+// first endpoint override that is set (authorization, token, registration), and
+// returns that origin as the issuer.
+func derivedMetadataURL(ov discoveryOverrides) (metadataURL, issuer string) {
 	for _, raw := range []string{ov.authz, ov.token, ov.registration} {
 		if raw == "" {
 			continue
@@ -2735,9 +2718,10 @@ func derivedMetadataURL(ov discoveryOverrides) string {
 		if err != nil || u.Host == "" {
 			continue
 		}
-		return u.Scheme + "://" + u.Host + "/.well-known/oauth-authorization-server"
+		issuer = u.Scheme + "://" + u.Host
+		return issuer + wellKnownASSuffix, issuer
 	}
-	return ""
+	return "", ""
 }
 
 func containsString(list []string, want string) bool {

@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	uptransport "github.com/mark3labs/mcp-go/client/transport"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -297,4 +299,21 @@ func TestWaiterStillCurrent(t *testing.T) {
 	require.NotSame(t, cs, replacement)
 	assert.False(t, waiterStillCurrent(serverName, w, "s1"), "listener replaced")
 	assert.False(t, waiterStillCurrent(serverName, nil, "s1"))
+}
+
+// FR-004a: with no metadata document the flow records the default endpoints'
+// origin under source "fallback", so its login is never called protected.
+func TestArmIssuerCheck_FallbackSource(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	name := "iss-fallback-source"
+	sc := &config.ServerConfig{Name: name, URL: srv.URL + "/mcp"}
+	cfg, _, err := oauth.CreateOAuthConfigWithEnv(oauth.Env{}, sc, nil, zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = oauth.GetGlobalCallbackManager().StopCallbackServer(name) })
+	c := &Client{config: sc, logger: zap.NewNop()}
+	exp, _, err := c.armIssuerCheck(context.Background(), uptransport.NewOAuthHandler(*cfg), cfg, nil, "s")
+	require.NoError(t, err)
+	assert.Equal(t, oauth.IssuerSourceFallback, exp.Expected.Source)
+	assert.Equal(t, srv.URL, exp.Expected.Issuer)
 }
