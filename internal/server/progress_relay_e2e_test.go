@@ -24,16 +24,34 @@ import (
 
 // progressFixture is a streamable-HTTP upstream whose "work" tool reports
 // progress three times, with the "who" argument in the message, under the
-// token its request carried. tokens records what each call carried.
+// token its request carried. tokens records what each call carried; arrived
+// holds the messages the watched clients have received.
 type progressFixture struct {
-	url    string
-	mu     sync.Mutex
-	tokens []any
+	url     string
+	mu      sync.Mutex
+	tokens  []any
+	arrived map[string]bool
+}
+
+// awaitArrival waits until a watched client has received msg, then for longer
+// than the relay's interval. The relay measures MinInterval from its own send,
+// so after a late delivery a fixed sleep here would let the next report fall
+// inside the interval, where it is dropped.
+func (fx *progressFixture) awaitArrival(msg string) {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		fx.mu.Lock()
+		ok := fx.arrived[msg]
+		fx.mu.Unlock()
+		if ok {
+			break
+		}
+	}
+	time.Sleep(2 * progressrelay.MinInterval)
 }
 
 func newProgressUpstream(t *testing.T) *progressFixture {
 	t.Helper()
-	fx := &progressFixture{}
+	fx := &progressFixture{arrived: map[string]bool{}}
 	srv := mcpserver.NewMCPServer("progress-upstream", "1.0.0", mcpserver.WithToolCapabilities(true))
 	schema := mcp.ToolInputSchema{Type: "object", Properties: map[string]interface{}{"who": map[string]any{"type": "string"}}}
 	srv.AddTool(mcp.Tool{Name: "work", Description: "Does slow work and reports progress", InputSchema: schema},
@@ -42,16 +60,20 @@ func newProgressUpstream(t *testing.T) *progressFixture {
 			if req.Params.Meta != nil {
 				tok = req.Params.Meta.ProgressToken
 			}
+			who, _ := req.GetArguments()["who"].(string)
+			step := func(i int) string { return fmt.Sprintf("%s step %d", who, i) }
 			fx.mu.Lock()
 			fx.tokens = append(fx.tokens, tok)
+			for i := 1; i <= 3; i++ {
+				delete(fx.arrived, step(i)) // left by an earlier call
+			}
 			fx.mu.Unlock()
-			who, _ := req.GetArguments()["who"].(string)
 			if tok != nil {
 				for i := 1; i <= 3; i++ {
 					_ = srv.SendNotificationToClient(ctx, string(mcp.MethodNotificationProgress), map[string]any{
-						"progressToken": tok, "progress": i, "total": 3, "message": fmt.Sprintf("%s step %d", who, i),
+						"progressToken": tok, "progress": i, "total": 3, "message": step(i),
 					})
-					time.Sleep(progressrelay.MinInterval + 30*time.Millisecond)
+					fx.awaitArrival(step(i))
 				}
 			}
 			return mcp.NewToolResultText("done"), nil
@@ -76,7 +98,7 @@ type progressNotes struct {
 	notes []map[string]any
 }
 
-func watchProgress(c *client.Client) *progressNotes {
+func (fx *progressFixture) watchProgress(c *client.Client) *progressNotes {
 	pn := &progressNotes{}
 	c.OnNotification(func(n mcp.JSONRPCNotification) {
 		if n.Method != string(mcp.MethodNotificationProgress) {
@@ -85,6 +107,11 @@ func watchProgress(c *client.Client) *progressNotes {
 		pn.mu.Lock()
 		pn.notes = append(pn.notes, n.Params.AdditionalFields)
 		pn.mu.Unlock()
+		if msg, ok := n.Params.AdditionalFields["message"].(string); ok {
+			fx.mu.Lock()
+			fx.arrived[msg] = true
+			fx.mu.Unlock()
+		}
 	})
 	return pn
 }
@@ -150,7 +177,7 @@ func TestProgressRelay_ReachesTheCallingClient(t *testing.T) {
 	for _, s := range surfaces {
 		t.Run(s.name, func(t *testing.T) {
 			c := env.relayMCPClient(s.path, &relayClient{})
-			pn := watchProgress(c)
+			pn := fx.watchProgress(c)
 			progressCall(t, c, s.tool, s.args("a"), "client-tok")
 			assertProgress(t, pn, "client-tok", "a")
 			toks := fx.takeTokens()
@@ -169,7 +196,7 @@ func TestProgressRelay_ReachesTheCallingClient(t *testing.T) {
 	t.Run("two clients with the same token see only their own call", func(t *testing.T) {
 		ca := env.relayMCPClient("/mcp", &relayClient{})
 		cb := env.relayMCPClient("/mcp", &relayClient{})
-		pa, pb := watchProgress(ca), watchProgress(cb)
+		pa, pb := fx.watchProgress(ca), fx.watchProgress(cb)
 		var wg sync.WaitGroup
 		for who, c := range map[string]*client.Client{"a": ca, "b": cb} {
 			wg.Add(1)
@@ -188,7 +215,7 @@ func TestProgressRelay_ReachesTheCallingClient(t *testing.T) {
 
 	t.Run("code_execution sub-calls forward nothing", func(t *testing.T) {
 		c := env.relayMCPClient("/mcp/code", &relayClient{})
-		pn := watchProgress(c)
+		pn := fx.watchProgress(c)
 		progressCall(t, c, "code_execution", map[string]any{
 			"code":  `var r = call_tool("slow", "work", {who: "c"}); ({ ok: r.ok })`,
 			"input": map[string]any{},

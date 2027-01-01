@@ -20,8 +20,11 @@ import (
 )
 
 // progressUpstream is an MCP server whose "work" tool reports progress three
-// times under whatever token the request carried, and remembers the token.
-func progressUpstream(seen *[]any, mu *sync.Mutex) *mcpserver.MCPServer {
+// times under whatever token the request carried, and remembers the token. It
+// waits for each report to reach notes before the next: the relay measures
+// MinInterval from its own send, so a report delivered late would otherwise
+// put the next one inside the interval, where it is dropped.
+func progressUpstream(seen *[]any, mu *sync.Mutex, notes <-chan mcp.JSONRPCNotification) *mcpserver.MCPServer {
 	srv := mcpserver.NewMCPServer("progress-up", "1")
 	srv.AddTool(mcp.NewTool("work"), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var tok any
@@ -38,7 +41,10 @@ func progressUpstream(seen *[]any, mu *sync.Mutex) *mcpserver.MCPServer {
 			_ = srv.SendNotificationToClient(ctx, string(mcp.MethodNotificationProgress), map[string]any{
 				"progressToken": tok, "progress": i, "total": 3, "message": fmt.Sprintf("step %d", i),
 			})
-			time.Sleep(progressrelay.MinInterval + 20*time.Millisecond)
+			for deadline := time.Now().Add(5 * time.Second); len(notes) < i && time.Now().Before(deadline); {
+				time.Sleep(5 * time.Millisecond)
+			}
+			time.Sleep(2 * progressrelay.MinInterval)
 		}
 		return mcp.NewToolResultText("done"), nil
 	})
@@ -54,7 +60,8 @@ func TestProgressRelay_StreamableHTTPUpstream(t *testing.T) {
 		mu   sync.Mutex
 		seen []any
 	)
-	srv := httptest.NewServer(mcpserver.NewStreamableHTTPServer(progressUpstream(&seen, &mu)))
+	down := &downstreamSession{notes: make(chan mcp.JSONRPCNotification, 16)}
+	srv := httptest.NewServer(mcpserver.NewStreamableHTTPServer(progressUpstream(&seen, &mu, down.notes)))
 	t.Cleanup(srv.Close)
 	cfg := &config.ServerConfig{Name: "progress-http", Protocol: "streamable-http", URL: srv.URL, Enabled: true}
 	c, err := NewClient("progress-http", cfg, zap.NewNop(), nil, nil, nil, secret.NewResolver())
@@ -67,7 +74,6 @@ func TestProgressRelay_StreamableHTTPUpstream(t *testing.T) {
 	// No sink: the upstream request carries no token, nothing is registered.
 	assert.Equal(t, "no token", callText(t, c, context.Background(), "work"))
 
-	down := &downstreamSession{notes: make(chan mcp.JSONRPCNotification, 16)}
 	dctx := mcpserver.NewMCPServer("down", "1").WithContext(context.Background(), down)
 	sink := progressrelay.SessionSink(dctx, "client-tok", nil)
 	require.NotNil(t, sink)
