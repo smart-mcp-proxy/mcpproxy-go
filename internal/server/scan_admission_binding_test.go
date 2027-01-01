@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
@@ -207,25 +208,49 @@ func (a *holdingAdapter) HoldUntilApprovalCommitted(release func()) bool {
 	return ok
 }
 
-// While the committed signature settings are not in force, the next scan waits.
+// While the committed signature settings are not in force, the next scan waits;
+// a server that no longer awaits admission afterwards is not scanned.
 func TestAdmission_RescanWaitsForTheScannerPolicy(t *testing.T) {
 	reset := func() {
 		scanner.SetBundleRuntime(nil, "")
 		scanner.ConfigureBundleFromConfig(nil, zap.NewNop())
 	}
-	reset()
-	t.Cleanup(reset)
 	signed := &config.SecurityConfig{RequireSignedBundle: true}
-	fake := newFakeSecurityScanner()
-	fake.approveErr = fmt.Errorf("%w: test", scanner.ErrAdmissionOutdated)
-	fake.scanResult = map[string]*scanner.ScanSummary{"srv": {Status: "clean"}}
-	fake.summaries["srv"] = &scanner.ScanSummary{Status: "clean"}
-	s := newAdmissionTestServer(t, fake, scanModeServer("srv", true))
+	for name, tc := range map[string]struct {
+		meanwhile func(*config.ServerConfig)
+		scans     int
+	}{
+		"still waiting": {meanwhile: func(*config.ServerConfig) {}, scans: 1},
+		"disabled":      {meanwhile: func(sc *config.ServerConfig) { sc.Enabled = false }},
+		"manual":        {meanwhile: func(sc *config.ServerConfig) { sc.TrustMode = string(config.TrustModeManual) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reset()
+			t.Cleanup(reset)
+			fake := newFakeSecurityScanner()
+			fake.approveErr = fmt.Errorf("%w: test", scanner.ErrAdmissionOutdated)
+			fake.scanResult = map[string]*scanner.ScanSummary{"srv": {Status: "clean"}}
+			fake.summaries["srv"] = &scanner.ScanSummary{Status: "clean"}
+			sc := scanModeServer("srv", true)
+			sc.Enabled = true
+			s := newAdmissionTestServer(t, fake, sc)
 
-	scanner.BeginPolicyCommit(signed)(true)
-	s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
-	time.Sleep(150 * time.Millisecond)
-	assert.Empty(t, fake.startedScans())
-	scanner.ConfigureBundleFromConfig(signed, zap.NewNop())
-	require.Eventually(t, func() bool { return len(fake.startedScans()) == 1 }, 10*time.Second, 10*time.Millisecond)
+			scanner.BeginPolicyCommit(signed)(true)
+			s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
+			time.Sleep(150 * time.Millisecond)
+			assert.Empty(t, fake.startedScans())
+
+			_, err := s.runtime.Commit("test", func(tx *runtime.CommitTx) error {
+				return tx.UpdateServer("srv", func(sc *config.ServerConfig) error { tc.meanwhile(sc); return nil })
+			})
+			require.NoError(t, err)
+			scanner.ConfigureBundleFromConfig(signed, zap.NewNop())
+			if tc.scans > 0 {
+				require.Eventually(t, func() bool { return len(fake.startedScans()) > 0 }, 10*time.Second, 10*time.Millisecond)
+			} else {
+				time.Sleep(300 * time.Millisecond)
+			}
+			assert.Len(t, fake.startedScans(), tc.scans)
+		})
+	}
 }

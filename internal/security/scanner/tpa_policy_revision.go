@@ -62,13 +62,14 @@ func policyAppliedLocked() bool {
 	return !policyCommitPending && (committedPolicy == "" || committedPolicy == appliedPolicy)
 }
 
-// policySuperseded reports whether a commit replaced the policy. Applying it
+// policySuperseded reports whether a commit replaced the policy, or may yet
+// fail to put it in force: it is applied after the commit. Applying it
 // late would not only serve the wrong bundle for a moment: an old trust epoch
 // resets the stored anti-downgrade state.
 func policySuperseded(fingerprint string) bool {
 	bundlePublicationMu.RLock()
 	defer bundlePublicationMu.RUnlock()
-	return committedPolicy != "" && committedPolicy != fingerprint
+	return policyCommitPending || (committedPolicy != "" && committedPolicy != fingerprint)
 }
 
 func resetPolicyRevision() {

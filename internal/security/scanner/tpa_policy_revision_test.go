@@ -64,11 +64,15 @@ func TestPolicyRevision_PendingCommit(t *testing.T) {
 	require.True(t, holds(ServingGeneration()), "a failed commit leaves the applied policy in force")
 
 	BeginPolicyCommit(signed)(true)
+	ConfigureBundleFromConfig(signed, zap.NewNop())
 	back := BeginPolicyCommit(nil)
+	ConfigureBundleFromConfig(nil, zap.NewNop())
 	assert.False(t, holds(ServingGeneration()), "the change back is not durable")
 	back(false)
-	assert.False(t, holds(ServingGeneration()), "the signed policy is still the committed one")
+	assert.True(t, holds(ServingGeneration()), "the signed policy is still committed and applied")
 	BeginPolicyCommit(nil)(true)
+	assert.False(t, holds(ServingGeneration()))
+	ConfigureBundleFromConfig(nil, zap.NewNop())
 	assert.True(t, holds(ServingGeneration()))
 }
 

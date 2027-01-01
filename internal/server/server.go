@@ -1379,13 +1379,27 @@ func (s *Server) rescanForAdmission(scanSvc securityScannerService, job *scanner
 		// A scan started before the committed signature settings are in force
 		// would be out of date too and use up the attempts.
 		go func() {
-			if waitScannerPolicyApplied(ctx, admissionPolicyWait) {
+			if waitScannerPolicyApplied(ctx, admissionPolicyWait) && s.stillAwaitsAdmission(scanSvc, job) {
 				s.startAdmissionRescan(ctx, scanSvc, job)
 			}
 		}()
 		return
 	}
 	s.startAdmissionRescan(ctx, scanSvc, job)
+}
+
+// stillAwaitsAdmission repeats the gates of maybeAutoApproveScanSettled after a
+// wait. A scan connects the server, so one that was disabled, released or
+// replaced meanwhile must not be scanned.
+func (s *Server) stillAwaitsAdmission(scanSvc securityScannerService, job *scanner.ScanJob) bool {
+	sc := s.findServerConfig(job.ServerName)
+	if sc == nil || !sc.Enabled || !sc.Quarantined || !sc.AdmitsOnCleanScan() {
+		return false
+	}
+	if inc, ok := s.runtime.ServerIncarnation(job.ServerName); !ok || (job.Incarnation != 0 && inc != job.Incarnation) {
+		return false
+	}
+	return !scanSvc.HasApprovalBaseline(job.ServerName)
 }
 
 // admissionPolicyWait is longer than the scanner takes to repair a lost policy
