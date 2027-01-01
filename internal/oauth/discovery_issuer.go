@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -259,6 +260,7 @@ func findWorkingMetadataDoc(env Env, issuerURL string, policy issuerPolicy, time
 		doc, err := parseASMetadataDoc(raw)
 		if err != nil {
 			lastErr = err
+			absent = absent && !json.Valid(raw) // a web page is no document, a malformed one is
 			continue
 		}
 		if doc.meta.AuthorizationEndpoint == "" || doc.meta.TokenEndpoint == "" {

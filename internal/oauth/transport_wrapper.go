@@ -59,7 +59,9 @@ type OAuthTransportWrapper struct {
 func (w *OAuthTransportWrapper) setMetadata(metadataURL string, ov discoveryOverrides, snap *Snapshot, resolve func() (*Snapshot, error)) {
 	w.metadataURL = metadataURL
 	w.resolve = resolve
-	w.learnEndpoints(ov.authz, ov.token)
+	w.mu.Lock()
+	w.learnEndpointsLocked(ov.authz, ov.token)
+	w.mu.Unlock()
 	if snap != nil {
 		w.captureSnapshot(snap)
 	}
@@ -74,20 +76,18 @@ func (w *OAuthTransportWrapper) currentSnapshot() *Snapshot {
 // captureSnapshot keeps the first snapshot and returns the one in use.
 func (w *OAuthTransportWrapper) captureSnapshot(snap *Snapshot) *Snapshot {
 	w.mu.Lock()
-	if w.snapshot != nil {
-		defer w.mu.Unlock()
-		return w.snapshot
+	defer w.mu.Unlock()
+	if w.snapshot == nil {
+		w.snapshot = snap
+		w.learnEndpointsLocked(snap.AuthorizationEndpoint, snap.TokenEndpoint)
 	}
-	w.snapshot = snap
-	w.mu.Unlock()
-	w.learnEndpoints(snap.AuthorizationEndpoint, snap.TokenEndpoint)
-	return snap
+	return w.snapshot
 }
 
 // learnEndpoints records the effective authorization / token endpoint URLs so
 // extra_params injection and 201 normalization match on them (FR-025). Empty or
-// unparsable values are ignored.
-func (w *OAuthTransportWrapper) learnEndpoints(authz, token string) {
+// unparsable values are ignored. w.mu must be held.
+func (w *OAuthTransportWrapper) learnEndpointsLocked(authz, token string) {
 	parse := func(raw string) *url.URL {
 		if raw == "" {
 			return nil
@@ -98,15 +98,12 @@ func (w *OAuthTransportWrapper) learnEndpoints(authz, token string) {
 		}
 		return u
 	}
-	a, t := parse(authz), parse(token)
-	w.mu.Lock()
-	if a != nil {
+	if a := parse(authz); a != nil {
 		w.authzURL = a
 	}
-	if t != nil {
+	if t := parse(token); t != nil {
 		w.tokenURL = t
 	}
-	w.mu.Unlock()
 }
 
 // urlEndpointMatch compares scheme, host (with the scheme's default port) and path.

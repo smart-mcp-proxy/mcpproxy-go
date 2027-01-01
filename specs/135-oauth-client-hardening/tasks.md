@@ -77,7 +77,11 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 > login validator keeps its own uncached fetch, because it reports the current
 > state to the user, but runs the same candidate search and check, so a refusal
 > ends it too; (4) the scope lookup reads the resolver's cached document after a
-> refusal, as in PR-2b.
+> refusal, as in PR-2b; (5) 401 and 403 on a well-known URL still count as "no
+> such document", as in mcp-go: static hosts answer 403 for a missing file, and
+> the default endpoints are on the issuer's own host; (6) a server that does not
+> answer the POST probe with 401 is probed with a GET, where an SSE server sends
+> its challenge, because mcp-go no longer reads it for discovery.
 
 ## Phase 4: Enforcement core (PR-2, plan D0)
 

@@ -2622,14 +2622,14 @@ func cachedPreflight(env Env, serverConfig *config.ServerConfig, ov discoveryOve
 				authServerURL = prm.AuthorizationServers[0]
 			}
 		} else {
-			authServerURL = discoverAuthServerURL(env, serverConfig.URL, 5*time.Second, func(prmURL string) (*ProtectedResourceMetadata, error) {
+			var unclear bool
+			authServerURL, unclear = discoverAuthServerURL(env, serverConfig.URL, 5*time.Second, func(prmURL string) (*ProtectedResourceMetadata, error) {
 				// Record the advertised PRM URL so a later 401 that advertises a
 				// different one invalidates this result (FR-026).
 				globalDiscoveryCache.noteResourceMetadataURL(serverConfig.URL, prmURL)
-				prm, err := cachedPRM(env, serverConfig.URL, ov, prmURL, 5*time.Second)
-				prmUnclear = prmUnclear || (err != nil && !saysNoDocument(err))
-				return prm, err
+				return cachedPRM(env, serverConfig.URL, ov, prmURL, 5*time.Second)
 			})
+			prmUnclear = prmUnclear || unclear
 			if _, err := cachedPRM(env, serverConfig.URL, ov, wellKnownPRMURL(serverConfig.URL), 5*time.Second); err != nil && !saysNoDocument(err) {
 				prmUnclear = true
 			}

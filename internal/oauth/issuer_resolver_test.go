@@ -102,6 +102,9 @@ func TestResolver_LibraryNeverRunsOwnCandidateLoop(t *testing.T) {
 			f.status["/.well-known/oauth-protected-resource/mcp"] = http.StatusBadGateway
 		}, nil, "", ""},
 		"incomplete document":            {func(f *resolverFixture) { f.bodies[wkAS] = fmt.Sprintf(`{"issuer":%q}`, f.srv.URL) }, nil, "", ""},
+		"document of the wrong shape":    {func(f *resolverFixture) { f.bodies[wkAS] = `{"token_endpoint":7}` }, nil, "", ""},
+		"MCP server is failing":          {func(f *resolverFixture) { f.status["/mcp"] = http.StatusServiceUnavailable }, nil, "", ""},
+		"MCP server sends no challenge":  {func(f *resolverFixture) { f.status["/mcp"] = http.StatusBadRequest }, nil, IssuerSourceFallback, "/token"},
 		"web page instead of a document": {func(f *resolverFixture) { f.bodies[wkAS] = "<html></html>" }, nil, IssuerSourceFallback, "/token"},
 		"one override, no document":      {func(*resolverFixture) {}, &config.OAuthConfig{TokenEndpoint: "http://127.0.0.1:1/t"}, "", ""},
 	} {
@@ -241,4 +244,32 @@ func TestResolver_ScopeAndLoginValidatorPathsTerminal(t *testing.T) {
 	cfg, err := createOAuthConfigInternal(defaultEnv(), sc, setupTestStorage(t), nil, zap.NewNop())
 	requireMetadataMismatch(t, err, true)
 	assert.Nil(t, cfg)
+}
+
+// An SSE server refuses the POST probe and sends its challenge on GET, as the
+// transport will see it. The metadata it names there is used, not a guess.
+func TestResolver_ChallengeOnGetOnlyServer(t *testing.T) {
+	resetDiscoveryStateForTest(t)
+	var base string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/sse" && r.Method == http.MethodGet:
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/custom-prm"`, base))
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.URL.Path == "/sse":
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		case r.URL.Path == "/custom-prm":
+			_, _ = fmt.Fprintf(w, `{"resource":"%[1]s/sse","authorization_servers":["%[1]s/tenant"]}`, base)
+		case r.URL.Path == wkAS+"/tenant":
+			_, _ = fmt.Fprintf(w, `{"issuer":"%[1]s/tenant","authorization_endpoint":"%[1]s/a","token_endpoint":"%[1]s/t"}`, base)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	base = srv.URL
+	snap, err := ResolveASMetadata(defaultEnv(), &config.ServerConfig{Name: "sse-get", URL: base + "/sse"}, zap.NewNop())
+	require.NoError(t, err)
+	assert.Equal(t, IssuerSourceDiscovered, snap.Expected.Source)
+	assert.Equal(t, base+"/t", snap.TokenEndpoint)
 }
