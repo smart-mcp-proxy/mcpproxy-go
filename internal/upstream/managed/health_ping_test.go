@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
@@ -47,7 +48,7 @@ func TestPerformHealthCheck_UsesPingNotListTools(t *testing.T) {
 // first occurrence (parity with the previous ListTools-based probe, FR-002).
 func TestPerformHealthCheck_PingHardErrorFlipsToError(t *testing.T) {
 	mc := newTestClientForHealth(t)
-	fake := &fakeProber{pingErr: errors.New("dial tcp 127.0.0.1:65535: connect: connection refused")}
+	fake := &fakeProber{pingErr: transport.NewError(errors.New("dial tcp 127.0.0.1:65535: connect: connection refused"))}
 	mc.healthProbe = fake
 
 	mc.performHealthCheck()
@@ -62,7 +63,7 @@ func TestPerformHealthCheck_PingHardErrorFlipsToError(t *testing.T) {
 // resistance preserved, FR-002).
 func TestPerformHealthCheck_PingTransientErrorToleratedBelowThreshold(t *testing.T) {
 	mc := newTestClientForHealth(t)
-	fake := &fakeProber{pingErr: errors.New("context deadline exceeded")}
+	fake := &fakeProber{pingErr: transport.NewError(errors.New("context deadline exceeded"))}
 	mc.healthProbe = fake
 
 	mc.performHealthCheck()

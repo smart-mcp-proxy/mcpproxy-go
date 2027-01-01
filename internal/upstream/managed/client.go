@@ -74,6 +74,7 @@ type Client struct {
 	// and an error recorded from Ready would be a "connection lost" row in
 	// the activity log (Spec 124; QA of v0.76.0-rc.2, review round 6).
 	disconnecting atomic.Bool
+	sseRecovery   sseRecovery
 	logger        *zap.Logger
 	StateManager  *types.StateManager // Public field for callback access
 
@@ -510,6 +511,17 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 		return func(err error) { mc.setErrorIfCurrentConnection(err, epoch) }
 	})
 
+	// The event stream of a legacy SSE server carries every answer; losing it
+	// is losing the connection. Epoch as above.
+	coreClient.SetOnSSEStreamLost(func() func(error) {
+		epoch := mc.connectionEpoch.Load()
+		return func(err error) {
+			mc.mu.Lock()
+			defer mc.mu.Unlock()
+			mc.sseStreamLostLocked(err, epoch)
+		}
+	})
+
 	coreClient.SetOnElicitationCompleteCallback(mc.elicitationCompleted)
 
 	// Wire up core notification callback to forward to discovery callback
@@ -889,6 +901,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	connectInFlight = false
 	mc.epochMu.Unlock()
 	mc.connectSuccesses.Add(1)
+	mc.sseRecovery.connected(stop)
 
 	// Spec 113-e FR-080: remember the session id this connect obtained, so a
 	// transport that loses it before the first managed request can recover.
@@ -914,6 +927,11 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 
 	mc.logger.Info("Successfully established managed connection",
 		zap.String("server", mc.GetConfig().Name))
+
+	// An event stream lost before Ready was reported to nobody.
+	if err := mc.coreClient.SSEStreamLost(); err != nil {
+		mc.sseStreamLostLocked(err, mc.connectionEpoch.Load())
+	}
 
 	// Add a small delay before starting background monitoring to let connection stabilize
 	mc.logger.Debug("🔍 Adding stabilization delay before starting background monitoring",
@@ -975,6 +993,7 @@ func (mc *Client) disconnect(forReconnect bool) error {
 
 	// Supersede any connect attempt still dialing (see connectSeq).
 	mc.connectSeq++
+	mc.sseRecovery.cancel()
 
 	// Ensure no ListTools operations remain after acquiring the lock
 	mc.cancelInFlightListTools()
@@ -1901,7 +1920,7 @@ func (mc *Client) callTool(ctx context.Context, toolName string, args map[string
 				zap.String("server", mc.GetConfig().Name),
 				zap.String("tool", toolName),
 				zap.Error(err))
-			mc.probeAfterAmbiguousCallError(err)
+			mc.probeAfterAmbiguousCallError(err, callEpoch)
 
 		default:
 			// Hard evidence (connection refused/reset, broken pipe, dial i/o
@@ -2076,18 +2095,16 @@ func isAmbiguousCancellationError(err error) bool {
 //
 // Runs asynchronously so the tool call returns immediately, and is gated to a
 // single in-flight probe so a burst of canceled calls cannot stampede the
-// upstream. The connection epoch captured before launching guards against a
-// disconnect+reconnect completing mid-probe: a verdict about a superseded
-// session is dropped rather than applied to the fresh one.
-func (mc *Client) probeAfterAmbiguousCallError(cause error) {
+// upstream. epoch is the connection generation the failed request ran on: once
+// a disconnect or reconnect replaced it, nothing is probed and a verdict still
+// on its way is dropped rather than applied to the fresh connection.
+func (mc *Client) probeAfterAmbiguousCallError(cause error, epoch int64) {
 	if mc.retired.Load() {
 		return
 	}
 	if !mc.ambiguousProbeInFlight.CompareAndSwap(false, true) {
 		return
 	}
-
-	epoch := mc.connectionEpoch.Load()
 
 	go func() {
 		defer mc.ambiguousProbeInFlight.Store(false)
@@ -2109,7 +2126,7 @@ func (mc *Client) probeAfterAmbiguousCallError(cause error) {
 		ctx, cancel := context.WithTimeout(context.Background(), ambiguousProbeTimeout)
 		defer cancel()
 
-		err := prober.Ping(ctx)
+		err := mc.probeLiveness(ctx, prober)
 		if err == nil {
 			mc.logger.Debug("Liveness probe after canceled tool call succeeded; server left untouched",
 				zap.String("server", mc.GetConfig().Name),
@@ -2121,7 +2138,7 @@ func (mc *Client) probeAfterAmbiguousCallError(cause error) {
 		// background health loop's business — it counts consecutive misses
 		// instead of acting on one. consecutiveHealthFailures is deliberately
 		// NOT touched here: it is only synchronized for the monitor goroutine.
-		if !mc.isConnectionError(err) || isTransientHealthCheckError(err) {
+		if !mc.probeProvesDead(err) {
 			mc.logger.Info("Liveness probe after canceled tool call failed transiently; leaving state to the background health loop",
 				zap.String("server", mc.GetConfig().Name),
 				zap.NamedError("call_error", cause),
@@ -2129,28 +2146,19 @@ func (mc *Client) probeAfterAmbiguousCallError(cause error) {
 			return
 		}
 
-		// The state may have moved on while the probe was in flight (disconnect,
-		// or a full reconnect that opened a new connection generation) — this
-		// verdict describes a session nobody is using any more. epochMu pairs
-		// this check-and-SetError with Connect's bump-and-Ready so a reconnect
-		// cannot complete between the check and the verdict (GH #965 review,
-		// round 2).
-		mc.epochMu.Lock()
-		defer mc.epochMu.Unlock()
-		// A retirement while the probe was in flight (Spec 116 PR4,
-		// FR-026; review round 2) closed its transport: no verdict.
-		if mc.retired.Load() || mc.disconnecting.Load() || !mc.IsConnected() || mc.connectionEpoch.Load() != epoch {
+		// The state may have moved on while the probe was in flight (retired,
+		// disconnected, reconnected): then this verdict describes a session
+		// nobody is using any more and is dropped (GH #965 review, round 2).
+		if !mc.setErrorIfCurrentConnection(err, epoch) {
 			mc.logger.Debug("Liveness probe after canceled tool call failed, but the connection it observed is gone; skipping",
 				zap.String("server", mc.GetConfig().Name),
 				zap.Error(err))
 			return
 		}
-
-		mc.logger.Warn("Liveness probe after canceled tool call failed with hard connection evidence; marking server unhealthy",
+		mc.logger.Warn("Liveness probe after canceled tool call failed with hard connection evidence; marked server unhealthy",
 			zap.String("server", mc.GetConfig().Name),
 			zap.NamedError("call_error", cause),
 			zap.Error(err))
-		mc.StateManager.SetError(err)
 	}()
 }
 
@@ -2196,8 +2204,8 @@ func (mc *Client) cancelInFlightListTools() {
 // Ready over the closed transport; an attempt admitted after it dials a fresh
 // transport. The caller must not hold mc.mu.
 //
-// stop is the stop channel of the health loop asking for the reconnect (nil
-// for the other callers). A Disconnect closes it under mc.mu, so a loop that
+// stop is the stop channel of the health loop, or of the reconnect after a lost
+// event stream (sseRecovery), asking for the reconnect (nil for the others). A Disconnect closes it under mc.mu, so a loop that
 // waited here for a Disconnect to release mc.mu finds it closed and tears
 // nothing down (errReconnectStopped).
 func (mc *Client) teardownForReconnect(reset func(), stop <-chan struct{}) error {
@@ -2217,6 +2225,12 @@ func (mc *Client) teardownForReconnect(reset func(), stop <-chan struct{}) error
 		return errReconnectStopped
 	}
 	mc.connectSeq++
+	// After a lost event stream the client is still Ready here: a request that
+	// fails because its transport is closed now says nothing about the server.
+	mc.epochMu.Lock()
+	mc.disconnecting.Store(true)
+	mc.epochMu.Unlock()
+	defer mc.disconnecting.Store(false)
 	var err error
 	if mc.coreClient != nil {
 		err = mc.coreClient.DisconnectForReconnect()
@@ -2564,7 +2578,7 @@ func (mc *Client) performHealthCheckFor(stop <-chan struct{}) {
 		mc.syncRetryAfterFromTransport()
 
 		// Only mark as error if it's a real connection issue, not timeout during high activity
-		if mc.isConnectionError(err) {
+		if mc.pingFailedOnConnection(err) {
 			// #1317: a transient ping failure while a tool call is in flight
 			// is fully explained by the upstream serving one JSON-RPC
 			// exchange at a time on the same stdio process — it is not
@@ -2625,7 +2639,11 @@ func (mc *Client) performHealthCheckFor(stop <-chan struct{}) {
 					zap.Error(err))
 			}
 		} else {
-			mc.logger.Debug("Health check failed with timeout (high activity), ignoring",
+			if pingAnswered(err) {
+				mc.resetInFlightSuppression()
+				mc.recordHealthCheckSuccess()
+			}
+			mc.logger.Debug("Health check ping failed, but not on the connection; ignoring",
 				zap.String("server", mc.GetConfig().Name),
 				zap.Error(err))
 		}
