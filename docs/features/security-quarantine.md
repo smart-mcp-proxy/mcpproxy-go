@@ -933,6 +933,14 @@ the contract without the title intent (below) approves the contract only; the
 title is then decided by the table above, so under `scan` a clean title is
 adopted right away and under `manual` it stays withheld.
 
+**When a withheld title is decided again.** On every discovery, and also,
+without waiting for one: after a change of `quarantine_enabled` or of the
+server's `trust_mode`, after the tool's contract is approved, when a scan of
+the server finishes (a dry run does not count), and after a new signature
+bundle is activated. A title that is already approved is never withdrawn by
+this. A clean scan adopts a title only while the signatures it used are still
+the active ones; if they change at that moment, the title is scanned again.
+
 **Approving a title.** Only a review-bound approval that names the tool's
 title approves it: `POST /api/v1/servers/{id}/tools/approve` with
 `expected_hashes` and `approve_titles`, or `mcpproxy review approve <server>

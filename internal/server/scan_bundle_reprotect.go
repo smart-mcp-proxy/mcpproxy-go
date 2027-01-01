@@ -69,12 +69,13 @@ type bundleReprotectState struct {
 	// runMu serializes sweeps.
 	runMu sync.Mutex
 
-	statusSink     func(scanner.BundleReprotectStatus)
-	refreshHeld    func(server string) error
-	activeDigest   func() string
-	recordHit      func()
-	serverPause    time.Duration
-	busyRetryDelay time.Duration
+	statusSink       func(scanner.BundleReprotectStatus)
+	refreshHeld      func(server string) error
+	reevaluateTitles func(server string) error
+	activeDigest     func() string
+	recordHit        func()
+	serverPause      time.Duration
+	busyRetryDelay   time.Duration
 }
 
 func (st *bundleReprotectState) pause() time.Duration {
@@ -380,6 +381,13 @@ func (s *Server) reprotectSweep(ctx context.Context, act scanner.BundleActivatio
 				failed++
 				s.logger.Debug("bundle re-protection: held evidence refresh failed", zap.String("server", sc.Name), zap.Error(err))
 			}
+		}
+
+		// Titles are not part of either leg: every withheld one is scanned
+		// again on its own, whatever the server's state (Spec 137 FR-010).
+		if err := s.reprotectTitles(sc.Name); err != nil {
+			failed++
+			s.logger.Debug("bundle re-protection: title re-evaluation failed", zap.String("server", sc.Name), zap.Error(err))
 		}
 
 		// Leg (ii): a cached informational scan of the approved tools.
@@ -742,6 +750,13 @@ func (s *Server) reprotectRefreshHeld(server string) error {
 		return fn(server)
 	}
 	return s.runtime.RefreshHeldScanEvidence(server)
+}
+
+func (s *Server) reprotectTitles(server string) error {
+	if fn := s.bundleReprotect.reevaluateTitles; fn != nil {
+		return fn(server)
+	}
+	return s.runtime.ReevaluateServerTitlesAt(server, 0)
 }
 
 func (s *Server) reprotectRecordHit() {

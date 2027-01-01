@@ -2965,7 +2965,7 @@ func (r *Runtime) approveToolsLocked(serverName string, toolNames []string, appr
 			// The records committed before the failure still get their
 			// titles decided.
 			if !pendingOnly {
-				r.reevaluateTitlesHeld(serverName, approvedNames)
+				_ = r.reevaluateTitlesHeld(serverName, approvedNames) // logged there
 			}
 			return approved, err
 		}
@@ -2977,7 +2977,7 @@ func (r *Runtime) approveToolsLocked(serverName string, toolNames []string, appr
 	// server approval's pre-commit promotion (pendingOnly): those titles are
 	// decided by the next capture, after the commit.
 	if !pendingOnly {
-		r.reevaluateTitlesHeld(serverName, approvedNames)
+		_ = r.reevaluateTitlesHeld(serverName, approvedNames) // logged there
 	}
 	return approved, nil
 }
@@ -3675,7 +3675,7 @@ func (r *Runtime) blockToolsLocked(serverName string, toolNames []string, blocke
 	// FR-010 like any other contract approval (Spec 137 review round 29),
 	// also when a later record fails.
 	var committed []string
-	defer func() { r.reevaluateTitlesHeld(serverName, committed) }()
+	defer func() { _ = r.reevaluateTitlesHeld(serverName, committed) }()
 	for _, toolName := range toolNames {
 		record, err := r.storageManager.GetToolApproval(serverName, toolName)
 		if err != nil {

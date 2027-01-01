@@ -361,8 +361,8 @@ func (r *Runtime) recordInvalidFile(cause error) {
 	})
 }
 
-// policyWorkGroup tracks the policy store's background work so Close can wait
-// for it; once closed, new work is refused.
+// policyWorkGroup tracks background work (the policy store's, and title
+// decisions after a config commit) so Close can wait for it; once closed, new work is refused.
 type policyWorkGroup struct {
 	mu     sync.Mutex
 	closed bool
@@ -380,6 +380,12 @@ func (g *policyWorkGroup) begin() bool {
 }
 
 func (g *policyWorkGroup) end() { g.wg.Done() }
+
+func (g *policyWorkGroup) isClosed() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.closed
+}
 
 func (g *policyWorkGroup) closeAndWait() {
 	g.mu.Lock()

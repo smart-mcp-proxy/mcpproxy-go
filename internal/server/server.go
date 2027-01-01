@@ -1248,6 +1248,11 @@ func (s *Server) decideCompletedScan(job *scanner.ScanJob) {
 	defer cancel()
 	s.maybeAutoApproveScanSettled(ctx, job)
 	s.maybeCaptureReviewDefinitions(job)
+	// Spec 137 FR-010: titles withheld for want of a complete scan are decided
+	// again, only for the server this job scanned.
+	if err := s.runtime.ReevaluateServerTitlesAt(job.ServerName, job.Incarnation); err != nil {
+		s.logger.Debug("titles not re-evaluated after a scan", zap.String("server", job.ServerName), zap.Error(err))
+	}
 }
 
 // shouldAutoApproveScanSettled is the pure spec 086 stage-3 async admission
