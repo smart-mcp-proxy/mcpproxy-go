@@ -118,6 +118,7 @@ func (p *connectorProvider) connector(r *http.Request, server *config.ServerConf
 		ServerName:            server.Name,
 		ServerURL:             server.URL,
 		AuthorizationEndpoint: ab.AuthorizationEndpoint,
+		Issuer:                ab.Issuer,
 		TokenEndpoint:         ab.TokenEndpoint,
 		ClientID:              ab.ClientID,
 		ClientSecret:          ab.ClientSecret,

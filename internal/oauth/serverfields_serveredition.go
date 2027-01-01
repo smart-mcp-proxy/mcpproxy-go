@@ -14,6 +14,7 @@ var editionServerFieldMaskDecisions = map[string]MaskDecision{
 	"auth_broker.mode":                   MaskDecisionRefuse,
 	"auth_broker.token_endpoint":         MaskDecisionRefuse,
 	"auth_broker.authorization_endpoint": MaskDecisionRefuse,
+	"auth_broker.issuer":                 MaskDecisionRefuse,
 	"auth_broker.resource":               MaskDecisionRefuse,
 	"auth_broker.scopes":                 MaskDecisionRefuse,
 	"auth_broker.client_id":              MaskDecisionRefuse,

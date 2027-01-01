@@ -111,6 +111,7 @@ func (m *mockStorage) ListScanJobMetas(serverName string) ([]*ScanJobMeta, error
 			ScanPass:    j.ScanPass,
 			StartedAt:   j.StartedAt,
 			CompletedAt: j.CompletedAt,
+			DryRun:      j.DryRun,
 		})
 	}
 	return result, nil

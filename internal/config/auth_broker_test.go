@@ -185,3 +185,35 @@ func TestAuthBroker_CloneDoesNotAlias(t *testing.T) {
 	assert.Equal(t, "a", src.Scopes[0])
 	assert.Nil(t, (*AuthBrokerConfig)(nil).Clone())
 }
+
+// Spec 135 US7: a value that can never equal an iss would refuse every login of
+// a provider that sends one, so it is a config error.
+func TestAuthBroker_Issuer(t *testing.T) {
+	for issuer, ok := range map[string]bool{
+		"":                               true,
+		"https://idp.example.com":        true,
+		"https://idp.example.com/tenant": true,
+		"http://127.0.0.1:9000":          true,
+		"idp.example.com":                false,
+		"ftp://idp.example.com":          false,
+		"https://":                       false,
+		"https://idp.example.com?x=1":    false,
+		"https://idp.example.com#x":      false,
+		"https://u:p@idp.example.com":    false,
+		" https://idp.example.com":       false,
+		"https://idp.example.com/t ":     false,
+		"https://idp.example.com/a\tb":   false,
+	} {
+		b := connectBroker()
+		b.Issuer = issuer
+		err := b.Validate()
+		if ok {
+			assert.NoError(t, err, issuer)
+			continue
+		}
+		if assert.Error(t, err, issuer) {
+			assert.Contains(t, err.Error(), "auth_broker.issuer")
+			assert.NotContains(t, err.Error(), "u:p")
+		}
+	}
+}

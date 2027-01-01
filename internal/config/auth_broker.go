@@ -2,7 +2,12 @@
 
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"net/url"
+	"strings"
+	"unicode"
+)
 
 // Auth-broker modes (spec 074, FR-001/FR-003).
 //
@@ -32,6 +37,9 @@ type AuthBrokerConfig struct {
 	// redirected to for consent. Required for the oauth_connect mode (Path B,
 	// spec 074 FR-011).
 	AuthorizationEndpoint string `json:"authorization_endpoint,omitempty" mapstructure:"authorization_endpoint"`
+	// Issuer is the upstream AS issuer identifier (Spec 135 US7). When set, an
+	// iss parameter in the connect callback must equal it exactly (RFC 9207).
+	Issuer string `json:"issuer,omitempty" mapstructure:"issuer"`
 	// Resource is the RFC 8707 audience the resulting token is scoped to.
 	Resource string `json:"resource,omitempty" mapstructure:"resource"`
 	// Scopes requested for the upstream credential.
@@ -76,6 +84,15 @@ func (a *AuthBrokerConfig) Validate() error {
 	// to redirect the user to for consent.
 	if a.AuthorizationEndpoint == "" {
 		return fmt.Errorf("auth_broker.authorization_endpoint is required for mode %q", AuthBrokerModeOAuthConnect)
+	}
+	if a.Issuer != "" {
+		// The value is compared with iss as an exact string, so one that no
+		// server can send would refuse every login (RFC 8414 §2).
+		u, err := url.Parse(a.Issuer)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
+			u.User != nil || strings.ContainsAny(a.Issuer, "?#") || strings.ContainsFunc(a.Issuer, unicode.IsSpace) {
+			return fmt.Errorf("auth_broker.issuer must be an http(s) URL without credentials, query, fragment or spaces")
+		}
 	}
 	return nil
 }
