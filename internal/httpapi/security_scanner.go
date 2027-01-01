@@ -446,13 +446,15 @@ func (s *Server) handleSecurityApprove(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if len(req.ApproveTitles) > 0 {
+	if req.ApproveTitles != nil {
 		// The same strictness as tools/approve: a repeated field is
 		// ambiguous, and a title is approved only on a bound request.
 		if key, dup, err := jsonDuplicateKey(body); err != nil || dup {
 			s.writeError(w, r, http.StatusBadRequest, fmt.Sprintf("Invalid request body: duplicate or malformed field %q", key))
 			return
 		}
+	}
+	if len(req.ApproveTitles) > 0 {
 		if req.ExpectedHashes == nil {
 			s.writeError(w, r, http.StatusBadRequest, "approve_titles requires expected_hashes: only a review-bound approval can approve titles")
 			return

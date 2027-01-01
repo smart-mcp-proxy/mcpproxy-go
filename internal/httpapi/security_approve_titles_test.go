@@ -38,6 +38,7 @@ func TestSecurityApprove_TitleIntentBadRequests(t *testing.T) {
 		"empty entry":          `{"expected_hashes":{"a":"x"},"approve_titles":[""]}`,
 		"null entry":           `{"expected_hashes":{"a":"x"},"approve_titles":[null]}`,
 		"repeated field":       `{"expected_hashes":{"a":"x"},"expected_hashes":{},"approve_titles":["a"]}`,
+		"repeated intent":      `{"expected_hashes":{"a":"x"},"approve_titles":["a"],"approve_titles":[]}`,
 		"negative incarnation": `{"expected_hashes":{"a":"x"},"expected_incarnation":-1,"approve_titles":["a"]}`,
 	} {
 		t.Run(name, func(t *testing.T) {

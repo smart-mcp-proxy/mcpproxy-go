@@ -507,8 +507,15 @@ func reviewServerApprovalTitles(server string, state reviewServerStateResult, bl
 		if blocked[t.Name] || t.Disabled || t.ConfigDenied {
 			continue
 		}
+		if t.ApprovalStatus == "changed" {
+			// A server approval leaves a changed tool held, title included.
+			if t.TitlePending {
+				fmt.Fprintf(os.Stderr, "Note: tool %q changed and stays held after this approval, so its title is not approved either.\n", cliSafeText(t.Name))
+			}
+			continue
+		}
 		if t.TitlePending && !t.TitleApprovable {
-			return nil, fmt.Errorf("the title of tool %q cannot be approved together with server '%s' now; leave the tool out with --except, or approve the server without --approve-titles", cliSafeText(t.Name), server)
+			return nil, fmt.Errorf("the title of tool %q cannot be approved together with server '%s' now; approve the server without --approve-titles, or block the tool with --except", cliSafeText(t.Name), server)
 		}
 		allowed = append(allowed, t)
 	}

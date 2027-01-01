@@ -109,6 +109,21 @@ func TestReviewApproveTitles_QuarantinedServerRefusesUnapprovable(t *testing.T) 
 	assert.Empty(t, d.posts(), "nothing is written")
 }
 
+// A changed tool stays held after a server approval, so its pending title is
+// left out and does not stop the approval of the others.
+func TestReviewApproveTitles_QuarantinedServerSkipsChanged(t *testing.T) {
+	d := quarantinedTitleDaemon(t)
+	d.reviews["q"] = strings.Replace(quarantinedTitleReview,
+		`"name":"b","tier":"write","approval_status":"pending","current_hash":"rv3-b","title_pending":true,"title_approvable_with_server":true`,
+		`"name":"b","tier":"write","approval_status":"changed","current_hash":"rv3-b","title_pending":true`, 1)
+	require.Contains(t, d.reviews["q"], `"changed"`)
+	_, err := runReviewApprove(t, "table", nil, "q", "--all", "--approve-titles", "--yes")
+	require.NoError(t, err)
+	body := lastBody(t, d)
+	assert.Equal(t, []any{"a"}, body["approve_titles"])
+	assert.NotContains(t, body, "block", "the changed tool is not blocked either")
+}
+
 func TestReviewApproveTitles_QuarantinedFromReview(t *testing.T) {
 	d := quarantinedTitleDaemon(t)
 	file := filepath.Join(t.TempDir(), "r.json")
