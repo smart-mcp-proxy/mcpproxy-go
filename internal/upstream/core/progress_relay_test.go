@@ -44,7 +44,7 @@ func progressUpstream(seen *[]any, mu *sync.Mutex, notes <-chan mcp.JSONRPCNotif
 			for deadline := time.Now().Add(5 * time.Second); len(notes) < i && time.Now().Before(deadline); {
 				time.Sleep(5 * time.Millisecond)
 			}
-			time.Sleep(progressrelay.MinInterval + 50*time.Millisecond)
+			time.Sleep(2 * progressrelay.MinInterval)
 		}
 		return mcp.NewToolResultText("done"), nil
 	})
@@ -66,7 +66,7 @@ func TestProgressRelay_StreamableHTTPUpstream(t *testing.T) {
 	cfg := &config.ServerConfig{Name: "progress-http", Protocol: "streamable-http", URL: srv.URL, Enabled: true}
 	c, err := NewClient("progress-http", cfg, zap.NewNop(), nil, nil, nil, secret.NewResolver())
 	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	require.NoError(t, c.Connect(ctx))
 	t.Cleanup(func() { _ = c.Disconnect() })

@@ -46,7 +46,7 @@ func (fx *progressFixture) awaitArrival(msg string) {
 			break
 		}
 	}
-	time.Sleep(progressrelay.MinInterval + 50*time.Millisecond)
+	time.Sleep(2 * progressrelay.MinInterval)
 }
 
 func newProgressUpstream(t *testing.T) *progressFixture {
