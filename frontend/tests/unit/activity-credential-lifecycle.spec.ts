@@ -22,6 +22,15 @@ describe('credential lifecycle activity', () => {
     expect(credentialLifecycleLinks(issueClient)).toEqual({ identity: { path: '/clients', query: { client: 'delegated-worker' } }, profile: 'daily-research' })
     expect(credentialLifecycleLinks(revokeToken).identity).toEqual({ path: '/clients', query: { tab: 'tokens', token: 'research-task-42' } })
   })
+  it('a permanent delete reads as prose and does not link an identity that is gone', () => {
+    const del = { ...revokeToken, change: 'credential_delete' }
+    expect(profileChangeLabel(del)).toBe('Deleted token')
+    expect(credentialLifecycleSummary(del)).toBe('Deleted token research-task-42 → daily-research (via MCP · api_key)')
+    expect(credentialLifecycleLinks(del)).toEqual({ profile: 'daily-research' })
+    const client = { ...issueClient, change: 'credential_delete' }
+    expect(profileChangeLabel(client)).toBe('Deleted client credential')
+    expect(credentialLifecycleLinks(client)).toEqual({ profile: 'daily-research' })
+  })
   it('never renders a secret-looking value from metadata it does not read', () => {
     const withExtra = { ...issueClient, diff: { ...issueClient.diff, token_prefix: 'mcp_cli_ab12' } }
     expect(credentialLifecycleSummary(withExtra)).not.toContain('mcp_cli_')

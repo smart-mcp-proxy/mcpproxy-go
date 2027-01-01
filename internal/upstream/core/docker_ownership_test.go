@@ -153,6 +153,7 @@ if [ "$1" = run ] && [ -s "$RUNCID" ]; then
     printf '%%s' "$written" > "$cidf"
     trap 'printf "TERM\n" >> "$LOG"; exit 143' TERM
   fi
+  printf 'ready\n' >> "$RUNCID.ready"
   sleep 60 &
   wait $!
   exit 0

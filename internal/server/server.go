@@ -693,6 +693,9 @@ func (s *Server) mcpRequestMiddlewares(next http.Handler) http.Handler {
 	// GH #1968: no log level stored for a session id this proxy never issued.
 	next = unlessOwnGuard(func(h http.Handler) http.Handler { return setLevelSessionGuard(s.knownMCPSession, h) }, next)
 	next = directRequestKindMiddleware(next)
+	// Spec 137 FR-017a: a list answered without a title the registration
+	// carries is followed to the end of its request.
+	next = s.mcpProxy.titleListingMiddleware(next)
 	// Spec 124 FR-003: the run name header, for MCP over HTTP.
 	next = runNameMiddleware(next)
 	// Spec 058 US3 (R1): drop a modern client's separately posted
@@ -4210,7 +4213,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	remoteStreamable := server.NewStreamableHTTPServer(s.remoteMCPServer,
 		clientFacingStreamableOptions(s.liveConfig)...)
 	s.remoteStreamable = remoteStreamable
-	s.remoteMCPHandler = s.streamingNoDeadline(tagMCP(loggingHandler(clientFacingEraGuard(s.idleSessions.guard(remoteStreamable, remoteStreamable, s.remoteRuntimeState().unbindSession)))))
+	s.remoteMCPHandler = s.streamingNoDeadline(tagMCP(s.mcpProxy.titleListingMiddleware(loggingHandler(clientFacingEraGuard(s.idleSessions.guard(remoteStreamable, remoteStreamable, s.remoteRuntimeState().unbindSession))))))
 	s.registerOAuthLoginRoutes(routes, mcpHandler, rootHandler, oauthMCPHandler)
 	s.logger.Info("Registered Web UI endpoints", zap.Strings("ui_endpoints", []string{"/ui/", "/"}))
 

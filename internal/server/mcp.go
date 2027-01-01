@@ -378,6 +378,10 @@ type MCPProxyServer struct {
 	directUnlisted      bool
 	directClosed        bool
 
+	// titleDivergence records tools/list answers that dropped a title the
+	// registered tools carry (title_divergence.go).
+	titleDivergence titleDivergences
+
 	// directRebuildPause, when non-nil, is invoked BETWEEN SetTools and the
 	// catalog publish. Nil in production; the only writer is a test.
 	//
@@ -1093,6 +1097,9 @@ func NewMCPProxyServer(
 
 // Close gracefully shuts down the MCP proxy server and releases resources
 func (p *MCPProxyServer) Close() error {
+	// Closed first: the next call takes the rebuild lock, so a scheduled
+	// rebuild either finished by then or finds itself closed.
+	p.titleDivergence.close()
 	p.stopDirectRebuildRetry()
 	if p.profileNotifier != nil {
 		p.profileNotifier.close()
