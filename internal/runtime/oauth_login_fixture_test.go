@@ -179,7 +179,7 @@ func (fx *oauthFx) loginNew(client, profileName string) (reg string, res TokenRe
 	redirect, err := fx.svc.Approve(fx.ctx(), id, ApprovalChoice{Client: ClientChoice{ID: client}, Profile: oauthStrp(profileName)})
 	require.NoError(fx.t, err)
 	var terr *TokenError
-	res, terr = fx.svc.Exchange(fx.tokenInput(reg, oauthCodeOf(fx.t, redirect)))
+	res, terr = fx.svc.Exchange(context.Background(), fx.tokenInput(reg, oauthCodeOf(fx.t, redirect)))
 	require.Nil(fx.t, terr)
 	return reg, res
 }

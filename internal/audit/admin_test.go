@@ -989,6 +989,31 @@ func TestLoginTarget(t *testing.T) {
 	}
 }
 
+func TestIssuedLoginTarget(t *testing.T) {
+	in := tokenRotateInput()
+	in.Action, in.Changes = audit.ActionLoginIssue, nil
+	in.Target = audit.IssuedLoginTarget("grant-1", "req1", "dev-laptop", "cli_7q2m9x4kab", true)
+	_, obj := mustAdmin(t, in)
+	if tgt := obj["target"].(map[string]interface{}); len(tgt) != 5 || tgt["grant_id"] != "grant-1" ||
+		tgt["authorization_id"] != "req1" || tgt["client_id"] != "dev-laptop" {
+		t.Fatalf("issued login target: %v", tgt)
+	}
+	for name, bad := range map[string]audit.AdminTarget{
+		"no authorization": audit.LoginTarget("grant-1", "dev-laptop", "cli_7q2m9x4kab", true),
+		"no grant":         audit.AuthorizationTarget("req1", "dev-laptop", "cli_7q2m9x4kab", true),
+		"no client":        audit.IssuedLoginTarget("grant-1", "req1", "", "", true),
+	} {
+		in.Target = bad
+		if _, err := audit.NewAdminAction(in); err == nil {
+			t.Fatalf("%s must be rejected", name)
+		}
+	}
+	in.Action, in.Target = audit.ActionLoginRevoke, audit.IssuedLoginTarget("grant-1", "req1", "dev-laptop", "cli_7q2m9x4kab", true)
+	if _, err := audit.NewAdminAction(in); err == nil {
+		t.Fatal("only login.issue names both ids")
+	}
+}
+
 func TestAuthorizationTarget(t *testing.T) {
 	in := tokenRotateInput()
 	in.Changes = nil

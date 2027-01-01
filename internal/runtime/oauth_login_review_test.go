@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -33,7 +34,7 @@ func TestRevokeClient_AlreadyRevokedKeyStillCancelsApprovedRequests(t *testing.T
 	r, err := fx.creds.Revoke(fx.ctx(), fx.actor(), CredentialRef{Client: "codex"}, false)
 	require.NoError(t, err)
 	assert.False(t, r.Changed, "nothing live: the revoke itself is a no-op")
-	_, terr := fx.svc.Exchange(fx.tokenInput(reg, oauthCodeOf(t, redirect)))
+	_, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, oauthCodeOf(t, redirect)))
 	requireInvalidGrant(t, terr)
 	assert.Empty(t, fx.grants())
 }
@@ -47,7 +48,7 @@ func TestForgetClient_WithNothingStoredStillCancelsApprovedRequests(t *testing.T
 	_, err := fx.clients.Forget(fx.ctx(), fx.actor(), "cursor", false)
 	var nc *NoClientCredentialError
 	require.True(t, errors.As(err, &nc), "the returned error is unchanged")
-	_, terr := fx.svc.Exchange(fx.tokenInput(reg, code))
+	_, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, code))
 	requireInvalidGrant(t, terr)
 	_, err = fx.svc.Approve(fx.ctx(), pending, ApprovalChoice{Profile: oauthStrp("ro")})
 	assert.ErrorIs(t, err, ErrOAuthRequestNotFound)
@@ -70,7 +71,7 @@ func TestRevokeClient_UnreadableGrantsRefuseInsteadOfSkipping(t *testing.T) {
 	rev, _ := fx.sm.ClientBindingRevision("codex")
 	redirect, err := fx.svc.Approve(fx.ctx(), id, ApprovalChoice{BindingRevision: rev})
 	require.NoError(t, err)
-	_, terr := fx.svc.Exchange(fx.tokenInput(reg, oauthCodeOf(t, redirect)))
+	_, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, oauthCodeOf(t, redirect)))
 	require.Nil(t, terr)
 	_, err = fx.clients.RevokeAPIKey(fx.ctx(), fx.actor(), "codex")
 	require.NoError(t, err)
@@ -97,7 +98,7 @@ func TestRevokeByTokenName_ClientWithLoginsCascades(t *testing.T) {
 	redirect, err := fx.svc.Approve(fx.ctx(), id, ApprovalChoice{BindingRevision: rev})
 	require.NoError(t, err)
 	code := oauthCodeOf(t, redirect)
-	_, terr := fx.svc.Exchange(fx.tokenInput(reg, code))
+	_, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, code))
 	require.Nil(t, terr)
 	pending := fx.approvedCode(fx.register(), "codex", ApprovalChoice{BindingRevision: rev})
 
@@ -108,7 +109,7 @@ func TestRevokeByTokenName_ClientWithLoginsCascades(t *testing.T) {
 	for _, g := range fx.grants() {
 		assert.True(t, g.Revoked, "the door cut a client off completely before, and still does")
 	}
-	_, terr = fx.svc.Exchange(fx.tokenInput(reg, pending))
+	_, terr = fx.svc.Exchange(context.Background(), fx.tokenInput(reg, pending))
 	requireInvalidGrant(t, terr)
 }
 
@@ -183,19 +184,19 @@ func TestExchange_ReplayOnAnotherOriginDoesNotRevokeTheLogin(t *testing.T) {
 	fx := newOAuthFx(t)
 	reg := fx.register()
 	code := fx.approvedCode(reg, "cursor", ApprovalChoice{Profile: oauthStrp("ro")})
-	_, terr := fx.svc.Exchange(fx.tokenInput(reg, code))
+	_, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, code))
 	require.Nil(t, terr)
 
 	in := fx.tokenInput(reg, code)
 	in.Origin = "http://localhost:8080"
-	_, terr = fx.svc.Exchange(in)
+	_, terr = fx.svc.Exchange(context.Background(), in)
 	requireInvalidGrant(t, terr)
 	gs := fx.grants()
 	require.Len(t, gs, 1)
 	assert.False(t, gs[0].Revoked, "a foreign-origin replay revokes nothing")
 	assert.Empty(t, fx.changeRows("replay_revoke"))
 	// The same-origin replay still does.
-	_, terr = fx.svc.Exchange(fx.tokenInput(reg, code))
+	_, terr = fx.svc.Exchange(context.Background(), fx.tokenInput(reg, code))
 	requireInvalidGrant(t, terr)
 	assert.True(t, fx.grants()[0].Revoked)
 }
@@ -207,7 +208,7 @@ func TestRefresh_DeadGrantAnswersInvalidGrantEvenWithAWrongResource(t *testing.T
 	reg, first := fx.loginNew("cursor", "ro")
 	gid := fx.grants()[0].GrantID
 	wrong := func(tok string) *TokenError {
-		_, terr := fx.svc.Refresh(TokenInput{Origin: oauthTestOrigin, RefreshToken: tok, ClientID: reg, Resource: oauthTestOrigin + "/mcp/oauth/other"})
+		_, terr := fx.svc.Refresh(context.Background(), TokenInput{Origin: oauthTestOrigin, RefreshToken: tok, ClientID: reg, Resource: oauthTestOrigin + "/mcp/oauth/other"})
 		return terr
 	}
 	live := wrong(first.RefreshToken)
@@ -226,7 +227,7 @@ func TestRefresh_DeadGrantAnswersInvalidGrantEvenWithAWrongResource(t *testing.T
 	fx2 := newOAuthFx(t)
 	reg2, first2 := fx2.loginNew("cursor", "ro")
 	fx2.clock.Advance(OAuthRefreshTokenTTL + time.Hour)
-	_, expired := fx2.svc.Refresh(TokenInput{Origin: oauthTestOrigin, RefreshToken: first2.RefreshToken, ClientID: reg2, Resource: oauthTestOrigin + "/mcp/oauth/other"})
+	_, expired := fx2.svc.Refresh(context.Background(), TokenInput{Origin: oauthTestOrigin, RefreshToken: first2.RefreshToken, ClientID: reg2, Resource: oauthTestOrigin + "/mcp/oauth/other"})
 
 	for name, e := range map[string]*TokenError{"unknown": unknown, "revoked": revoked, "expired": expired} {
 		require.NotNil(t, e, name)
@@ -245,7 +246,7 @@ func TestResource_SlashFormIsCanonicalisedEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	in := fx.tokenInput(reg, oauthCodeOf(t, redirect))
 	in.Resource = oauthTestOrigin + "/mcp/oauth/cursor/" // the form the client sent
-	res, terr := fx.svc.Exchange(in)
+	res, terr := fx.svc.Exchange(context.Background(), in)
 	require.Nil(t, terr)
 	assert.Equal(t, oauthTestOrigin+"/mcp/oauth/cursor", fx.grants()[0].Resource, "stored canonical")
 
@@ -254,18 +255,18 @@ func TestResource_SlashFormIsCanonicalisedEndToEnd(t *testing.T) {
 		_, _, aerr := fx.svc.Authenticate(res.AccessToken, oauthTestOrigin, p, now)
 		assert.NoError(t, aerr, p)
 	}
-	_, terr = fx.svc.Refresh(TokenInput{Origin: oauthTestOrigin, RefreshToken: res.RefreshToken, ClientID: reg, Resource: oauthTestOrigin + "/mcp/oauth/cursor/"})
+	_, terr = fx.svc.Refresh(context.Background(), TokenInput{Origin: oauthTestOrigin, RefreshToken: res.RefreshToken, ClientID: reg, Resource: oauthTestOrigin + "/mcp/oauth/cursor/"})
 	require.Nil(t, terr, "the slash form the client sent still refreshes")
 }
 
 func TestResource_RefreshAcceptsEitherFormAndGenericAddress(t *testing.T) {
 	fx := newOAuthFx(t)
 	reg, res := fx.loginNew("cursor", "ro")
-	r1, terr := fx.svc.Refresh(TokenInput{Origin: oauthTestOrigin, RefreshToken: res.RefreshToken, ClientID: reg, Resource: oauthTestOrigin + "/mcp/oauth/cursor/"})
+	r1, terr := fx.svc.Refresh(context.Background(), TokenInput{Origin: oauthTestOrigin, RefreshToken: res.RefreshToken, ClientID: reg, Resource: oauthTestOrigin + "/mcp/oauth/cursor/"})
 	require.Nil(t, terr)
-	_, terr = fx.svc.Refresh(TokenInput{Origin: oauthTestOrigin, RefreshToken: r1.RefreshToken, ClientID: reg, Resource: oauthTestOrigin + "/mcp/oauth/cursor"})
+	_, terr = fx.svc.Refresh(context.Background(), TokenInput{Origin: oauthTestOrigin, RefreshToken: r1.RefreshToken, ClientID: reg, Resource: oauthTestOrigin + "/mcp/oauth/cursor"})
 	require.Nil(t, terr)
-	_, terr = fx.svc.Refresh(TokenInput{Origin: oauthTestOrigin, RefreshToken: "x", ClientID: reg, Resource: oauthTestOrigin + "/mcp/oauth/codex/"})
+	_, terr = fx.svc.Refresh(context.Background(), TokenInput{Origin: oauthTestOrigin, RefreshToken: "x", ClientID: reg, Resource: oauthTestOrigin + "/mcp/oauth/codex/"})
 	require.NotNil(t, terr)
 
 	// the generic address, with and without the slash
@@ -274,7 +275,7 @@ func TestResource_RefreshAcceptsEitherFormAndGenericAddress(t *testing.T) {
 	require.Nil(t, aerr)
 	redirect, err := fx.svc.Approve(fx.ctx(), id, ApprovalChoice{Client: ClientChoice{New: &NewClientChoice{ID: "acme"}}, Profile: oauthStrp("ro")})
 	require.NoError(t, err)
-	res2, terr := fx.svc.Exchange(fx.tokenInput(reg2, oauthCodeOf(t, redirect)))
+	res2, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg2, oauthCodeOf(t, redirect)))
 	require.Nil(t, terr)
 	_, _, aerr2 := fx.svc.Authenticate(res2.AccessToken, oauthTestOrigin, "/mcp/oauth", fx.clock.Now())
 	assert.NoError(t, aerr2)
@@ -289,7 +290,7 @@ func TestExchange_NewClientProfileGoneAtExchange(t *testing.T) {
 	reg := fx.register()
 	code := fx.approvedCode(reg, "cursor", ApprovalChoice{Profile: oauthStrp("ro")})
 	fx.cfg.Profiles = fx.cfg.Profiles[1:] // "ro" deleted
-	_, terr := fx.svc.Exchange(fx.tokenInput(reg, code))
+	_, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, code))
 	requireInvalidGrant(t, terr)
 	fx.nothingStored()
 	rows := fx.changeRows("deny")
@@ -346,7 +347,7 @@ func TestIssueClientMCP_RefusesAClientThatHasBrowserLogins(t *testing.T) {
 	fx := newOAuthFx(t)
 	reg := fx.register()
 	code := fx.approvedCode(reg, "", ApprovalChoice{Client: ClientChoice{New: &NewClientChoice{ID: "acme"}}, Profile: oauthStrp("ro")})
-	_, terr := fx.svc.Exchange(fx.tokenInput(reg, code))
+	_, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, code))
 	require.Nil(t, terr)
 
 	_, err := fx.creds.IssueClient(fx.ctx(), fx.actor(), IssueClientRequest{
@@ -369,7 +370,7 @@ func TestCredentialsList_ActiveFilterDoesNotFabricateAnOAuthOnlyRow(t *testing.T
 	rev, _ := fx.sm.ClientBindingRevision("codex")
 	redirect, err := fx.svc.Approve(fx.ctx(), id, ApprovalChoice{BindingRevision: rev})
 	require.NoError(t, err)
-	_, terr := fx.svc.Exchange(fx.tokenInput(reg, oauthCodeOf(t, redirect)))
+	_, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, oauthCodeOf(t, redirect)))
 	require.Nil(t, terr)
 	_, err = fx.clients.RevokeAPIKey(fx.ctx(), fx.actor(), "codex")
 	require.NoError(t, err)

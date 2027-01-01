@@ -47,8 +47,9 @@ func TestRegistryAddCLIE2E(t *testing.T) {
 
 	// Config with a custom (default-protocol) registry pointing at the mock.
 	configPath := filepath.Join(tmpDir, "mcp_config.json")
+	listenAddr := freeLoopbackAddr(t)
 	cfg := `{
-		"listen": "127.0.0.1:18085",
+		"listen": "` + listenAddr + `",
 		"data_dir": ` + jsonPath(t, tmpDir) + `,
 		"enable_socket": true,
 		"check_server_repo": false,
@@ -75,7 +76,7 @@ func TestRegistryAddCLIE2E(t *testing.T) {
 	require.NoError(t, daemonCmd.Start())
 	defer func() { _ = daemonCmd.Process.Kill() }()
 
-	require.NoError(t, waitForServerReady("127.0.0.1:18085", tmpDir, 20*time.Second), "Daemon failed to become ready")
+	require.NoError(t, waitForServerReady(listenAddr, tmpDir, 20*time.Second), "Daemon failed to become ready")
 
 	run := func(args ...string) (string, error) {
 		full := append([]string{}, args...)
@@ -135,8 +136,9 @@ func TestRegistryAddCLIMissingInputE2E(t *testing.T) {
 	require.NoError(t, err, "Failed to build mcpproxy: %s", string(out))
 
 	configPath := filepath.Join(tmpDir, "mcp_config.json")
+	listenAddr := freeLoopbackAddr(t)
 	cfg := `{
-		"listen": "127.0.0.1:18086",
+		"listen": "` + listenAddr + `",
 		"data_dir": ` + jsonPath(t, tmpDir) + `,
 		"enable_socket": true,
 		"check_server_repo": false,
@@ -155,7 +157,7 @@ func TestRegistryAddCLIMissingInputE2E(t *testing.T) {
 	require.NoError(t, daemonCmd.Start())
 	defer func() { _ = daemonCmd.Process.Kill() }()
 
-	require.NoError(t, waitForServerReady("127.0.0.1:18086", tmpDir, 20*time.Second), "Daemon failed to become ready")
+	require.NoError(t, waitForServerReady(listenAddr, tmpDir, 20*time.Second), "Daemon failed to become ready")
 
 	// add without the required input → refused, names GITHUB_TOKEN.
 	c := exec.Command(mcpproxyBin, "registry", "add", "mocktest", "gh-mcp", "--config", configPath)

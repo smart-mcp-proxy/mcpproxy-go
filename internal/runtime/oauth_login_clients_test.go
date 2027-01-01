@@ -238,7 +238,7 @@ func TestMintingAnAPIKeyForAnOAuthOnlyClientKeepsOneBinding(t *testing.T) {
 	fx := newOAuthFx(t)
 	reg := fx.register()
 	code := fx.approvedCode(reg, "", ApprovalChoice{Client: ClientChoice{New: &NewClientChoice{ID: "acme"}}, Profile: oauthStrp("ro")})
-	_, terr := fx.svc.Exchange(fx.tokenInput(reg, code))
+	_, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, code))
 	require.Nil(t, terr)
 
 	_, secret, err := fx.clients.Add(fx.ctx(), fx.actor(), AddRequest{ID: "acme", Profile: "rw"})
@@ -279,7 +279,7 @@ func TestRevokeClient_RevokesTheKeyAndEveryLoginAndKeepsThemForDisplay(t *testin
 	rev, _ := fx.sm.ClientBindingRevision("codex")
 	redirect, err := fx.svc.Approve(fx.ctx(), id, ApprovalChoice{BindingRevision: rev})
 	require.NoError(t, err)
-	res, terr := fx.svc.Exchange(fx.tokenInput(reg, oauthCodeOf(t, redirect)))
+	res, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, oauthCodeOf(t, redirect)))
 	require.Nil(t, terr)
 
 	r, err := fx.creds.Revoke(fx.ctx(), fx.actor(), CredentialRef{Client: "codex"}, false)
@@ -302,7 +302,7 @@ func TestRevokeClient_RevokesTheKeyAndEveryLoginAndKeepsThemForDisplay(t *testin
 	revZ, _ := fx.sm.ClientBindingRevision("zed")
 	redirectZ, err := fx.svc.Approve(fx.ctx(), idZ, ApprovalChoice{BindingRevision: revZ})
 	require.NoError(t, err)
-	_, terr = fx.svc.Exchange(fx.tokenInput(regZ, oauthCodeOf(t, redirectZ)))
+	_, terr = fx.svc.Exchange(context.Background(), fx.tokenInput(regZ, oauthCodeOf(t, redirectZ)))
 	require.Nil(t, terr)
 	_, err = fx.clients.RevokeAPIKey(fx.ctx(), fx.actor(), "zed")
 	require.NoError(t, err)
@@ -337,7 +337,7 @@ func TestRevokeAPIKey_LeavesTheLoginsAndTheBinding(t *testing.T) {
 	rev, _ := fx.sm.ClientBindingRevision("codex")
 	redirect, err := fx.svc.Approve(fx.ctx(), id, ApprovalChoice{BindingRevision: rev})
 	require.NoError(t, err)
-	res, terr := fx.svc.Exchange(fx.tokenInput(reg, oauthCodeOf(t, redirect)))
+	res, terr := fx.svc.Exchange(context.Background(), fx.tokenInput(reg, oauthCodeOf(t, redirect)))
 	require.Nil(t, terr)
 
 	v, err := fx.clients.RevokeAPIKey(fx.ctx(), fx.actor(), "codex")
@@ -507,7 +507,7 @@ func TestCommit_TurningTheSwitchOffCancelsSignInRequests(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, terr := svc.Exchange(TokenInput{Origin: oauthTestOrigin, Code: code, RedirectURI: oauthTestRedirect, ClientID: regID, CodeVerifier: oauthTestVerifier})
+	_, terr := svc.Exchange(context.Background(), TokenInput{Origin: oauthTestOrigin, Code: code, RedirectURI: oauthTestRedirect, ClientID: regID, CodeVerifier: oauthTestVerifier})
 	requireInvalidGrant(t, terr)
 	_, err = svc.Approve(context.Background(), pendingID, ApprovalChoice{Client: ClientChoice{ID: "x"}})
 	assert.ErrorIs(t, err, ErrOAuthRequestNotFound)

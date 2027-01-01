@@ -1737,12 +1737,12 @@ PR: #2128 #2135 #2141
 | MCP protocol upgrade to 2026-07-28 revision | In progress | P1 | 44/81 (54%) | [058-mcp-2026-upgrade](./specs/058-mcp-2026-upgrade/) |  |
 | Spec 108 profiles v3: scoped profiles, client binding, scope-aware observability | In progress | P1 | 194/195 (99%) | [108-profiles-v3](./specs/108-profiles-v3/) |  |
 | Spec 109 navigation, scope filters and cross-surface UX consistency | In progress | P1 | 257/258 (100%) | [109-ux-navigation-consistency](./specs/109-ux-navigation-consistency/) |  |
-| Spec 133 admin_action audit events: who changed the rules, on the JSONL audit line | In progress | P1 | 27/66 (41%) | [133-admin-action-audit](./specs/133-admin-action-audit/) |  |
+| Spec 133 admin_action audit events: who changed the rules, on the JSONL audit line | In progress | P1 | 27/67 (40%) | [133-admin-action-audit](./specs/133-admin-action-audit/) |  |
 | Spec 135 OAuth client hardening: issuer checks on upstream sign-in (mix-up defence) | In progress | P1 | 21/39 (54%) | [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) |  |
 | Planning/docs truth automation | In progress | P2 | — |  |  |
 | Spec 137 preserve the new tool listing fields (titles, icons, output schema) with review and withholding | In progress | P2 | — | [137-tool-listing-fields](./specs/137-tool-listing-fields/) |  |
 | Discovery-quality eval harness (Spec 065 second half) | In progress | P3 | — | [065-evaluation-foundation](./specs/065-evaluation-foundation/) |  |
-| Spec 139 upstream resources on /mcp | In progress |  | 28/31 (90%) | [139-upstream-resources](./specs/139-upstream-resources/) |  |
+| Spec 139 upstream resources on /mcp | In progress |  | 30/31 (97%) | [139-upstream-resources](./specs/139-upstream-resources/) |  |
 | Spec 138 long-running tool calls through MCP tasks | In progress |  | 9/32 (28%) | [138-tasks-extension](./specs/138-tasks-extension/) |  |
 | Spec 126 day-two activation (E3) | In progress |  | — |  | #1712 |
 | Spec 114 typed pending-call outcome + call correlation for long-running stdio tool calls | In review | P2 | — |  | #1536 |
@@ -1951,13 +1951,13 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [130-skills-review-ux](./specs/130-skills-review-ux/) | `shipped` | 9/9 (100%) |
 | [131-skills-card-ux](./specs/131-skills-card-ux/) | `shipped` | 7/7 (100%) |
 | [132-client-oauth-login](./specs/132-client-oauth-login/) | `in-flight` | 65/72 (90%) |
-| [133-admin-action-audit](./specs/133-admin-action-audit/) | `in-flight` | 27/66 (41%) |
+| [133-admin-action-audit](./specs/133-admin-action-audit/) | `in-flight` | 27/67 (40%) |
 | [134-webui-simplify](./specs/134-webui-simplify/) | — | — |
 | [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) | `in-flight` | 21/39 (54%) |
 | [136-tool-labels](./specs/136-tool-labels/) | — | — |
 | [137-tool-listing-fields](./specs/137-tool-listing-fields/) | — | — |
 | [138-tasks-extension](./specs/138-tasks-extension/) | `in-flight` | 9/32 (28%) |
-| [139-upstream-resources](./specs/139-upstream-resources/) | `in-flight` | 28/31 (90%) |
+| [139-upstream-resources](./specs/139-upstream-resources/) | `shipped` | 30/31 (97%) |
 | [140-delegated-review](./specs/140-delegated-review/) | — | — |
 | [141-stdio-command](./specs/141-stdio-command/) | `in-flight` | 4/56 (7%) |
 | [145-remote-oauth-tunnel](./specs/145-remote-oauth-tunnel/) | — | — |

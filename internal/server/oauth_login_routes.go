@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"net/netip"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/httpapi"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/httpx"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 )
 
 // Spec 132: opt-in browser login for MCP clients. This file holds only the
@@ -103,7 +105,8 @@ func (s *Server) registerOAuthLoginRoutes(mux routeRegistrar, mcpHandler, rootHa
 	for _, p := range oauthLoginMCPPatterns {
 		mux.Handle(p, mcpGate)
 	}
-	rootGate := s.oauthLoginGate(rootHandler, s.oauthLoginPublicHandler())
+	tag := httpapi.TagRequestMeta(reqcontext.MountAPI, s.trustedProxiesProvider())
+	rootGate := s.oauthLoginGate(rootHandler, tag(s.oauthLoginPublicHandler()))
 	for _, p := range oauthLoginRootPatterns {
 		mux.Handle(p, rootGate)
 	}
