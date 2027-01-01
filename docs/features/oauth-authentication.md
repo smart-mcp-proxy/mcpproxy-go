@@ -262,6 +262,14 @@ provider that assumes `web` may refuse one. A provider that refuses the field
 gets no second registration without it; the sign-in fails with the provider's
 error.
 
+#### Redirects are not followed
+
+Requests that exchange a code, refresh a token or register a client are sent
+only to the endpoint itself. If it answers with a redirect, to any address,
+MCPProxy does not follow it and the request fails with that HTTP status
+(301, 302, 303, 307 or 308). This keeps the refresh token and client secret
+from being sent on to another address. There is no setting to turn it off.
+
 #### Reused client registrations
 
 When a server has no static `oauth.client_id`, MCPProxy registers a client with
@@ -713,6 +721,11 @@ CLI says so. To keep such a daemon from opening a browser for any login, start i
 1. Check token expiration in `auth status`
 2. Verify refresh token is stored
 3. Re-authenticate if needed
+
+If the error shows HTTP status 301, 302, 303, 307 or 308, the token endpoint
+has moved: MCPProxy [does not follow redirects](#redirects-are-not-followed)
+there. Ask the provider to publish the new address in its metadata, or set
+`oauth.token_endpoint` to it.
 
 ### Invalid Scope Errors
 
