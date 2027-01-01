@@ -108,6 +108,9 @@ func (r *autoRouter) newSurface(rung autoroute.Rung) *mcpserver.MCPServer {
 	opts = append(opts, r.p.completionOptions()...)
 	srv := mcpserver.NewMCPServer("mcpproxy-go", mcpServerVersion(), opts...)
 	watchClientRoots(srv, r.p.upstreamManager)
+	if rung != autoroute.RetrieveCompact {
+		r.p.titleDivergence.track(srv)
+	}
 	return srv
 }
 
