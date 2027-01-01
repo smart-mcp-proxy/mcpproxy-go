@@ -453,7 +453,7 @@ func (s *Service) SetIsolationMode(mode string) {
 		return
 	}
 	s.engine.isolationMode = mode
-	if mode == "sandbox" || mode == "none" {
+	if mode == "sandbox" || mode == "mxc" || mode == "none" {
 		s.logger.Info("Default isolation mode runs no Docker for scanner plugins; Docker-based deep "+
 			"scanners are skipped (per-server isolation.mode:docker overrides). The deterministic "+
 			"in-process baseline still runs and the baseline verdict is unaffected (Spec 077). "+

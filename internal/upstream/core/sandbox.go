@@ -24,9 +24,15 @@ import (
 // (Spec.BestEffort is set), which is logged from the child's stderr.
 func (c *Client) wrapWithSandbox(command string, args []string) (wrappedCommand string, wrappedArgs []string, extraEnv []string) {
 	if runtime.GOOS != "linux" {
-		c.logger.Warn("sandbox isolation requested but unsupported on this OS; running unconfined (none)",
+		fields := []zap.Field{
 			zap.String("server", c.config.Name),
-			zap.String("os", runtime.GOOS))
+			zap.String("os", runtime.GOOS),
+		}
+		if runtime.GOOS == "windows" {
+			fields = append(fields, zap.String("hint",
+				"set isolation.mode to \"mxc\" to use Microsoft's MXC sandbox. It is a separate choice, because MXC sends telemetry to Microsoft that cannot be turned off. See "+mxcDocs))
+		}
+		c.logger.Warn("sandbox isolation requested but unsupported on this OS; running unconfined (none)", fields...)
 		return command, args, nil
 	}
 

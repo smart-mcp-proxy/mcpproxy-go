@@ -1,0 +1,316 @@
+package sandbox
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/windows"
+)
+
+const (
+	mxcExecutable   = "wxc-exec.exe"
+	mxcBinDirEnv    = "MXC_BIN_DIR"
+	mxcProbeTimeout = 15 * time.Second
+)
+
+// WrapMXC returns the command that starts a server in MXC. It fails when MXC
+// cannot enforce every rule, and the caller must then not start the server.
+func WrapMXC(ctx context.Context, spec MXCSpec) (*MXCCommand, error) {
+	binary, err := findMXC()
+	if err != nil {
+		mxcReady.Store(false)
+		return nil, err
+	}
+	hidden, err := mxcHiddenPaths(spec.Hidden)
+	if err != nil {
+		return nil, err
+	}
+	folders, err := mxcFolders()
+	if err != nil {
+		return nil, err
+	}
+
+	// These checks come before the first start of wxc-exec.exe.
+	release := func() {}
+	started := false
+	defer func() {
+		if !started {
+			release()
+		}
+	}()
+	workingDir := ""
+	if spec.WorkingDir != "" {
+		var folder windows.Handle
+		if workingDir, folder, err = holdMXCWorkingDir(spec.WorkingDir); err != nil {
+			return nil, err
+		}
+		release = func() { _ = windows.CloseHandle(folder) }
+	}
+	home, err := realHome()
+	if err != nil {
+		return nil, err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("find the mcpproxy program: %w", err)
+	}
+	if self, err = realPath(self); err != nil {
+		return nil, err
+	}
+	if err := checkMXCPaths(workingDir, mxcPlaces{
+		home: home, folders: folders, hidden: hidden, programs: []string{binary, self},
+	}); err != nil {
+		return nil, err
+	}
+
+	err = probeMXC(ctx, binary)
+	mxcReady.Store(err == nil)
+	if err != nil {
+		return nil, err
+	}
+
+	own := filepath.Join(folders, mxcFolderName(spec.Name))
+	if err := os.MkdirAll(own, 0o700); err != nil {
+		return nil, fmt.Errorf("create the server's own folder: %w", err)
+	}
+	writable, cwd := []string{own}, own
+	if workingDir != "" {
+		writable, cwd = append(writable, workingDir), workingDir
+	}
+
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		return nil, fmt.Errorf("find the Windows system folder: %w", err)
+	}
+	commandLine := `"` + filepath.Join(system, "cmd.exe") + `" /d /s /c "` + spec.Command + `"`
+	env := mxcEnv(spec.Env, []string{
+		// MXC refuses a request without these two.
+		"SystemRoot=" + os.Getenv("SystemRoot"),
+		"LOCALAPPDATA=" + os.Getenv("LOCALAPPDATA"),
+		// The user's own caches stay read-only: programs outside the sandbox
+		// run what is in them.
+		"npm_config_cache=" + filepath.Join(own, "npm-cache"),
+		"UV_CACHE_DIR=" + filepath.Join(own, "uv-cache"),
+		"UV_TOOL_DIR=" + filepath.Join(own, "uv-tools"),
+	})
+	encoded, err := newMXCRequest(commandLine, cwd, env, writable, hidden, spec.Network).encode()
+	if err != nil {
+		return nil, err
+	}
+
+	started = true
+	return &MXCCommand{
+		Path: binary,
+		Args: []string{"--config-env"},
+		Env:  append(mxcLauncherEnv(), mxcConfigEnv+"="+encoded),
+		// Windows also looks for libraries in the current folder, so
+		// wxc-exec.exe must not start in a folder that the server can change.
+		Dir:     filepath.Dir(binary),
+		Release: release,
+	}, nil
+}
+
+// mxcLauncherEnv is the environment of wxc-exec.exe itself.
+func mxcLauncherEnv() []string {
+	var env []string
+	for _, name := range []string{"SystemRoot", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP"} {
+		if value := os.Getenv(name); value != "" {
+			env = append(env, name+"="+value)
+		}
+	}
+	return env
+}
+
+// findMXC returns wxc-exec.exe from MXC_BIN_DIR or else from PATH. LookPath
+// refuses a program in the current folder.
+func findMXC() (string, error) {
+	const install = "install MXC from https://github.com/microsoft/mxc/releases and set " + mxcBinDirEnv + " to its bin folder"
+	var path string
+	if dir := os.Getenv(mxcBinDirEnv); dir != "" {
+		if !filepath.IsAbs(dir) {
+			return "", fmt.Errorf("%s must be a full path, and it is %s", mxcBinDirEnv, dir)
+		}
+		path = filepath.Join(dir, mxcArch(), mxcExecutable)
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			return "", fmt.Errorf("%s does not exist; %s", path, install)
+		}
+	} else {
+		found, err := exec.LookPath(mxcExecutable)
+		if err != nil {
+			return "", fmt.Errorf("%s was not found; %s", mxcExecutable, install)
+		}
+		path = found
+	}
+	return path, requireRealPath(path)
+}
+
+// mxcArch names MXC's folder for this machine. The x64 mcpproxy also runs on
+// ARM64.
+func mxcArch() string {
+	const imageFileMachineARM64 = 0xaa64
+	var process, native uint16
+	if err := windows.IsWow64Process2(windows.CurrentProcess(), &process, &native); err == nil && native == imageFileMachineARM64 {
+		return "arm64"
+	}
+	return "x64"
+}
+
+func probeMXC(ctx context.Context, binary string) error {
+	ctx, cancel := context.WithTimeout(ctx, mxcProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "--probe")
+	cmd.Dir = filepath.Dir(binary)
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("%s --probe failed: %w", binary, err)
+	}
+	return checkMXCProbe(out)
+}
+
+// mxcFolders returns the parent of the servers' own folders. No server can
+// write to it, so a server cannot replace its folder with a link.
+func mxcFolders() (string, error) {
+	local, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("find the local app data folder: %w", err)
+	}
+	dir := filepath.Join(local, "mcpproxy", "mxc")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("create %s: %w", dir, err)
+	}
+	return realPath(dir)
+}
+
+var mxcUnsafeName = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
+
+// mxcFolderName adds a hash, so two servers never share a folder.
+func mxcFolderName(server string) string {
+	name := mxcUnsafeName.ReplaceAllString(server, "-")
+	if len(name) > 32 {
+		name = name[:32]
+	}
+	sum := sha256.Sum256([]byte(server))
+	return fmt.Sprintf("%s-%x", name, sum[:4])
+}
+
+func realHome() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("find the home folder: %w", err)
+	}
+	return realPath(home)
+}
+
+// mxcHiddenPaths returns each path and, when a link leads to it, its target.
+// MXC refuses a rule for a path without a parent folder, so a missing path
+// moves up to the first missing folder.
+func mxcHiddenPaths(paths []string) ([]string, error) {
+	home, err := realHome()
+	if err != nil {
+		return nil, err
+	}
+	var hidden []string
+	for _, path := range paths {
+		path, err := filepath.Abs(path)
+		if err != nil {
+			return nil, err
+		}
+		for parent := filepath.Dir(path); parent != path; parent = filepath.Dir(path) {
+			if _, err := os.Stat(parent); err == nil {
+				break
+			}
+			path = parent
+		}
+		target := path
+		if _, err := os.Stat(path); err == nil {
+			if target, err = realPath(path); err != nil {
+				return nil, err
+			}
+		}
+		if windowsPathWithin(home, target) {
+			return nil, fmt.Errorf("mcpproxy's settings are in %s, which holds your home folder, so the server cannot run without reading them; move them to a folder of their own", path)
+		}
+		hidden = append(hidden, path)
+		if !strings.EqualFold(target, path) {
+			hidden = append(hidden, target)
+		}
+	}
+	return hidden, nil
+}
+
+// holdMXCWorkingDir opens dir so that no other server can rename it, or a
+// folder above it, while this one starts. It refuses a path with links:
+// a server that can write to the folder above could point them elsewhere.
+func holdMXCWorkingDir(dir string) (string, windows.Handle, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", 0, err
+	}
+	name, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return "", 0, err
+	}
+	// No FILE_SHARE_DELETE, which is what blocks the rename.
+	folder, err := windows.CreateFile(name, windows.FILE_LIST_DIRECTORY,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return "", 0, fmt.Errorf("open working_dir %s: %w", dir, err)
+	}
+	if err := requireRealPath(dir); err != nil {
+		_ = windows.CloseHandle(folder)
+		return "", 0, err
+	}
+	return dir, folder, nil
+}
+
+// requireRealPath refuses a path that goes through a link, a short name or a
+// network share.
+func requireRealPath(path string) error {
+	target, err := realPath(path)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(target, filepath.Clean(path)) {
+		return fmt.Errorf("%s goes through a link or a short name; use the real path, %s", path, target)
+	}
+	return nil
+}
+
+// realPath returns the path that Windows opens for path. EvalSymlinks does not
+// follow every junction.
+func realPath(path string) (string, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return "", err
+	}
+	handle, err := windows.CreateFile(name, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return "", fmt.Errorf("open %s: %w", path, err)
+	}
+	defer func() { _ = windows.CloseHandle(handle) }()
+
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetFinalPathNameByHandle(handle, &buf[0], uint32(len(buf)), 0)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", path, err)
+	}
+	if int(n) >= len(buf) {
+		return "", errors.New("the path is too long: " + path)
+	}
+	target := windows.UTF16ToString(buf[:n])
+	if strings.HasPrefix(target, `\\?\UNC\`) {
+		return "", fmt.Errorf("%s is on a network share; MXC needs a local folder", path)
+	}
+	return strings.TrimPrefix(target, `\\?\`), nil
+}

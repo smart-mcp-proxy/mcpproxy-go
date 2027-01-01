@@ -57,6 +57,10 @@ const (
 	// but this host cannot enforce it (any non-Linux OS, or a Linux kernel
 	// without Landlock), so the child process runs unconfined.
 	IsolationSourceSandboxUnavailable = "sandbox-unavailable"
+	// IsolationSourceMXCNotReady: capability gate — mode is "mxc", and MXC has
+	// not started a server since mcpproxy started, or its last check failed. A
+	// server that MXC cannot protect is not started, so none runs unconfined.
+	IsolationSourceMXCNotReady = "mxc-not-ready"
 	// IsolationSourceUnsupportedMode: the configured mode is not one the spawn
 	// path implements, so nothing wraps the child process. Reachable from a
 	// hand-edited config file; the write surfaces reject unknown modes.
@@ -77,9 +81,9 @@ func ValidateIsolationModeOverride(mode *IsolationMode) error {
 		return nil
 	}
 	if !mode.IsValid() {
-		return fmt.Errorf("invalid isolation mode %q: must be one of: %s, %s, %s "+
+		return fmt.Errorf("invalid isolation mode %q: must be one of: %s, %s, %s, %s "+
 			"(values are case-sensitive; send an empty string to clear the override and inherit the global setting)",
-			*mode, IsolationModeDocker, IsolationModeSandbox, IsolationModeNone)
+			*mode, IsolationModeDocker, IsolationModeSandbox, IsolationModeMXC, IsolationModeNone)
 	}
 	return nil
 }
@@ -161,7 +165,8 @@ func ResolveIsolation(globalConfig *DockerIsolationConfig, serverConfig *ServerC
 		switch {
 		case serverConfig == nil || serverConfig.Command == "":
 			mode, source = IsolationModeNone, IsolationSourceNotStdio
-		case IsDockerCommand(serverConfig.Command):
+		// MXC keeps its mode for docker commands: the spawn path refuses them.
+		case mode != IsolationModeMXC && IsDockerCommand(serverConfig.Command):
 			mode, source = IsolationModeNone, IsolationSourceAlreadyDocker
 		}
 	}
@@ -243,6 +248,11 @@ func isolationDelivered(mode IsolationMode, source string) (isolated bool, refin
 	case IsolationModeSandbox:
 		if !sandboxEnforceable() {
 			return false, IsolationSourceSandboxUnavailable
+		}
+		return true, source
+	case IsolationModeMXC:
+		if !sandbox.MXCReady() {
+			return false, IsolationSourceMXCNotReady
 		}
 		return true, source
 	default:

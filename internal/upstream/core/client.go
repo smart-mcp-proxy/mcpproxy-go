@@ -98,6 +98,10 @@ type Client struct {
 	// Isolation manager for Docker isolation
 	isolationManager *IsolationManager
 
+	// mxcRelease ends the hold on the working_dir of a launcher server that
+	// starts in MXC. Set by buildLauncherCmd, called by connectWithLauncher.
+	mxcRelease func()
+
 	// Connection state protection
 	mu         sync.RWMutex
 	connected  bool

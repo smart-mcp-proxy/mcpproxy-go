@@ -1,0 +1,118 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+
+	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/sandbox"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwrap"
+)
+
+const mxcDocs = "https://docs.mcpproxy.app/features/sandbox-isolation/#windows-with-mxc"
+
+// usesMXC reports whether the user chose MXC for this server. It does not
+// depend on isolationManager, which is nil without a docker_isolation block.
+func (c *Client) usesMXC() bool {
+	var global *config.DockerIsolationConfig
+	if c.globalConfig != nil {
+		global = c.globalConfig.DockerIsolation
+	}
+	return config.ResolveIsolation(global, c.config).Mode == config.IsolationModeMXC
+}
+
+// wrapWithMXC returns the command that starts this server in MXC. Unlike
+// wrapWithSandbox it never falls back: on an error the server must not start.
+// listens is true for a server that mcpproxy reaches over a local port.
+func (c *Client) wrapWithMXC(ctx context.Context, env []string, listens bool) (*sandbox.MXCCommand, error) {
+	wrapped, err := c.mxcCommand(ctx, env, listens)
+	if err != nil {
+		return nil, fmt.Errorf("the server was not started, because isolation mode \"mxc\" cannot protect it: %w. See %s", err, mxcDocs)
+	}
+	c.logger.Info("MXC isolation enabled for server",
+		zap.String("server", c.config.Name),
+		zap.String("wxc_exec", wrapped.Path))
+	return wrapped, nil
+}
+
+func (c *Client) mxcCommand(ctx context.Context, env []string, listens bool) (*sandbox.MXCCommand, error) {
+	if isDockerRunCommand(c.config.Command, c.config.Args) {
+		return nil, errors.New("a docker command cannot run in MXC; set isolation.mode to \"none\" for this server, which already has its own container")
+	}
+	if c.globalConfig == nil {
+		return nil, errors.New("mcpproxy's own folders are not known")
+	}
+	network, err := mxcNetworkMode(c.globalConfig.DockerIsolation, c.config)
+	if err != nil {
+		return nil, err
+	}
+	if listens && network != sandbox.MXCNetworkHost {
+		return nil, errors.New("mcpproxy reaches this server over a local port; set isolation.network_mode to \"host\" for it")
+	}
+
+	hidden, err := mxcHidden(c.globalConfig)
+	if err != nil {
+		return nil, err
+	}
+	return sandbox.WrapMXC(ctx, sandbox.MXCSpec{
+		Name:       c.config.Name,
+		Command:    shellwrap.CmdString(c.config.Command, c.config.Args),
+		Env:        env,
+		WorkingDir: c.config.WorkingDir,
+		Hidden:     hidden,
+		Network:    network,
+	})
+}
+
+// mxcHidden returns mcpproxy's own folders, which hold its keys and logs.
+func mxcHidden(cfg *config.Config) ([]string, error) {
+	// http.log stays in the default folder when log_dir names another one.
+	logDir, err := logs.GetLogDir()
+	if err != nil {
+		return nil, err
+	}
+	hidden := []string{cfg.DataDir, filepath.Dir(cfg.ConfigFilePathForPolicy()), logDir}
+	if cfg.Logging != nil && cfg.Logging.LogDir != "" {
+		hidden = append(hidden, cfg.Logging.LogDir)
+	}
+	return hidden, nil
+}
+
+// mxcNetworkMode gives network_mode the meaning it has for a container: with
+// "bridge" a server reaches other machines, but not programs on this one.
+func mxcNetworkMode(global *config.DockerIsolationConfig, server *config.ServerConfig) (sandbox.MXCNetwork, error) {
+	mode := ""
+	if global != nil {
+		mode = global.NetworkMode
+	}
+	if server.Isolation != nil && server.Isolation.NetworkMode != "" {
+		mode = server.Isolation.NetworkMode
+	}
+	switch mode {
+	case "", "bridge":
+		return sandbox.MXCNetworkNoLoopback, nil
+	case "host":
+		return sandbox.MXCNetworkHost, nil
+	case "none":
+		return sandbox.MXCNetworkNone, nil
+	default:
+		return 0, fmt.Errorf("network_mode %q is not supported; use \"none\", \"bridge\" or \"host\"", mode)
+	}
+}
+
+// explainMXCFailure tells a failure of MXC from a failure of the server.
+func (c *Client) explainMXCFailure(err error) error {
+	lines := c.RecentStderrSnapshot()
+	if len(lines) == 0 {
+		return err
+	}
+	if message := sandbox.MXCStartError(lines[len(lines)-1]); message != "" {
+		return fmt.Errorf("MXC reported that it could not start the server (%s): %w", message, err)
+	}
+	return err
+}

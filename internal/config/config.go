@@ -1061,6 +1061,9 @@ type OAuthConfig struct {
 //   - "docker"  — run the server inside a Docker container (the original behavior).
 //   - "sandbox" — run under a native OS sandbox (Landlock LSM + rlimits on Linux;
 //     see MCP-34). No daemon required.
+//   - "mxc"     — run in Microsoft's MXC sandbox on Windows. Only this value starts
+//     MXC, because MXC sends telemetry that cannot be turned off. A server that
+//     MXC cannot protect is not started.
 //   - "none"    — no isolation; the server process runs directly on the host.
 //
 // The empty string means "unset": back-compat code falls back to the legacy
@@ -1072,6 +1075,8 @@ const (
 	IsolationModeDocker IsolationMode = "docker"
 	// IsolationModeSandbox runs the server under a native OS sandbox (Landlock/rlimits).
 	IsolationModeSandbox IsolationMode = "sandbox"
+	// IsolationModeMXC runs the server in Microsoft's MXC sandbox (Windows).
+	IsolationModeMXC IsolationMode = "mxc"
 	// IsolationModeNone disables isolation; the process runs directly.
 	IsolationModeNone IsolationMode = "none"
 )
@@ -1082,7 +1087,7 @@ const (
 // emptiness separately.
 func (m IsolationMode) IsValid() bool {
 	switch m {
-	case IsolationModeDocker, IsolationModeSandbox, IsolationModeNone, "":
+	case IsolationModeDocker, IsolationModeSandbox, IsolationModeMXC, IsolationModeNone, "":
 		return true
 	default:
 		return false
@@ -1092,7 +1097,7 @@ func (m IsolationMode) IsValid() bool {
 // DockerIsolationConfig represents global Docker isolation settings
 type DockerIsolationConfig struct {
 	Enabled           bool              `json:"enabled" mapstructure:"enabled"`                                // Global enable/disable for Docker isolation (legacy; superseded by Mode)
-	Mode              IsolationMode     `json:"mode,omitempty" mapstructure:"mode"`                            // Isolation mode: "docker" | "sandbox" | "none". Empty falls back to Enabled (MCP-34.2)
+	Mode              IsolationMode     `json:"mode,omitempty" mapstructure:"mode"`                            // Isolation mode: "docker" | "sandbox" | "mxc" | "none". Empty falls back to Enabled (MCP-34.2)
 	EnableCacheVolume bool              `json:"enable_cache_volume" mapstructure:"enable_cache_volume"`        // Mount shared cache volumes for faster restarts (default: true)
 	DefaultImages     map[string]string `json:"default_images" mapstructure:"default_images"`                  // Map of runtime type to Docker image
 	Registry          string            `json:"registry,omitempty" mapstructure:"registry"`                    // Custom registry (defaults to docker.io)
@@ -1109,7 +1114,7 @@ type DockerIsolationConfig struct {
 // IsolationConfig represents per-server isolation settings
 type IsolationConfig struct {
 	Enabled     *bool          `json:"enabled,omitempty" mapstructure:"enabled"`             // Enable Docker isolation for this server (nil = inherit global; legacy, superseded by Mode)
-	Mode        *IsolationMode `json:"mode,omitempty" mapstructure:"mode"`                   // Isolation mode: "docker" | "sandbox" | "none" (MCP-34.2). Unset per-server inherits the global mode; unset globally falls back to the legacy "enabled" flag (true ⇒ docker, false ⇒ none)
+	Mode        *IsolationMode `json:"mode,omitempty" mapstructure:"mode"`                   // Isolation mode: "docker" | "sandbox" | "mxc" | "none" (MCP-34.2). Unset per-server inherits the global mode; unset globally falls back to the legacy "enabled" flag (true ⇒ docker, false ⇒ none)
 	Image       string         `json:"image,omitempty" mapstructure:"image"`                 // Custom Docker image (overrides default)
 	NetworkMode string         `json:"network_mode,omitempty" mapstructure:"network_mode"`   // Custom network mode for this server
 	ExtraArgs   []string       `json:"extra_args,omitempty" mapstructure:"extra_args"`       // Additional docker run arguments for this server
@@ -3209,7 +3214,7 @@ func (c *Config) validateDetailedCore() []ValidationError {
 	if c.DockerIsolation != nil && !c.DockerIsolation.Mode.IsValid() {
 		errors = append(errors, ValidationError{
 			Field:   "docker_isolation.mode",
-			Message: fmt.Sprintf("invalid isolation mode: %s (must be docker, sandbox, or none)", c.DockerIsolation.Mode),
+			Message: fmt.Sprintf("invalid isolation mode: %s (must be docker, sandbox, mxc, or none)", c.DockerIsolation.Mode),
 		})
 	}
 
@@ -3225,7 +3230,7 @@ func (c *Config) validateDetailedCore() []ValidationError {
 		if server.Isolation != nil && server.Isolation.Mode != nil && !server.Isolation.Mode.IsValid() {
 			errors = append(errors, ValidationError{
 				Field:   fmt.Sprintf("%s.isolation.mode", fieldPrefix),
-				Message: fmt.Sprintf("invalid isolation mode: %s (must be docker, sandbox, or none)", *server.Isolation.Mode),
+				Message: fmt.Sprintf("invalid isolation mode: %s (must be docker, sandbox, mxc, or none)", *server.Isolation.Mode),
 			})
 		}
 

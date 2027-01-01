@@ -90,7 +90,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	// (matches connectStdio's behaviour at internal/upstream/core/
 	// connection_stdio.go:97). Otherwise concurrent reconnects could
 	// race to create overlapping containers for the same upstream.
-	willUseDocker := isDockerRunCommand(c.config.Command, c.config.Args)
+	willUseDocker := !c.usesMXC() && isDockerRunCommand(c.config.Command, c.config.Args)
 	if !willUseDocker && c.isolationManager != nil {
 		willUseDocker = c.isolationManager.ShouldIsolate(c.config)
 	}
@@ -119,6 +119,10 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	cmd, isDocker, cidFile, err := c.buildLauncherCmd(ctx, willUseDocker)
 	if err != nil {
 		return fmt.Errorf("launcher build cmd: %w", err)
+	}
+	if release := c.mxcRelease; release != nil {
+		c.mxcRelease = nil
+		defer release()
 	}
 
 	c.isDockerCommand = isDocker
@@ -197,6 +201,9 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	err = launcher.WaitForURLWithDial(waitCtx, c.config.URL, waitTimeout, c.Gate().DialContext(launcherProbeDialer.DialContext))
 	if errors.Is(context.Cause(waitCtx), errLauncherChildExited) {
 		err = c.launcherExitError(handle, " before "+c.launcherAddr()+" accepted connections")
+		if c.usesMXC() {
+			err = c.explainMXCFailure(err)
+		}
 	}
 	cancelWait(nil)
 	if err != nil {
@@ -544,8 +551,16 @@ func (c *Client) buildLauncherCmd(ctx context.Context, willUseDocker bool) (*exe
 
 	var finalCommand string
 	var finalArgs []string
+	workingDir := c.config.WorkingDir
 
-	if c.isolationManager != nil && c.isolationManager.ShouldIsolate(c.config) {
+	if c.usesMXC() {
+		mxc, err := c.wrapWithMXC(ctx, envVars, true)
+		if err != nil {
+			return nil, false, "", err
+		}
+		c.mxcRelease = mxc.Release
+		finalCommand, finalArgs, envVars, workingDir = mxc.Path, mxc.Args, mxc.Env, mxc.Dir
+	} else if c.isolationManager != nil && c.isolationManager.ShouldIsolate(c.config) {
 		var dockerShellWrapped bool
 		var dockerDir string
 		c.probeDockerSpawn(ctx, envVars)
@@ -609,8 +624,8 @@ func (c *Client) buildLauncherCmd(ctx context.Context, willUseDocker bool) (*exe
 	cmd := exec.Command(finalCommand, finalArgs...)
 	shellwrap.UseVerbatimCmdLine(cmd)
 	cmd.Env = envVars
-	if c.config.WorkingDir != "" {
-		cmd.Dir = c.config.WorkingDir
+	if workingDir != "" {
+		cmd.Dir = workingDir
 	}
 
 	c.logger.Debug("launcher command prepared",

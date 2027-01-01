@@ -321,7 +321,7 @@ type IsolationConfig struct {
 	// bug used to destroy.
 	EnabledOverride *bool `json:"enabled_override,omitempty"`
 	// ModeOverride is the RAW per-server `isolation.mode` override
-	// ("docker" | "sandbox" | "none"). Absent means "inherit".
+	// ("docker" | "sandbox" | "mxc" | "none"). Absent means "inherit".
 	ModeOverride string   `json:"mode_override,omitempty"`
 	Image        string   `json:"image,omitempty"`
 	NetworkMode  string   `json:"network_mode,omitempty"`
@@ -338,13 +338,15 @@ type IsolationConfig struct {
 //
 // Read-only output; clients must not echo it back on PATCH requests.
 type IsolationEffective struct {
-	// Mode is the effective isolation mode: "docker" | "sandbox" | "none" —
+	// Mode is the effective isolation mode: "docker" | "sandbox" | "mxc" | "none" —
 	// exactly what the spawn path branches on.
 	Mode string `json:"mode"`
 	// Isolated reports whether the process is actually CONFINED. It is NOT
 	// simply Mode != "none": "sandbox" on a host that cannot enforce Landlock
 	// (any non-Linux OS, or a kernel without the LSM) runs the server
-	// unconfined, and Source then says "sandbox-unavailable" (GH #1142).
+	// unconfined, and Source then says "sandbox-unavailable" (GH #1142). A
+	// "mxc" server is refused rather than run unconfined, and Source says
+	// "mxc-not-ready" until MXC has passed its check.
 	Isolated bool `json:"isolated"`
 	// GlobalMode is what "inherit" resolves to right now.
 	GlobalMode string `json:"global_mode,omitempty"`
@@ -353,7 +355,8 @@ type IsolationEffective struct {
 	Inherited bool `json:"inherited"`
 	// Source names the deciding rule: "global", "server-mode",
 	// "server-opt-out", "server-opt-in-ignored", "not-stdio",
-	// "already-docker", "sandbox-unavailable" or "unsupported-mode".
+	// "already-docker", "sandbox-unavailable", "mxc-not-ready" or
+	// "unsupported-mode".
 	// Treat an unrecognized value as "global".
 	Source string `json:"source,omitempty"`
 }
