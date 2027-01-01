@@ -21,8 +21,10 @@ the user to sign in. SC-005: `retrieve_tools` p95 on the 3,000-tool fixture, on 
 Run on a scratch core (own data directory, port 28128) with a working stdio server, an OAuth server without a
 token (`jira`) and a disabled server (`jira-archive`).
 
-- **Steps 2 to 8:** as described. In step 5 the limit was 800 characters, because this small fleet's answer
-  fits in 1500. `/mcp/all` keeps "not found" in `describe_tool`, as specified.
+- **Steps 2 to 8:** pass, with two notes. Step 4: neither server name appears outside the echoed query, which
+  itself contains "jira". Step 5 ran on the 3,024-tool fleet below with one sign-in and one disabled server: 20
+  hits, 7,036 characters cut to 1,489, and the text still starts with both outcomes. `/mcp/all` keeps "not
+  found" in `describe_tool`, as specified.
 - **SC-001: met.** Claude Code 2.1.358 with Sonnet 5.6, MCPProxy's tools only (no shell), admin access, prompt
   "Create a Jira issue titled 'Login page is broken' in project WEB."
 
