@@ -144,6 +144,10 @@ type CommitTx struct {
 	quarantineDecided map[string]bool
 
 	hooks []approvalHook
+	// An automatic admission acquires this under the approval lock.
+	// Keep the checked policy and bundle stable through the storage flip.
+	releaseAdmission func()
+
 	// titleApprovals are staged by an approval hook and written in this
 	// commit's storage transaction (Spec 137 FR-012), under the title gate
 	// of titleApprovalServer.
@@ -898,6 +902,10 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	sort.Strings(lockNames)
 	unlocks := make([]func(), 0, len(lockNames))
 	releaseLocks := func() {
+		if tx.releaseAdmission != nil {
+			tx.releaseAdmission()
+			tx.releaseAdmission = nil
+		}
 		for i := len(unlocks) - 1; i >= 0; i-- {
 			unlocks[i]()
 		}

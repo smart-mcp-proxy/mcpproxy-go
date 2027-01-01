@@ -34,6 +34,25 @@ type AdmissionEvidence struct {
 	Contracts map[string][]string
 }
 
+// ErrIntegrityBaselineNotFound is the only storage error that permits first admission.
+var ErrIntegrityBaselineNotFound = errors.New("integrity baseline not found")
+
+// ScanAdmissionCommitter validates under the server approval lock before
+// writing the tool marker. The returned release runs after the quarantine
+// flip or on any error, before the approval lock is dropped.
+type ScanAdmissionCommitter interface {
+	CommitScanAdmissionAt(name string, inc int64, hold func() (func(), error), save func() error) error
+}
+
+type admissionRetryKey struct{}
+
+// WithAdmissionRetry binds the retry to the scanned incarnation, including
+// zero for a scan that ran before the first committed configuration.
+func WithAdmissionRetry(ctx context.Context, job *ScanJob) context.Context {
+	ctx = context.WithValue(ctx, admissionRetryKey{}, job.Incarnation)
+	return WithAdmissionRescans(ctx, job.AdmissionRescans+1)
+}
+
 type admissionRescansKey struct{}
 
 // WithAdmissionRescans marks a scan started with ctx as the nth in a row that
@@ -104,6 +123,8 @@ func (s *Service) AdmitScannedServer(ctx context.Context, job *ScanJob) error {
 	switch {
 	case job == nil || job.DryRun || job.ScanPass != ScanPassSecurityScan || job.Status != ScanJobStatusCompleted:
 		return fmt.Errorf("only a completed security scan can admit a server")
+	case job.ScanContext != nil && job.ScanContext.BundleDigest != "":
+		return fmt.Errorf("a signature re-check cannot admit a server")
 	case job.Admission == nil:
 		return fmt.Errorf("scan %s has no result of the built-in tool scanner; it cannot admit server %q", job.ID, job.ServerName)
 	case job.Admission.Verdict != "clean" || !job.Admission.Complete:
@@ -113,24 +134,73 @@ func (s *Service) AdmitScannedServer(ctx context.Context, job *ScanJob) error {
 	if !ok {
 		return fmt.Errorf("admission by scan is not supported for server %q by this core", job.ServerName)
 	}
-	check := func() error {
-		if degraded, reason := BundleCoverageDegraded(); degraded {
-			return fmt.Errorf("signature coverage is degraded: %s", reason)
-		}
-		if CurrentBundleDigest() != job.Admission.BundleDigest {
-			return fmt.Errorf("%w: another signature bundle is active", ErrAdmissionOutdated)
-		}
-		return checker.CheckAdmissionContracts(job.ServerName, job.Admission.Contracts)
-	}
-	if err := check(); err != nil {
+	if err := checkAdmissionBundle(job.Admission.BundleDigest); err != nil {
 		return err
 	}
-	return s.approveServer(ctx, job.ServerName, false, config.ScanAutoApprovedBy, nil, nil, job.Incarnation, &admissionBinding{job: job, checkHeld: check})
+	if err := checker.CheckAdmissionContracts(job.ServerName, job.Admission.Contracts); err != nil {
+		return err
+	}
+	binding := &admissionBinding{job: job, checker: checker}
+	return s.approveServer(ctx, job.ServerName, false, config.ScanAutoApprovedBy, nil, nil, job.Incarnation, binding)
 }
 
-// admissionBinding makes approveServer commit on the evidence of one job.
 type admissionBinding struct {
-	job *ScanJob
-	// checkHeld runs inside the approval commit, before anything is saved.
-	checkHeld func() error
+	job     *ScanJob
+	checker AdmissionContractChecker
+}
+
+func checkAdmissionBundle(digest string) error {
+	check, info := activeBundleSnapshot()
+	if check == nil || info.CoverageDegraded || info.FullDigest == "" {
+		return fmt.Errorf("signature coverage is unavailable or degraded: %s", info.DegradedReason)
+	}
+	if info.FullDigest != digest {
+		return fmt.Errorf("%w: another signature bundle is active", ErrAdmissionOutdated)
+	}
+	return nil
+}
+
+// holdAdmission runs inside the config commit, after incarnation and trust
+// checks. No Docker, network calls or scans under the publication hold.
+func (s *Service) holdAdmission(a *admissionBinding) (func(), error) {
+	job := a.job
+	if err := s.requireFirstAdmission(job.ServerName); err != nil {
+		return nil, err
+	}
+	if err := a.checker.CheckAdmissionContracts(job.ServerName, job.Admission.Contracts); err != nil {
+		return nil, err
+	}
+	// A reload can itself publish a bundle. Always acquire policy first.
+	// Avoid waiting on a reload while holding runtime locks.
+	if !s.admissionPolicyMu.TryRLock() {
+		return nil, fmt.Errorf("%w: scanner policy is changing", ErrAdmissionOutdated)
+	}
+	gen := ServingGeneration()
+	if err := checkAdmissionBundle(job.Admission.BundleDigest); err != nil {
+		s.admissionPolicyMu.RUnlock()
+		return nil, err
+	}
+	release, ok := HoldBundlePublication(gen)
+	if !ok {
+		s.admissionPolicyMu.RUnlock()
+		return nil, fmt.Errorf("%w: signature coverage changed during admission", ErrAdmissionOutdated)
+	}
+	return func() {
+		release()
+		s.admissionPolicyMu.RUnlock()
+	}, nil
+}
+
+func (s *Service) requireFirstAdmission(name string) error {
+	if s.storage == nil {
+		return errors.New("approval storage unavailable")
+	}
+	baseline, err := s.storage.GetIntegrityBaseline(name)
+	if baseline == nil && errors.Is(err, ErrIntegrityBaselineNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read integrity baseline for %s: %w", name, err)
+	}
+	return fmt.Errorf("cannot establish first admission for %s", name)
 }

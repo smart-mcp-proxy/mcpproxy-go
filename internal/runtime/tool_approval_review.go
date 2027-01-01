@@ -259,7 +259,7 @@ const serverApprovalPromotedBy = "system:server-approval-baseline"
 // stays quarantined: those are fail-safe (a quarantined server exposes no
 // tool, and a retry validates the same fingerprints, which ignore status).
 func (r *Runtime) CommitServerApproval(serverName string, blocks []string, expected map[string]string, by string, commit func() error) (int, error) {
-	out, err := r.commitServerApproval(serverName, 0, false, blocks, expected, nil, by, commit)
+	out, err := r.commitServerApproval(serverName, 0, false, blocks, expected, nil, by, commit, nil)
 	return out.Approved, err
 }
 
@@ -270,7 +270,7 @@ func (r *Runtime) CommitServerApproval(serverName string, blocks []string, expec
 // committed (the server stays quarantined). The removal commit purges the
 // marker under the same lock.
 func (r *Runtime) CommitServerApprovalAt(serverName string, inc int64, blocks []string, expected map[string]string, by string, commit func() error) (int, error) {
-	out, err := r.commitServerApproval(serverName, inc, true, blocks, expected, nil, by, commit)
+	out, err := r.commitServerApproval(serverName, inc, true, blocks, expected, nil, by, commit, nil)
 	return out.Approved, err
 }
 
@@ -297,10 +297,20 @@ func (r *Runtime) CommitServerApprovalTitlesAt(serverName string, inc int64, blo
 			}
 		}
 	}
-	return r.commitServerApproval(serverName, inc, true, blocks, expected, titles, by, commit)
+	return r.commitServerApproval(serverName, inc, true, blocks, expected, titles, by, commit, nil)
 }
 
-func (r *Runtime) commitServerApproval(serverName string, inc int64, bound bool, blocks []string, expected map[string]string, titles []string, by string, commit func() error) (TitleApprovalOutcome, error) {
+// CommitScanAdmissionAt is restricted to automatic first admission. The
+// scanner's final validation must succeed before even the tool marker is saved.
+func (r *Runtime) CommitScanAdmissionAt(name string, inc int64, hold func() (func(), error), save func() error) error {
+	if hold == nil || save == nil || r.storageManager == nil {
+		return errors.New("incomplete scan admission")
+	}
+	_, err := r.commitServerApproval(name, inc, true, nil, nil, nil, config.ScanAutoApprovedBy, save, hold)
+	return err
+}
+
+func (r *Runtime) commitServerApproval(serverName string, inc int64, bound bool, blocks []string, expected map[string]string, titles []string, by string, commit func() error, hold func() (func(), error)) (TitleApprovalOutcome, error) {
 	if by == "" {
 		by = "unknown"
 	}
@@ -331,6 +341,13 @@ func (r *Runtime) commitServerApproval(serverName string, inc int64, bound bool,
 				if err := r.checkApprovalIncarnationHeld(serverName, inc); err != nil {
 					return err
 				}
+			}
+			if hold != nil {
+				release, err := hold()
+				if err != nil {
+					return err
+				}
+				tx.releaseAdmission = release
 			}
 			n, st, err := r.commitServerApprovalHeld(serverName, blocks, expected, titles, by, commit)
 			promoted, staged = n, st

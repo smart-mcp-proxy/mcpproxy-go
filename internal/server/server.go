@@ -1279,8 +1279,8 @@ func shouldAutoApproveScanSettled(mode config.TrustMode, quarantined bool, verdi
 // if there is no scan report, so a stale or buggy verdict still cannot
 // unquarantine a dangerous or unscanned server.
 //
-// The decision is bound to job, never to the server's latest scan: the scanner
-// service re-checks the job's own evidence inside the approval commit. A job
+// Only the live job supplies positive evidence. The latest summary can
+// still veto release. The service validates again inside the commit. A job
 // overtaken by a new or changed tool, or by another signature bundle, leaves
 // the server quarantined and starts a new scan.
 func (s *Server) maybeAutoApproveScanSettled(ctx context.Context, job *scanner.ScanJob) {
@@ -1371,10 +1371,16 @@ func (s *Server) rescanForAdmission(scanSvc securityScannerService, job *scanner
 			zap.String("server", job.ServerName), zap.Error(reason))
 		return
 	}
+	inc, ok := s.ServerIncarnation(job.ServerName)
+	sc := s.findServerConfig(job.ServerName)
+	if !ok || inc != job.Incarnation || sc == nil || !sc.Quarantined || !sc.AdmitsOnCleanScan() ||
+		scanSvc.HasApprovalBaseline(job.ServerName) || s.bundleAdmissionSuspended(job.ServerName) {
+		return
+	}
 	s.logger.Info("clean scan is out of date; scanning the quarantined server again",
 		zap.String("server", job.ServerName), zap.Error(reason))
 	// Not the decision's context: the scan outlives the decision.
-	ctx := scanner.WithAdmissionRescans(s.informationalScanContext(), job.AdmissionRescans+1)
+	ctx := scanner.WithAdmissionRetry(s.informationalScanContext(), job)
 	if _, err := scanSvc.StartScan(ctx, job.ServerName, false, nil, ""); err != nil {
 		s.logger.Warn("could not start the new scan; the server stays quarantined",
 			zap.String("server", job.ServerName), zap.Error(err))
@@ -5933,6 +5939,17 @@ var _ scanner.InstructionsApprovalBinder = (*serverUnquarantinerAdapter)(nil)
 // The REST instructions doors find this capability by assertion (Spec 146).
 var _ httpapi.InstructionsController = (*Server)(nil)
 
+// CommitScanAdmissionAt keeps validation and publication inside the same
+// incarnation-bound runtime commit as the quarantine change.
+func (a *serverUnquarantinerAdapter) CommitScanAdmissionAt(name string, inc int64, hold func() (func(), error), save func() error) error {
+	if a.server == nil || a.server.runtime == nil {
+		return errors.New("scan admission requires a runtime")
+	}
+	return a.server.runtime.CommitScanAdmissionAt(name, inc, hold, save)
+}
+
+var _ scanner.ScanAdmissionCommitter = (*serverUnquarantinerAdapter)(nil)
+
 // CheckAdmissionContracts checks the contracts an automatic first admission
 // would make callable against those the scan analysed (Spec 137 FR-010).
 func (a *serverUnquarantinerAdapter) CheckAdmissionContracts(serverName string, scanned map[string][]string) error {
@@ -6238,7 +6255,7 @@ func toolMetadataToScanMap(serverName string, tool *config.ToolMetadata) map[str
 	}
 	if tool.ParamsJSON != "" {
 		var parsed map[string]interface{}
-		if err := json.Unmarshal([]byte(tool.ParamsJSON), &parsed); err == nil {
+		if decodeScanSchema(tool.ParamsJSON, &parsed) {
 			inputSchema = parsed
 		}
 	}
@@ -6271,6 +6288,13 @@ func toolMetadataToScanMap(serverName string, tool *config.ToolMetadata) map[str
 	return toolMap
 }
 
+// Keep schema bounds and enum values exact through the scan export.
+func decodeScanSchema(raw string, dst any) bool {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	return json.Valid([]byte(raw)) && dec.Decode(dst) == nil
+}
+
 // addScanOutputSchema sets toolMap["outputSchema"] from a tool's raw output
 // schema JSON, when it declares one. A schema that does not parse as JSON is
 // kept as its raw string so the scanner still sees its text.
@@ -6279,7 +6303,7 @@ func addScanOutputSchema(toolMap map[string]interface{}, outputSchemaJSON string
 		return
 	}
 	var parsed interface{}
-	if err := json.Unmarshal([]byte(outputSchemaJSON), &parsed); err == nil {
+	if decodeScanSchema(outputSchemaJSON, &parsed) {
 		toolMap["outputSchema"] = parsed
 		return
 	}
