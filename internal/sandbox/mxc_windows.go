@@ -88,11 +88,6 @@ func WrapMXC(ctx context.Context, spec MXCSpec) (*MXCCommand, error) {
 		writable, cwd = append(writable, workingDir), workingDir
 	}
 
-	system, err := windows.GetSystemDirectory()
-	if err != nil {
-		return nil, fmt.Errorf("find the Windows system folder: %w", err)
-	}
-	commandLine := `"` + filepath.Join(system, "cmd.exe") + `" /d /s /c "` + spec.Command + `"`
 	env := mxcEnv(spec.Env, []string{
 		// MXC refuses a request without these two.
 		"SystemRoot=" + os.Getenv("SystemRoot"),
@@ -103,6 +98,10 @@ func WrapMXC(ctx context.Context, spec MXCSpec) (*MXCCommand, error) {
 		"UV_CACHE_DIR=" + filepath.Join(own, "uv-cache"),
 		"UV_TOOL_DIR=" + filepath.Join(own, "uv-tools"),
 	})
+	commandLine, err := mxcCommandLine(spec, cwd, env)
+	if err != nil {
+		return nil, err
+	}
 	encoded, err := newMXCRequest(commandLine, cwd, env, writable, hidden, spec.Network).encode()
 	if err != nil {
 		return nil, err
@@ -118,6 +117,64 @@ func WrapMXC(ctx context.Context, spec MXCSpec) (*MXCCommand, error) {
 		Dir:     filepath.Dir(binary),
 		Release: release,
 	}, nil
+}
+
+// mxcCommandLine starts a program directly, so its arguments arrive unchanged.
+// cmd.exe expands %NAME%, splits at & and allows only 8191 characters, so it
+// starts only what Windows cannot: .cmd and .bat files and its own commands.
+func mxcCommandLine(spec MXCSpec, cwd string, env []string) (string, error) {
+	if program := findMXCProgram(spec.Command, cwd, env); program != "" {
+		return windows.ComposeCommandLine(append([]string{program}, spec.Args...)), nil
+	}
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		return "", fmt.Errorf("find the Windows system folder: %w", err)
+	}
+	return `"` + filepath.Join(system, "cmd.exe") + `" /d /s /c "` + spec.ShellCommand + `"`, nil
+}
+
+// findMXCProgram finds command as cmd.exe does: in the current folder and then
+// in the server's PATH. It returns "" when that is not an .exe or .com file.
+// The result runs in the sandbox, so a server gains nothing by replacing it.
+func findMXCProgram(command, cwd string, env []string) string {
+	lookup := func(name string) string {
+		for _, entry := range env {
+			if key, value, _ := strings.Cut(entry, "="); strings.EqualFold(key, name) {
+				return value
+			}
+		}
+		return ""
+	}
+	folders := []string{cwd}
+	if strings.ContainsAny(command, `\/:`) {
+		if filepath.IsAbs(command) {
+			folders = []string{""}
+		}
+	} else {
+		folders = append(folders, filepath.SplitList(lookup("PATH"))...)
+	}
+	extensions := lookup("PATHEXT")
+	if extensions == "" {
+		extensions = ".COM;.EXE;.BAT;.CMD"
+	}
+	suffixes := strings.Split(extensions, ";")
+	if filepath.Ext(command) != "" {
+		suffixes = append([]string{""}, suffixes...)
+	}
+	for _, folder := range folders {
+		for _, suffix := range suffixes {
+			path := filepath.Join(folder, command+suffix)
+			if info, err := os.Stat(path); err != nil || info.IsDir() {
+				continue
+			}
+			switch strings.ToLower(filepath.Ext(path)) {
+			case ".exe", ".com":
+				return path
+			}
+			return ""
+		}
+	}
+	return ""
 }
 
 // mxcLauncherEnv is the environment of wxc-exec.exe itself.

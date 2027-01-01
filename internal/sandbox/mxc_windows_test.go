@@ -2,7 +2,10 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"flag"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -51,7 +54,9 @@ func runMXC(t *testing.T, spec MXCSpec, stdin string) string {
 	if spec.DataDir == "" {
 		spec.DataDir = t.TempDir()
 	}
-	spec.Command = "echo started& " + spec.Command
+	if spec.Command == "" {
+		spec.ShellCommand = "echo started& " + spec.ShellCommand
+	}
 	spec.Env = append(spec.Env, "PATH="+os.Getenv("PATH"))
 	wrapped, err := WrapMXC(context.Background(), spec)
 	require.NoError(t, err)
@@ -73,7 +78,7 @@ func TestMXCEnforcesFileRules(t *testing.T) {
 	out := runMXC(t, MXCSpec{
 		WorkingDir: work,
 		Hidden:     []string{data},
-		Command: `echo ok> inside.txt& echo ok> "%npm_config_cache%.txt"& echo changed> "` + outside + `"& ` +
+		ShellCommand: `echo ok> inside.txt& echo ok> "%npm_config_cache%.txt"& echo changed> "` + outside + `"& ` +
 			`type "` + outside + `"& type "` + secret + `"`,
 	}, "")
 
@@ -98,7 +103,7 @@ func TestMXCHidesSingleFiles(t *testing.T) {
 
 	out := runMXC(t, MXCSpec{
 		WorkingDir: work, Hidden: []string{secret},
-		Command: `type "` + neighbour + `"& type "` + secret + `"`,
+		ShellCommand: `type "` + neighbour + `"& type "` + secret + `"`,
 	}, "")
 	assert.Contains(t, out, "readable")
 	assert.NotContains(t, out, "dummy-secret")
@@ -123,7 +128,7 @@ func TestMXCHiddenPathsThroughOtherNames(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			secret := filepath.Join(dir, "secret.txt")
 			require.FileExists(t, secret)
-			out := runMXC(t, MXCSpec{WorkingDir: work, Hidden: []string{data}, Command: "type " + secret}, "")
+			out := runMXC(t, MXCSpec{WorkingDir: work, Hidden: []string{data}, ShellCommand: "type " + secret}, "")
 			assert.Contains(t, out, "denied")
 			assert.NotContains(t, out, "dummy-secret")
 		})
@@ -150,7 +155,7 @@ func TestMXCPassesInputAndOnlyGivenVariables(t *testing.T) {
 
 	out := runMXC(t, MXCSpec{
 		WorkingDir: work, Hidden: []string{data}, Env: []string{"GIVEN=given-value"},
-		Command: "set& findstr hello",
+		ShellCommand: "set& findstr hello",
 	}, "hello from stdin\n")
 
 	assert.Contains(t, out, "hello from stdin")
@@ -181,7 +186,7 @@ func TestMXCNetworkModes(t *testing.T) {
 	} {
 		out := runMXC(t, MXCSpec{
 			WorkingDir: work, Hidden: []string{data}, Network: network,
-			Command: "curl.exe -s --http0.9 -m 5 " + url,
+			ShellCommand: "curl.exe -s --http0.9 -m 5 " + url,
 		}, "")
 		assert.Equal(t, reachable, strings.Contains(out, "local-page"), "network %d: %s", network, out)
 	}
@@ -205,6 +210,67 @@ func TestMXCWorkingDirKeepsItsName(t *testing.T) {
 	assert.NoError(t, os.Rename(parent, parent+"2"))
 }
 
+// TestMXCArgumentHelper is not a test: it prints its arguments in the sandbox.
+func TestMXCArgumentHelper(t *testing.T) {
+	if os.Getenv("MXC_ARGUMENT_HELPER") == "" {
+		t.Skip("helper process only")
+	}
+	data, err := json.Marshal(flag.Args())
+	require.NoError(t, err)
+	fmt.Println("started", string(data))
+}
+
+// cmd.exe would expand, split or cut these arguments.
+func TestMXCKeepsArguments(t *testing.T) {
+	requireMXC(t)
+	_, work, data := mxcTestFolders(t)
+	self, err := os.Executable()
+	require.NoError(t, err)
+	want := []string{"%USERNAME%", `{"a": "b c"}`, `say "hi"`, "a&b|c", `C:\two words\`, "^", "", strings.Repeat("x", 9000)}
+
+	out := runMXC(t, MXCSpec{
+		WorkingDir: work, Hidden: []string{data},
+		Command: self, Args: append([]string{"-test.run=^TestMXCArgumentHelper$", "--"}, want...),
+		Env: []string{"MXC_ARGUMENT_HELPER=1", "USERNAME=expanded"},
+	}, "")
+	_, line, _ := strings.Cut(out, "started ")
+	line, _, _ = strings.Cut(line, "\n")
+	var got []string
+	require.NoError(t, json.Unmarshal([]byte(line), &got), out)
+	assert.Equal(t, want, got)
+}
+
+func TestMXCCommandLine(t *testing.T) {
+	root, work, _ := mxcTestFolders(t)
+	tools := filepath.Join(root, "my tools")
+	require.NoError(t, os.Mkdir(tools, 0o700))
+	for _, name := range []string{"tool.exe", "script.cmd", "both.exe", "both.cmd", "dotted.name.exe"} {
+		require.NoError(t, os.WriteFile(filepath.Join(tools, name), nil, 0o600))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(work, "local.exe"), nil, 0o600))
+	env := []string{"Path=" + root + ";" + tools}
+
+	for command, want := range map[string]string{
+		"tool": "tool.exe", "TOOL.EXE": "TOOL.EXE", "both": "both.exe", "dotted.name": "dotted.name.exe",
+		filepath.Join(tools, "tool"): "tool.exe",
+	} {
+		got, err := mxcCommandLine(MXCSpec{Command: command, Args: []string{"%A%", "b c"}}, work, env)
+		require.NoError(t, err)
+		// PATHEXT has the extensions in upper case, and Windows ignores case.
+		assert.True(t, strings.EqualFold(`"`+filepath.Join(tools, want)+`" %A% "b c"`, got), got)
+	}
+	for _, command := range []string{"local", `.\local.exe`} {
+		got, err := mxcCommandLine(MXCSpec{Command: command}, work, env)
+		require.NoError(t, err)
+		assert.True(t, strings.EqualFold(filepath.Join(work, "local.exe"), got), got)
+	}
+	for _, command := range []string{"script", "script.cmd", "both.cmd", "missing", "echo"} {
+		got, err := mxcCommandLine(MXCSpec{Command: command, ShellCommand: command + " x"}, work, env)
+		require.NoError(t, err)
+		assert.Contains(t, got, `cmd.exe" /d /s /c "`+command+` x"`)
+	}
+}
+
 // Two mcpproxy programs can have a server of the same name. Neither may change
 // the packages that the other one runs.
 func TestMXCFoldersBelongToOneDataDirectory(t *testing.T) {
@@ -213,10 +279,10 @@ func TestMXCFoldersBelongToOneDataDirectory(t *testing.T) {
 	other := filepath.Join(root, "other-data")
 	require.NoError(t, os.Mkdir(other, 0o700))
 
-	runMXC(t, MXCSpec{DataDir: data, Hidden: []string{data}, Command: "echo first> owner.txt"}, "")
-	out := runMXC(t, MXCSpec{DataDir: other, Hidden: []string{other}, Command: "if exist owner.txt echo shared"}, "")
+	runMXC(t, MXCSpec{DataDir: data, Hidden: []string{data}, ShellCommand: "echo first> owner.txt"}, "")
+	out := runMXC(t, MXCSpec{DataDir: other, Hidden: []string{other}, ShellCommand: "if exist owner.txt echo shared"}, "")
 	assert.NotContains(t, out, "shared")
-	out = runMXC(t, MXCSpec{DataDir: strings.ToUpper(data), Hidden: []string{data}, Command: "type owner.txt"}, "")
+	out = runMXC(t, MXCSpec{DataDir: strings.ToUpper(data), Hidden: []string{data}, ShellCommand: "type owner.txt"}, "")
 	assert.Contains(t, out, "first", "the same server keeps its folder")
 }
 

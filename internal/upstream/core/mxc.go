@@ -66,13 +66,15 @@ func (c *Client) mxcCommand(ctx context.Context, env []string, listens bool) (*s
 		return nil, err
 	}
 	return sandbox.WrapMXC(ctx, sandbox.MXCSpec{
-		Name:       c.config.Name,
-		DataDir:    c.launchConfig.DataDir,
-		Command:    shellwrap.CmdString(c.config.Command, c.config.Args),
-		Env:        env,
-		WorkingDir: c.config.WorkingDir,
-		Hidden:     hidden,
-		Network:    network,
+		Name:         c.config.Name,
+		DataDir:      c.launchConfig.DataDir,
+		Command:      c.config.Command,
+		Args:         c.config.Args,
+		ShellCommand: shellwrap.CmdString(c.config.Command, c.config.Args),
+		Env:          env,
+		WorkingDir:   c.config.WorkingDir,
+		Hidden:       hidden,
+		Network:      network,
 	})
 }
 

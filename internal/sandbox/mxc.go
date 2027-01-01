@@ -39,9 +39,12 @@ type MXCSpec struct {
 	// with their own data directories can have servers of the same name.
 	Name    string
 	DataDir string
-	// Command is the command as cmd.exe reads it.
-	Command string
-	Env     []string
+	// Command and Args start the server. ShellCommand is the same command as
+	// cmd.exe reads it, for what only cmd.exe can start: .cmd and .bat files.
+	Command      string
+	Args         []string
+	ShellCommand string
+	Env          []string
 	// WorkingDir is writable. When it is empty, the server starts in its own
 	// folder.
 	WorkingDir string
