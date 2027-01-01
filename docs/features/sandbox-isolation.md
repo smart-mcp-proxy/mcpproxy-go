@@ -216,7 +216,9 @@ never falls back to running it unconfined.
   and `extra_args`, have no effect.
 - **HTTP and SSE servers with a `command`** need `network_mode: host`, because
   MCPProxy connects to them over a local port. They can then reach other programs
-  on this PC too.
+  on this PC too. If the global mode changes to or from `mxc` while you sign in to such
+  a server, MCPProxy starts it again after the sign-in. If the server itself handles the
+  sign-in, you may have to sign in once more.
 
 ### What stays hidden
 
