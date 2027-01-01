@@ -256,3 +256,38 @@ func TestDryRun_RefusedWhileAScanRuns(t *testing.T) {
 	require.ErrorIs(t, err, ErrScanInProgress)
 	assert.NoFileExists(t, filepath.Join(dir, "tools.json"))
 }
+
+func TestDryRun_ScanReportByJobIDCarriesDryRunFlag(t *testing.T) {
+	store := newMockStorage()
+	svc := NewService(store, nil, nil, t.TempDir(), nil)
+
+	now := time.Now().UTC()
+	dryJob := &ScanJob{
+		ID:          "job-dry-report",
+		ServerName:  "srv",
+		Status:      ScanJobStatusCompleted,
+		ScanPass:    ScanPassSecurityScan,
+		StartedAt:   now,
+		CompletedAt: now.Add(time.Second),
+		DryRun:      true,
+	}
+	realJob := &ScanJob{
+		ID:          "job-real-report",
+		ServerName:  "srv",
+		Status:      ScanJobStatusCompleted,
+		ScanPass:    ScanPassSecurityScan,
+		StartedAt:   now.Add(2 * time.Second),
+		CompletedAt: now.Add(3 * time.Second),
+		DryRun:      false,
+	}
+	require.NoError(t, store.SaveScanJob(dryJob))
+	require.NoError(t, store.SaveScanJob(realJob))
+
+	dryReport, err := svc.GetScanReportByJobID(context.Background(), dryJob.ID)
+	require.NoError(t, err)
+	assert.True(t, dryReport.DryRun, "dry-run scan report must carry dry_run=true")
+
+	realReport, err := svc.GetScanReportByJobID(context.Background(), realJob.ID)
+	require.NoError(t, err)
+	assert.False(t, realReport.DryRun, "real scan report must carry dry_run=false")
+}

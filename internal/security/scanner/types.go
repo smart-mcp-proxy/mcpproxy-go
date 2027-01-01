@@ -559,6 +559,8 @@ type AggregatedReport struct {
 	ScannersTotal  int            `json:"scanners_total"`  // Total scanners attempted
 	ScanComplete   bool           `json:"scan_complete"`   // True only if at least one scanner succeeded
 	EmptyScan      bool           `json:"empty_scan"`      // True when scanners ran but had no files to analyze
+	// DryRun marks a run that never affects the server's verdict or approval.
+	DryRun bool `json:"dry_run,omitempty"`
 	// Two-pass scan tracking
 	Pass1Complete bool `json:"pass1_complete"` // Security scan (fast) done
 	Pass2Complete bool `json:"pass2_complete"` // Supply chain audit done

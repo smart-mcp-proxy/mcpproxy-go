@@ -1297,6 +1297,7 @@ func AggregateReportsWithJobStatus(jobID, serverName string, reports []*ScanRepo
 	agg := AggregateReports(jobID, serverName, reports)
 
 	if job != nil {
+		agg.DryRun = job.DryRun
 		includeScanJobTimestamp(agg, job)
 		agg.ScannersTotal = len(job.ScannerStatuses)
 		failed := 0
