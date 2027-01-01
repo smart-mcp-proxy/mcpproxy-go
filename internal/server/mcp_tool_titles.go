@@ -112,8 +112,9 @@ func (p *MCPProxyServer) projectDirectToolTitles(tools []*config.ToolMetadata) [
 // still reads the identity stamp. A rendered title is served only when it
 // equals the tool's emitted title now; otherwise it is cleared on the copy
 // returned (the registered tool is never mutated). A rebuild publishes newly
-// approved titles; this filter only ever removes.
-func (p *MCPProxyServer) filterDirectToolTitles(_ context.Context, tools []mcp.Tool) []mcp.Tool {
+// approved titles; this filter only ever removes. A list answered that way is
+// recorded, so the client is told to list again (title_divergence.go).
+func (p *MCPProxyServer) filterDirectToolTitles(ctx context.Context, tools []mcp.Tool) []mcp.Tool {
 	var out []mcp.Tool
 	for i, tool := range tools {
 		if tool.Title == "" && tool.Annotations.Title == "" {
@@ -138,6 +139,7 @@ func (p *MCPProxyServer) filterDirectToolTitles(_ context.Context, tools []mcp.T
 	if out == nil {
 		return tools
 	}
+	p.recordTitleDivergence(ctx)
 	return out
 }
 
