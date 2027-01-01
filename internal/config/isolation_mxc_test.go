@@ -32,9 +32,18 @@ func TestMXCStaysOnForDockerNames(t *testing.T) {
 	}
 }
 
-func TestMXCIsNotReportedBeforeItsCheck(t *testing.T) {
+// The mode says what the next start does, not where the process runs now.
+func TestMXCIsReportedOnlyForARunningServer(t *testing.T) {
 	mxc := IsolationModeMXC
-	got := ResolveIsolation(nil, &ServerConfig{Name: "s", Command: "npx", Isolation: &IsolationConfig{Mode: &mxc}})
+	server := &ServerConfig{Name: "s", Command: "npx", Isolation: &IsolationConfig{Mode: &mxc}}
+	got := ResolveIsolation(nil, server)
 	assert.False(t, got.Isolated)
-	assert.Equal(t, IsolationSourceMXCNotReady, got.Source)
+	assert.Equal(t, IsolationSourceMXCNotRunning, got.Source)
+
+	got = ResolveRunningIsolation(nil, server, true)
+	assert.True(t, got.Isolated)
+	assert.Equal(t, IsolationSourceServerMode, got.Source)
+
+	got = ResolveRunningIsolation(nil, &ServerConfig{Name: "s", Command: "npx"}, true)
+	assert.False(t, got.Isolated, "the mode changed from mxc to none")
 }

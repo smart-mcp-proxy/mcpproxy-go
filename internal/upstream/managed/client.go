@@ -1376,6 +1376,12 @@ func (mc *Client) ConnectedWithOAuth() bool {
 	return mc.coreClient != nil && mc.coreClient.AuthStrategy() == core.AuthStrategyOAuth
 }
 
+// RunsInMXC reports whether the last process that mcpproxy started for this
+// server runs in MXC. It says nothing about a server that is not connected.
+func (mc *Client) RunsInMXC() bool {
+	return mc.coreClient != nil && mc.coreClient.RunsInMXC()
+}
+
 // IsOAuthCallRequired reports whether a tools/call against this otherwise-
 // connected server returned "authorization required" / 401, indicating the
 // endpoint enforces OAuth only at call time. The runtime feeds this into the

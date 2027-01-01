@@ -50,6 +50,17 @@ func TestMXCNeverFallsBack(t *testing.T) {
 	})
 }
 
+// A refused start must not change what is reported for another server.
+func TestMXCStateBelongsToOneServer(t *testing.T) {
+	running, _ := newMXCTestClient(t)
+	refused, _ := newMXCTestClient(t)
+	running.runsInMXC.Store(true)
+	refused.runsInMXC.Store(true)
+	require.Error(t, refused.connectStdio(context.Background()))
+	assert.False(t, refused.RunsInMXC())
+	assert.True(t, running.RunsInMXC())
+}
+
 func TestMXCCommandRefuses(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change  func(*Client)

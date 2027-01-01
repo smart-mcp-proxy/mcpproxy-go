@@ -15,13 +15,16 @@ import (
 // "inherits the global setting" stays distinguishable from an explicit opt-out
 // instead of being flattened to false (GH #1142).
 //
+// runsInMXC says whether the server's process runs in MXC now.
+//
 // Returns (nil, nil) when the server has no local process to isolate and no
 // stale override to display.
 func buildIsolationMaps(
 	globalIsolation *config.DockerIsolationConfig,
 	sc *config.ServerConfig,
+	runsInMXC bool,
 ) (isolation, effective map[string]interface{}) {
-	iso, eff := contracts.BuildIsolationView(globalIsolation, sc)
+	iso, eff := contracts.BuildRunningIsolationView(globalIsolation, sc, runsInMXC)
 	if iso == nil {
 		return nil, nil
 	}
@@ -63,4 +66,13 @@ func buildIsolationMaps(
 	}
 
 	return isolation, effective
+}
+
+// runsInMXC reports whether the server's current process was started in MXC.
+func (r *Runtime) runsInMXC(server string) bool {
+	if r.upstreamManager == nil {
+		return false
+	}
+	client, ok := r.upstreamManager.GetClient(server)
+	return ok && client != nil && client.RunsInMXC()
 }

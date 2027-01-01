@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync/atomic"
 )
 
 // MXC (https://github.com/microsoft/mxc) is Microsoft's sandbox for Windows.
@@ -62,13 +61,6 @@ type MXCCommand struct {
 	// started or failed to start.
 	Release func()
 }
-
-// mxcReady is the result of the last check of wxc-exec.exe.
-var mxcReady atomic.Bool
-
-// MXCReady reports whether MXC could enforce its rules when a server last
-// started. It is false before the first start, and it does not run MXC.
-func MXCReady() bool { return mxcReady.Load() }
 
 type mxcRequest struct {
 	Version     string        `json:"version"`

@@ -3301,7 +3301,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			if len(serverStatus.Config.Env) > 0 {
 				serverMap["env"] = serverStatus.Config.Env
 			}
-			if isoMap, effMap := buildIsolationMaps(globalIsolation, serverStatus.Config); isoMap != nil {
+			if isoMap, effMap := buildIsolationMaps(globalIsolation, serverStatus.Config, connected && r.runsInMXC(serverStatus.Name)); isoMap != nil {
 				serverMap["isolation"] = isoMap
 				serverMap["isolation_effective"] = effMap
 			}

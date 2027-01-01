@@ -242,9 +242,9 @@ The API says so too: where the sandbox cannot be enforced, a server with
 because on Linux the wrapper still applies its rlimits). The read surface never
 claims confinement the spawn path will not deliver.
 
-On Windows, `mode: mxc` is enforced or the server does not start. Until MXC has
-passed its check at the start of a server, the source is `mxc-not-ready` and
-`isolated` is `false`.
+On Windows, `mode: mxc` is enforced or the server does not start. `isolated` is
+`true` only while that server runs in MXC. Otherwise it is `false` and the source is
+`mxc-not-running`, also for a server that has run since before you changed the mode.
 
 See also: [Docker Isolation](/features/docker-isolation) for the Docker mode, and
 the [non-Docker sandbox spike](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/main/docs/development/sandbox-spike-mcp-34.md) for the

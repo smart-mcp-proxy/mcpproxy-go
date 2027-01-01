@@ -27,7 +27,6 @@ const (
 func WrapMXC(ctx context.Context, spec MXCSpec) (*MXCCommand, error) {
 	binary, err := findMXC()
 	if err != nil {
-		mxcReady.Store(false)
 		return nil, err
 	}
 	hidden, err := mxcHiddenPaths(spec.Hidden)
@@ -72,9 +71,7 @@ func WrapMXC(ctx context.Context, spec MXCSpec) (*MXCCommand, error) {
 		return nil, err
 	}
 
-	err = probeMXC(ctx, binary)
-	mxcReady.Store(err == nil)
-	if err != nil {
+	if err := probeMXC(ctx, binary); err != nil {
 		return nil, err
 	}
 

@@ -463,7 +463,7 @@ export interface IsolationEffective {
   isolated: boolean; // actually CONFINED; not simply mode !== 'none' (see 'sandbox-unavailable')
   global_mode?: string;
   inherited: boolean; // no per-server enabled/mode override is set
-  source?: string; // 'global' | 'server-mode' | 'server-opt-out' | 'server-opt-in-ignored' | 'not-stdio' | 'already-docker' | 'sandbox-unavailable' | 'mxc-not-ready' | 'unsupported-mode'; treat unknown as 'global'
+  source?: string; // 'global' | 'server-mode' | 'server-opt-out' | 'server-opt-in-ignored' | 'not-stdio' | 'already-docker' | 'sandbox-unavailable' | 'mxc-not-running' | 'unsupported-mode'; treat unknown as 'global'
 }
 
 // IsolationDefaults reports the resolved baseline Docker isolation

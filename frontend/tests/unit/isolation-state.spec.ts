@@ -144,7 +144,7 @@ describe('describeIsolation', () => {
     expect(d!.detail).toContain('cannot enforce it')
   })
 
-  it('explains an MXC mode that has not passed its check', () => {
+  it('explains an MXC server that is not running in MXC', () => {
     const d = describeIsolation(
       stdio({
         isolation: { enabled: false, mode_override: 'mxc' },
@@ -153,12 +153,12 @@ describe('describeIsolation', () => {
           isolated: false,
           inherited: false,
           global_mode: 'none',
-          source: 'mxc-not-ready',
+          source: 'mxc-not-running',
         },
       })
     )
     expect(d!.label).toBe('Not isolated')
-    expect(d!.detail).toContain('does not run without it')
+    expect(d!.detail).toContain('at the next start')
   })
 
   it('explains a mode this version does not implement', () => {

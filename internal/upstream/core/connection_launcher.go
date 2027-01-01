@@ -116,6 +116,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 		return fmt.Errorf("%s already accepts connections from another process; stop that process or give this server a free port", c.launcherAddr())
 	}
 
+	c.runsInMXC.Store(false)
 	cmd, isDocker, cidFile, err := c.buildLauncherCmd(ctx, willUseDocker)
 	if err != nil {
 		return fmt.Errorf("launcher build cmd: %w", err)
@@ -160,6 +161,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	// already places the child in its own pgroup via applyProcAttrs.
 	c.launcherHandle = handle
 	c.launcherCIDFile = cidFile
+	c.runsInMXC.Store(c.usesMXC())
 	if cidFile != "" {
 		env := cmd.Env // a DOCKER_HOST or DOCKER_CONTEXT in the server's env reaches the same daemon
 		c.launcherDocker = func(ctx context.Context, args ...string) *exec.Cmd {

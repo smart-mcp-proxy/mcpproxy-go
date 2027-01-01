@@ -256,7 +256,7 @@ export interface ServerIsolationEffective {
   global_mode?: string
   inherited: boolean
   // 'global' | 'server-mode' | 'server-opt-out' | 'server-opt-in-ignored' |
-  // 'not-stdio' | 'already-docker' | 'sandbox-unavailable' | 'mxc-not-ready' |
+  // 'not-stdio' | 'already-docker' | 'sandbox-unavailable' | 'mxc-not-running' |
   // 'unsupported-mode'.
   // Treat unknown values as 'global'.
   source?: string

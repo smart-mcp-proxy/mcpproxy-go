@@ -344,9 +344,9 @@ type IsolationEffective struct {
 	// Isolated reports whether the process is actually CONFINED. It is NOT
 	// simply Mode != "none": "sandbox" on a host that cannot enforce Landlock
 	// (any non-Linux OS, or a kernel without the LSM) runs the server
-	// unconfined, and Source then says "sandbox-unavailable" (GH #1142). A
-	// "mxc" server is refused rather than run unconfined, and Source says
-	// "mxc-not-ready" until MXC has passed its check.
+	// unconfined, and Source then says "sandbox-unavailable" (GH #1142). For
+	// "mxc" it is true only while the server runs in MXC, and Source says
+	// "mxc-not-running" otherwise.
 	Isolated bool `json:"isolated"`
 	// GlobalMode is what "inherit" resolves to right now.
 	GlobalMode string `json:"global_mode,omitempty"`
@@ -355,7 +355,7 @@ type IsolationEffective struct {
 	Inherited bool `json:"inherited"`
 	// Source names the deciding rule: "global", "server-mode",
 	// "server-opt-out", "server-opt-in-ignored", "not-stdio",
-	// "already-docker", "sandbox-unavailable", "mxc-not-ready" or
+	// "already-docker", "sandbox-unavailable", "mxc-not-running" or
 	// "unsupported-mode".
 	// Treat an unrecognized value as "global".
 	Source string `json:"source,omitempty"`

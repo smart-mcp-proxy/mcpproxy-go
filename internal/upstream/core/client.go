@@ -101,6 +101,9 @@ type Client struct {
 	// mxcRelease ends the hold on the working_dir of a launcher server that
 	// starts in MXC. Set by buildLauncherCmd, called by connectWithLauncher.
 	mxcRelease func()
+	// runsInMXC says whether the last started process runs in MXC. Atomic,
+	// because the server list reads it while Connect holds c.mu.
+	runsInMXC atomic.Bool
 
 	// Connection state protection
 	mu         sync.RWMutex

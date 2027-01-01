@@ -28,6 +28,10 @@ func (c *Client) usesMXC() bool {
 	return config.ResolveIsolation(global, c.config).Mode == config.IsolationModeMXC
 }
 
+// RunsInMXC reports whether the last process started for this server runs in
+// MXC. Ask it only about a connected server.
+func (c *Client) RunsInMXC() bool { return c.runsInMXC.Load() }
+
 // wrapWithMXC returns the command that starts this server in MXC. Unlike
 // wrapWithSandbox it never falls back: on an error the server must not start.
 // listens is true for a server that mcpproxy reaches over a local port.

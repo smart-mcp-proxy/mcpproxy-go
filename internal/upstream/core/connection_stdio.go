@@ -98,6 +98,7 @@ func (c *Client) connectStdio(ctx context.Context) error {
 
 	// Check if this will be a Docker command (either explicit or through isolation)
 	useMXC := c.usesMXC()
+	c.runsInMXC.Store(false)
 	willUseDocker := !useMXC && isDockerRunCommand(c.config.Command, args)
 	if !willUseDocker && c.isolationManager != nil {
 		willUseDocker = c.isolationManager.ShouldIsolate(c.config)
@@ -291,6 +292,7 @@ func (c *Client) connectStdio(ctx context.Context) error {
 	if err := c.startStdioAdmitted(ctx); err != nil {
 		return fmt.Errorf("failed to start stdio client: %w", err)
 	}
+	c.runsInMXC.Store(useMXC)
 
 	// CRITICAL FIX: Enable stderr monitoring IMMEDIATELY after starting the process
 	// This ensures we capture startup errors (like missing API keys) even if
