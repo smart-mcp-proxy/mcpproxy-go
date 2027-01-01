@@ -8,12 +8,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/autoroute"
@@ -260,4 +262,102 @@ func TestTitleDivergence_AutoRoutingStreamHears(t *testing.T) {
 	expectNotice(t, stream, toolsChanged)
 	_, answer = c.rpc("tools/list", `{}`)
 	require.Contains(t, answer, "Zebra one")
+}
+
+// As above, with the answer still being written when the notice goes out: the
+// stream sends one more after the request ended, and none once the client was
+// answered with the current listing.
+func TestTitleDivergence_AutoRoutingAnswerStillBeingWrittenGetsOneMore(t *testing.T) {
+	tool := readTool("a", "one")
+	tool.Annotations.Title = "Zebra one"
+	f := newAutoFixture(t, []*config.ToolMetadata{tool}, nil)
+	var title atomic.Value
+	title.Store("Zebra one")
+	f.p.titleSource = func(string, string) (string, string) { return "", title.Load().(string) }
+	f.p.titleDivergence.delay = time.Hour
+	t.Cleanup(f.p.titleDivergence.close)
+	f.p.RefreshDirectModeTools()
+
+	var hold atomic.Bool
+	answered, release := make(chan struct{}), make(chan struct{})
+	srv := f.p.mainServer
+	srv.logger = zap.NewNop()
+	srv.idleSessions = newIdleSessions(func() time.Time { return f.clock })
+	mcpHandler := clientFacingEraGuard(srv.defaultMCPTransport(nil))
+	hs := httptest.NewServer(srv.mcpAuthMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mcpHandler.ServeHTTP(w, r)
+		if r.Method == http.MethodPost && hold.CompareAndSwap(true, false) {
+			close(answered) // built, and its request still open
+			<-release
+		}
+	})))
+	t.Cleanup(func() { closeHTTPFixture(hs) })
+	url := hs.URL
+	f.budget(t, autoroute.DirectFull)
+	c := connectAuto(t, url, "")
+	c.rpc("tools/list", `{}`)
+	stream := c.listen()
+	expectSilence(t, stream)
+
+	hold.Store(true)
+	title.Store("")
+	done := make(chan string, 1)
+	go func() {
+		_, answer := c.rpc("tools/list", `{}`)
+		done <- answer
+	}()
+	<-answered
+	title.Store("Zebra one")
+	f.p.RefreshDirectModeTools()
+	expectNotice(t, stream, toolsChanged)
+	for quiet := false; !quiet; { // the withdrawal may have been announced too
+		select {
+		case <-stream:
+		case <-time.After(300 * time.Millisecond):
+			quiet = true
+		}
+	}
+	close(release)
+	require.NotContains(t, <-done, "Zebra one")
+	expectNotice(t, stream, toolsChanged)
+
+	_, answer := c.rpc("tools/list", `{}`)
+	require.Contains(t, answer, "Zebra one")
+	expectSilence(t, stream)
+}
+
+// Divergences recorded while the scheduled rebuild waits behind a running one
+// share it, and a rebuild that was waiting when the proxy closed does nothing.
+func TestTitleDivergence_WaitingRebuildKeepsItsSlotAndStopsOnClose(t *testing.T) {
+	f := newDivergenceFixture(t)
+	var builds atomic.Int32
+	discover := f.p.directDiscovery
+	f.p.directDiscovery = func(ctx context.Context) ([]*config.ToolMetadata, []string, error) {
+		builds.Add(1)
+		return discover(ctx)
+	}
+	f.p.titleDivergence.delay = time.Millisecond
+	f.setTitle("")
+
+	f.p.directRefreshMu.Lock()
+	for range 5 {
+		f.list(t, f.p.directServer, nil)
+		time.Sleep(20 * time.Millisecond) // the timer fires and waits for the lock
+	}
+	f.p.directRefreshMu.Unlock()
+	require.Eventually(t, func() bool { return builds.Load() > 0 }, 5*time.Second, 5*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	assert.EqualValues(t, 1, builds.Load())
+
+	f.setTitle("Create issue")
+	f.p.RefreshDirectModeTools()
+	before := builds.Load()
+	f.setTitle("")
+	f.p.directRefreshMu.Lock()
+	f.list(t, f.p.directServer, nil)
+	time.Sleep(20 * time.Millisecond)
+	f.p.titleDivergence.close()
+	f.p.directRefreshMu.Unlock()
+	time.Sleep(100 * time.Millisecond)
+	assert.Equal(t, before, builds.Load(), "nothing is rebuilt after close")
 }

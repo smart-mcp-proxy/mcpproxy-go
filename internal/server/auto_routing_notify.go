@@ -55,6 +55,16 @@ func (r *autoRouter) listed(ctx context.Context, b *autoBinding, kind listKind, 
 	r.wakeBinding(b)
 }
 
+// answerWritten counts the last answer of a credential again once its request
+// ended: a notice sent while the answer was still being written may have been
+// read first, so the streams compare that answer with the listing once more.
+func (r *autoRouter) answerWritten(b *autoBinding, principal string, kind listKind) {
+	b.mu.Lock()
+	b.seenBy(principal).rev[kind]++
+	b.mu.Unlock()
+	r.wakeBinding(b)
+}
+
 // seenBy returns the record of a credential. The caller holds b.mu.
 func (b *autoBinding) seenBy(principal string) *seenLists {
 	s := b.seen[principal]

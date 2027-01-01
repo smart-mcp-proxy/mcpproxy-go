@@ -110,6 +110,7 @@ type titleListingKey struct{}
 type titleListing struct {
 	list     bool                 // the request is a tools/list, not a call
 	diverged *mcpserver.MCPServer // the surface that answered without a title
+	ended    func()               // set for auto routing: the answer was written
 }
 
 // markTitleListing is called by the before-list hook. The filter chain also
@@ -138,6 +139,10 @@ func (p *MCPProxyServer) recordTitleDivergence(ctx context.Context) {
 	s.pending = true
 	s.inflight++
 	l.diverged = srv
+	if b := autoBindingFrom(ctx); b != nil {
+		principal := resourcePrincipalKeyFor(ctx)
+		l.ended = func() { p.autoRouting.answerWritten(b, principal, listTools) }
+	}
 	if d.closed || d.timer != nil {
 		return // one pending rebuild covers every divergence before it
 	}
@@ -145,15 +150,23 @@ func (p *MCPProxyServer) recordTitleDivergence(ctx context.Context) {
 	if delay <= 0 {
 		delay = defaultTitleRebuildDelay
 	}
-	d.timer = time.AfterFunc(delay, func() {
-		d.mu.Lock()
-		d.timer = nil
-		closed := d.closed
-		d.mu.Unlock()
-		if !closed {
-			p.RefreshDirectModeTools()
-		}
-	})
+	d.timer = time.AfterFunc(delay, p.rebuildForTitleDivergence)
+}
+
+// rebuildForTitleDivergence is the scheduled rebuild. It keeps its slot until
+// it holds the rebuild lock, so divergences recorded behind a slow rebuild
+// share it instead of queueing one each.
+func (p *MCPProxyServer) rebuildForTitleDivergence() {
+	p.directRefreshMu.Lock()
+	defer p.directRefreshMu.Unlock()
+	d := &p.titleDivergence
+	d.mu.Lock()
+	d.timer = nil
+	closed := d.closed
+	d.mu.Unlock()
+	if !closed {
+		p.refreshDirectModeToolsLocked()
+	}
 }
 
 // titleListingMiddleware follows a request to its end at the transport,
@@ -182,7 +195,10 @@ func (p *MCPProxyServer) finishTitleListing(l *titleListing) {
 		}
 	}
 	d.mu.Unlock()
-	if send {
+	switch {
+	case l.ended != nil:
+		l.ended()
+	case send:
 		p.announceToolsChanged(l.diverged)
 	}
 }
