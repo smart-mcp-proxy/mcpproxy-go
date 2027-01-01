@@ -71,7 +71,7 @@
 
 ## Phase 7: Polish
 
-- [ ] T028 Run `quickstart.md` against a scratch instance, including the SC-001 agent trial, and record the result in `specs/128-server-list-outcomes/quickstart.md`
+- [x] T028 Run `quickstart.md` against a scratch instance, including the SC-001 agent trial, and record the result in `specs/128-server-list-outcomes/quickstart.md`
 
 ## Dependencies
 

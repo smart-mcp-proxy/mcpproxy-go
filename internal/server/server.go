@@ -110,6 +110,13 @@ func (s *Server) setSecurityScanner(svc securityScannerService) {
 	s.securityScanner = svc
 }
 
+// serverInstance keys work done once per configured server, so that a server
+// re-added under the same name gets its own.
+type serverInstance struct {
+	name        string
+	incarnation int64
+}
+
 // Server wraps the MCP proxy server with all its dependencies
 type Server struct {
 	logger  *zap.Logger
@@ -234,13 +241,13 @@ type Server struct {
 	// stream of servers.changed events does not restart the scan. Guarded by
 	// admissionScanMu.
 	admissionScanMu     sync.Mutex
-	admissionScanKicked map[string]bool
+	admissionScanKicked map[serverInstance]bool
 
 	// Automatic tool definition capture after a settled scan (see
 	// review_capture.go). reviewCaptureFn defaults to
-	// runtime.RefreshServerToolsAt and is replaceable in tests;
-	// reviewCaptureInFlight is the per-server single-flight guard.
-	reviewCaptureFn       func(ctx context.Context, serverName string, inc int64) error
+	// runtime.CaptureScanReviewAt and is replaceable in tests;
+	// reviewCaptureInFlight is the single-flight guard per serverInstance.
+	reviewCaptureFn       func(ctx context.Context, serverName string) error
 	reviewCaptureInFlight sync.Map
 	// scanDecisions holds the servers whose scan decision is running, with the
 	// job that finished meanwhile (nil when none). Guarded by scanDecisionMu.
@@ -461,7 +468,7 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 		listenersDone:       make(chan struct{}),
 		idleSessions:        newIdleSessions(time.Now),
 		observability:       obsManager,
-		admissionScanKicked: make(map[string]bool),
+		admissionScanKicked: make(map[serverInstance]bool),
 
 		infoScanKnown:         make(map[string]bool),
 		infoScanQueued:        make(map[string]bool),
@@ -1279,8 +1286,8 @@ func shouldAutoApproveScanSettled(mode config.TrustMode, quarantined bool, verdi
 // if there is no scan report, so a stale or buggy verdict still cannot
 // unquarantine a dangerous or unscanned server.
 //
-// The decision is bound to job, never to the server's latest scan: the scanner
-// service re-checks the job's own evidence inside the approval commit. A job
+// Only the live job supplies positive evidence. The latest summary can
+// still veto release. The service validates again inside the commit. A job
 // overtaken by a new or changed tool, or by another signature bundle, leaves
 // the server quarantined and starts a new scan.
 func (s *Server) maybeAutoApproveScanSettled(ctx context.Context, job *scanner.ScanJob) {
@@ -1371,10 +1378,13 @@ func (s *Server) rescanForAdmission(scanSvc securityScannerService, job *scanner
 			zap.String("server", job.ServerName), zap.Error(reason))
 		return
 	}
+	if !s.stillAwaitsAdmission(scanSvc, job) {
+		return
+	}
 	s.logger.Info("clean scan is out of date; scanning the quarantined server again",
 		zap.String("server", job.ServerName), zap.Error(reason))
 	// Not the decision's context: the scan outlives the decision.
-	ctx := scanner.WithAdmissionRescans(s.informationalScanContext(), job.AdmissionRescans+1)
+	ctx := scanner.WithAdmissionRetry(s.informationalScanContext(), job)
 	if !scanner.ScannerPolicyApplied() {
 		// A scan started before the committed signature settings are in force
 		// would be out of date too and use up the attempts.
@@ -1388,18 +1398,14 @@ func (s *Server) rescanForAdmission(scanSvc securityScannerService, job *scanner
 	s.startAdmissionRescan(ctx, scanSvc, job)
 }
 
-// stillAwaitsAdmission repeats the gates of maybeAutoApproveScanSettled after a
-// wait. A scan connects the server, so one that was disabled, released or
-// replaced meanwhile must not be scanned.
+// stillAwaitsAdmission reports whether the server job scanned still waits for an
+// automatic admission. Asked again after a wait: it may have been released or
+// replaced meanwhile. A disabled server needs no check: the retry never connects.
 func (s *Server) stillAwaitsAdmission(scanSvc securityScannerService, job *scanner.ScanJob) bool {
+	inc, ok := s.ServerIncarnation(job.ServerName)
 	sc := s.findServerConfig(job.ServerName)
-	if sc == nil || !sc.Enabled || !sc.Quarantined || !sc.AdmitsOnCleanScan() {
-		return false
-	}
-	if inc, ok := s.runtime.ServerIncarnation(job.ServerName); !ok || (job.Incarnation != 0 && inc != job.Incarnation) {
-		return false
-	}
-	return !scanSvc.HasApprovalBaseline(job.ServerName)
+	return ok && inc == job.Incarnation && sc != nil && sc.Quarantined && sc.AdmitsOnCleanScan() &&
+		!scanSvc.HasApprovalBaseline(job.ServerName) && !s.bundleAdmissionSuspended(job.ServerName)
 }
 
 // admissionPolicyWait is longer than the scanner takes to repair a lost policy
@@ -1516,12 +1522,14 @@ func (s *Server) maybeStartAdmissionScan(ctx context.Context, sc *config.ServerC
 		return
 	}
 	name := sc.Name
+	inc, _ := s.ServerIncarnation(name)
+	key := serverInstance{name, inc}
 	s.admissionScanMu.Lock()
-	if s.admissionScanKicked[name] {
+	if s.admissionScanKicked[key] {
 		s.admissionScanMu.Unlock()
 		return
 	}
-	s.admissionScanKicked[name] = true
+	s.admissionScanKicked[key] = true
 	s.admissionScanMu.Unlock()
 
 	s.logger.Info("triggering admission baseline scan for scan-mode server (spec 086 FR-011)",
@@ -1532,7 +1540,7 @@ func (s *Server) maybeStartAdmissionScan(ctx context.Context, sc *config.ServerC
 				zap.String("server", name),
 				zap.Error(err))
 			s.admissionScanMu.Lock()
-			delete(s.admissionScanKicked, name)
+			delete(s.admissionScanKicked, key)
 			s.admissionScanMu.Unlock()
 		}
 	}()
@@ -5982,6 +5990,17 @@ var _ scanner.InstructionsApprovalBinder = (*serverUnquarantinerAdapter)(nil)
 // The REST instructions doors find this capability by assertion (Spec 146).
 var _ httpapi.InstructionsController = (*Server)(nil)
 
+// CommitScanAdmissionAt keeps validation and publication inside the same
+// incarnation-bound runtime commit as the quarantine change.
+func (a *serverUnquarantinerAdapter) CommitScanAdmissionAt(name string, inc int64, hold func() (func(), error), save func() error) error {
+	if a.server == nil || a.server.runtime == nil {
+		return errors.New("scan admission requires a runtime")
+	}
+	return a.server.runtime.CommitScanAdmissionAt(name, inc, hold, save)
+}
+
+var _ scanner.ScanAdmissionCommitter = (*serverUnquarantinerAdapter)(nil)
+
 // CheckAdmissionContracts checks the contracts an automatic first admission
 // would make callable against those the scan analysed (Spec 137 FR-010).
 func (a *serverUnquarantinerAdapter) CheckAdmissionContracts(serverName string, scanned map[string][]string) error {
@@ -5992,13 +6011,6 @@ func (a *serverUnquarantinerAdapter) CheckAdmissionContracts(serverName string, 
 }
 
 var _ scanner.AdmissionContractChecker = (*serverUnquarantinerAdapter)(nil)
-
-// HoldUntilApprovalCommitted implements scanner.ApprovalCommitHolder.
-func (a *serverUnquarantinerAdapter) HoldUntilApprovalCommitted(release func()) bool {
-	return a.server != nil && a.server.runtime != nil && a.server.runtime.HoldUntilApprovalCommitted(release)
-}
-
-var _ scanner.ApprovalCommitHolder = (*serverUnquarantinerAdapter)(nil)
 
 // CheckServerApprovalInstructions is the Spec 146 pre-check of a server
 // approval bound to expected_instructions_hash.
@@ -6294,7 +6306,7 @@ func toolMetadataToScanMap(serverName string, tool *config.ToolMetadata) map[str
 	}
 	if tool.ParamsJSON != "" {
 		var parsed map[string]interface{}
-		if err := json.Unmarshal([]byte(tool.ParamsJSON), &parsed); err == nil {
+		if decodeScanSchema(tool.ParamsJSON, &parsed) {
 			inputSchema = parsed
 		}
 	}
@@ -6327,6 +6339,13 @@ func toolMetadataToScanMap(serverName string, tool *config.ToolMetadata) map[str
 	return toolMap
 }
 
+// Keep schema bounds and enum values exact through the scan export.
+func decodeScanSchema(raw string, dst any) bool {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	return json.Valid([]byte(raw)) && dec.Decode(dst) == nil
+}
+
 // addScanOutputSchema sets toolMap["outputSchema"] from a tool's raw output
 // schema JSON, when it declares one. A schema that does not parse as JSON is
 // kept as its raw string so the scanner still sees its text.
@@ -6335,7 +6354,7 @@ func addScanOutputSchema(toolMap map[string]interface{}, outputSchemaJSON string
 		return
 	}
 	var parsed interface{}
-	if err := json.Unmarshal([]byte(outputSchemaJSON), &parsed); err == nil {
+	if decodeScanSchema(outputSchemaJSON, &parsed) {
 		toolMap["outputSchema"] = parsed
 		return
 	}

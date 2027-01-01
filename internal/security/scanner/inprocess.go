@@ -460,9 +460,6 @@ func (e *Engine) runInProcessScanner(s *ScannerPlugin, req ScanRequest) (*ScanRe
 
 	// Read before the bundle, so a publication during the scan is noticed.
 	generation := ServingGeneration()
-	if req.pinnedBundle != nil {
-		generation = req.pinnedBundle.gen
-	}
 	findings, complete, bundleDigest := inProcessToolScanPinned(data, req.ServerName, peerToolDefs(req.PeerTools), s.ID, req.pinnedBundle)
 	// Findings already carry threat_type/threat_level; this is a no-op safety
 	// net consistent with how Docker scanner output is normalized.

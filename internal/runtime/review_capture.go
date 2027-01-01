@@ -15,10 +15,7 @@ import (
 // follow-up capture (the inspection-only RefreshServerTools path: no indexing,
 // no tool routing) adds no new trust exposure. With automatic baseline scans
 // off and no manual scan, no job exists and nothing is started.
-//
-// inc is the incarnation the scan covered (0: unknown); a server that took the
-// name since is not captured on its evidence.
-func (r *Runtime) ShouldCaptureReviewDefinitionsAfterScan(serverName string, inc int64) bool {
+func (r *Runtime) ShouldCaptureReviewDefinitionsAfterScan(serverName string) bool {
 	if serverName == "" || r.storageManager == nil {
 		return false
 	}
@@ -44,5 +41,5 @@ func (r *Runtime) ShouldCaptureReviewDefinitionsAfterScan(serverName string, inc
 	// The configuration read comes last: it is the one check that depends on
 	// the live snapshot, and the cheap storage gates above reject almost every
 	// settle event first.
-	return r.serverIsQuarantined(serverName) && r.checkLiveIncarnation(serverName, inc) == nil
+	return r.serverIsQuarantined(serverName)
 }

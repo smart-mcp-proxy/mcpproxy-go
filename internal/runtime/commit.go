@@ -149,6 +149,10 @@ type CommitTx struct {
 	quarantineDecided map[string]bool
 
 	hooks []approvalHook
+	// An automatic admission acquires this under the approval lock.
+	// Keep the checked policy and bundle stable through the storage flip.
+	releaseAdmission func()
+
 	// titleApprovals are staged by an approval hook and written in this
 	// commit's storage transaction (Spec 137 FR-012), under the title gate
 	// of titleApprovalServer.
@@ -490,40 +494,12 @@ const (
 type commitState struct {
 	commitOwner  atomic.Int64 // goroutine id holding configCommitMu inside Commit
 	bootstrapped atomic.Bool
-	commitHolds  commitHolds
 
 	// telemetryMu orders the after-unlock telemetry notifications by commit
 	// generation (review rounds 19-20): telemetryGen is the newest generation
 	// whose configuration the telemetry service was given.
 	telemetryMu  sync.Mutex
 	telemetryGen int64
-}
-
-// commitHolds are released together with the approval locks of the running
-// commit, once its durable writes are done or abandoned. Used only on the
-// goroutine that holds configCommitMu.
-type commitHolds struct {
-	open     bool
-	releases []func()
-}
-
-func (h *commitHolds) releaseAll() {
-	for _, release := range h.releases {
-		release()
-	}
-	h.open, h.releases = false, nil
-}
-
-// HoldUntilApprovalCommitted keeps something held (Spec 137 FR-010: the bundle
-// publication) until the running commit wrote its configuration to disk and
-// storage, or failed. Call it only from an UnderApprovalLock hook; elsewhere
-// it returns false and the caller keeps release.
-func (r *Runtime) HoldUntilApprovalCommitted(release func()) bool {
-	if gid := currentGoroutineID(); gid == 0 || r.commitOwner.Load() != gid || !r.commitHolds.open {
-		return false
-	}
-	r.commitHolds.releases = append(r.commitHolds.releases, release)
-	return true
 }
 
 // Commit runs fn against a working copy of the live configuration while holding
@@ -939,7 +915,10 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	sort.Strings(lockNames)
 	unlocks := make([]func(), 0, len(lockNames))
 	releaseLocks := func() {
-		r.commitHolds.releaseAll()
+		if tx.releaseAdmission != nil {
+			tx.releaseAdmission()
+			tx.releaseAdmission = nil
+		}
 		for i := len(unlocks) - 1; i >= 0; i-- {
 			unlocks[i]()
 		}
@@ -948,7 +927,6 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	for _, n := range lockNames {
 		unlocks = append(unlocks, r.lockToolApprovals(n))
 	}
-	r.commitHolds.open = true
 	for _, h := range tx.hooks {
 		if err := h.fn(); err != nil {
 			releaseLocks()

@@ -101,7 +101,7 @@ func TestDCRRewrite_LeavesOtherRequestsAlone(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}")), Header: http.Header{}}, nil
 	})
 	w := NewOAuthTransportWrapper(inner, nil, zap.NewNop())
-	w.learnEndpoints("", "https://as.example/token")
+	w.learnEndpointsLocked("", "https://as.example/token")
 	post := func(url, body string) {
 		req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -159,7 +159,7 @@ func TestDCRRewrite_TokenExclusionIsExact(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}")), Header: http.Header{}}, nil
 	})
 	w := NewOAuthTransportWrapper(inner, nil, zap.NewNop())
-	w.learnEndpoints("", "https://as.example/oauth?op=token")
+	w.learnEndpointsLocked("", "https://as.example/oauth?op=token")
 	reg := `{"client_name":"mcpproxy-go","grant_types":["authorization_code"],"redirect_uris":["http://127.0.0.2:1/cb"],"application_type":"web"}`
 	for _, u := range []string{"https://as.example/oauth?op=register", "https://as.example/oauth/?op=token", "https://as.example/oauth?op=token"} {
 		req, _ := http.NewRequest(http.MethodPost, u, strings.NewReader(reg))

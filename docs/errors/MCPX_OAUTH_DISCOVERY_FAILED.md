@@ -27,6 +27,9 @@ or no advertised auth metadata at all).
 - The server requires OAuth but doesn't expose `.well-known` discovery.
 - The discovery document is behind a corporate proxy / VPN that mcpproxy can't reach.
 - The discovery URL responded with an HTML login page instead of JSON.
+- The server names an authorization server with a path
+  (`https://auth.example.com/tenant`) that publishes no metadata. The default
+  endpoints of its host are not used for it.
 
 ## How to fix
 

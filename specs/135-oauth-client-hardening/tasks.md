@@ -66,11 +66,27 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 > before; that one is issuer-checked too, and D0's `Snapshot` ends the switch. Still
 > with D0: when no document is found at all, mcp-go runs its own discovery and
 > origin fallback, as before.
+>
+> PR-2d ships the D0 resolver and `Snapshot` (T015, T016); the last-hop guard
+> (T017) follows on its own. Decisions: (1) a config without a snapshot is still
+> built when the metadata is unavailable, so a valid stored access token keeps
+> working; the wrapper takes the snapshot at the first metadata request and
+> never changes it after that; (2) `fallback` needs every well-known URL to
+> answer "no such document": a transport error, 5xx, 408, 429, an incomplete
+> document or an unclear PRM answer is an outage, not proof of absence; (3) the
+> login validator keeps its own uncached fetch, because it reports the current
+> state to the user, but runs the same candidate search and check, so a refusal
+> ends it too; (4) the scope lookup reads the resolver's cached document after a
+> refusal, as in PR-2b; (5) 401 and 403 on a well-known URL still count as "no
+> such document", as in mcp-go: static hosts answer 403 for a missing file, and
+> the default endpoints are on the issuer's own host; (6) a server that does not
+> answer the POST probe with 401 is probed with a GET, where an SSE server sends
+> its challenge, because mcp-go no longer reads it for discovery.
 
 ## Phase 4: Enforcement core (PR-2, plan D0)
 
-- [ ] T015 Test `TestResolver_ScopeAndLoginValidatorPathsTerminal`, `TestResolver_LibraryNeverRunsOwnCandidateLoop` (`internal/oauth/issuer_resolver_test.go`)
-- [ ] T016 `oauth.ResolveASMetadata` + immutable `Snapshot` used by preflight, scope discovery, login validator, configured URL and wrapper (`internal/oauth/issuer_resolver.go`, `internal/oauth/config.go`, `internal/oauth/discovery.go`)
+- [x] T015 Test `TestResolver_ScopeAndLoginValidatorPathsTerminal`, `TestResolver_LibraryNeverRunsOwnCandidateLoop` (`internal/oauth/issuer_resolver_test.go`)
+- [x] T016 `oauth.ResolveASMetadata` + immutable `Snapshot` used by preflight, scope discovery, login validator, configured URL and wrapper (`internal/oauth/issuer_resolver.go`, `internal/oauth/config.go`, `internal/oauth/discovery.go`)
 - [ ] T017 `SendContext` + `GuardedTransport` on the wrapper, direct refresh and broker clients; `CheckAuthorizationURL` (`internal/oauth/guard.go`, `internal/upstream/core/client.go`, `internal/serveredition/broker/oauth_connector.go`); tests `TestGuard_*`, `TestAuthorizationURL_*`
 
 ## Phase 5: User Story 1 — wrong-AS sign-in refused (PR-2, P1, FR-002–FR-005, plan D2)
@@ -106,7 +122,7 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 
 ## Phase 9: User Story 7 — broker `iss` (PR-3, P3, plan D6)
 
-- [ ] T033 [US7] `AuthBrokerConfig.Issuer` → `ConnectorConfig.Issuer`; decision before the error branch (`internal/config/`, `internal/serveredition/broker/oauth_connector.go`, `internal/serveredition/api/credential_handlers.go`); tests `TestBroker_Iss_{Set,Unset,ErrorWithWrongIss}` (`-tags server`)
+- [x] T033 [US7] `AuthBrokerConfig.Issuer` → `ConnectorConfig.Issuer`; decision before the error branch (`internal/config/`, `internal/serveredition/broker/oauth_connector.go`, `internal/serveredition/api/credential_handlers.go`); tests `TestBroker_Iss_{Set,Unset,ErrorWithWrongIss}` (`-tags server`)
 
 ## Phase 10: Surfaces and polish (PR-3, FR-017–FR-018, plan D7)
 

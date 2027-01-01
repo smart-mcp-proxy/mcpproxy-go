@@ -187,8 +187,6 @@ type ScanRequest struct {
 type pinnedBundle struct {
 	check *BundleCheck
 	info  BundleInfo
-	// gen is the serving generation read before the snapshot was taken.
-	gen uint64
 }
 
 // toolMetadataIndependentScanners are the scanners whose analysis never uses

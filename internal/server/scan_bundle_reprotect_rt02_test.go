@@ -107,11 +107,11 @@ func newRT02Fixture(t *testing.T) *rt02Fixture {
 	s := &Server{
 		logger:                zap.NewNop(),
 		runtime:               rt,
-		admissionScanKicked:   make(map[string]bool),
+		admissionScanKicked:   make(map[serverInstance]bool),
 		infoScanKnown:         make(map[string]bool),
 		infoScanQueued:        make(map[string]bool),
 		infoScanSettleTimeout: 10 * time.Second,
-		reviewCaptureFn: func(context.Context, string, int64) error {
+		reviewCaptureFn: func(context.Context, string) error {
 			f.captures.Add(1)
 			return nil
 		},

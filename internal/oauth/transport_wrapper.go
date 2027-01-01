@@ -12,33 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
-	"github.com/mark3labs/mcp-go/client"
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/dialgate"
 )
-
-// wrapperEndpoints is the Spec 113-b discovery context of one wrapper: the
-// per-server endpoint overrides, the AS metadata URL mcp-go will fetch, and the
-// cache that serves it.
-type wrapperEndpoints struct {
-	serverURL   string
-	overrides   discoveryOverrides
-	metadataURL string
-	cache       *discoveryCache
-
-	// snapshot is the checked document the config was built from. When set, the
-	// wrapper serves only it, so one handler uses one document throughout
-	// (Spec 135 D3).
-	snapshot *asMetadataDoc
-	// issuers are the issuers a document the wrapper fetches itself may
-	// declare; nil for a configured URL (any, but one must be declared).
-	issuers    []string
-	skipIssuer bool
-}
 
 // OAuthTransportWrapper wraps an HTTP RoundTripper to inject extra OAuth parameters
 // into authorization and token requests without modifying the mcp-go library.
@@ -60,49 +39,55 @@ type OAuthTransportWrapper struct {
 	// logger for DEBUG level logging of parameter injection
 	logger *zap.Logger
 
-	// endpoints and the learned endpoint URLs drive Spec 113-b metadata rewriting
-	// and FR-025 endpoint-URL matching. mu guards the learned URLs, which are
-	// written from RoundTrip.
-	endpoints wrapperEndpoints
-	mu        sync.RWMutex
-	tokenURL  *url.URL
-	authzURL  *url.URL
+	// metadataURL is the authorization server metadata URL mcp-go asks for;
+	// the wrapper answers it from snapshot. resolve takes the snapshot when
+	// the config was built without one.
+	metadataURL string
+	resolve     func() (*Snapshot, error)
 
-	// servedSynthetic records whether the last metadata document this wrapper
-	// served was built from the endpoint overrides (Spec 135 FR-004: the
-	// flow's issuer source is then "synthetic").
-	servedSynthetic atomic.Bool
-
-	// issuerWaived: the metadata names another issuer and was accepted under
-	// oauth.skip_issuer_validation.
-	issuerWaived atomic.Bool
+	// mu guards the snapshot and the endpoint URLs learned from it, which
+	// drive FR-025 endpoint-URL matching. A snapshot, once set, stays: one
+	// handler uses one document throughout (Spec 135 D3).
+	mu       sync.RWMutex
+	snapshot *Snapshot
+	tokenURL *url.URL
+	authzURL *url.URL
 }
 
-// ServedSyntheticMetadata reports whether the OAuth config's transport
-// wrapper last answered the metadata request with a document built from the
-// endpoint overrides. False when the config has no mcpproxy wrapper.
-func ServedSyntheticMetadata(cfg *client.OAuthConfig) bool {
-	if cfg == nil || cfg.HTTPClient == nil {
-		return false
+// setMetadata gives the wrapper its snapshot, or the way to take one later.
+// Call before the wrapper is used by a client.
+func (w *OAuthTransportWrapper) setMetadata(metadataURL string, ov discoveryOverrides, snap *Snapshot, resolve func() (*Snapshot, error)) {
+	w.metadataURL = metadataURL
+	w.resolve = resolve
+	w.mu.Lock()
+	w.learnEndpointsLocked(ov.authz, ov.token)
+	w.mu.Unlock()
+	if snap != nil {
+		w.captureSnapshot(snap)
 	}
-	w, ok := cfg.HTTPClient.Transport.(*OAuthTransportWrapper)
-	return ok && w.servedSynthetic.Load()
 }
 
-// SetEndpoints configures discovery overrides for this wrapper. Call before the
-// wrapper is used by a client.
-func (w *OAuthTransportWrapper) SetEndpoints(ep wrapperEndpoints) {
-	if ep.cache == nil {
-		ep.cache = globalDiscoveryCache
+func (w *OAuthTransportWrapper) currentSnapshot() *Snapshot {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.snapshot
+}
+
+// captureSnapshot keeps the first snapshot and returns the one in use.
+func (w *OAuthTransportWrapper) captureSnapshot(snap *Snapshot) *Snapshot {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.snapshot == nil {
+		w.snapshot = snap
+		w.learnEndpointsLocked(snap.AuthorizationEndpoint, snap.TokenEndpoint)
 	}
-	w.endpoints = ep
-	w.learnEndpoints(ep.overrides.authz, ep.overrides.token)
+	return w.snapshot
 }
 
 // learnEndpoints records the effective authorization / token endpoint URLs so
 // extra_params injection and 201 normalization match on them (FR-025). Empty or
-// unparsable values are ignored.
-func (w *OAuthTransportWrapper) learnEndpoints(authz, token string) {
+// unparsable values are ignored. w.mu must be held.
+func (w *OAuthTransportWrapper) learnEndpointsLocked(authz, token string) {
 	parse := func(raw string) *url.URL {
 		if raw == "" {
 			return nil
@@ -113,15 +98,12 @@ func (w *OAuthTransportWrapper) learnEndpoints(authz, token string) {
 		}
 		return u
 	}
-	a, t := parse(authz), parse(token)
-	w.mu.Lock()
-	if a != nil {
+	if a := parse(authz); a != nil {
 		w.authzURL = a
 	}
-	if t != nil {
+	if t := parse(token); t != nil {
 		w.tokenURL = t
 	}
-	w.mu.Unlock()
 }
 
 // urlEndpointMatch compares scheme, host (with the scheme's default port) and path.
@@ -205,9 +187,7 @@ func NewOAuthTransportWrapper(transport http.RoundTripper, extraParams map[strin
 // 6. Logs parameter injection at DEBUG level for observability
 func (w *OAuthTransportWrapper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if w.isMetadataRequest(req) {
-		if resp, err, handled := w.roundTripMetadata(req); handled {
-			return resp, err
-		}
+		return w.roundTripMetadata(req)
 	}
 
 	// Spec 135 FR-016: the registration request carries the right
@@ -669,83 +649,43 @@ func contains(s, substr string) bool {
 // isMetadataRequest reports whether req is the GET mcp-go issues for the
 // authorization server metadata document this wrapper was configured with.
 func (w *OAuthTransportWrapper) isMetadataRequest(req *http.Request) bool {
-	if req.Method != http.MethodGet || w.endpoints.metadataURL == "" {
+	if req.Method != http.MethodGet || w.metadataURL == "" {
 		return false
 	}
 	// Compare parsed forms: net/url lowercases the scheme of a configured
 	// "HTTPS://…", and a missed match would fetch the document unchecked.
-	u, err := url.Parse(w.endpoints.metadataURL)
+	u, err := url.Parse(w.metadataURL)
 	return err == nil && req.URL.String() == u.String()
 }
 
-// roundTripMetadata serves the AS metadata GET (Spec 113 FR-024, FR-026): the
-// document comes from the discovery cache (one fetch shared with the preflight),
-// the override fields are written over it, and the learned endpoints feed
-// FR-025 matching. When the document cannot be fetched and the overrides cover
-// authorization_endpoint and token_endpoint, a synthetic document is served so
-// mcp-go never falls back to its /authorize, /token, /register defaults.
-// handled=false means "forward the request untouched".
-func (w *OAuthTransportWrapper) roundTripMetadata(req *http.Request) (*http.Response, error, bool) {
-	ep := w.endpoints
-	doc, err := w.metadataDoc(func() ([]byte, error) {
-		// Follow same-origin redirects so a metadata URL that redirects is
-		// fetched, cached and rewritten like a direct one.
-		hc := &http.Client{Transport: w.inner, CheckRedirect: metadataCheckRedirect, Timeout: 30 * time.Second}
-		resp, err := hc.Do(req.Clone(req.Context()))
+// roundTripMetadata answers mcp-go's metadata GET from the snapshot, so the
+// library never searches for metadata or guesses endpoints itself. Without a
+// snapshot it resolves one; failures are cached for 30s by the discovery
+// cache. A status failure replays its status code, any other the error.
+func (w *OAuthTransportWrapper) roundTripMetadata(req *http.Request) (*http.Response, error) {
+	snap := w.currentSnapshot()
+	if snap == nil {
+		if w.resolve == nil {
+			return nil, errors.New("OAuth metadata unavailable")
+		}
+		resolved, err := w.resolve()
 		if err != nil {
+			var st errHTTPStatus
+			if asMetadataRefusal(err) == nil && errors.As(err, &st) {
+				return &http.Response{
+					Status:     strconv.Itoa(int(st)) + " " + http.StatusText(int(st)),
+					StatusCode: int(st),
+					Proto:      "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+					Header:  make(http.Header),
+					Body:    io.NopCloser(bytes.NewReader(nil)),
+					Request: req,
+				}, nil
+			}
 			return nil, err
 		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return nil, errHTTPStatus(resp.StatusCode)
-		}
-		return readBoundedDoc(resp.Body)
-	})
-
-	var body []byte
-	switch {
-	case err == nil:
-		rewritten, ok := w.rewriteMetadata(doc.raw)
-		if !ok {
-			return nil, nil, false // not a JSON object: leave it to mcp-go untouched
-		}
-		body = rewritten
-		w.servedSynthetic.Store(false)
-	case asMetadataRefusal(err) != nil:
-		return nil, err, true // never replaced by a synthetic document (FR-006)
-	case ep.overrides.authz != "" && ep.overrides.token != "":
-		synth, serr := w.synthesizeMetadata()
-		if serr != nil {
-			return nil, nil, false
-		}
-		w.logger.Info("Authorization server metadata unreachable; serving a document built from the endpoint overrides",
-			zap.String("metadata_url", logSafeURL(ep.metadataURL)),
-			zap.String("authorization_endpoint", logSafeURL(ep.overrides.authz)),
-			zap.String("token_endpoint", logSafeURL(ep.overrides.token)))
-		body = synth
-		w.servedSynthetic.Store(true)
-		var m map[string]any
-		if json.Unmarshal(body, &m) == nil {
-			w.learnFromDoc(m)
-		}
-	default:
-		// Unreachable and nothing to synthesize from. The failure is cached for
-		// 30s by the discovery cache, so answer it from the cache too instead
-		// of re-fetching: a status failure replays its status code, a
-		// transport failure replays the error.
-		var st errHTTPStatus
-		if errors.As(err, &st) {
-			return &http.Response{
-				Status:     strconv.Itoa(int(st)) + " " + http.StatusText(int(st)),
-				StatusCode: int(st),
-				Proto:      "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
-				Header:  make(http.Header),
-				Body:    io.NopCloser(bytes.NewReader(nil)),
-				Request: req,
-			}, nil, true
-		}
-		return nil, err, true
+		snap = w.captureSnapshot(resolved)
 	}
+	body := snap.body
 
 	h := make(http.Header)
 	h.Set("Content-Type", "application/json")
@@ -760,93 +700,13 @@ func (w *OAuthTransportWrapper) roundTripMetadata(req *http.Request) (*http.Resp
 		Body:          io.NopCloser(bytes.NewReader(body)),
 		ContentLength: int64(len(body)),
 		Request:       req,
-	}, nil, true
+	}, nil
 }
 
-// metadataDoc returns the captured document, or fetches one through the
-// discovery cache and checks its issuer. The cache holds raw documents, so the
-// check runs on every use (FR-007).
-func (w *OAuthTransportWrapper) metadataDoc(fetch func() ([]byte, error)) (*asMetadataDoc, error) {
-	ep := w.endpoints
-	if ep.snapshot != nil {
-		return ep.snapshot, nil
-	}
-	doc, err := cachedASMetadataDoc(ep.cache, ep.serverURL, ep.overrides, ep.metadataURL, fetch)
-	if err != nil {
-		return nil, err
-	}
-	waived, err := checkMetadataIssuer(doc.meta, ep.issuers, ep.skipIssuer)
-	if err != nil {
-		return nil, err
-	}
-	if waived {
-		warnMetadataIssuerWaived(w.logger, logSafeURL(ep.serverURL), ep.issuers[0], ep.metadataURL, doc.meta.Issuer)
-	}
-	w.issuerWaived.Store(waived)
-	return doc, nil
-}
-
+// errHTTPStatus is a metadata request that was answered with another status
+// than 200.
 type errHTTPStatus int
 
 func (e errHTTPStatus) Error() string {
 	return "HTTP " + strconv.Itoa(int(e)) + ": " + http.StatusText(int(e))
-}
-
-// rewriteMetadata overwrites the override fields in raw and learns the effective
-// endpoints from the result. ok=false when raw is not a JSON object.
-func (w *OAuthTransportWrapper) rewriteMetadata(raw []byte) ([]byte, bool) {
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
-		return nil, false
-	}
-	ov := w.endpoints.overrides
-	changed := false
-	for k, v := range map[string]string{
-		"authorization_endpoint": ov.authz,
-		"token_endpoint":         ov.token,
-		"registration_endpoint":  ov.registration,
-	} {
-		if v != "" {
-			m[k] = v
-			changed = true
-		}
-	}
-	w.learnFromDoc(m)
-	if !changed {
-		return raw, true
-	}
-	out, err := json.Marshal(m)
-	if err != nil {
-		return nil, false
-	}
-	return out, true
-}
-
-func (w *OAuthTransportWrapper) learnFromDoc(m map[string]any) {
-	authz, _ := m["authorization_endpoint"].(string)
-	token, _ := m["token_endpoint"].(string)
-	w.learnEndpoints(authz, token)
-}
-
-// synthesizeMetadata builds an RFC 8414 document from the endpoint overrides.
-// The issuer is the authorization endpoint's origin.
-func (w *OAuthTransportWrapper) synthesizeMetadata() ([]byte, error) {
-	ov := w.endpoints.overrides
-	au, err := url.Parse(ov.authz)
-	if err != nil {
-		return nil, err
-	}
-	doc := map[string]any{
-		"issuer":                                au.Scheme + "://" + au.Host,
-		"authorization_endpoint":                ov.authz,
-		"token_endpoint":                        ov.token,
-		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"none", "client_secret_post", "client_secret_basic"},
-	}
-	if ov.registration != "" {
-		doc["registration_endpoint"] = ov.registration
-	}
-	return json.Marshal(doc)
 }

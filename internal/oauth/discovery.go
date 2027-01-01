@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -63,9 +64,57 @@ func FindWorkingMetadataURL(serverURL string, timeout time.Duration) (string, er
 //   - Auth Server: auth.smithery.ai/googledrive
 func DiscoverAuthServerURL(serverURL string, timeout time.Duration) string {
 	env := defaultEnv()
-	return discoverAuthServerURL(env, serverURL, timeout, func(prmURL string) (*ProtectedResourceMetadata, error) {
+	authServer, _ := discoverAuthServerURL(env, serverURL, timeout, func(prmURL string) (*ProtectedResourceMetadata, error) {
 		return discoverProtectedResourceMetadata(env, prmURL, timeout)
 	})
+	return authServer
+}
+
+// probeChallenge asks the MCP endpoint for its 401. An endpoint that does not
+// answer the POST with one is asked with the GET an SSE client sends. It
+// returns nil when there is no 401; unclear then reports a server that could
+// not answer, as opposed to one that sent no challenge. fromGet: the GET got it.
+func probeChallenge(env Env, serverURL string, timeout time.Duration, logger *zap.Logger) (header http.Header, fromGet, unclear bool) {
+	for _, method := range []string{http.MethodPost, http.MethodGet} {
+		client := env.client(timeout)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		var body io.Reader
+		if method == http.MethodPost {
+			body = strings.NewReader("{}")
+		}
+		req, err := http.NewRequestWithContext(ctx, method, serverURL, body)
+		if err != nil {
+			return nil, false, true
+		}
+		if method == http.MethodPost {
+			req.Header.Set("Content-Type", "application/json")
+		} else {
+			req.Header.Set("Accept", "text/event-stream")
+			// Another origin's challenge would name its own server.
+			client.CheckRedirect = metadataCheckRedirect
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			logger.Debug("Preflight request failed for auth server discovery",
+				zap.String("server_url", logSafeURL(serverURL)),
+				zap.String("method", method),
+				logSafeErrorField(err))
+			return nil, false, true
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized {
+			return resp.Header, method == http.MethodGet, false
+		}
+		logger.Debug("Server did not return 401, cannot discover auth server",
+			zap.String("server_url", logSafeURL(serverURL)),
+			zap.String("method", method),
+			zap.Int("status_code", resp.StatusCode))
+		if resp.StatusCode != http.StatusOK && !saysNoDocument(errHTTPStatus(resp.StatusCode)) {
+			unclear = true
+		}
+	}
+	return nil, false, unclear
 }
 
 // wellKnownPRMURL is the RFC 9728 §3.1 metadata URL of a resource: the
@@ -111,34 +160,27 @@ func wellKnownPRM(env Env, serverURL string, ov discoveryOverrides, timeout time
 
 // discoverAuthServerURL is DiscoverAuthServerURL with an injectable Protected
 // Resource Metadata fetcher, so the preflight can read PRM through the discovery cache.
-func discoverAuthServerURL(env Env, serverURL string, timeout time.Duration, fetchPRM func(prmURL string) (*ProtectedResourceMetadata, error)) string {
+// unclear: whether the server names one could not be found out.
+func discoverAuthServerURL(env Env, serverURL string, timeout time.Duration, fetchPRM func(prmURL string) (*ProtectedResourceMetadata, error)) (authServer string, unclear bool) {
 	logger := zap.L().Named("oauth.discovery")
 
 	// First, make a preflight request to get the WWW-Authenticate header with resource_metadata
-	client := env.client(timeout)
-	resp, err := client.Post(serverURL, "application/json", strings.NewReader("{}"))
-	if err != nil {
-		logger.Debug("Preflight request failed for auth server discovery",
-			zap.String("server_url", logSafeURL(serverURL)),
-			logSafeErrorField(err))
-		return ""
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusUnauthorized {
-		logger.Debug("Server did not return 401, cannot discover auth server",
-			zap.String("server_url", logSafeURL(serverURL)),
-			zap.Int("status_code", resp.StatusCode))
-		return ""
+	header, fromGet, unclear := probeChallenge(env, serverURL, timeout, logger)
+	if header == nil {
+		return "", unclear
 	}
 
 	// Extract resource_metadata URL from WWW-Authenticate header
-	wwwAuth := resp.Header.Get("WWW-Authenticate")
-	metadataURL := ExtractResourceMetadataURL(wwwAuth)
+	metadataURL := ""
+	for _, challenge := range header.Values("WWW-Authenticate") {
+		if metadataURL = ExtractResourceMetadataURL(challenge); metadataURL != "" {
+			break
+		}
+	}
 	if metadataURL == "" {
 		// Try constructing PRM URL using RFC 9728 pattern
 		if metadataURL = wellKnownPRMURL(serverURL); metadataURL == "" {
-			return ""
+			return "", false
 		}
 		logger.Debug("Constructed PRM URL from server URL",
 			zap.String("server_url", logSafeURL(serverURL)),
@@ -151,21 +193,29 @@ func discoverAuthServerURL(env Env, serverURL string, timeout time.Duration, fet
 		logger.Debug("Failed to fetch Protected Resource Metadata",
 			zap.String("metadata_url", logSafeURL(metadataURL)),
 			logSafeErrorField(err))
-		return ""
+		return "", !saysNoDocument(err)
+	}
+	// RFC 9728 §3.3. mcp-go enforced this for the challenge of a GET. The POST
+	// probe never did, and servers that misdeclare their resource rely on it.
+	if fromGet && strings.TrimSuffix(metadata.Resource, "/") != strings.TrimSuffix(serverURL, "/") {
+		logger.Warn("Advertised Protected Resource Metadata names another resource, not using it (RFC 9728 §3.3)",
+			zap.String("server_url", logSafeURL(serverURL)),
+			zap.String("resource", logSafeURL(metadata.Resource)))
+		return "", true
 	}
 
 	// Return first authorization server
 	if len(metadata.AuthorizationServers) > 0 {
-		authServer := metadata.AuthorizationServers[0]
+		authServer = metadata.AuthorizationServers[0]
 		logger.Info("Discovered OAuth authorization server from PRM",
 			zap.String("server_url", logSafeURL(serverURL)),
 			zap.String("auth_server", logSafeURL(authServer)))
-		return authServer
+		return authServer, false
 	}
 
 	logger.Debug("PRM has no authorization_servers",
 		zap.String("server_url", logSafeURL(serverURL)))
-	return ""
+	return "", false
 }
 
 // ExtractResourceMetadataURL parses WWW-Authenticate header to extract resource_metadata URL
@@ -284,7 +334,7 @@ func discoverProtectedResourceMetadata(env Env, metadataURL string, timeout time
 		logger.Debug("⚠️ Non-200 status code from metadata endpoint",
 			zap.String("url", logSafeURL(metadataURL)),
 			zap.Int("status_code", resp.StatusCode))
-		return nil, fmt.Errorf("metadata endpoint returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("metadata endpoint returned %w", errHTTPStatus(resp.StatusCode))
 	}
 
 	raw, err := readBoundedDoc(resp.Body)

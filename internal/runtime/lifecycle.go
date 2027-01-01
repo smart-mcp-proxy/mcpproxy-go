@@ -616,23 +616,8 @@ func (r *Runtime) RefreshServerTools(ctx context.Context, serverName string) err
 	// an operator can still explicitly fetch its definitions for informed
 	// review. Capture the same approval records as normal discovery without
 	// publishing untrusted text to search or tool-routing surfaces.
-	return r.RefreshServerToolsAt(ctx, serverName, 0)
-}
-
-// RefreshServerToolsAt is RefreshServerTools bound to the server incarnation
-// inc (0: the current one), for a quarantined server. It fails with ErrServerReplaced instead of turning
-// to a server that took the name meanwhile.
-func (r *Runtime) RefreshServerToolsAt(ctx context.Context, serverName string, inc int64) error {
-	if err := r.checkLiveIncarnation(serverName, inc); err != nil {
-		return err
-	}
 	if r.serverIsQuarantined(serverName) {
-		return r.captureQuarantinedToolDefinitionsAt(ctx, serverName, inc)
-	}
-	if inc != 0 {
-		// Released (or replaced by a trusted server) meanwhile: its own
-		// discovery lists it, and a by-name one here could hit another server.
-		return nil
+		return r.captureQuarantinedToolDefinitions(ctx, serverName)
 	}
 	return r.discoverAndIndexToolsForServer(ctx, serverName, true)
 }
@@ -650,55 +635,26 @@ func (r *Runtime) serverIsQuarantined(serverName string) bool {
 // review without indexing it. The caller is the explicit refresh route, which
 // is invoked after the scanner's temporary inspection connection is ready.
 func (r *Runtime) captureQuarantinedToolDefinitions(ctx context.Context, serverName string) error {
-	return r.captureQuarantinedToolDefinitionsAt(ctx, serverName, 0)
+	return r.captureReviewTools(ctx, serverName, nil)
 }
 
-// checkLiveIncarnation fails with ErrServerReplaced unless the live
-// configuration holds serverName at incarnation inc. 0 is unbound.
-func (r *Runtime) checkLiveIncarnation(serverName string, inc int64) error {
-	if inc == 0 {
-		return nil
-	}
-	if cur, ok := r.ServerIncarnation(serverName); !ok || cur != inc {
-		return serverReplacedError(serverName)
-	}
-	return nil
+// CaptureScanReviewAt only follows up on the original inspection. Unlike a
+// manual refresh it must never start a replacement or fall through to indexing.
+func (r *Runtime) CaptureScanReviewAt(ctx context.Context, name string, inc int64) error {
+	return r.captureReviewTools(ctx, name, &inc)
 }
 
-// requestInspectionExemptionAt grants the exemption only to incarnation inc.
-// The grant is by name, so no commit may replace the server between the check
-// and the grant; a later removal drops it (commitDropPurgedSchedules).
-func (r *Runtime) requestInspectionExemptionAt(serverName string, inc int64, d time.Duration) error {
-	r.lockConfigCommit()
-	defer r.configCommitMu.Unlock()
-	if err := r.checkLiveIncarnation(serverName, inc); err != nil {
-		return err
-	}
-	return r.supervisor.RequestInspectionExemption(serverName, d)
-}
-
-// captureQuarantinedToolDefinitionsAt captures only the server incarnation inc
-// (0: the one configured now), through the exemption and every retry (Spec 137
-// FR-010). The write itself is bound by the instance's commit generation,
-// which a replacement does not share.
-func (r *Runtime) captureQuarantinedToolDefinitionsAt(ctx context.Context, serverName string, inc int64) error {
+func (r *Runtime) captureReviewTools(ctx context.Context, serverName string, expected *int64) error {
 	if r.upstreamManager == nil {
 		return fmt.Errorf("upstream manager not initialized")
-	}
-	if inc == 0 {
-		inc, _ = r.ServerIncarnation(serverName)
 	}
 
 	// The server may have been disconnected solely because it is quarantined.
 	// An explicit review refresh is an inspection-only operation: grant the
 	// supervisor's bounded exemption, request a connection, then re-fetch the
 	// live client as reconciliation may replace it.
-	if r.supervisor != nil {
-		err := r.requestInspectionExemptionAt(serverName, inc, 15*time.Minute)
-		if errors.Is(err, ErrServerReplaced) {
-			return err
-		}
-		if err != nil {
+	if expected == nil && r.supervisor != nil {
+		if err := r.supervisor.RequestInspectionExemption(serverName, 15*time.Minute); err != nil {
 			r.logger.Warn("Failed to grant inspection exemption for definition capture", zap.String("server", serverName), zap.Error(err))
 		}
 	}
@@ -712,17 +668,17 @@ func (r *Runtime) captureQuarantinedToolDefinitionsAt(ctx context.Context, serve
 		// replacement lands between these reads, the pointer/epoch validation
 		// below rejects the mismatched pair and retries under the replacement.
 		capture := r.discoveryGeneration(serverName)
-		client, ok := r.upstreamManager.GetClient(serverName)
-		// Checked after the client was read: an instance of a later
-		// incarnation is registered only once that one is live.
-		if err := r.checkLiveIncarnation(serverName, inc); err != nil {
-			return err
-		}
-		if ok {
+		if client, ok := r.upstreamManager.GetClient(serverName); ok {
 			// The commit generation of the config this instance runs, taken
 			// before the list (Spec 116 FR-008a): a capture from an instance a
 			// commit has since superseded is dropped and re-listed.
 			instanceGen := client.Generation()
+			if expected != nil {
+				inc, ok := r.ServerIncarnation(serverName)
+				if !ok || inc != *expected || !r.serverIsQuarantined(serverName) {
+					return serverReplacedError(serverName)
+				}
+			}
 			// Bind this inspection result to the connection that supplied it.
 			// RequestInspectionExemption may reconcile while tools/list is in
 			// flight, replacing the managed client. Capturing an old client's

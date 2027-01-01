@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -8,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mark3labs/mcp-go/client"
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -243,6 +243,7 @@ func findWorkingMetadataDoc(env Env, issuerURL string, policy issuerPolicy, time
 		return "", nil, false, err
 	}
 	var lastErr error
+	absent := true
 	for _, c := range candidates {
 		raw, err := httpFetchRaw(env, c.url, timeout)
 		if err != nil {
@@ -250,6 +251,7 @@ func findWorkingMetadataDoc(env Env, issuerURL string, policy issuerPolicy, time
 				return "", nil, false, err
 			}
 			lastErr = err
+			absent = absent && saysNoDocument(err)
 			logger.Debug("Metadata URL validation failed",
 				zap.String("metadata_url", logSafeURL(c.url)),
 				logSafeErrorField(err))
@@ -258,10 +260,12 @@ func findWorkingMetadataDoc(env Env, issuerURL string, policy issuerPolicy, time
 		doc, err := parseASMetadataDoc(raw)
 		if err != nil {
 			lastErr = err
+			absent = absent && !json.Valid(raw) // a web page is no document, a malformed one is
 			continue
 		}
 		if doc.meta.AuthorizationEndpoint == "" || doc.meta.TokenEndpoint == "" {
 			lastErr = errors.New("metadata missing required fields")
+			absent = false
 			continue
 		}
 		waived, err := checkMetadataIssuer(doc.meta, c.issuers, policy.skip)
@@ -274,8 +278,9 @@ func findWorkingMetadataDoc(env Env, issuerURL string, policy issuerPolicy, time
 			zap.String("issuer", logSafeURL(doc.meta.Issuer)))
 		return c.url, doc, waived, nil
 	}
-	return "", nil, false, fmt.Errorf("no working metadata URL found for %s (tried %v): %w",
-		logSafeURL(issuerURL), logSafeURLs(candidateURLs(issuerURL, policy.named)), lastErr)
+	return "", nil, false, &noMetadataError{issuer: issuerURL, named: policy.named, absent: absent,
+		err: fmt.Errorf("no working metadata URL found for %s (tried %v): %w",
+			logSafeURL(issuerURL), logSafeURLs(candidateURLs(issuerURL, policy.named)), lastErr)}
 }
 
 // configuredMetadataDoc reads the operator's auth_server_metadata_url through
@@ -294,31 +299,17 @@ func configuredMetadataDoc(env Env, sc *config.ServerConfig, ov discoveryOverrid
 }
 
 // derivedMetadataDoc reads the document at the URL derived from the endpoint
-// overrides and checks it against that origin. An unreachable document is
-// (nil, false, nil): the wrapper then builds one from the overrides.
-func derivedMetadataDoc(env Env, sc *config.ServerConfig, ov discoveryOverrides, metadataURL string, issuers []string, timeout time.Duration) (*asMetadataDoc, bool, error) {
+// overrides and checks it against that origin.
+func derivedMetadataDoc(env Env, sc *config.ServerConfig, ov discoveryOverrides, metadataURL, issuer string, timeout time.Duration) (*asMetadataDoc, bool, error) {
 	doc, err := cachedASMetadataDoc(globalDiscoveryCache, sc.URL, ov, metadataURL, func() ([]byte, error) {
 		return httpFetchRaw(env, metadataURL, timeout)
 	})
-	if asMetadataRefusal(err) != nil {
+	if err != nil {
 		return nil, false, err
 	}
-	if err != nil {
-		return nil, false, nil
-	}
-	waived, err := checkMetadataIssuer(doc.meta, issuers, skipIssuerValidation(sc))
+	waived, err := checkMetadataIssuer(doc.meta, []string{issuer}, skipIssuerValidation(sc))
 	if err != nil {
 		return nil, false, err
 	}
 	return doc, waived, nil
-}
-
-// MetadataIssuerWaived reports whether the OAuth config's metadata names
-// another issuer and was accepted only by oauth.skip_issuer_validation.
-func MetadataIssuerWaived(cfg *client.OAuthConfig) bool {
-	if cfg == nil || cfg.HTTPClient == nil {
-		return false
-	}
-	w, ok := cfg.HTTPClient.Transport.(*OAuthTransportWrapper)
-	return ok && w.issuerWaived.Load()
 }

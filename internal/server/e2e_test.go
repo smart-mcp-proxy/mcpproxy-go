@@ -1042,7 +1042,7 @@ func TestE2E_InspectQuarantined(t *testing.T) {
 	// fix-review-screen, D-4), which re-grants the inspection exemption and
 	// races the disconnect assertion below. The automatic path has its own
 	// tests (review_capture_after_scan_test.go).
-	env.proxyServer.reviewCaptureFn = func(context.Context, string, int64) error { return nil }
+	env.proxyServer.reviewCaptureFn = func(context.Context, string) error { return nil }
 
 	// Create MCP client
 	mcpClient := env.CreateProxyClient()
