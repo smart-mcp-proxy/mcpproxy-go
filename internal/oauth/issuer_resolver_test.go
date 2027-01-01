@@ -246,30 +246,63 @@ func TestResolver_ScopeAndLoginValidatorPathsTerminal(t *testing.T) {
 	assert.Nil(t, cfg)
 }
 
-// An SSE server refuses the POST probe and sends its challenge on GET, as the
-// transport will see it. The metadata it names there is used, not a guess.
+// An SSE server does not answer the POST probe with 401 and sends its challenge
+// on GET, as the transport will see it. The metadata it names there is used,
+// not a guess.
 func TestResolver_ChallengeOnGetOnlyServer(t *testing.T) {
+	for _, postStatus := range []int{http.StatusMethodNotAllowed, http.StatusInternalServerError} {
+		t.Run(http.StatusText(postStatus), func(t *testing.T) {
+			resetDiscoveryStateForTest(t)
+			var base string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/sse" && r.Method == http.MethodGet:
+					w.Header().Add("WWW-Authenticate", `Basic realm="x"`)
+					w.Header().Add("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/custom-prm"`, base))
+					w.WriteHeader(http.StatusUnauthorized)
+				case r.URL.Path == "/sse":
+					w.WriteHeader(postStatus)
+				case r.URL.Path == "/custom-prm":
+					_, _ = fmt.Fprintf(w, `{"resource":"%[1]s/sse","authorization_servers":["%[1]s/tenant"]}`, base)
+				case r.URL.Path == wkAS+"/tenant":
+					_, _ = fmt.Fprintf(w, `{"issuer":"%[1]s/tenant","authorization_endpoint":"%[1]s/a","token_endpoint":"%[1]s/t"}`, base)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			base = srv.URL
+			snap, err := ResolveASMetadata(defaultEnv(), &config.ServerConfig{Name: "sse-get", URL: base + "/sse"}, zap.NewNop())
+			require.NoError(t, err)
+			assert.Equal(t, IssuerSourceDiscovered, snap.Expected.Source)
+			assert.Equal(t, base+"/t", snap.TokenEndpoint)
+		})
+	}
+}
+
+// Another origin's challenge says nothing about this server: the GET probe does
+// not follow a redirect there, and the endpoints are not guessed either.
+func TestResolver_GetProbeStaysOnOrigin(t *testing.T) {
 	resetDiscoveryStateForTest(t)
-	var base string
+	var hits atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(other.Close)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/sse" && r.Method == http.MethodGet:
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/custom-prm"`, base))
-			w.WriteHeader(http.StatusUnauthorized)
+			http.Redirect(w, r, other.URL+"/sse", http.StatusTemporaryRedirect)
 		case r.URL.Path == "/sse":
 			w.WriteHeader(http.StatusMethodNotAllowed)
-		case r.URL.Path == "/custom-prm":
-			_, _ = fmt.Fprintf(w, `{"resource":"%[1]s/sse","authorization_servers":["%[1]s/tenant"]}`, base)
-		case r.URL.Path == wkAS+"/tenant":
-			_, _ = fmt.Fprintf(w, `{"issuer":"%[1]s/tenant","authorization_endpoint":"%[1]s/a","token_endpoint":"%[1]s/t"}`, base)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	t.Cleanup(srv.Close)
-	base = srv.URL
-	snap, err := ResolveASMetadata(defaultEnv(), &config.ServerConfig{Name: "sse-get", URL: base + "/sse"}, zap.NewNop())
-	require.NoError(t, err)
-	assert.Equal(t, IssuerSourceDiscovered, snap.Expected.Source)
-	assert.Equal(t, base+"/t", snap.TokenEndpoint)
+	snap, err := ResolveASMetadata(defaultEnv(), &config.ServerConfig{Name: "sse-redirect", URL: srv.URL + "/sse"}, zap.NewNop())
+	require.Error(t, err)
+	assert.Nil(t, snap)
+	assert.Zero(t, hits.Load())
 }

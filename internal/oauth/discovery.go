@@ -75,8 +75,8 @@ func DiscoverAuthServerURL(serverURL string, timeout time.Duration) string {
 // returns nil when there is no 401; unclear then reports a server that could
 // not answer, as opposed to one that sent no challenge.
 func probeChallenge(env Env, serverURL string, timeout time.Duration, logger *zap.Logger) (header http.Header, unclear bool) {
-	client := env.client(timeout)
 	for _, method := range []string{http.MethodPost, http.MethodGet} {
+		client := env.client(timeout)
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var body io.Reader
@@ -91,6 +91,8 @@ func probeChallenge(env Env, serverURL string, timeout time.Duration, logger *za
 			req.Header.Set("Content-Type", "application/json")
 		} else {
 			req.Header.Set("Accept", "text/event-stream")
+			// Another origin's challenge would name its own server.
+			client.CheckRedirect = metadataCheckRedirect
 		}
 		resp, err := client.Do(req)
 		if err != nil {
@@ -109,10 +111,10 @@ func probeChallenge(env Env, serverURL string, timeout time.Duration, logger *za
 			zap.String("method", method),
 			zap.Int("status_code", resp.StatusCode))
 		if resp.StatusCode != http.StatusOK && !saysNoDocument(errHTTPStatus(resp.StatusCode)) {
-			return nil, true
+			unclear = true
 		}
 	}
-	return nil, false
+	return nil, unclear
 }
 
 // wellKnownPRMURL is the RFC 9728 §3.1 metadata URL of a resource: the
@@ -169,8 +171,12 @@ func discoverAuthServerURL(env Env, serverURL string, timeout time.Duration, fet
 	}
 
 	// Extract resource_metadata URL from WWW-Authenticate header
-	wwwAuth := header.Get("WWW-Authenticate")
-	metadataURL := ExtractResourceMetadataURL(wwwAuth)
+	metadataURL := ""
+	for _, challenge := range header.Values("WWW-Authenticate") {
+		if metadataURL = ExtractResourceMetadataURL(challenge); metadataURL != "" {
+			break
+		}
+	}
 	if metadataURL == "" {
 		// Try constructing PRM URL using RFC 9728 pattern
 		if metadataURL = wellKnownPRMURL(serverURL); metadataURL == "" {
