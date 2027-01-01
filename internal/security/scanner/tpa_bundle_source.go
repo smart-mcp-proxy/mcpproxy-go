@@ -265,6 +265,23 @@ func logBundle(log *zap.Logger, info BundleInfo) {
 func storeBundle(check *BundleCheck, info BundleInfo) {
 	bundlePublicationMu.Lock()
 	defer bundlePublicationMu.Unlock()
+	storeBundleLocked(check, info)
+}
+
+// storeBundleUnder publishes the pair and the policy that produced it in one
+// step, so no decision sees one without the other.
+func storeBundleUnder(policy string, check *BundleCheck, info BundleInfo) {
+	bundlePublicationMu.Lock()
+	defer bundlePublicationMu.Unlock()
+	if appliedPolicy != policy {
+		appliedPolicy = policy
+		servingGeneration++
+	}
+	storeBundleLocked(check, info)
+}
+
+// storeBundleLocked publishes the pair. Caller holds bundlePublicationMu.
+func storeBundleLocked(check *BundleCheck, info BundleInfo) {
 	// A status-only update (a refused candidate, a new timestamp) is not a new
 	// generation. activeBundle* only change under bundlePublicationMu.
 	if old, was := snapshotBundle(); (old == nil) != (check == nil) || was.FullDigest != info.FullDigest ||

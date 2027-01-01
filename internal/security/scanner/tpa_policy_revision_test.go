@@ -29,13 +29,14 @@ func TestPolicyRevision_CommittedAndApplied(t *testing.T) {
 	before := ServingGeneration()
 	require.True(t, holds(before))
 
-	BeginPolicyCommit(signed)
+	settle := BeginPolicyCommit(signed)
+	settle(true)
 	during := ServingGeneration()
 	assert.False(t, ScannerPolicyApplied())
 	assert.False(t, holds(before))
 	assert.False(t, holds(during))
 
-	ConfigureBundleFromConfig(other, zap.NewNop())
+	configureWithPolicy(policyFromConfig(other), zap.NewNop())
 	assert.False(t, holds(ServingGeneration()), "another policy than the committed one is applied")
 
 	ConfigureBundleFromConfig(signed, zap.NewNop())
@@ -44,21 +45,43 @@ func TestPolicyRevision_CommittedAndApplied(t *testing.T) {
 	assert.False(t, holds(during))
 	assert.True(t, holds(ServingGeneration()))
 
-	// Applying it again changes nothing; an overtaken apply is noticed.
+	// Applying it again changes nothing, and a configuration read before the
+	// commit is not applied after it.
 	gen := ServingGeneration()
 	ConfigureBundleFromConfig(signed, zap.NewNop())
-	assert.True(t, holds(gen))
 	ConfigureBundleFromConfig(nil, zap.NewNop())
-	assert.False(t, ScannerPolicyApplied())
+	assert.True(t, holds(gen))
 }
 
-func TestPolicyRevision_RevertOfAFailedCommit(t *testing.T) {
+// Until a commit is durable nothing counts, also when it returns to the policy
+// the scanner still runs; when it fails the one before stays committed.
+func TestPolicyRevision_PendingCommit(t *testing.T) {
+	signed := &config.SecurityConfig{RequireSignedBundle: true}
 	resetBundleRuntimeForTest(t)
 	ConfigureBundleFromConfig(nil, zap.NewNop())
-	revert := BeginPolicyCommit(&config.SecurityConfig{RequireSignedBundle: true})
-	require.False(t, ScannerPolicyApplied())
-	revert()
+
+	BeginPolicyCommit(signed)(false)
+	require.True(t, holds(ServingGeneration()), "a failed commit leaves the applied policy in force")
+
+	BeginPolicyCommit(signed)(true)
+	back := BeginPolicyCommit(nil)
+	assert.False(t, holds(ServingGeneration()), "the change back is not durable")
+	back(false)
+	assert.False(t, holds(ServingGeneration()), "the signed policy is still the committed one")
+	BeginPolicyCommit(nil)(true)
 	assert.True(t, holds(ServingGeneration()))
+}
+
+// A policy is applied together with the bundle it produced.
+func TestPolicyRevision_AppliedWithTheBundle(t *testing.T) {
+	resetBundleRuntimeForTest(t)
+	ConfigureBundleFromConfig(nil, zap.NewNop())
+	BeginPolicyCommit(nil)(true)
+	gen := ServingGeneration()
+	check, info := activeBundleSnapshot()
+	storeBundleUnder("other", check, info)
+	assert.NotEqual(t, gen, ServingGeneration())
+	assert.False(t, holds(ServingGeneration()))
 }
 
 func TestScannerPolicyDiffers(t *testing.T) {

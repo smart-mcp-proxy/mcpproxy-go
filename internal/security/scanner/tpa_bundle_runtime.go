@@ -186,10 +186,12 @@ func SetBundleRuntime(store TPABundleStateStore, dataDir string) {
 // ConfigureBundleFromConfig applies the security config's bundle policy: the
 // path (MCPPROXY_TPA_BUNDLE_PATH outranks the file value), require_signed_bundle,
 // the active signing root, the operator signers, baseline and epoch. It is safe
-// to call repeatedly and from any goroutine; an unchanged configuration with an
+// to call repeatedly and from any goroutine: a configuration that a commit has
+// replaced meanwhile (BeginPolicyCommit) is ignored. An unchanged configuration with an
 // unchanged bundle file is a no-op (no commit, no history row, no log line).
 func ConfigureBundleFromConfig(sec *config.SecurityConfig, logger *zap.Logger) {
-	configureWithPolicy(policyFromConfig(sec), logger)
+	policy := policyFromConfig(sec)
+	applyPolicyIf(policy, logger, "", func() bool { return !policySuperseded(policy.Fingerprint) })
 }
 
 // configureWithPolicy runs the pipeline for an already-built policy. The
@@ -597,7 +599,6 @@ func (rt *bundleRuntime) finishLocked(policy *bundlePolicy, st *TPABundleState, 
 	}
 
 	rt.publishLocked(policy, st, sel.serving, log, now)
-	notePolicyApplied(policy.Fingerprint)
 }
 
 // ensureLoadedLocked loads the persisted state the first time a run needs it
@@ -968,7 +969,7 @@ func (rt *bundleRuntime) publishLocked(policy *bundlePolicy, st *TPABundleState,
 		if e.err != nil {
 			msg = e.err.Error()
 		}
-		storeBundle(nil, BundleInfo{Source: BundleSourceEmbedded, LoadedAt: now, LoadError: msg, LastRejection: rt.lastRejCopy()})
+		storeBundleUnder(policy.Fingerprint, nil, BundleInfo{Source: BundleSourceEmbedded, LoadedAt: now, LoadError: msg, LastRejection: rt.lastRejCopy()})
 		return
 	}
 
@@ -976,7 +977,7 @@ func (rt *bundleRuntime) publishLocked(policy *bundlePolicy, st *TPABundleState,
 		rt.servingID, rt.loadedAt = id, now
 	}
 	info := rt.buildInfoLocked(policy, st, sv)
-	storeBundle(sv.check, info)
+	storeBundleUnder(policy.Fingerprint, sv.check, info)
 
 	key := fmt.Sprintf("%s|%s|%s|%t|%s|%t|%t", info.Source, info.FullDigest, info.Authority, info.CoverageDegraded, info.DegradedReason, info.Pinned, info.Rollback)
 	if key != rt.lastLogKey {

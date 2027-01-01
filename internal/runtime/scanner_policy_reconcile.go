@@ -111,7 +111,7 @@ func (w *scannerPolicyWorker) stop() {
 // nothing is left to do.
 func (r *Runtime) reconcileScannerPolicy(ctx context.Context) bool {
 	cfg := r.Config()
-	if cfg == nil {
+	if cfg == nil || ctx.Err() != nil {
 		return false
 	}
 	if !scanner.ScannerPolicyApplied() {

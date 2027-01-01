@@ -885,12 +885,8 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	// clean verdict counts. Before the first durable write, and before the
 	// hooks: one of them may hold the bundle publication.
 	if tx.policyChanged = scannerPolicyChanged(base.Config, tx.next); tx.policyChanged {
-		revert := scanner.BeginPolicyCommit(tx.next.Security)
-		defer func() {
-			if !tx.durable {
-				revert()
-			}
-		}()
+		settle := scanner.BeginPolicyCommit(tx.next.Security)
+		defer func() { settle(tx.durable) }()
 	}
 
 	// Step 4: approval locks for changed names (sorted), then the hooks.

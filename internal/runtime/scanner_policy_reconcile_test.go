@@ -78,7 +78,7 @@ func TestScannerPolicy_WorkerAppliesAndRedecidesTitles(t *testing.T) {
 	assert.True(t, scanner.ScannerPolicyApplied())
 }
 
-// The periodic comparison repairs a policy an overtaken reload put back.
+// The periodic comparison repairs a policy something else put back.
 func TestScannerPolicy_WorkerRepairsDrift(t *testing.T) {
 	resetScannerPolicy(t)
 	rt := titleRuntime(t, nil, config.TrustModeScan, storage.ToolApprovalStatusApproved)
@@ -87,7 +87,7 @@ func TestScannerPolicy_WorkerRepairsDrift(t *testing.T) {
 	rt.startScannerPolicyWorker(context.Background(), 10*time.Millisecond)
 	require.Eventually(t, scanner.ScannerPolicyApplied, 10*time.Second, 5*time.Millisecond)
 
-	scanner.ConfigureBundleFromConfig(nil, zap.NewNop())
+	scanner.ConfigureBundle("", zap.NewNop())
 	require.Eventually(t, scanner.ScannerPolicyApplied, 10*time.Second, 5*time.Millisecond)
 }
 
@@ -123,8 +123,6 @@ func TestHoldUntilApprovalCommitted(t *testing.T) {
 // name: not for the exemption, not in a retry.
 func TestReviewCapture_BoundToTheIncarnation(t *testing.T) {
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
-	upstream := httptest.NewServer(captureTestServer("first", "definition"))
-	t.Cleanup(upstream.Close)
 	newRuntime := func(t *testing.T, url string) (*Runtime, int64) {
 		rt, err := New(&config.Config{DataDir: t.TempDir(), Listen: "127.0.0.1:0", Servers: []*config.ServerConfig{{
 			Name: "quarantined", URL: url, Protocol: "streamable-http", Enabled: true, Quarantined: true, TrustMode: string(config.TrustModeManual),
@@ -150,7 +148,7 @@ func TestReviewCapture_BoundToTheIncarnation(t *testing.T) {
 	}
 
 	t.Run("replaced before the exemption", func(t *testing.T) {
-		rt, inc := newRuntime(t, upstream.URL)
+		rt, inc := newRuntime(t, "http://127.0.0.1:1")
 		replace(t, rt)
 		require.ErrorIs(t, rt.requestInspectionExemptionAt("quarantined", inc, time.Minute), ErrServerReplaced)
 		require.ErrorIs(t, rt.RefreshServerToolsAt(context.Background(), "quarantined", inc), ErrServerReplaced)

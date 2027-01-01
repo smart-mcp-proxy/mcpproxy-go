@@ -160,9 +160,9 @@ func TestAdmission_BoundToTheScannerPolicy(t *testing.T) {
 	}{
 		"unchanged":                {change: func() {}, admits: true},
 		"another policy applied":   {change: func() { scanner.ConfigureBundleFromConfig(signed, zap.NewNop()) }},
-		"another policy committed": {change: func() { scanner.BeginPolicyCommit(signed) }},
+		"another policy committed": {change: func() { scanner.BeginPolicyCommit(signed)(true) }},
 		"committed and put in force": {change: func() {
-			scanner.BeginPolicyCommit(signed)
+			scanner.BeginPolicyCommit(signed)(true)
 			scanner.ConfigureBundleFromConfig(signed, zap.NewNop())
 		}},
 	}
@@ -205,4 +205,27 @@ func (a *holdingAdapter) HoldUntilApprovalCommitted(release func()) bool {
 	ok := a.serverUnquarantinerAdapter.HoldUntilApprovalCommitted(release)
 	a.held = append(a.held, ok)
 	return ok
+}
+
+// While the committed signature settings are not in force, the next scan waits.
+func TestAdmission_RescanWaitsForTheScannerPolicy(t *testing.T) {
+	reset := func() {
+		scanner.SetBundleRuntime(nil, "")
+		scanner.ConfigureBundleFromConfig(nil, zap.NewNop())
+	}
+	reset()
+	t.Cleanup(reset)
+	signed := &config.SecurityConfig{RequireSignedBundle: true}
+	fake := newFakeSecurityScanner()
+	fake.approveErr = fmt.Errorf("%w: test", scanner.ErrAdmissionOutdated)
+	fake.scanResult = map[string]*scanner.ScanSummary{"srv": {Status: "clean"}}
+	fake.summaries["srv"] = &scanner.ScanSummary{Status: "clean"}
+	s := newAdmissionTestServer(t, fake, scanModeServer("srv", true))
+
+	scanner.BeginPolicyCommit(signed)(true)
+	s.maybeAutoApproveScanSettled(context.Background(), completedScan("srv"))
+	time.Sleep(150 * time.Millisecond)
+	assert.Empty(t, fake.startedScans())
+	scanner.ConfigureBundleFromConfig(signed, zap.NewNop())
+	require.Eventually(t, func() bool { return len(fake.startedScans()) == 1 }, 10*time.Second, 10*time.Millisecond)
 }

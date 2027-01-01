@@ -620,7 +620,7 @@ func (r *Runtime) RefreshServerTools(ctx context.Context, serverName string) err
 }
 
 // RefreshServerToolsAt is RefreshServerTools bound to the server incarnation
-// inc (0: the current one). It fails with ErrServerReplaced instead of turning
+// inc (0: the current one), for a quarantined server. It fails with ErrServerReplaced instead of turning
 // to a server that took the name meanwhile.
 func (r *Runtime) RefreshServerToolsAt(ctx context.Context, serverName string, inc int64) error {
 	if err := r.checkLiveIncarnation(serverName, inc); err != nil {
@@ -628,6 +628,11 @@ func (r *Runtime) RefreshServerToolsAt(ctx context.Context, serverName string, i
 	}
 	if r.serverIsQuarantined(serverName) {
 		return r.captureQuarantinedToolDefinitionsAt(ctx, serverName, inc)
+	}
+	if inc != 0 {
+		// Released (or replaced by a trusted server) meanwhile: its own
+		// discovery lists it, and a by-name one here could hit another server.
+		return nil
 	}
 	return r.discoverAndIndexToolsForServer(ctx, serverName, true)
 }
@@ -707,16 +712,17 @@ func (r *Runtime) captureQuarantinedToolDefinitionsAt(ctx context.Context, serve
 		// replacement lands between these reads, the pointer/epoch validation
 		// below rejects the mismatched pair and retries under the replacement.
 		capture := r.discoveryGeneration(serverName)
-		if client, ok := r.upstreamManager.GetClient(serverName); ok {
+		client, ok := r.upstreamManager.GetClient(serverName)
+		// Checked after the client was read: an instance of a later
+		// incarnation is registered only once that one is live.
+		if err := r.checkLiveIncarnation(serverName, inc); err != nil {
+			return err
+		}
+		if ok {
 			// The commit generation of the config this instance runs, taken
 			// before the list (Spec 116 FR-008a): a capture from an instance a
 			// commit has since superseded is dropped and re-listed.
 			instanceGen := client.Generation()
-			// Checked after the client was read: an instance of a later
-			// incarnation is registered only once that one is live.
-			if err := r.checkLiveIncarnation(serverName, inc); err != nil {
-				return err
-			}
 			// Bind this inspection result to the connection that supplied it.
 			// RequestInspectionExemption may reconcile while tools/list is in
 			// flight, replacing the managed client. Capturing an old client's
@@ -744,9 +750,6 @@ func (r *Runtime) captureQuarantinedToolDefinitionsAt(ctx context.Context, serve
 				lastErr = err
 			}
 		} else {
-			if err := r.checkLiveIncarnation(serverName, inc); err != nil {
-				return err
-			}
 			lastErr = fmt.Errorf("client not found")
 		}
 		select {

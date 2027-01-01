@@ -1375,6 +1375,41 @@ func (s *Server) rescanForAdmission(scanSvc securityScannerService, job *scanner
 		zap.String("server", job.ServerName), zap.Error(reason))
 	// Not the decision's context: the scan outlives the decision.
 	ctx := scanner.WithAdmissionRescans(s.informationalScanContext(), job.AdmissionRescans+1)
+	if !scanner.ScannerPolicyApplied() {
+		// A scan started before the committed signature settings are in force
+		// would be out of date too and use up the attempts.
+		go func() {
+			if waitScannerPolicyApplied(ctx, admissionPolicyWait) {
+				s.startAdmissionRescan(ctx, scanSvc, job)
+			}
+		}()
+		return
+	}
+	s.startAdmissionRescan(ctx, scanSvc, job)
+}
+
+// admissionPolicyWait is longer than the scanner takes to repair a lost policy
+// change (the runtime compares them every 10 seconds).
+const admissionPolicyWait = time.Minute
+
+// waitScannerPolicyApplied waits at most limit and is false only when ctx ended.
+func waitScannerPolicyApplied(ctx context.Context, limit time.Duration) bool {
+	deadline := time.After(limit)
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for !scanner.ScannerPolicyApplied() {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-deadline:
+			return true
+		case <-tick.C:
+		}
+	}
+	return ctx.Err() == nil
+}
+
+func (s *Server) startAdmissionRescan(ctx context.Context, scanSvc securityScannerService, job *scanner.ScanJob) {
 	if _, err := scanSvc.StartScan(ctx, job.ServerName, false, nil, ""); err != nil {
 		s.logger.Warn("could not start the new scan; the server stays quarantined",
 			zap.String("server", job.ServerName), zap.Error(err))
