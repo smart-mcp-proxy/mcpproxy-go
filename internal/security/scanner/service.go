@@ -2270,8 +2270,10 @@ func (s *Service) GetScanReportByJobID(ctx context.Context, jobID string) (*Aggr
 	// If this is a Pass 1 job, try to find and merge companion Pass 2 results.
 	// The companion is resolved via the lightweight scan-job index, so this does
 	// NOT deserialize the full per-server scan history (MCP-2205).
+	// A dry run schedules no Pass 2, so one that ran after it, or runs now,
+	// belongs to a real scan.
 	var companionPass2 *ScanJob
-	if job.ScanPass == ScanPassSecurityScan || job.ScanPass == 0 {
+	if !job.DryRun && (job.ScanPass == ScanPassSecurityScan || job.ScanPass == 0) {
 		if companionID := s.findCompanionPass2JobID(job); companionID != "" {
 			pass2Reports, err := s.storage.ListScanReportsByJob(companionID)
 			if err == nil {
@@ -2321,8 +2323,8 @@ func (s *Service) GetScanReportByJobID(ctx context.Context, jobID string) (*Aggr
 }
 
 // findCompanionPass2JobID returns the ID of the Pass-2 (supply-chain audit) job
-// that companions the given Pass-1 job: the earliest completed Pass-2 job that
-// started after it. It reads the lightweight scan-job metadata index rather than
+// that companions the given real Pass-1 job: the earliest completed Pass-2 job
+// that started after it and is not a dry run. It reads the lightweight scan-job metadata index rather than
 // the full job records, so its cost is independent of scan-output size and the
 // report path no longer slows down as a server accrues scan history (MCP-2205).
 // Returns "" when no companion exists.
@@ -2338,7 +2340,7 @@ func (s *Service) findCompanionPass2JobID(pass1 *ScanJob) string {
 
 	var best *ScanJobMeta
 	for _, m := range metas {
-		if m.ScanPass != ScanPassSupplyChainAudit || m.Status != ScanJobStatusCompleted {
+		if m.ScanPass != ScanPassSupplyChainAudit || m.Status != ScanJobStatusCompleted || m.DryRun {
 			continue
 		}
 		if !m.StartedAt.After(pass1.StartedAt) {

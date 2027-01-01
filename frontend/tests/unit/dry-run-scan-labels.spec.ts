@@ -15,6 +15,7 @@ vi.mock('@/services/api', () => ({
     listScanHistory: vi.fn(),
     getQueueProgress: vi.fn(),
     getScanReportByJobId: vi.fn(),
+    getScanFiles: vi.fn(),
   },
 }))
 
@@ -166,5 +167,52 @@ describe('Dry run labels on Security history and ScanReport views', () => {
 
     expect(wrapper.find('[data-testid="dry-run-badge"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="dry-run-notice"]').exists()).toBe(false)
+  })
+
+  async function mountReport(dryRun: boolean) {
+    const jobId = dryRun ? 'scan-dry-1' : 'scan-real-1'
+    mockedApi.getServers.mockResolvedValue({
+      success: true,
+      data: { servers: [{ name: 'srv', health: { admin_state: 'quarantined' } }] },
+    } as any)
+    mockedApi.getScanFiles.mockResolvedValue({
+      success: true,
+      data: { files: [{ path: 'tools.json', suspicious: false }], total_files: 1 },
+    })
+    mockedApi.getScanReportByJobId.mockResolvedValue({
+      success: true,
+      data: { job_id: jobId, server_name: 'srv', findings: [], scan_complete: true, dry_run: dryRun },
+    })
+    const router = makeRouter()
+    await router.push(`/security/scans/${jobId}`)
+    await router.isReady()
+    const wrapper = mount(ScanReport, { props: { jobId }, global: { plugins: [router] } })
+    await flushPromises()
+    return wrapper
+  }
+
+  // Reject deletes every scan of the server and its approval baseline.
+  it('offers Reject on a real scan only', async () => {
+    const dry = await mountReport(true)
+    expect(dry.text()).toContain('Review Server')
+    expect(dry.find('[data-testid="scan-report-reject"]').exists()).toBe(false)
+    const real = await mountReport(false)
+    expect(real.find('[data-testid="scan-report-reject"]').exists()).toBe(true)
+  })
+
+  it('lists the files of the dry run itself, without a pass selector', async () => {
+    const dry = await mountReport(true)
+    await dry.find('[data-testid="scanned-files-toggle"]').setValue(true)
+    await flushPromises()
+    expect(mockedApi.getScanFiles).toHaveBeenCalledWith('srv', 100, 0, 1, false, 'scan-dry-1')
+    expect(dry.find('[data-testid="scanned-files-pass"]').exists()).toBe(false)
+  })
+
+  it('keeps the request and the pass selector of a real scan', async () => {
+    const real = await mountReport(false)
+    await real.find('[data-testid="scanned-files-toggle"]').setValue(true)
+    await flushPromises()
+    expect(mockedApi.getScanFiles).toHaveBeenCalledWith('srv', 100, 0, 1, false, undefined)
+    expect(real.find('[data-testid="scanned-files-pass"]').exists()).toBe(true)
   })
 })
