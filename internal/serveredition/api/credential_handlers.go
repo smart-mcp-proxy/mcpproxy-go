@@ -317,6 +317,15 @@ func (h *CredentialHandlers) callback(w http.ResponseWriter, r *http.Request) {
 
 	state := q.Get("state")
 
+	// Spec 135 US7: before the error branch, so another server's error is not
+	// reported as the provider's answer.
+	if err := conn.CheckIssuer(q); err != nil {
+		_ = conn.Deny(state, "issuer_mismatch")
+		h.logger.Warnw("brokered credential connect callback refused", "server", srv.Name, "error", err)
+		http.Redirect(w, r, credentialConnectRedirect(srv.Name, "connect_failed"), http.StatusFound)
+		return
+	}
+
 	// Authorization-server-side error (e.g. user denied consent).
 	// The raw asErr query value is fully AS-controlled and may embed secrets or
 	// echoed input, so the coerced label is the ONLY form ever written to the
