@@ -52,6 +52,10 @@ type directCatalog struct {
 	// actually served (Spec 102 FR-014 / T068).
 	mode string
 
+	// failed: upstream discovery failed as a whole, so the catalog is empty
+	// whatever the servers offer.
+	failed bool
+
 	// ambiguousCanonical holds canonical ids that two admitted DISPLAY names
 	// flatten onto: server "a" + tool "b:c" and server "a:b" + tool "c" are
 	// distinct, unambiguous display names ("a__b:c", "a:b__c") whose canonical

@@ -577,6 +577,9 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 	// directly, not through the event loop another rebuild can hold.
 	if server.runtime != nil {
 		server.runtime.SetResourcesRefresher(mcpProxy.RequestResourcesRefresh)
+		// Spec 137 FR-017a: a title change is published even if its
+		// servers.changed event is dropped.
+		server.runtime.SetTitleRepublisher(mcpProxy.RequestTitleRepublish)
 		if um := mcpProxy.upstreamManager; um != nil {
 			um.SetResourceUpdatedCallback(mcpProxy.onUpstreamResourceUpdated)
 		}
@@ -1893,6 +1896,12 @@ func (s *Server) Shutdown() error {
 	// running re-protection sweep BEFORE the runtime closes, so no sweep
 	// writes to the store once Close begins.
 	s.unwireTPABundleLifecycle()
+
+	// Spec 137: no title rebuild starts once the runtime begins to close.
+	if s.mcpProxy != nil {
+		s.mcpProxy.titleDivergence.close()
+		s.mcpProxy.titleRepublish.close()
+	}
 
 	if err := s.runtime.Close(); err != nil {
 		s.logger.Error("Failed to close runtime", zap.Error(err))

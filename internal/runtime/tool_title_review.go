@@ -47,6 +47,29 @@ const (
 	titleApprovedByReviewer = "reviewer"
 )
 
+// reasonToolTitlesChanged is the servers.changed reason for a change of the
+// titles agents see. emitServersChanged also reports it to the title
+// republisher, so a dropped event does not lose it.
+const reasonToolTitlesChanged = "tool_titles_changed"
+
+// SetTitleRepublisher installs the MCP layer's listener for title changes
+// (Spec 137 FR-017a): changed is false after each fresh listing
+// of the server was applied, whatever its titles. It is called with the server's approval lock held, so it
+// must not block.
+func (r *Runtime) SetTitleRepublisher(f func(server string, changed bool)) {
+	if f == nil {
+		r.titleRepublisher.Store(nil)
+		return
+	}
+	r.titleRepublisher.Store(&f)
+}
+
+func (r *Runtime) reportTitles(server string, changed bool) {
+	if f := r.titleRepublisher.Load(); f != nil {
+		(*f)(server, changed)
+	}
+}
+
 // titleGateState is the process-local half of FR-008/FR-010b: which tools
 // this process has observed (per server incarnation) and which are suppressed
 // after a failed title write. Each server has its own gate (FR-008: one
@@ -680,7 +703,7 @@ func (r *Runtime) captureTitlesHeld(serverName string, tools []*config.ToolMetad
 		r.emitReviewChanged(serverName)
 	}
 	if listingChanged {
-		r.emitServersChanged("tool_titles_changed", map[string]any{"server": serverName})
+		r.emitServersChanged(reasonToolTitlesChanged, map[string]any{"server": serverName})
 	}
 }
 
@@ -733,7 +756,7 @@ func (r *Runtime) dropTitleObservationsIfSkippedHeld(serverName string, tools []
 		r.emitReviewChanged(serverName)
 	}
 	if listingChanged {
-		r.emitServersChanged("tool_titles_changed", map[string]any{"server": serverName})
+		r.emitServersChanged(reasonToolTitlesChanged, map[string]any{"server": serverName})
 	}
 }
 
@@ -817,7 +840,7 @@ func (r *Runtime) reevaluateTitlesHeld(serverName string, names []string) {
 		r.emitReviewChanged(serverName)
 	}
 	if listingChanged {
-		r.emitServersChanged("tool_titles_changed", map[string]any{"server": serverName})
+		r.emitServersChanged(reasonToolTitlesChanged, map[string]any{"server": serverName})
 	}
 }
 
@@ -1329,7 +1352,7 @@ func (r *Runtime) approveToolsReviewedTitles(serverName string, toolNames []stri
 	}
 	// A contract-only promotion changes no title agents see.
 	if titlesWritten > 0 || titleTools > 0 || lostEmitted {
-		r.emitServersChanged("tool_titles_changed", map[string]any{"server": serverName})
+		r.emitServersChanged(reasonToolTitlesChanged, map[string]any{"server": serverName})
 	}
 	r.notifyToolsApproved(serverName, approved, approvedBy)
 	return TitleApprovalOutcome{Approved: approved, TitlesApproved: titleTools}, writeErr

@@ -980,7 +980,10 @@ call again.
 **Direct tool listings.** The title is checked again when `/mcp/all`,
 `/mcp/s/<server>` or `/mcp` (direct or auto routing) answers `tools/list`. A
 client that was answered without a title which then comes back gets
-`notifications/tools/list_changed`, so it lists the tools again.
+`notifications/tools/list_changed`, so it lists the tools again. If an
+internal update event is lost, or the server cannot be listed at first,
+mcpproxy retries the title change for about two and a half minutes, and again
+after each later discovery of that server's tools.
 
 **After a restart** no title is served until the first discovery of the tool
 in the new process. **After a failed title write** the tool's titles are
