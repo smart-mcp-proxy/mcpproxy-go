@@ -2048,6 +2048,7 @@ created), answers malformed bodies with a sanitized text, writes a
 `profile_change` record with `change: issue` and publishes `credentials.changed`.
 `DELETE /api/v1/tokens/{name}` stamps `revoked_at`, writes `change: revoke` (only
 when the token was not already revoked) and publishes `credentials.changed`.
+`DELETE /api/v1/tokens/{name}/permanent` writes `change: credential_delete`.
 Neither route enforces the binding guard; the MCP `credentials` tool does (see
 [Credential lifecycle over MCP](../features/mcp-credential-lifecycle.md)).
 

@@ -232,6 +232,12 @@ type Client struct {
 	// onLauncherExit is told when the launched child of a connected server
 	// exits on its own (see SetOnLauncherExit, watchLauncher). Guarded by mu.
 	onLauncherExit func() func(err error)
+	// onSSEStreamLost is told when the event stream of a legacy SSE server
+	// ends on its own; sseLostClient and sseLostErr say whose stream did and
+	// why (see sse_stream.go). Guarded by mu.
+	onSSEStreamLost func() func(err error)
+	sseLostClient   *client.Client
+	sseLostErr      error
 	// launcherKeptForSignIn marks the launched child as kept running after
 	// a connect that ended waiting for sign-in. Guarded by mu.
 	launcherKeptForSignIn bool
@@ -314,11 +320,10 @@ type Client struct {
 	// restart builds a new client and resolves again.
 	unresolvedSecrets *UnresolvedSecretError
 
-	// wireSecretsEvaluated reports whether construction ran the HTTP-wire
-	// unresolved-secret evaluation (HTTP-family transports only). When false,
-	// a nil unresolvedSecrets does not mean the OAuth fields were checked, so
-	// callers must fall back to matching the values themselves (issue #2396).
-	wireSecretsEvaluated bool
+	// unresolvedOAuthClient says which static OAuth client fields did not
+	// resolve when this client was built, whatever the transport; nil when no
+	// resolver ran (issue #2396).
+	unresolvedOAuthClient *oauth.UnresolvedClientCredentials
 
 	// secretHeaders masks the configured headers whose value came from a
 	// secret reference, by provenance (issue #2396). Set once in
@@ -365,10 +370,15 @@ func (c *Client) UnresolvedSecrets() error {
 	return c.unresolvedSecrets
 }
 
-// WireSecretsEvaluated reports whether the HTTP-wire secret evaluation ran
-// when this client was built.
-func (c *Client) WireSecretsEvaluated() bool {
-	return c != nil && c.wireSecretsEvaluated
+// UnresolvedOAuthCredentials reports which static OAuth client fields still
+// hold an unresolved secret reference. Unlike UnresolvedSecrets it covers
+// stdio servers too: one with a URL can hold an OAuth token, and its logout
+// needs the answer. ok is false when no resolver ran.
+func (c *Client) UnresolvedOAuthCredentials() (unresolved oauth.UnresolvedClientCredentials, ok bool) {
+	if c == nil || c.unresolvedOAuthClient == nil {
+		return oauth.UnresolvedClientCredentials{}, false
+	}
+	return *c.unresolvedOAuthClient, true
 }
 
 // NewClient creates a new core MCP client
@@ -384,7 +394,7 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 	// without an explicit per-field allowlist (FR-001 / US2).
 	resolvedServerConfig := config.CopyServerConfig(serverConfig)
 	var unresolved *UnresolvedSecretError
-	wireSecretsEvaluated := false
+	var unresolvedOAuthClient *oauth.UnresolvedClientCredentials
 	var secretHeaders *oauth.SecretHeaders
 	if secretResolver != nil {
 		ctx := context.Background()
@@ -401,9 +411,8 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 		// settings; a stdio server's copies of those fields are never used.
 		// Decided on the resolved copy, exactly as Connect decides.
 		overHTTP := proxytransport.DetermineTransportType(resolvedServerConfig) != proxytransport.TransportStdio
-		// The wire-field verdict is only computed for HTTP-family transports;
-		// a stdio server leaves it unevaluated even though expansion ran.
-		wireSecretsEvaluated = overHTTP
+		oauthClient := oauth.UnresolvedClientCredentialsFromExpansion(errs)
+		unresolvedOAuthClient = &oauthClient
 		for _, e := range errs {
 			if secret.IsPolicyDenial(e.Err) {
 				pe := policyExpansionError(serverConfig.Name, e)
@@ -442,14 +451,14 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 	}
 
 	c := &Client{
-		id:                   id,
-		config:               resolvedServerConfig,
-		globalConfig:         globalConfig,
-		storage:              storage,
-		secretResolver:       secretResolver, // Store resolver for future use
-		unresolvedSecrets:    unresolved,
-		wireSecretsEvaluated: wireSecretsEvaluated,
-		secretHeaders:        secretHeaders,
+		id:                    id,
+		config:                resolvedServerConfig,
+		globalConfig:          globalConfig,
+		storage:               storage,
+		secretResolver:        secretResolver, // Store resolver for future use
+		unresolvedSecrets:     unresolved,
+		unresolvedOAuthClient: unresolvedOAuthClient,
+		secretHeaders:         secretHeaders,
 		logger: logger.With(
 			zap.String("upstream_id", id),
 			zap.String("upstream_name", serverConfig.Name),

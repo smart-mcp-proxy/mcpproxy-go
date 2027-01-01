@@ -1494,9 +1494,13 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 		// shares this hook.
 		p.hooks.AddBeforeListTools(func(ctx context.Context, _ any, _ *mcp.ListToolsRequest) {
 			setDirectRequestKind(ctx, directRequestKindList)
+			markTitleListing(ctx)
 		})
 		p.hooks.AddBeforeCallTool(func(ctx context.Context, _ any, _ *mcp.CallToolRequest) {
 			setDirectRequestKind(ctx, directRequestKindCall)
+		})
+		p.hooks.AddAfterListTools(func(ctx context.Context, _ any, request *mcp.ListToolsRequest, result *mcp.ListToolsResult) {
+			p.attachListOutcomes(ctx, request, result)
 		})
 		opts = append(opts, mcpserver.WithHooks(p.hooks))
 	}
@@ -1548,6 +1552,7 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 		directOpts...,
 	)
 	watchClientRoots(p.directServer, p.upstreamManager)
+	p.titleDivergence.track(p.directServer)
 
 	// Single-server surfaces (/mcp/s/<server>) run the SAME discovery filter
 	// chain as the direct server, in the same order with the stamp strip last,
@@ -1748,10 +1753,12 @@ func (p *MCPProxyServer) refreshDirectModeToolsLocked() {
 	if unchanged && (auto == nil || p.autoRouting.directUnchanged(auto)) {
 		p.logger.Debug("direct mode tools unchanged; skipping rebuild",
 			zap.Int("tool_count", len(directTools)))
+		p.announceTitleDivergencesLocked()
 		return
 	}
 
 	if !unchanged {
+		p.titleDivergence.claim(p.directServer, true)
 		p.directServer.SetTools(serverTools...)
 	}
 	if auto != nil {
@@ -1764,6 +1771,7 @@ func (p *MCPProxyServer) refreshDirectModeToolsLocked() {
 	p.directSurfaceToolsFP = toolsFP
 	p.directSurfaceRoutingFP = routingFP
 	p.refreshSingleServerSurfacesLocked(cat)
+	p.announceTitleDivergencesLocked()
 	p.autoRouting.wake()
 
 	p.logger.Info("refreshed direct mode tools",

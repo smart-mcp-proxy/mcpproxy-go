@@ -101,8 +101,10 @@ func NewTestEnvironmentWithOptions(t *testing.T, opts TestEnvironmentOptions) *T
 	err = os.MkdirAll(dataDir, 0700)
 	require.NoError(t, err)
 
-	// Find available port for test server
-	ln, err := net.Listen("tcp", ":0")
+	// Find available port for test server. Loopback only: with a wildcard
+	// listener another program can still bind 127.0.0.1 on the same port, and it
+	// then answers the test's requests.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	testPort := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
@@ -111,7 +113,7 @@ func NewTestEnvironmentWithOptions(t *testing.T, opts TestEnvironmentOptions) *T
 	quarantineDisabled := false
 	cfg := &config.Config{
 		DataDir:           dataDir,
-		Listen:            fmt.Sprintf(":%d", testPort),
+		Listen:            fmt.Sprintf("127.0.0.1:%d", testPort),
 		APIKey:            "test-api-key-e2e", // Set explicit API key for E2E tests
 		ToolResponseLimit: 10000,
 		DisableManagement: false,
@@ -269,16 +271,16 @@ func (env *TestEnvironment) CreateMockUpstreamServer(name string, tools []mcp.To
 	streamableServer := mcpserver.NewStreamableHTTPServer(mcpServer)
 
 	// Find available port
-	ln, err := net.Listen("tcp", ":0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(env.t, err)
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 
-	mockServer.addr = fmt.Sprintf("http://localhost:%d", port)
+	mockServer.addr = fmt.Sprintf("http://127.0.0.1:%d", port)
 
 	// Create HTTP server
 	httpServer := &http.Server{
-		Addr:    fmt.Sprintf(":%d", port),
+		Addr:    fmt.Sprintf("127.0.0.1:%d", port),
 		Handler: streamableServer,
 	}
 	mockServer.httpServer = httpServer

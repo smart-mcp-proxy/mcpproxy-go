@@ -3,6 +3,7 @@ package managed
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,8 +11,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -29,8 +32,12 @@ import (
 // can be replaced at the HTTP level; everything else (ping included) works.
 type flakyUpstream struct {
 	*httptest.Server
-	fail atomic.Pointer[func(http.ResponseWriter)]
+	fail      atomic.Pointer[func(http.ResponseWriter)]
+	pingError atomic.Pointer[string]
 }
+
+// answerPingWithError makes the server answer ping with a JSON-RPC error.
+func (f *flakyUpstream) answerPingWithError(message string) { f.pingError.Store(&message) }
 
 func (f *flakyUpstream) failWith(answer func(http.ResponseWriter)) { f.fail.Store(&answer) }
 
@@ -53,6 +60,16 @@ func newFlakyUpstream(t *testing.T) *flakyUpstream {
 			(*fail)(w)
 			return
 		}
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if msg := f.pingError.Load(); msg != nil && json.Unmarshal(body, &req) == nil && req.Method == "ping" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32603, "message": *msg}})
+			return
+		}
 		inner.ServeHTTP(w, r)
 	}))
 	t.Cleanup(func() { closeHTTPFixture(f.Server) })
@@ -64,6 +81,15 @@ func newFlakyUpstream(t *testing.T) *flakyUpstream {
 func dropConnection(w http.ResponseWriter) {
 	conn, _, err := w.(http.Hijacker).Hijack()
 	if err == nil {
+		_ = conn.Close()
+	}
+}
+
+// resetConnection aborts the connection after the request was read (TCP RST).
+func resetConnection(w http.ResponseWriter) {
+	conn, _, err := w.(http.Hijacker).Hijack()
+	if err == nil {
+		_ = conn.(*net.TCPConn).SetLinger(0)
 		_ = conn.Close()
 	}
 }
@@ -87,6 +113,7 @@ func TestRequestFailure_LiveServerStaysReady(t *testing.T) {
 			http.Error(w, "upstream request timeout", http.StatusGatewayTimeout)
 		}},
 		"dropped connection": {wantErr: "EOF", probes: 1, fail: dropConnection},
+		"reset connection":   {wantErr: "tcp", probes: 1, fail: resetConnection},
 	} {
 		for method, request := range requestsUnderTest {
 			t.Run(name+"/"+method, func(t *testing.T) {
@@ -125,6 +152,7 @@ func TestRequestFailure_DroppedConnectionOfDeadServerIsMarked(t *testing.T) {
 			require.ErrorContains(t, request(mc), "EOF")
 			assert.Eventually(t, func() bool { return mc.StateManager.GetState() == types.StateError },
 				10*time.Second, 10*time.Millisecond)
+			assert.True(t, mc.StateManager.GetConnectionInfo().NetworkFailure, "the connectivity watcher must see it")
 		})
 	}
 }
@@ -136,9 +164,8 @@ func TestClassifyRequestFailure(t *testing.T) {
 		want requestFailure
 	}{
 		"json-rpc error with network words": {errors.New("storage backend connection reset"), failureOfRequest},
-		// Nothing else notices a lost SSE stream, and the server may refuse the
-		// ping with an error that says nothing about it.
-		"SSE response timeout":  {raised(errors.New("timeout waiting for SSE response after 1m0s")), failureOfConnection},
+		// A lost SSE stream is noticed when it happens, so this is one slow answer.
+		"SSE response timeout":  {raised(errors.New("timeout waiting for SSE response after 1m0s")), failureAmbiguous},
 		"stream without answer": {raised(errors.New("SSE stream ended without a response")), failureAmbiguous},
 		"tool name with a network word": {
 			fmt.Errorf("CallTool failed for 'set_timeout': %w", transport.NewError(errors.New("failed to decode response"))), failureOfRequest},
@@ -151,9 +178,13 @@ func TestClassifyRequestFailure(t *testing.T) {
 		"canceled inside":          {raised(context.Canceled), failureAmbiguous},
 		"session recovery timed out": {
 			errors.Join(raised(transport.ErrSessionTerminated), context.DeadlineExceeded), failureAmbiguous},
-		"refused":                {raised(errors.New("dial tcp 127.0.0.1:1: connect: connection refused")), failureOfConnection},
-		"dial timeout":           {raised(errors.New("dial tcp 10.0.0.1:443: i/o timeout")), failureOfConnection},
-		"closed stdio transport": {raised(transport.ErrTransportClosed), failureOfConnection},
+		"reset while waiting":      {raised(&url.Error{Op: "Post", URL: "http://x", Err: resetByPeer("read")}), failureAmbiguous},
+		"reset while sending":      {raised(&url.Error{Op: "Post", URL: "http://x", Err: resetByPeer("write")}), failureAmbiguous},
+		"reset while dialing":      {raised(&url.Error{Op: "Post", URL: "http://x", Err: resetByPeer("dial")}), failureOfConnection},
+		"broken pipe to a process": {raised(&os.PathError{Op: "write", Path: "|1", Err: syscall.EPIPE}), failureOfConnection},
+		"refused":                  {raised(errors.New("dial tcp 127.0.0.1:1: connect: connection refused")), failureOfConnection},
+		"dial timeout":             {raised(errors.New("dial tcp 10.0.0.1:443: i/o timeout")), failureOfConnection},
+		"closed stdio transport":   {raised(transport.ErrTransportClosed), failureOfConnection},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mc := newTestClientForHealth(t)

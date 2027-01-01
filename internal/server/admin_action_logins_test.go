@@ -230,7 +230,7 @@ func TestAdminActionDoors_LoginDecisions(t *testing.T) {
 	code = approve(s, "", newClient("box-c"))
 	one("login.approve", s.request)
 	require.Equal(t, http.StatusOK, s.exchangeStatus(t, e, code))
-	require.Empty(t, e.adminLines(&seen), "login.issue is still pending in the registry")
+	require.Len(t, e.adminLines(&seen), 2, "login.issue and the client's first binding")
 
 	// Forgetting that client while a second sign-in is approved. Last: it also
 	// deletes the registration.

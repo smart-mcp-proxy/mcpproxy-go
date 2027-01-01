@@ -1,12 +1,14 @@
 package runtime
 
 import (
+	"context"
 	"time"
 
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -149,15 +151,87 @@ func (s *OAuthLoginService) recordLoginDecision(out *adminOutbox, action, reques
 	var ref string
 	var explicit bool
 	if clientID != "" {
-		var err error
-		if ref, explicit, err = s.store.ClientAuditName(clientID); err != nil {
-			audit.NoteBuildFailure()
-			s.logger.Warn("audit: cannot read the client's audit ref; admin_action line not written",
-				zap.String("action", action), zap.Error(err))
+		var ok bool
+		if ref, explicit, ok = s.clientAuditName(action, clientID); !ok {
 			return
 		}
 	}
 	out.add(AdminRecord{At: at, Action: action, Target: audit.AuthorizationTarget(requestID, clientID, ref, explicit)})
+}
+
+// --- the public token endpoint ---
+//
+// The proxy decides these effects, so each names its policy. They are recorded
+// after the login's own transaction and outside every lock: a client name that
+// cannot be read costs the line, never the exchange or the replay revoke.
+
+func loginPolicy(policy string) *Decider {
+	return &Decider{Kind: DeciderInternal, Trigger: audit.TriggerPolicy, Policy: policy}
+}
+
+// clientAuditName is storage.ClientAuditName with a failure counted.
+func (s *OAuthLoginService) clientAuditName(action, clientID string) (ref string, explicit, ok bool) {
+	ref, explicit, err := s.store.ClientAuditName(clientID)
+	if err != nil {
+		audit.NoteBuildFailure()
+		s.logger.Warn("audit: cannot read the client's audit ref; admin_action line not written",
+			zap.String("action", action), zap.Error(err))
+	}
+	return ref, explicit, err == nil
+}
+
+// recordLoginIssue writes the stored login, the client's first binding when
+// the login created the client, and the login it replaced.
+func (s *OAuthLoginService) recordLoginIssue(ctx context.Context, req mcplogin.Request, g storage.OAuthGrant, rep storage.CommitLoginReport) {
+	if !s.adminAudit.active() {
+		return
+	}
+	ref, explicit, ok := s.clientAuditName(audit.ActionLoginIssue, g.Client)
+	if !ok {
+		return
+	}
+	out := adminOutbox{decider: loginPolicy(audit.PolicyLoginExchange)}
+	out.add(AdminRecord{At: rep.CommittedAt, Action: audit.ActionLoginIssue,
+		Target: audit.IssuedLoginTarget(g.GrantID, req.ID, g.Client, ref, explicit)})
+	if req.Decision.NewClient {
+		// Any other client already had a binding, which the login only copies.
+		changes := []audit.Change{audit.Withheld(audit.Path("profile_mode"), audit.WithheldValue)}
+		if req.Decision.Profile != "" {
+			changes = append(changes, audit.Withheld(audit.Path("profile_pin"), audit.WithheldValue))
+		}
+		out.add(AdminRecord{At: rep.CommittedAt, Action: audit.ActionClientBind, Changes: changes,
+			Target: audit.ClientTarget(g.Client, ref, explicit)})
+	}
+	if rep.ReplacedGrantID != "" {
+		out.decider = loginPolicy(audit.PolicyLoginReplaced)
+		recordLoginRevoke(&out, &storage.RevokedLogin{GrantID: rep.ReplacedGrantID, ClientID: g.Client,
+			ClientRef: ref, IDExplicit: explicit, RevokedAt: g.ApprovedAt, CommittedAt: rep.CommittedAt})
+	}
+	out.flush(ctx, s.adminAudit)
+}
+
+// recordExchangeFailed writes the approval whose code a failed exchange
+// consumed without storing a login.
+func (s *OAuthLoginService) recordExchangeFailed(ctx context.Context, requestID, clientID string, at time.Time) {
+	out := adminOutbox{decider: loginPolicy(audit.PolicyLoginExchange)}
+	s.recordLoginDecision(&out, audit.ActionLoginCancel, requestID, clientID, at)
+	out.flush(ctx, s.adminAudit)
+}
+
+// recordReplayRevoke writes a login revoked because its code or an old refresh
+// token was presented again.
+func (s *OAuthLoginService) recordReplayRevoke(ctx context.Context, g storage.OAuthGrant) {
+	if !s.adminAudit.active() || g.RevokedAt == nil {
+		return
+	}
+	ref, explicit, ok := s.clientAuditName(audit.ActionLoginRevoke, g.Client)
+	if !ok {
+		return
+	}
+	out := adminOutbox{decider: loginPolicy(audit.PolicyLoginReplay)}
+	recordLoginRevoke(&out, &storage.RevokedLogin{GrantID: g.GrantID, ClientID: g.Client,
+		ClientRef: ref, IDExplicit: explicit, RevokedAt: *g.RevokedAt, CommittedAt: *g.RevokedAt})
+	out.flush(ctx, s.adminAudit)
 }
 
 // recordClientForget covers the key and the browser logins in one line. A

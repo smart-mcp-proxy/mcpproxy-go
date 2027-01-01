@@ -457,3 +457,13 @@ func TestRT06_Pass2_LiveExportError_TrivyRunsMetadataScannerRefused(t *testing.T
 	require.Contains(t, statuses, "meta-scan")
 	assert.Contains(t, statuses["meta-scan"].Error, "could not be exported", "the metadata scanner is refused with the reason")
 }
+
+// A stored contract that differs from the live one only in a safety hint is
+// another contract: admission by scan compares the hints (Spec 137 FR-010).
+func TestScanContractKey_SeesSafetyHints(t *testing.T) {
+	tool := func(ann map[string]interface{}) map[string]interface{} {
+		return map[string]interface{}{"name": "a", "description": "A", "annotations": ann}
+	}
+	assert.NotEqual(t, scanContractKey(tool(nil)), scanContractKey(tool(map[string]interface{}{"readOnlyHint": true})))
+	assert.Equal(t, scanContractKey(tool(nil)), scanContractKey(tool(map[string]interface{}{"readOnlyHint": false})), "a spelled-out default is no change")
+}

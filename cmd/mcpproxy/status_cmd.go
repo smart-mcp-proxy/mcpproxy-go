@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptrace"
 	"net/url"
@@ -251,7 +252,7 @@ func collectStatus(cfg *config.Config, daemon daemonDiscovery, configPath string
 	switch daemon.state {
 	case daemonReachable:
 		client := cliclient.NewClientWithAPIKey(daemon.endpoint, daemon.apiKey, nil)
-		return collectStatusFromDaemon(cfg, client, socketPath, configPath)
+		return collectStatusFromDaemon(cfg, daemon, client, socketPath, configPath)
 	case daemonUnauthorized:
 		info := collectStatusFromConfig(cfg, socketPath, configPath)
 		info.State, info.CredentialSource, info.AutoRouting = "Unauthorized", daemon.keySource, nil
@@ -271,7 +272,7 @@ func unreadableStatus(cfg *config.Config, socketPath, configPath string, err err
 	return info, errUnreadable(err)
 }
 
-func collectStatusFromDaemon(cfg *config.Config, client *cliclient.Client, socketPath, configPath string) (*StatusInfo, error) {
+func collectStatusFromDaemon(cfg *config.Config, daemon daemonDiscovery, client *cliclient.Client, socketPath, configPath string) (*StatusInfo, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -297,6 +298,11 @@ func collectStatusFromDaemon(cfg *config.Config, client *cliclient.Client, socke
 	statusData, err := client.GetStatus(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GotConn: func(httptrace.GotConnInfo) { connected = true },
 	}))
+	if err != nil && errors.Is(err, cliclient.ErrUnauthorized) {
+		u := collectStatusFromConfig(cfg, socketPath, configPath)
+		u.State, u.CredentialSource, u.AutoRouting = "Unauthorized", daemon.keySource, nil
+		return u, unauthorizedError(daemon)
+	}
 	if err != nil && connected {
 		return unreadableStatus(cfg, socketPath, configPath, err)
 	}
@@ -322,6 +328,11 @@ func collectStatusFromDaemon(cfg *config.Config, client *cliclient.Client, socke
 
 	var routingErr error
 	info.AutoRouting, routingErr = fetchAutoRouting(ctx, client, info.RoutingMode)
+	if errors.Is(routingErr, cliclient.ErrUnauthorized) {
+		u := collectStatusFromConfig(cfg, socketPath, configPath)
+		u.State, u.CredentialSource, u.AutoRouting = "Unauthorized", daemon.keySource, nil
+		return u, unauthorizedError(daemon)
+	}
 
 	// Extract upstream stats
 	if stats, ok := statusData["upstream_stats"].(map[string]interface{}); ok {

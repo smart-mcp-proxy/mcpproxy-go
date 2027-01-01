@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -484,7 +485,7 @@ func (t *tokenSet) result() TokenResult {
 // storage.CommitOAuthLogin re-checks the registration, the new-client id and
 // the binding revision in one transaction. Any failed check answers
 // invalid_grant (invalid_target for a resource mismatch) with nothing stored.
-func (s *OAuthLoginService) Exchange(in TokenInput) (TokenResult, *TokenError) {
+func (s *OAuthLoginService) Exchange(ctx context.Context, in TokenInput) (TokenResult, *TokenError) {
 	// Advisory early exit: a disabled install must not create a key file. The
 	// authoritative check is made on the one config snapshot taken below.
 	if !s.Enabled() {
@@ -512,7 +513,7 @@ func (s *OAuthLoginService) Exchange(in TokenInput) (TokenResult, *TokenError) {
 	}
 	// Events and notifier callbacks run after every lock is released.
 	var after []func()
-	res, terr := s.exchangeFenced(in, reqs, ts, grantID, &after)
+	res, terr := s.exchangeFenced(ctx, in, reqs, ts, grantID, &after)
 	for _, f := range after {
 		f()
 	}
@@ -527,7 +528,7 @@ func (s *OAuthLoginService) Exchange(in TokenInput) (TokenResult, *TokenError) {
 // ordinary config change over an existing login, covered by the funnel's guard
 // and repin logic). ONE config snapshot is read inside the fence and used for
 // every check of this exchange.
-func (s *OAuthLoginService) exchangeFenced(in TokenInput, reqs *mcplogin.Store, ts *tokenSet, grantID string, after *[]func()) (TokenResult, *TokenError) {
+func (s *OAuthLoginService) exchangeFenced(ctx context.Context, in TokenInput, reqs *mcplogin.Store, ts *tokenSet, grantID string, after *[]func()) (TokenResult, *TokenError) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.commitLock != nil {
@@ -543,9 +544,12 @@ func (s *OAuthLoginService) exchangeFenced(in TokenInput, reqs *mcplogin.Store, 
 		grant   storage.OAuthGrant
 		decided mcplogin.Decision
 		target  bool
+		report  storage.CommitLoginReport
+		burned  string // the request whose code this exchange consumed, and when
+		burnAt  time.Time
 	)
 	commit := func(req mcplogin.Request) (string, error) {
-		decided = req.Decision
+		decided, burned, burnAt = req.Decision, req.ID, s.now()
 		// (the origin was already compared inside the store, before consumption)
 		if !mcplogin.VerifyS256(in.CodeVerifier, req.CodeChallenge) ||
 			in.ClientID != req.RegistrationID || in.RedirectURI != req.RedirectURI {
@@ -559,11 +563,11 @@ func (s *OAuthLoginService) exchangeFenced(in TokenInput, reqs *mcplogin.Store, 
 		// A new client's profile must still exist: a later profile of the same
 		// name must never apply silently to a decision made about another one.
 		if req.Decision.NewClient && req.Decision.Profile != "" && !profileConfigured(cfg, req.Decision.Profile) {
-			s.writeDecisionRow(profile.ChangeDeny, req, "profile_gone", now)
+			s.writeDecisionRow(ctx, profile.ChangeDeny, req, "profile_gone", now)
 			return "", errExchangeRefused
 		}
 		if err := s.recheckGuard(cfg, req.Decision); err != nil {
-			s.writeDecisionRow(profile.ChangeDeny, req, "guard", now)
+			s.writeDecisionRow(ctx, profile.ChangeDeny, req, "guard", now)
 			return "", errExchangeRefused
 		}
 		if h := s.testHookBeforeCommit; h != nil {
@@ -581,6 +585,7 @@ func (s *OAuthLoginService) exchangeFenced(in TokenInput, reqs *mcplogin.Store, 
 			Client: req.Decision.ClientID, NewClient: req.Decision.NewClient,
 			Pin: req.Decision.Profile, Mode: req.Decision.Mode, DisplayName: req.Decision.DisplayName,
 			ExpectedBindingRevision: req.Decision.BindingRevision, ReplaceGrantID: req.Decision.ReplaceGrantID, Now: now,
+			Report: &report,
 		})
 		if err != nil {
 			reason := ""
@@ -595,7 +600,7 @@ func (s *OAuthLoginService) exchangeFenced(in TokenInput, reqs *mcplogin.Store, 
 			if reason == "" {
 				return "", err // a storage failure: not a refusal
 			}
-			s.writeDecisionRow(profile.ChangeDeny, req, reason, now)
+			s.writeDecisionRow(ctx, profile.ChangeDeny, req, reason, now)
 			return "", errExchangeRefused
 		}
 		grant = stored
@@ -613,9 +618,13 @@ func (s *OAuthLoginService) exchangeFenced(in TokenInput, reqs *mcplogin.Store, 
 		// A code presented again inside the tombstone window revokes the login
 		// it produced. An empty grant id means the first presentation stored
 		// nothing: there is nothing to revoke.
-		*after = append(*after, s.revokeReplayedCode(replayedGrant)...)
+		*after = append(*after, s.revokeReplayedCode(ctx, replayedGrant)...)
 		return TokenResult{}, errInvalidGrant
 	default:
+		if burned != "" {
+			// Nothing was stored, but the approved code no longer works.
+			*after = append(*after, func() { s.recordExchangeFailed(ctx, burned, decided.ClientID, burnAt) })
+		}
 		if target {
 			return TokenResult{}, errInvalidTarget
 		}
@@ -626,8 +635,9 @@ func (s *OAuthLoginService) exchangeFenced(in TokenInput, reqs *mcplogin.Store, 
 		return TokenResult{}, errTokenServer
 	}
 
-	s.writeGrantRow(profile.ChangeIssue, grant, decided, "")
+	s.writeGrantRow(ctx, profile.ChangeIssue, grant, decided, "")
 	*after = append(*after, func() {
+		s.recordLoginIssue(ctx, req, grant, report)
 		s.publishGrantChanged(grant, profile.ChangeIssue, req.Decision.Profile)
 		if s.notifier != nil && decided.ReplaceGrantID != "" {
 			s.notifier.NotifyBindingChanged(auth.ClientTokenName(grant.Client))

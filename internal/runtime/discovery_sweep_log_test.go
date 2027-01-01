@@ -21,7 +21,7 @@ func TestPeriodicDiscoveryEmptyInventoryWarnsThenNoDueDebug(t *testing.T) {
 
 	upstream := server.NewMCPServer("empty", "0.0.1", server.WithToolCapabilities(true))
 	httpSrv := servertest.NewTestStreamableHTTPServer(upstream)
-	t.Cleanup(httpSrv.Close)
+	t.Cleanup(func() { closeHTTPFixture(httpSrv) })
 
 	core, logs := observer.New(zapcore.DebugLevel)
 	serverCfg := &config.ServerConfig{Name: "a", URL: httpSrv.URL, Protocol: "streamable-http", Enabled: true}

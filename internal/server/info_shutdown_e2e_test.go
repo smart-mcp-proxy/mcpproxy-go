@@ -46,7 +46,7 @@ func TestInfoEndpoint(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, []byte(minimalConfig), 0600))
 
 	// Find available port
-	ln, err := net.Listen("tcp", ":0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
@@ -168,7 +168,7 @@ func TestGracefulShutdownNoPanic(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, []byte(minimalConfig), 0600))
 
 	// Find available port
-	ln, err := net.Listen("tcp", ":0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()

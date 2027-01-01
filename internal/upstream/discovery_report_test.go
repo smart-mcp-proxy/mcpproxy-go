@@ -22,7 +22,7 @@ func TestDiscoveryReportPeriodicNoDue(t *testing.T) {
 
 	upstream := server.NewMCPServer("empty", "0.0.1", server.WithToolCapabilities(true))
 	httpSrv := servertest.NewTestStreamableHTTPServer(upstream)
-	t.Cleanup(httpSrv.Close)
+	t.Cleanup(func() { closeHTTPFixture(httpSrv) })
 
 	require.NoError(t, m.AddServerConfig("srv", &config.ServerConfig{
 		Name: "srv", Protocol: "streamable-http", URL: httpSrv.URL, Enabled: true,
@@ -90,7 +90,7 @@ func TestDiscoveryReportClassifiesListFailure(t *testing.T) {
 	defer cancel()
 	require.NoError(t, client.Connect(ctx))
 	t.Cleanup(func() { _ = client.Disconnect() })
-	httpSrv.Close()
+	closeHTTPFixture(httpSrv)
 
 	_, _, _, report, err := m.DiscoverToolsDetailedCaptured(ctx, false)
 	require.NoError(t, err)

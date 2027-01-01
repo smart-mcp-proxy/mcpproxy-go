@@ -10,6 +10,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientidentity"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -28,7 +29,7 @@ import (
 //
 // Check order (FR-009, FR-032): origin, then parse and MAC, then the grant,
 // then client and resource, then storage.RotateOAuthRefresh.
-func (s *OAuthLoginService) Refresh(in TokenInput) (TokenResult, *TokenError) {
+func (s *OAuthLoginService) Refresh(ctx context.Context, in TokenInput) (TokenResult, *TokenError) {
 	if !s.Enabled() {
 		return TokenResult{}, errInvalidGrant
 	}
@@ -73,7 +74,8 @@ func (s *OAuthLoginService) Refresh(in TokenInput) (TokenResult, *TokenError) {
 	case storage.RefreshRotated:
 		return ts.result(), nil
 	case storage.RefreshReplay:
-		s.writeGrantRow(profile.ChangeReplayRevoke, after, mcplogin.Decision{}, "refresh_replay")
+		s.writeGrantRow(ctx, profile.ChangeReplayRevoke, after, mcplogin.Decision{}, "refresh_replay")
+		s.recordReplayRevoke(ctx, after)
 		s.publishGrantChanged(after, profile.ChangeReplayRevoke, "")
 		s.notifyGrantRevoked(after)
 	}
@@ -84,7 +86,7 @@ func (s *OAuthLoginService) Refresh(in TokenInput) (TokenResult, *TokenError) {
 // code is presented again inside the tombstone window. The revoke and its
 // activity row happen now (under the caller's locks); the event and the
 // notifier callback are returned to run after they are released.
-func (s *OAuthLoginService) revokeReplayedCode(grantID string) []func() {
+func (s *OAuthLoginService) revokeReplayedCode(ctx context.Context, grantID string) []func() {
 	if grantID == "" {
 		return nil
 	}
@@ -101,10 +103,14 @@ func (s *OAuthLoginService) revokeReplayedCode(grantID string) []func() {
 	}
 	g, err := s.store.GetOAuthGrant(grantID)
 	if err != nil || g == nil {
+		if s.adminAudit.active() {
+			audit.NoteBuildFailure() // revoked, but nothing left to name on the line
+		}
 		return nil
 	}
-	s.writeGrantRow(profile.ChangeReplayRevoke, *g, mcplogin.Decision{}, "code_replay")
+	s.writeGrantRow(ctx, profile.ChangeReplayRevoke, *g, mcplogin.Decision{}, "code_replay")
 	return []func(){func() {
+		s.recordReplayRevoke(ctx, *g)
 		s.publishGrantChanged(*g, profile.ChangeReplayRevoke, "")
 		s.notifyGrantRevoked(*g)
 	}}
@@ -327,7 +333,7 @@ func (s *OAuthLoginService) publishGrantChanged(g storage.OAuthGrant, change pro
 // writeGrantRow writes a row about a STORED login on the public token endpoint
 // (issue, replay_revoke): it names the administrator who approved the login and
 // says the trigger was the client.
-func (s *OAuthLoginService) writeGrantRow(change profile.ChangeKind, g storage.OAuthGrant, d mcplogin.Decision, reason string) {
+func (s *OAuthLoginService) writeGrantRow(ctx context.Context, change profile.ChangeKind, g storage.OAuthGrant, d mcplogin.Decision, reason string) {
 	actor := Actor{Kind: g.ApprovedBy.Kind, Name: g.ApprovedBy.Name, Surface: profile.SurfaceAPI}
 	pin, _, _, _ := s.store.CurrentClientBinding(g.Client)
 	meta := map[string]interface{}{
@@ -340,7 +346,7 @@ func (s *OAuthLoginService) writeGrantRow(change profile.ChangeKind, g storage.O
 	if d.ReplaceGrantID != "" {
 		meta["replaced_grant"] = d.ReplaceGrantID
 	}
-	writeChangeRecord(context.Background(), s.activity, s.logger, s.now(), actor, changeRecord{
+	writeChangeRecord(ctx, s.activity, s.logger, s.now(), actor, changeRecord{
 		change: change, profile: pin, previousProfile: pin,
 		clientID: g.Client, tokenName: auth.ClientTokenName(g.Client), meta: meta,
 	})
@@ -348,9 +354,9 @@ func (s *OAuthLoginService) writeGrantRow(change profile.ChangeKind, g storage.O
 
 // writeDecisionRow writes the `deny` row of an exchange that was refused after
 // approval: it names the approving administrator with trigger client.
-func (s *OAuthLoginService) writeDecisionRow(change profile.ChangeKind, req mcplogin.Request, reason string, now time.Time) {
+func (s *OAuthLoginService) writeDecisionRow(ctx context.Context, change profile.ChangeKind, req mcplogin.Request, reason string, now time.Time) {
 	actor := Actor{Kind: req.Decision.ActorKind, Name: req.Decision.ActorName, Surface: profile.SurfaceAPI}
-	writeChangeRecord(context.Background(), s.activity, s.logger, now, actor, changeRecord{
+	writeChangeRecord(ctx, s.activity, s.logger, now, actor, changeRecord{
 		change: change, profile: req.Decision.Profile,
 		clientID: req.Decision.ClientID, tokenName: auth.ClientTokenName(req.Decision.ClientID),
 		meta: map[string]interface{}{"request_id": req.ID, "trigger": "client", "reason": reason},
