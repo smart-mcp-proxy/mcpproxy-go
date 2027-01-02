@@ -239,9 +239,16 @@ type offlineConnectBackend struct {
 	sm      *storage.Manager
 	svc     *connect.Service
 	clients *runtime.ClientsService
+	audit   *offlineAuditor // nil when there is no audit file
 }
 
-func (o *offlineConnectBackend) close()          { _ = o.sm.Close() }
+// close releases the audit file before the database: once config.db is free a
+// core may start and become the file's writer.
+func (o *offlineConnectBackend) close() {
+	o.audit.close()
+	_ = o.sm.Close()
+}
+
 func (o *offlineConnectBackend) viaDaemon() bool { return false }
 
 func newOfflineConnectBackend(cfg *config.Config) (*offlineConnectBackend, error) {
@@ -257,20 +264,25 @@ func newOfflineConnectBackend(cfg *config.Config) (*offlineConnectBackend, error
 		}
 		return nil, fmt.Errorf("cannot open the client credential store: %w", err)
 	}
-	clients := runtime.NewClientsService(runtime.ClientsServiceDeps{
+	deps := runtime.ClientsServiceDeps{
 		Store:    sm,
 		HMACKey:  func() ([]byte, error) { return auth.GetOrCreateHMACKey(cfg.DataDir) },
 		Config:   func() *config.Config { return cfg },
 		Guard:    func() runtime.BindingGuard { return runtime.StrictOfflineBindingGuard{} },
 		Activity: sm.SaveActivity,
-	})
+	}
+	auditor := newOfflineAuditor(cfg)
+	if auditor != nil { // a nil *offlineAuditor in the interface would read as "on"
+		deps.AdminAuditor = auditor
+	}
+	clients := runtime.NewClientsService(deps)
 	svc := connect.NewService(cfg.Listen, cfg.APIKey).
 		WithRequireMCPAuth(config.EffectiveRequireMCPAuth(cfg)).
 		WithMCPOAuthEnabled(func() bool { return cfg.MCPOAuthEnabled }).
 		WithTLSEnabled(func() bool { return cfg.TLS != nil && cfg.TLS.Enabled }).
 		WithCredentialMinter(clients.ConnectMinter())
 	clients.SetConfigReader(svc)
-	return &offlineConnectBackend{sm: sm, svc: svc, clients: clients}, nil
+	return &offlineConnectBackend{sm: sm, svc: svc, clients: clients, audit: auditor}, nil
 }
 
 func (o *offlineConnectBackend) connect(clientID, serverName string, force bool, intent connect.CredentialIntent) (*connect.ConnectResult, error) {

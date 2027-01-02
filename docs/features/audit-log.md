@@ -314,8 +314,18 @@ connect is `client.create` followed by `client.key_revoke`, and a reconnect is
 `client.rotate_stage` followed by `client.rotate_rollback`. Changes to the
 client's own config file, and a connect without a key, write no line.
 
-Not recorded yet: everything `mcpproxy connect` and `mcpproxy disconnect` do while the
-core is stopped; a binding that renaming or deleting a profile rewrites; and the other browser-login changes: an approval cancelled by turning browser login
+While the core is stopped, `mcpproxy connect` and `mcpproxy disconnect` change the
+stored keys themselves and append the same lines to the file at `audit_log.path`, with
+`caller: {kind: cli_offline}` and no `request_id`. A staged rotation they resolve first
+is still the proxy's decision (`internal`, `policy: rotation_reconcile`). They write
+nothing when `audit_log` is off or goes only to stdout, they never rotate the file, and
+they create it only when there is a line to write. If the file cannot be written, the
+command prints one warning on stderr and its exit code does not change. That includes a
+relative `audit_log.path`: it is relative to the directory the core runs in, which the
+command cannot know, so set an absolute path. Do not share one audit file between two
+data directories.
+
+Not recorded yet: a binding that renaming or deleting a profile rewrites; and the other browser-login changes: an approval cancelled by turning browser login
 off, and remote sign-in, its client registrations included.
 
 A policy write that changes a binding, an approved proposal included, is recorded in

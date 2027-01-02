@@ -85,6 +85,15 @@ func (p *MCPProxyServer) withAdminIngress(ctx context.Context, tool string) (con
 	return ctx, requestID
 }
 
+// NewAdminAuditor returns the admin_action writer over sink, for a process that
+// records changes without a server (an offline CLI command). nil without a sink.
+func NewAdminAuditor(sink audit.Sink, logger *zap.Logger) runtime.AdminAuditor {
+	if a := newSinkAdminAuditor(sink, logger); a != nil {
+		return a
+	}
+	return nil
+}
+
 // newSinkAdminAuditor returns nil when there is no sink (audit off).
 func newSinkAdminAuditor(sink audit.Sink, logger *zap.Logger) *sinkAdminAuditor {
 	if sink == nil {
