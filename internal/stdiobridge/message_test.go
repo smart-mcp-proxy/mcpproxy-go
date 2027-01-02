@@ -1,6 +1,7 @@
 package stdiobridge
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -122,7 +123,8 @@ func TestScanner_InvalidUTF8Rejected(t *testing.T) {
 func TestCaseCollisionLinear(t *testing.T) {
 	frame := func(n int) []byte {
 		var b strings.Builder
-		b.WriteString(`{"jsonrpc":"2.0","id":1,"method":"x","params":{`)
+		// A method whose params the bridge reads: others skip the check.
+		b.WriteString(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{`)
 		for i := 0; i < n; i++ {
 			if i > 0 {
 				b.WriteByte(',')
@@ -145,11 +147,16 @@ func TestCaseCollisionLinear(t *testing.T) {
 		}
 		return fastest
 	}
-	// Scaling, not wall clock: four times the members must cost well under
-	// the 16x a quadratic collision check would (race and coverage builds
-	// slow both sizes alike).
-	small, large := best(frame(25000)), best(frame(100000))
-	assert.Less(t, large, 10*small+50*time.Millisecond, "small=%s large=%s", small, large)
+	// The check does read these members.
+	_, err := parseFrame(bytes.Replace(frame(2), []byte(`"k1"`), []byte(`"K0"`), 1), "")
+	require.ErrorIs(t, err, errEnvelope)
+
+	// Scaling, not wall clock (race and coverage builds slow both sizes alike):
+	// sixteen times the members cost 16x to 25x, and about 250x under a
+	// quadratic collision check. The bound sits well clear of both, so that a
+	// busy runner does not cross it.
+	small, large := best(frame(2500)), best(frame(40000))
+	assert.Less(t, large, 64*small+50*time.Millisecond, "small=%s large=%s", small, large)
 	assert.True(t, caseCollision([]member{{name: "K"}, {name: "k"}}))
 	assert.True(t, caseCollision([]member{{name: "Name"}}, "name"))
 	assert.True(t, caseCollision([]member{{name: "\u212a"}}, "k"), "Kelvin sign folds to k")
