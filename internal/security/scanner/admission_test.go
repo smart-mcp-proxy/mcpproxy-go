@@ -29,7 +29,7 @@ func (m *mockUnquarantinerForAdmission) CheckAdmissionContracts(string, map[stri
 func TestAdmitScannedServer_Evidence(t *testing.T) {
 	good := func() *ScanJob {
 		return &ScanJob{ID: "j1", ServerName: "srv", Status: ScanJobStatusCompleted, ScanPass: ScanPassSecurityScan,
-			Admission: &AdmissionEvidence{Verdict: "clean", Complete: true, BundleDigest: CurrentBundleDigest()}}
+			Admission: &AdmissionEvidence{Verdict: "clean", Complete: true, BundleDigest: CurrentBundleDigest(), Generation: ServingGeneration()}}
 	}
 	cases := map[string]struct {
 		change func(*ScanJob)
@@ -97,7 +97,7 @@ func TestAdmissionBundleAndPolicyHold(t *testing.T) {
 	check, info := activeBundleSnapshot()
 	t.Cleanup(func() { storeBundle(check, info) })
 	a := &admissionBinding{
-		job:     &ScanJob{ServerName: "srv", Admission: &AdmissionEvidence{BundleDigest: info.FullDigest}},
+		job:     &ScanJob{ServerName: "srv", Admission: &AdmissionEvidence{BundleDigest: info.FullDigest, Generation: ServingGeneration()}},
 		checker: &admitAll{},
 	}
 	require.NoError(t, checkAdmissionBundle(info.FullDigest))
@@ -114,6 +114,9 @@ func TestAdmissionBundleAndPolicyHold(t *testing.T) {
 	_, err = svc.holdAdmission(a)
 	require.ErrorContains(t, err, "degraded")
 	storeBundle(check, info)
+	_, err = svc.holdAdmission(a)
+	require.ErrorIs(t, err, ErrAdmissionOutdated, "the bundle came back, the generation did not")
+	a.job.Admission.Generation = ServingGeneration()
 
 	svc.admissionPolicyMu.Lock()
 	_, err = svc.holdAdmission(a)
@@ -175,7 +178,7 @@ func TestAdmissionRejectsUnboundReportsAndLegacyApprovers(t *testing.T) {
 	legacy := &admitAll{}
 	svc.SetServerUnquarantiner(legacy)
 	job := &ScanJob{ID: "live", ServerName: "srv", Status: ScanJobStatusCompleted, ScanPass: ScanPassSecurityScan,
-		Admission: &AdmissionEvidence{Verdict: "clean", Complete: true, BundleDigest: CurrentBundleDigest()}}
+		Admission: &AdmissionEvidence{Generation: ServingGeneration(), Verdict: "clean", Complete: true, BundleDigest: CurrentBundleDigest()}}
 	newer := *job
 	newer.ID = "later"
 	newer.StartedAt = time.Now()

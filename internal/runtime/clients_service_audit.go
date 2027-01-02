@@ -63,11 +63,10 @@ func (s *ClientsService) recordClientCreate(out *adminOutbox, rec *auth.AgentTok
 }
 
 // recordClientBind writes one line when the transaction changed the client's
-// effective binding, naming which parts changed and no profile. Connect passes
-// no outbox: its lines are still pending in the door registry.
+// effective binding, naming which parts changed and no profile.
 func (s *ClientsService) recordClientBind(out *adminOutbox, rec *auth.AgentToken) {
 	f := rec.ClientAudit
-	if out == nil || f == nil || (!f.PinChanged && !f.ModeChanged) {
+	if f == nil || (!f.PinChanged && !f.ModeChanged) {
 		return
 	}
 	var changes []audit.Change

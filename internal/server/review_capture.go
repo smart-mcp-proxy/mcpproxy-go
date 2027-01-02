@@ -44,7 +44,8 @@ func (s *Server) maybeCaptureReviewDefinitions(job *scanner.ScanJob) {
 	if isReprotectScan(job) {
 		return
 	}
-	if _, inFlight := s.reviewCaptureInFlight.LoadOrStore(serverName, struct{}{}); inFlight {
+	key := serverInstance{serverName, inc}
+	if _, inFlight := s.reviewCaptureInFlight.LoadOrStore(key, struct{}{}); inFlight {
 		return
 	}
 	capture := s.reviewCaptureFn
@@ -54,7 +55,7 @@ func (s *Server) maybeCaptureReviewDefinitions(job *scanner.ScanJob) {
 		}
 	}
 	go func() {
-		defer s.reviewCaptureInFlight.Delete(serverName)
+		defer s.reviewCaptureInFlight.Delete(key)
 		ctx, cancel := context.WithTimeout(context.Background(), reviewCaptureTimeout)
 		defer cancel()
 		if current, found := s.ServerIncarnation(serverName); !found || current != inc {

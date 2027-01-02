@@ -296,6 +296,7 @@ func (s *Server) handleConnectClient(w http.ResponseWriter, r *http.Request) {
 		Intent: connect.CredentialIntent{
 			Profile: req.Profile, Mode: req.Mode, Keyless: req.Keyless, Auth: req.Auth,
 			ActorKind: actor.Kind, ActorName: actor.Name, Surface: string(actor.Surface),
+			Context: r.Context(),
 		},
 	})
 	if err != nil {
@@ -586,6 +587,7 @@ func (s *Server) handleUndoConnectClient(w http.ResponseWriter, r *http.Request)
 	actor := actorFromRequest(r)
 	result, err := svc.UndoWithIntent(clientID, req.ServerName, req.BackupName, connect.CredentialIntent{
 		ActorKind: actor.Kind, ActorName: actor.Name, Surface: string(actor.Surface),
+		Context: r.Context(),
 	})
 	if err != nil {
 		if s.writeIfAccessDenied(w, r, err) {

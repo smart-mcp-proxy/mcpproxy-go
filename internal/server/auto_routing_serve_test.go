@@ -712,8 +712,14 @@ func TestAutoServing_ThroughTheRealServer(t *testing.T) {
 	env := startFwdEnv(t, []*config.ServerConfig{fwdServerCfg("gw", gw.URL)}, func(cfg *config.Config, _ string) {
 		cfg.RoutingMode = config.RoutingModeAuto
 	})
+	// The direct listing is rebuilt in the background once the upstream's tools
+	// are known, so right after startup it may hold the built-ins only.
 	fixed := connectAuto(t, env.baseURL()+"/mcp/all", "").tools()
-	require.Greater(t, len(fixed), 1)
+	for deadline := time.Now().Add(20 * time.Second); fixed["gw__echo_headers"] == ""; {
+		require.True(t, time.Now().Before(deadline), "/mcp/all never listed the upstream's tools")
+		time.Sleep(200 * time.Millisecond)
+		fixed = connectAuto(t, env.baseURL()+"/mcp/all", "").tools()
+	}
 	for _, path := range []string{"/mcp", "/v1/tool_code"} {
 		require.Eventuallyf(t, func() bool {
 			got := connectAuto(t, env.baseURL()+path, "").tools()

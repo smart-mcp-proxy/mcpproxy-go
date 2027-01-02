@@ -508,7 +508,14 @@ func TestRefresh_AuthenticReplayRevokesAndForgeryDoesNot(t *testing.T) {
 	require.Nil(t, terr)
 
 	// A made-up token for a real grant id: bad MAC, nothing written.
-	forged := first.RefreshToken[:len(first.RefreshToken)-3] + "AAA"
+	// Change a character, not overwrite the end with a fixed one: one token in
+	// 16384 ends in "AAA" already, and would be the authentic spent token.
+	mac := len(first.RefreshToken) - 3
+	swap := "A"
+	if first.RefreshToken[mac] == 'A' {
+		swap = "B"
+	}
+	forged := first.RefreshToken[:mac] + swap + first.RefreshToken[mac+1:]
 	_, terr = fx.refresh(reg, forged)
 	requireInvalidGrant(t, terr)
 	g, _ := fx.sm.GetOAuthGrant(gid)
