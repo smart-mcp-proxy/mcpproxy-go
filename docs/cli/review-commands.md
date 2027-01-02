@@ -156,6 +156,8 @@ The confirmation prompt reads the review first and names the exact count, for ex
 
 After the write the command reports what actually applied. In table output the result line reads, for example, `Approved server memory: 6 tools approved, 3 blocked, 0 still pending, 0 changed`. If any tool on the server is still pending or changed after the approval, a warning naming those tools is printed to stderr in every output format, for example `Warning: 2 tool(s) on server 'memory' still need review (2 pending, 0 changed): a, b. Inspect them with: mcpproxy review show memory`. JSON and YAML output carry the same counts (`approved_count`, `blocked_count`, `still_pending`, `still_changed`, `held_tools`).
 
+An approval does not enable a tool you blocked or disabled earlier. When you approve such a tool (named with `--tools`, or held on a trusted server), a note on stderr says it is still disabled and names `mcpproxy tools enable <server>:<tool>`.
+
 **The approval is bound to the review you saw** (issue #1566). The command sends
 the review fingerprint (`current_hash`) of every reviewed tool as
 `expected_hashes` (`{}` for an empty review). If a tool changed (definition or

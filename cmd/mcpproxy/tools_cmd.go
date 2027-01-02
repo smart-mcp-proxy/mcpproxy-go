@@ -726,16 +726,29 @@ func sanitizeName(s string) string {
 	return sanitizeCell(s, maxToolNameCell)
 }
 
+// toolStateCell is the STATE column: approval and the enabled switch are
+// separate, so an approved tool can still be disabled.
+func toolStateCell(t map[string]interface{}) string {
+	switch {
+	case getBoolField(t, "config_denied"):
+		return "config-denied"
+	case getBoolField(t, "disabled"):
+		return "disabled"
+	default:
+		return "enabled"
+	}
+}
+
 // serverToolRows builds the table for `mcpproxy tools list --server <name>`.
 //
 // GH #938 finding 3: the server-scoped view used to render only NAME and
 // DESCRIPTION, so a tool held by the trust_mode:scan gate was indistinguishable
 // from an approved one — the exact view an operator debugging ONE server opens.
-// It now carries the same APPROVAL/HELD state as the global view (the
+// It now carries the same STATE/APPROVAL/HELD state as the global view (the
 // per-server REST payload has always included those fields; only the renderer
 // dropped them) and escapes the description.
 func serverToolRows(tools []map[string]interface{}) (headers []string, rows [][]string) {
-	headers = []string{"NAME", "APPROVAL", "HELD", "DESCRIPTION"}
+	headers = []string{"NAME", "STATE", "APPROVAL", "HELD", "DESCRIPTION"}
 	for _, t := range tools {
 		approval := getStringField(t, "approval_status")
 		if approval == "" {
@@ -743,6 +756,7 @@ func serverToolRows(tools []map[string]interface{}) (headers []string, rows [][]
 		}
 		rows = append(rows, []string{
 			sanitizeName(getStringField(t, "name")),
+			toolStateCell(t),
 			approval,
 			formatToolHold(t),
 			sanitizeDescriptionCell(getStringField(t, "description"), maxToolDescriptionCell),
@@ -772,15 +786,7 @@ func globalToolRowsView(tools []map[string]interface{}, policyOnly bool) (header
 	for _, t := range tools {
 		name := sanitizeName(getStringField(t, "name"))
 		srv := getStringField(t, "server_name")
-		disabled := getBoolField(t, "disabled")
-		configDenied := getBoolField(t, "config_denied")
-
-		state := "enabled"
-		if configDenied {
-			state = "config-denied"
-		} else if disabled {
-			state = "disabled"
-		}
+		state := toolStateCell(t)
 
 		// Spec 109 FR-028/X11: rendered verbatim from the backend-computed
 		// `tier` field — never derived here.

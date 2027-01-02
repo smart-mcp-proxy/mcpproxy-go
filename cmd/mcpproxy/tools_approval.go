@@ -4,11 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cliclient"
 )
 
 var (
@@ -22,7 +25,8 @@ func newToolsApproveCmd() *cobra.Command {
 		Use:   "approve [<server>:<tool>...]",
 		Short: "Approve tools pending tool-level quarantine (Spec 032)",
 		Long: `Approve one or more tools that are pending or changed in tool-level
-quarantine, clearing them for use without the Web UI or MCP.
+quarantine, clearing them for use without the Web UI or MCP. Approving does not
+enable a tool that was blocked or disabled; 'mcpproxy tools enable' does.
 
 Targets may be given as <server>:<tool> pairs, or as bare tool names when
 scoped with --server. Use --server <name> --all to approve every pending or
@@ -112,6 +116,51 @@ func resolveToolApprovalTargets(args []string, server string, all bool) (groups 
 	return groups, false, nil
 }
 
+// heldToolNames names the server's tools that wait for review. It only feeds
+// the still-disabled note, so a failed read names none.
+func heldToolNames(ctx context.Context, client *cliclient.Client, server string) []string {
+	tools, err := client.GetServerTools(ctx, server)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, t := range tools {
+		if s := getStringField(t, "approval_status"); s == "pending" || s == "changed" {
+			names = append(names, getStringField(t, "name"))
+		}
+	}
+	return names
+}
+
+// stillDisabledTools returns which of names are disabled after an approval.
+// Tools the server config denies are left out: `tools enable` cannot enable
+// them. The approval is already done, so a failed read names none.
+func stillDisabledTools(ctx context.Context, client *cliclient.Client, server string, names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	tools, err := client.GetServerTools(ctx, server)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, t := range tools {
+		if name := getStringField(t, "name"); slices.Contains(names, name) && toolStateCell(t) == "disabled" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// noteToolsStillDisabled says that an approval left tools disabled, and how to
+// enable them. It goes to stderr so JSON/YAML stdout stays parseable.
+func noteToolsStillDisabled(server string, names []string) {
+	for _, name := range names {
+		fmt.Fprintf(os.Stderr, "Note: tool '%s' on server '%s' is still disabled; approving does not enable it. Enable it with: mcpproxy tools enable %s\n",
+			cliSafeText(name), cliSafeText(server), shellQuoteArg(cliSafeText(server+":"+name)))
+	}
+}
+
 // runToolsApproval implements the `tools approve` and `tools reject` commands.
 // When block is true it calls the block endpoint (approve+disable); otherwise
 // it approves. Each server group is processed independently; the command exits
@@ -154,6 +203,12 @@ func runToolsApproval(args []string, block bool) error {
 
 	var results []serverResult
 	anyFailed := false
+	disabled := make(map[string][]string) // approved tools that stay disabled
+	defer func() {
+		for _, srv := range servers {
+			noteToolsStillDisabled(srv, disabled[srv])
+		}
+	}()
 	for _, srv := range servers {
 		tools := groups[srv]
 		var count int
@@ -161,7 +216,14 @@ func runToolsApproval(args []string, block bool) error {
 		if block {
 			count, callErr = client.BlockTools(ctx, srv, tools, allMode)
 		} else {
+			named := tools
+			if allMode {
+				named = heldToolNames(ctx, client, srv)
+			}
 			count, callErr = client.ApproveTools(ctx, srv, tools, allMode)
+			if callErr == nil && count > 0 {
+				disabled[srv] = stillDisabledTools(ctx, client, srv, named)
+			}
 		}
 		res := serverResult{Server: srv, All: allMode, Tools: tools, Count: count}
 		if callErr != nil {

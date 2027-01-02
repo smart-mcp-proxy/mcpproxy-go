@@ -124,15 +124,20 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 					}
 				}
 			}
+			stillDisabled := reviewStillDisabled(reachable)
 			if !yes {
-				printReviewReachable(server, reachable)
+				printReviewReachable(server, reviewEnabledTools(reachable))
 				confirmed, err := confirm(fmt.Sprintf("Approve review for server '%s'?", server))
 				if err != nil || !confirmed {
 					return reviewDeclined("Approval cancelled.", err)
 				}
 			}
 			if !approveInstructions {
-				return runReviewWrite(server, "tools/approve", body)
+				err := runReviewWrite(server, "tools/approve", body)
+				if err == nil {
+					noteToolsStillDisabled(server, stillDisabled)
+				}
+				return err
 			}
 			response, err := postReviewWrite(server, "tools/approve", body)
 			if err != nil {
@@ -142,6 +147,7 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 				if err := printReviewWrite(server, "tools/approve", response); err != nil {
 					return err
 				}
+				noteToolsStillDisabled(server, stillDisabled)
 				if instrHash == "" {
 					return nil
 				}
@@ -159,6 +165,7 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 			response, err = withInstructionsOutcome(response, outcome)
 			if err == nil {
 				err = printReviewWrite(server, "tools/approve", response)
+				noteToolsStillDisabled(server, stillDisabled)
 			}
 			if instrErr != nil {
 				return instrErr
@@ -231,7 +238,13 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 		if summary != "" && ResolveOutputFormat() == "table" {
 			fmt.Println(summary)
 		}
-		return runReviewWrite(server, "security/approve", body)
+		if err := runReviewWrite(server, "security/approve", body); err != nil {
+			return err
+		}
+		// Only tools named with --tools: --all says itself that blocked
+		// tools stay blocked.
+		noteToolsStillDisabled(server, reviewStillDisabled(reviewNamedTools(state.tools, tools)))
+		return nil
 	}}
 	approve.Flags().BoolVar(&all, "all", false, "Approve every pending or changed tool; tools blocked earlier stay blocked (default: only read-only tools with a clean scan, as on the Web and macOS review screens)")
 	approve.Flags().StringSliceVar(&tools, "tools", nil, "Approve exactly these tools and block the rest (trusted server: only these pending or changed tools)")
@@ -690,6 +703,30 @@ func reviewNamedTools(tools []reviewToolState, names []string) []reviewToolState
 		}
 	}
 	return out
+}
+
+// reviewEnabledTools leaves out the tools an approval cannot make callable:
+// it does not change the enabled switch or the server's config.
+func reviewEnabledTools(tools []reviewToolState) []reviewToolState {
+	var out []reviewToolState
+	for _, t := range tools {
+		if !t.Disabled && !t.ConfigDenied {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// reviewStillDisabled names the tools that stay disabled after an approval
+// and that `tools enable` can enable.
+func reviewStillDisabled(tools []reviewToolState) []string {
+	var names []string
+	for _, t := range tools {
+		if t.Disabled && !t.ConfigDenied {
+			names = append(names, t.Name)
+		}
+	}
+	return names
 }
 
 // reviewReachableAfterServerApproval is what a server approval with block
