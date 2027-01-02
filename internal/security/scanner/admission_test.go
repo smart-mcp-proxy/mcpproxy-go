@@ -101,26 +101,30 @@ func TestAdmissionBaselineReadErrorIsLoggedOnce(t *testing.T) {
 	core, logs := observer.New(zap.WarnLevel)
 	s, store, _ := newTestService(t)
 	s.logger = zap.New(core)
+	t.Cleanup(func() {
+		loggedBaselineErrs.Delete("unreadable")
+		loggedBaselineErrs.Delete("unreadable-2")
+	})
 	broken := admissionBaselineStore{err: errors.New("bad record")}
 
 	s.storage = broken
 	for range 3 {
-		require.True(t, s.HasApprovalBaseline("srv"))
+		require.True(t, s.HasApprovalBaseline("unreadable"))
 	}
 	require.Equal(t, 1, logs.Len())
-	require.Equal(t, "srv", logs.All()[0].ContextMap()["server"])
+	require.Equal(t, "unreadable", logs.All()[0].ContextMap()["server"])
 	require.Contains(t, logs.All()[0].ContextMap()["error"], "bad record")
-	s.HasApprovalBaseline("other")
+	s.HasApprovalBaseline("unreadable-2")
 	require.Equal(t, 2, logs.Len(), "each server is named")
 
 	s.storage = store
-	require.False(t, s.HasApprovalBaseline("srv"))
-	require.NoError(t, store.SaveIntegrityBaseline(&IntegrityBaseline{ServerName: "srv"}))
-	require.True(t, s.HasApprovalBaseline("srv"))
+	require.False(t, s.HasApprovalBaseline("unreadable"))
+	require.NoError(t, store.SaveIntegrityBaseline(&IntegrityBaseline{ServerName: "unreadable"}))
+	require.True(t, s.HasApprovalBaseline("unreadable"))
 	require.Equal(t, 2, logs.Len(), "no baseline and a prior approval are both normal")
 
 	s.storage = broken
-	s.HasApprovalBaseline("srv")
+	s.HasApprovalBaseline("unreadable")
 	require.Equal(t, 3, logs.Len(), "a failure after a good read is logged again")
 }
 

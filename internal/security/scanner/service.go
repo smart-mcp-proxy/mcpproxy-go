@@ -312,8 +312,6 @@ type serverTitleIntent struct {
 type Service struct {
 	// Serializes security policy reload with the final admission write.
 	admissionPolicyMu sync.RWMutex
-	// Server name -> the last logged baseline read error (HasApprovalBaseline).
-	baselineReadErrs sync.Map
 
 	storage        Storage
 	engine         *Engine
@@ -2928,17 +2926,7 @@ func (s *Service) RejectServer(ctx context.Context, serverName string) error {
 // HasApprovalBaseline also returns true when absence cannot be established.
 // Both automatic scan launch and release must respect a prior approval.
 func (s *Service) HasApprovalBaseline(serverName string) bool {
-	err := s.requireFirstAdmission(serverName)
-	if err == nil || errors.Is(err, errPriorApproval) {
-		s.baselineReadErrs.Delete(serverName)
-		return err != nil
-	}
-	// Asked on every servers.changed: log a cause once, not each time.
-	if last, seen := s.baselineReadErrs.Swap(serverName, err.Error()); !seen || last != err.Error() {
-		s.logger.Warn("Cannot read whether this server was approved before; it gets no automatic first scan or release",
-			zap.String("server", serverName), zap.Error(err))
-	}
-	return true
+	return s.requireFirstAdmission(serverName) != nil
 }
 
 // CheckIntegrity verifies a server's runtime integrity against its baseline

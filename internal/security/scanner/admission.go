@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
+
+	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/hash"
@@ -39,9 +42,6 @@ type AdmissionEvidence struct {
 
 // ErrIntegrityBaselineNotFound is the only storage error that permits first admission.
 var ErrIntegrityBaselineNotFound = errors.New("integrity baseline not found")
-
-// errPriorApproval reports a baseline that was read: not a first admission.
-var errPriorApproval = errors.New("the server was approved before")
 
 // ScanAdmissionCommitter validates under the server approval lock before
 // writing the tool marker. The returned release runs after the quarantine
@@ -204,16 +204,30 @@ func (s *Service) holdAdmission(a *admissionBinding) (func(), error) {
 	}, nil
 }
 
+// loggedBaselineErrs holds, per server name, the last baseline read error
+// logged. Process-wide, like the one Service of a core.
+var loggedBaselineErrs sync.Map
+
+// requireFirstAdmission fails when name was approved before, or when that
+// cannot be told. The second switches the automatic first scan and release off
+// with no other trace, so it is logged: once per cause, since it is asked on
+// every servers.changed.
 func (s *Service) requireFirstAdmission(name string) error {
 	if s.storage == nil {
 		return errors.New("approval storage unavailable")
 	}
 	baseline, err := s.storage.GetIntegrityBaseline(name)
 	if baseline == nil && errors.Is(err, ErrIntegrityBaselineNotFound) {
+		loggedBaselineErrs.Delete(name)
 		return nil
 	}
 	if err != nil {
+		if last, seen := loggedBaselineErrs.Swap(name, err.Error()); !seen || last != err.Error() {
+			s.logger.Warn("Cannot read whether this server was approved before; it gets no automatic first scan or release",
+				zap.String("server", name), zap.Error(err))
+		}
 		return fmt.Errorf("read integrity baseline for %s: %w", name, err)
 	}
-	return fmt.Errorf("cannot establish first admission for %s: %w", name, errPriorApproval)
+	loggedBaselineErrs.Delete(name)
+	return fmt.Errorf("cannot establish first admission for %s", name)
 }
