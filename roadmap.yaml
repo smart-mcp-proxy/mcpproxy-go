@@ -1164,11 +1164,11 @@ epics:
         depends_on: []
   - id: server-list-outcomes
     title: "Spec 128 server outcomes on retrieve_tools and tools/list (unavailable servers in reach, fixed vocabulary)"
-    status: todo
+    status: done
     priority: P1
     spec: specs/128-server-list-outcomes
     depends_on: [pin-visibility-boundary]
-    note: "Spec-only PR. Idea 3 of the 2026-11-19 LiteLLM MCP Gateway comparison."
+    note: "All three slices merged after v0.79.2; on by default, off with agent_server_outcomes: false. Agent trial recorded in quickstart.md (#2593). Idea 3 of the 2026-11-19 LiteLLM MCP Gateway comparison."
     tasks:
       - id: server-list-outcomes-spec
         title: "Agree on the specification"
@@ -1176,6 +1176,24 @@ epics:
         priority: P1
         pr: "#1944"
         depends_on: []
+      - id: server-list-outcomes-retrieve
+        title: "Slice 1: retrieve_tools names unavailable servers"
+        status: done
+        priority: P1
+        pr: "#2540"
+        depends_on: [server-list-outcomes-spec]
+      - id: server-list-outcomes-list
+        title: "Slice 2: tools/list names unavailable servers"
+        status: done
+        priority: P1
+        pr: "#2570"
+        depends_on: [server-list-outcomes-retrieve]
+      - id: server-list-outcomes-describe
+        title: "Slice 3: describe_tool says why a server is unavailable"
+        status: done
+        priority: P1
+        pr: "#2586"
+        depends_on: [server-list-outcomes-retrieve]
   - id: per-user-upstream-credentials
     title: "Spec 129 per-user upstream credentials (server edition): user slots, RFC 8693 / Entra OBO, injected oauth_connect"
     status: todo

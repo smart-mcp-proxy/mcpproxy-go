@@ -133,10 +133,10 @@ graph LR
   classDef in_progress fill:#1f6feb,stroke:#0b3d91,color:#ffffff;
   classDef in_review fill:#9a6700,stroke:#5c3d00,color:#ffffff;
   classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
-  class sandbox_isolation,scanner_v2,analytics_dashboard,scanner_simplification,tpa_db,schema_deferred,agent_scope_hardening,auto_routing_mode,sso,upstream_resilience,mcp_credential_lifecycle,config_commit_consistency,review_bound_approvals,quarantine_approval_pilot,auto_rescan_on_change,pin_visibility_boundary,scan_default_trust,scan_structural_gate,oauth_token_encryption,skills_over_mcp,profile_argument_rules,skills_review_ux,client_oauth_login,webui_simplify,policy_language,remote_browser_login,instructions_approval done;
+  class sandbox_isolation,scanner_v2,analytics_dashboard,scanner_simplification,tpa_db,schema_deferred,agent_scope_hardening,auto_routing_mode,sso,upstream_resilience,mcp_credential_lifecycle,config_commit_consistency,review_bound_approvals,quarantine_approval_pilot,auto_rescan_on_change,pin_visibility_boundary,scan_default_trust,scan_structural_gate,oauth_token_encryption,skills_over_mcp,profile_argument_rules,server_list_outcomes,skills_review_ux,client_oauth_login,webui_simplify,policy_language,remote_browser_login,instructions_approval done;
   class ux_audit,action_log_transparency,token_bench,telemetry_identity,telemetry_v7_churn,mcp_2026_upgrade,profiles_v3,ux_navigation_consistency,oauth_client_hardening,tool_listing_fields,upstream_resources,tasks_extension in_progress;
   class pending_call_outcome,cimd_client_registration,config_as_code in_review;
-  class remote_access_tunnel,tool_graph,server_list_outcomes,per_user_upstream_credentials,policy_review_rules,policy_templates,completion_proxying todo;
+  class remote_access_tunnel,tool_graph,per_user_upstream_credentials,policy_review_rules,policy_templates,completion_proxying todo;
 ```
 
 **Independent epics** (29) — no cross-epic prerequisites; each stands alone:
@@ -795,28 +795,6 @@ PR: #1710
 > Candidate. Issue #1894. Spec PR open; several decisions wait for the maintainer.
 
 PR: #2411
-
-</details>
-
-<details>
-<summary>⚪ Spec 128 server outcomes on retrieve_tools and tools/list (unavailable servers in reach, fixed vocabulary) — Todo · P1</summary>
-
-> Spec-only PR. Idea 3 of the 2026-11-19 LiteLLM MCP Gateway comparison.
-
-Spec: [128-server-list-outcomes](./specs/128-server-list-outcomes/)
-
-```mermaid
-graph LR
-  server_list_outcomes_spec["Agree on the specification"]
-
-
-  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
-  class server_list_outcomes_spec done;
-```
-
-| Task | Status | Refs |
-| --- | --- | --- |
-| Agree on the specification | 🟢 Done | #1944 |
 
 </details>
 
@@ -1561,6 +1539,37 @@ graph LR
 </details>
 
 <details>
+<summary>🟢 Spec 128 server outcomes on retrieve_tools and tools/list (unavailable servers in reach, fixed vocabulary) — Done · P1</summary>
+
+> All three slices merged after v0.79.2; on by default, off with agent_server_outcomes: false. Agent trial recorded in quickstart.md (#2593). Idea 3 of the 2026-11-19 LiteLLM MCP Gateway comparison.
+
+Spec: [128-server-list-outcomes](./specs/128-server-list-outcomes/)
+
+```mermaid
+graph LR
+  server_list_outcomes_spec["Agree on the specification"]
+  server_list_outcomes_retrieve["Slice 1: retrieve_tools names unavailable ser…"]
+  server_list_outcomes_list["Slice 2: tools/list names unavailable servers"]
+  server_list_outcomes_describe["Slice 3: describe_tool says why a server is u…"]
+
+  server_list_outcomes_spec --> server_list_outcomes_retrieve
+  server_list_outcomes_retrieve --> server_list_outcomes_list
+  server_list_outcomes_retrieve --> server_list_outcomes_describe
+
+  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
+  class server_list_outcomes_spec,server_list_outcomes_retrieve,server_list_outcomes_list,server_list_outcomes_describe done;
+```
+
+| Task | Status | Refs |
+| --- | --- | --- |
+| Agree on the specification | 🟢 Done | #1944 |
+| Slice 1: retrieve_tools names unavailable servers | 🟢 Done | #2540 |
+| Slice 2: tools/list names unavailable servers | 🟢 Done | #2570 |
+| Slice 3: describe_tool says why a server is unavailable | 🟢 Done | #2586 |
+
+</details>
+
+<details>
 <summary>🟢 Spec 132 browser login for MCP clients: MCPProxy as an OAuth 2.1 authorization server — Done · P1</summary>
 
 > Opt-in (mcp_oauth_enabled), personal edition only. Backend, consent, management surfaces and the Connect choice have shipped; only claude-code is a verified browser-login client (verification/real-clients.md). Released in v0.76.0. Client metadata documents are epic cimd-client-registration. Issue #1971 is still open.
@@ -1752,7 +1761,6 @@ PR: #2128 #2135 #2141
 | Spec 148 tool-authoring quality report, kept apart from security | In review |  | — |  | #2223 |
 | MCP Router importer (E4) | In review |  | — |  | #1710 |
 | Candidate: Spec 152 configuration as code | In review |  | — |  | #2411 |
-| Spec 128 server outcomes on retrieve_tools and tools/list (unavailable servers in reach, fixed vocabulary) | Todo | P1 | 28/28 (100%) | [128-server-list-outcomes](./specs/128-server-list-outcomes/) |  |
 | Spec 129 per-user upstream credentials (server edition): user slots, RFC 8693 / Entra OBO, injected oauth_connect | Todo | P1 | — | [129-per-user-upstream-credentials](./specs/129-per-user-upstream-credentials/) |  |
 | Windows native tray app `MCP-43` | Todo | P2 | — |  |  |
 | Remote access tunnel (feature-flagged MVP, spec 089) | Todo | P2 | — | [089-remote-access-tunnel](./specs/089-remote-access-tunnel/) |  |
@@ -1796,6 +1804,7 @@ PR: #2128 #2135 #2141
 | Spec 124 work sessions and the failure timeline | Done | P1 | 66/74 (89%) | [124-session-failure-timeline](./specs/124-session-failure-timeline/) |  |
 | Spec 125 Skills over MCP: catalog, approval gate, read-only agent tools | Done | P1 | 51/51 (100%) | [125-skills-over-mcp](./specs/125-skills-over-mcp/) |  |
 | Spec 127 argument rules in profiles (deny a value, narrow values, path prefix, forbid) | Done | P1 | — | [127-profile-argument-rules](./specs/127-profile-argument-rules/) |  |
+| Spec 128 server outcomes on retrieve_tools and tools/list (unavailable servers in reach, fixed vocabulary) | Done | P1 | 28/28 (100%) | [128-server-list-outcomes](./specs/128-server-list-outcomes/) |  |
 | Spec 132 browser login for MCP clients: MCPProxy as an OAuth 2.1 authorization server | Done | P1 | 65/72 (90%) | [132-client-oauth-login](./specs/132-client-oauth-login/) |  |
 | Spec 134 Web UI simplification: problems first, no function lost | Done | P1 | — | [134-webui-simplify](./specs/134-webui-simplify/) |  |
 | Tray↔core decoupling: socket/REST API only, no config-file reads | Done | P2 | — |  |  |
