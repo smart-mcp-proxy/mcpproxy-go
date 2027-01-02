@@ -127,11 +127,23 @@ func canonicalSchemaFromBytes(schemaJSON []byte) (json.RawMessage, error) {
 // (internal/runtime), so a schema hashes identically no matter which path
 // observed it — or which version of the MCP library decoded it.
 func NormalizeJSON(s string) string {
+	return normalizeSchema(s, false)
+}
+
+// Admission compares exact numeric constraints without changing the existing
+// persisted approval hashes, which historically used float64.
+func normalizeSchema(s string, exact bool) string {
 	if s == "" {
 		return s
 	}
 	var parsed interface{}
-	if err := json.Unmarshal([]byte(s), &parsed); err != nil {
+	if exact {
+		dec := json.NewDecoder(strings.NewReader(s))
+		dec.UseNumber()
+		if !json.Valid([]byte(s)) || dec.Decode(&parsed) != nil {
+			return s
+		}
+	} else if err := json.Unmarshal([]byte(s), &parsed); err != nil {
 		return s
 	}
 	if hasHoistedDefsWithDraft07Refs(parsed) {
@@ -318,7 +330,7 @@ const emptyInputSchema = `{"properties":{},"type":"object"}`
 // hints (SafetyHints), never a title. An absent schema equals the empty object
 // schema a scan sees in its place; every part is length-prefixed.
 func ToolAdmissionDigest(description, schemaJSON, outputSchemaJSON, hints string) string {
-	schemaJSON, outputSchemaJSON = NormalizeJSON(schemaJSON), NormalizeJSON(outputSchemaJSON)
+	schemaJSON, outputSchemaJSON = normalizeSchema(schemaJSON, true), normalizeSchema(outputSchemaJSON, true)
 	if schemaJSON == "" || schemaJSON == "null" {
 		schemaJSON = emptyInputSchema
 	}

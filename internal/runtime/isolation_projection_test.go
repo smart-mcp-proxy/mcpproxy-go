@@ -24,7 +24,7 @@ func TestBuildIsolationMaps_InheritReportsIsolated(t *testing.T) {
 	global := &config.DockerIsolationConfig{Enabled: true}
 	sc := stdioServerConfig(&config.IsolationConfig{Image: "python:3.12"})
 
-	iso, eff := buildIsolationMaps(global, sc)
+	iso, eff := buildIsolationMaps(global, sc, false)
 	require.NotNil(t, iso, "an stdio server must carry an isolation block")
 
 	assert.Equal(t, true, iso["enabled"],
@@ -48,7 +48,7 @@ func TestBuildIsolationMaps_ExplicitOptOut(t *testing.T) {
 	global := &config.DockerIsolationConfig{Enabled: true}
 	sc := stdioServerConfig(&config.IsolationConfig{Enabled: config.BoolPtr(false)})
 
-	iso, eff := buildIsolationMaps(global, sc)
+	iso, eff := buildIsolationMaps(global, sc, false)
 	require.NotNil(t, iso)
 
 	assert.Equal(t, false, iso["enabled"])
@@ -68,7 +68,7 @@ func TestBuildIsolationMaps_ExplicitOptIn(t *testing.T) {
 	global := &config.DockerIsolationConfig{Enabled: true}
 	sc := stdioServerConfig(&config.IsolationConfig{Enabled: config.BoolPtr(true)})
 
-	iso, eff := buildIsolationMaps(global, sc)
+	iso, eff := buildIsolationMaps(global, sc, false)
 	require.NotNil(t, iso)
 
 	assert.Equal(t, true, iso["enabled"])
@@ -85,7 +85,7 @@ func TestBuildIsolationMaps_NoIsolationBlockStillReportsEffective(t *testing.T) 
 	global := &config.DockerIsolationConfig{Enabled: true}
 	sc := stdioServerConfig(nil)
 
-	iso, eff := buildIsolationMaps(global, sc)
+	iso, eff := buildIsolationMaps(global, sc, false)
 	require.NotNil(t, iso, "an stdio server must carry an isolation block even with no override")
 	assert.Equal(t, true, iso["enabled"])
 	assert.NotContains(t, iso, "enabled_override")
@@ -101,7 +101,7 @@ func TestBuildIsolationMaps_ModeOverride(t *testing.T) {
 	global := &config.DockerIsolationConfig{Enabled: true}
 	sc := stdioServerConfig(&config.IsolationConfig{Mode: &sandbox})
 
-	iso, eff := buildIsolationMaps(global, sc)
+	iso, eff := buildIsolationMaps(global, sc, false)
 	require.NotNil(t, iso)
 	assert.Equal(t, "sandbox", iso["mode_override"])
 	assert.Equal(t, "sandbox", eff["mode"], "the mode is what the spawn path branches on")
@@ -125,7 +125,7 @@ func TestBuildIsolationMaps_HTTPServerOmitted(t *testing.T) {
 	global := &config.DockerIsolationConfig{Enabled: true}
 	sc := &config.ServerConfig{Name: "remote", Protocol: "http", URL: "https://example.com/mcp"}
 
-	iso, eff := buildIsolationMaps(global, sc)
+	iso, eff := buildIsolationMaps(global, sc, false)
 	assert.Nil(t, iso)
 	assert.Nil(t, eff)
 }
@@ -136,7 +136,7 @@ func TestBuildIsolationMaps_GlobalOff(t *testing.T) {
 	global := &config.DockerIsolationConfig{Enabled: false}
 	sc := stdioServerConfig(nil)
 
-	iso, eff := buildIsolationMaps(global, sc)
+	iso, eff := buildIsolationMaps(global, sc, false)
 	require.NotNil(t, iso)
 	assert.Equal(t, false, iso["enabled"])
 	assert.Equal(t, "none", eff["mode"])

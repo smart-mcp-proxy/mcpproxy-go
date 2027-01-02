@@ -35,6 +35,11 @@ const (
 // machine.
 const failedLaunchWait = 2 * time.Second
 
+// deadAddr is the address of a launch that must fail because nothing answers.
+// Unlike a freeAddr port, a port below the ephemeral range is not handed to
+// another test process while the launch waits, which would make it succeed.
+const deadAddr = "127.0.0.1:1"
+
 // newLaunchedDockerClient returns a client for a user's `docker run` behind
 // an HTTP URL on a free port, with its main log observed, and a private
 // launcher directory (the cidfile lives there).
@@ -158,7 +163,7 @@ func TestLauncherDockerRun_DisconnectRemovesTheContainer(t *testing.T) {
 func TestLauncherDockerRun_FailedLaunchRemovesTheContainer(t *testing.T) {
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, launchedCID)
-	c, _ := newLaunchedDockerClient(t, freeAddr(t), failedLaunchWait)
+	c, _ := newLaunchedDockerClient(t, deadAddr, failedLaunchWait)
 
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())
@@ -173,7 +178,7 @@ func TestLauncherDockerRun_LateCidfileStillRemoved(t *testing.T) {
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, launchedCID)
 	fd.runWritesCIDLate(t)
-	c, _ := newLaunchedDockerClient(t, freeAddr(t), failedLaunchWait)
+	c, _ := newLaunchedDockerClient(t, deadAddr, failedLaunchWait)
 
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())
@@ -186,7 +191,7 @@ func TestLauncherDockerRun_FailedStopStillRemoves(t *testing.T) {
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, launchedCID)
 	fd.failVerbs(t, "stop")
-	c, logs := newLaunchedDockerClient(t, freeAddr(t), failedLaunchWait)
+	c, logs := newLaunchedDockerClient(t, deadAddr, failedLaunchWait)
 
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())
@@ -224,7 +229,7 @@ func TestLauncherDockerRun_ForgedCidfileLeavesOtherContainerAlone(t *testing.T) 
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, launchedCID)
 	fd.runForgesCID(t, foreignCID, "/elsewhere/other.cid")
-	c, logs := newLaunchedDockerClient(t, freeAddr(t), failedLaunchWait)
+	c, logs := newLaunchedDockerClient(t, deadAddr, failedLaunchWait)
 
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())
@@ -309,7 +314,7 @@ func TestLaunchedContainer_UncheckedContainerKeepsItsCidfile(t *testing.T) {
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, launchedCID)
 	fd.failVerbs(t, "inspect")
-	c, logs := newLaunchedDockerClient(t, freeAddr(t), failedLaunchWait)
+	c, logs := newLaunchedDockerClient(t, deadAddr, failedLaunchWait)
 
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())
@@ -345,7 +350,7 @@ func TestIsFullContainerID(t *testing.T) {
 func TestLauncherDockerRun_NonIDCidfileRunsNoDocker(t *testing.T) {
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, "users-own-name")
-	c, logs := newLaunchedDockerClient(t, freeAddr(t), failedLaunchWait)
+	c, logs := newLaunchedDockerClient(t, deadAddr, failedLaunchWait)
 
 	c.mu.Lock()
 	err := c.connectWithLauncher(context.Background())

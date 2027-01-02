@@ -123,10 +123,12 @@ func (c *Client) oauthRefreshOnce(handler *transport.OAuthHandler) oauth.Refresh
 			// mcp-go >= v1.3 refreshes only with issuer provenance, which
 			// the stored row does not carry yet (Spec 135 PR-2): hand it
 			// the issuer of the metadata it is using, as v1.0 trusted.
-			tok, err := handler.RefreshToken(oauth.WithRefreshProvenance(ctx, rec.RefreshToken, metadata.Issuer), rec.RefreshToken)
+			sendCtx := c.markSend(oauth.WithRefreshProvenance(ctx, rec.RefreshToken, metadata.Issuer), handler, oauth.SendRefresh, metadata.TokenEndpoint,
+				oauth.SentCredential{Name: "refresh_token", Value: rec.RefreshToken})
+			tok, err := handler.RefreshToken(sendCtx, rec.RefreshToken)
 			// mcp-go embeds the provider's error_description or raw body
 			// in the error text; scrub it before it reaches logs/events.
-			return tok, oauth.ScrubRefreshError(err, c.sentClientSecrets(handler, rec.RefreshToken, rec.ClientSecret)...)
+			return tok, oauth.ScrubRefreshError(markIfRefused(err), c.sentClientSecrets(handler, rec.RefreshToken, rec.ClientSecret)...)
 		case rec.ClientID != "" && c.storage != nil:
 			return c.refreshWithStoredCredentials(ctx, handler, rec)
 		default:

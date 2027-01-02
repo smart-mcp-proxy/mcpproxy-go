@@ -310,6 +310,9 @@ type serverTitleIntent struct {
 
 // Service coordinates scanner management, scan execution, and approval workflow
 type Service struct {
+	// Serializes security policy reload with the final admission write.
+	admissionPolicyMu sync.RWMutex
+
 	storage        Storage
 	engine         *Engine
 	registry       *Registry
@@ -470,7 +473,7 @@ func (s *Service) SetIsolationMode(mode string) {
 		return
 	}
 	s.engine.isolationMode = mode
-	if mode == "sandbox" || mode == "none" {
+	if mode == "sandbox" || mode == "mxc" || mode == "none" {
 		s.logger.Info("Default isolation mode runs no Docker for scanner plugins; Docker-based deep "+
 			"scanners are skipped (per-server isolation.mode:docker overrides). The deterministic "+
 			"in-process baseline still runs and the baseline verdict is unaffected (Spec 077). "+
@@ -536,6 +539,9 @@ func (s *Service) DeepScanEnabled() bool {
 // nil-safe, so a nil SecurityConfig forces the layer fully off (baseline-only).
 // Idempotent: safe to call on every config.reloaded event.
 func (s *Service) ApplySecurityConfig(sec *config.SecurityConfig) {
+	s.admissionPolicyMu.Lock()
+	defer s.admissionPolicyMu.Unlock()
+
 	// Spec 086 FR-019: the offline TPA signature corpus location is
 	// configuration-driven (security.tpa_bundle_path / MCPPROXY_TPA_BUNDLE_PATH)
 	// and re-read here, which is what makes it hot-reloadable. An empty path
@@ -887,6 +893,24 @@ func (s *Service) resolveIsolationMode(serverName string) string {
 		return s.engine.isolationMode
 	}
 	return ""
+}
+
+// scannedPackageMayDiffer reports whether the server runs another copy of the
+// package than the scanned one. In MXC a server downloads packages to its own
+// folder. The scanner does not read that folder, because the server can write
+// to it: it reads the user's cache, the published package or, when the cache
+// has no copy, the working_dir.
+func scannedPackageMayDiffer(isolationMode, method string, info *ServerInfo) bool {
+	if isolationMode != string(config.IsolationModeMXC) {
+		return false
+	}
+	switch method {
+	case "npx_cache", "uvx_cache", "npm_pack", "pip_download":
+		return true
+	case "working_dir":
+		return isPackageRunnerCommand(info.Command, info.Args)
+	}
+	return false
 }
 
 // SetFetchPackageSource toggles whether the source resolver may fetch the
@@ -1534,6 +1558,15 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 	if err != nil {
 		return nil, err
 	}
+	expectedInc, retry := ctx.Value(admissionRetryKey{}).(int64)
+	if retry {
+		if inc != expectedInc || s.HasApprovalBaseline(serverName) {
+			return nil, fmt.Errorf("first admission no longer applies to %q", serverName)
+		}
+		if s.engine.GetActiveJob(serverName) != nil {
+			return nil, ErrScanInProgress
+		}
+	}
 	req := ScanRequest{
 		ServerName:    serverName,
 		Incarnation:   inc,
@@ -1602,6 +1635,7 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 			req.SourceDir = resolved.SourceDir
 			resolvedCleanup = resolved.Cleanup
 			scanCtx.SourceMethod = resolved.Method
+			scanCtx.SourceMayDiffer = scannedPackageMayDiffer(req.IsolationMode, resolved.Method, serverInfo)
 			scanCtx.SourcePath = resolved.SourceDir
 			if resolved.ServerURL != "" {
 				scanCtx.SourcePath = resolved.ServerURL
@@ -1698,6 +1732,9 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 			// reports why nothing may be scanned.
 			var liveErr error
 			exportInto := func(sc *ScanContext) error {
+				if retry && (!s.incarnationIsCurrent(serverName, inc) || !s.serverInfo.IsConnected(serverName)) {
+					return fmt.Errorf("original inspection connection unavailable for %q", serverName)
+				}
 				e := s.exportToolDefinitionsStamped(serverName, req.SourceDir)
 				if e.Err != nil {
 					return e.Err
@@ -1708,12 +1745,14 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 				req.ToolDefinitions = e.Data
 				return nil
 			}
-			if !s.serverInfo.IsConnected(serverName) && s.awaitingOAuthLogin(serverName) {
+			// A retry can reuse an inspection connection, but cannot restart
+			// a replacement by name or grant a fresh exemption.
+			if !retry && !s.serverInfo.IsConnected(serverName) && s.awaitingOAuthLogin(serverName) {
 				// GH #1722: a restart would retire the pending login flow, and a
 				// server waiting on a person can never connect for the scan.
 				s.logger.Info("Server is waiting on an OAuth login; scanning without reconnecting it (a restart would invalidate the login)",
 					zap.String("server", serverName))
-			} else if !s.serverInfo.IsConnected(serverName) {
+			} else if !retry && !s.serverInfo.IsConnected(serverName) {
 				s.logger.Info("Server is disconnected, attempting to connect for scan",
 					zap.String("server", serverName))
 				if err := s.serverInfo.EnsureConnected(ctx, serverName); err != nil {
@@ -1733,7 +1772,7 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 			// healthy connection mid-export and turned a recoverable "0 tools"
 			// into a misleading "server is disconnected" — the retry churn seen
 			// on spec-086 admission scans. A connected server just re-exports.
-			if exportErr == nil && scanCtx.ToolsExported == 0 {
+			if !retry && exportErr == nil && scanCtx.ToolsExported == 0 {
 				if s.serverInfo.IsConnected(serverName) {
 					s.logger.Info("Tool export returned 0 for a connected server, retrying export without restarting it",
 						zap.String("server", serverName))
@@ -1880,6 +1919,7 @@ func (s *Service) startPass2(serverName string, serverInfo *ServerInfo, inc int6
 		req.SourceDir = resolved.SourceDir
 		resolvedCleanup = resolved.Cleanup
 		scanCtx.SourceMethod = resolved.Method + "_full"
+		scanCtx.SourceMayDiffer = scannedPackageMayDiffer(req.IsolationMode, resolved.Method, serverInfo)
 		scanCtx.SourcePath = resolved.SourceDir
 		if resolved.ServerURL != "" {
 			scanCtx.SourcePath = resolved.ServerURL
@@ -2619,8 +2659,16 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 		if err != nil {
 			return fmt.Errorf("read the reports of scan %s: %w", admission.job.ID, err)
 		}
+		hasBaselineReport := false
 		for _, r := range reports {
+			if r.JobID != admission.job.ID || r.ServerName != serverName || r.Incarnation != inc || r.ID == "" {
+				return fmt.Errorf("invalid report for admission scan %s", admission.job.ID)
+			}
+			hasBaselineReport = hasBaselineReport || r.ScannerID == inProcessTPAScannerID
 			baseline.ScanReportIDs = append(baseline.ScanReportIDs, r.ID)
+		}
+		if !hasBaselineReport {
+			return fmt.Errorf("missing built-in report for admission scan %s", admission.job.ID)
 		}
 	} else if aggReport != nil {
 		for _, r := range aggReport.Reports {
@@ -2670,17 +2718,11 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 			return keeper.KeepInstructionsReviewHeld(serverName)
 		}
 	}
-	if admission != nil {
-		baseSave := save
-		save = func() error {
-			if err := admission.checkHeld(); err != nil {
-				return err
-			}
-			return baseSave()
-		}
-	}
 	if approver, ok := s.unquarantiner.(ReviewedServerApprover); ok {
-		return s.approveServerReviewed(ctx, approver, serverName, approvedBy, blocks, expected, save, bound, inc)
+		return s.approveServerReviewed(ctx, approver, serverName, approvedBy, blocks, expected, save, bound, inc, admission)
+	}
+	if admission != nil {
+		return fmt.Errorf("atomic scan admission unavailable for %q", serverName)
 	}
 	if expected != nil {
 		// Never drop a binding silently: without the reviewed capability the
@@ -2779,14 +2821,22 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 // commit section (validate, baseline marker, integrity baseline + blocks,
 // promotion of the pending tools present, storage/config unquarantine), then
 // the block audit events and the unlocked finish.
-func (s *Service) approveServerReviewed(ctx context.Context, approver ReviewedServerApprover, serverName, approvedBy string, blocks []ToolApprovalBlock, expected map[string]string, save func() error, bound bool, inc int64) error {
+func (s *Service) approveServerReviewed(ctx context.Context, approver ReviewedServerApprover, serverName, approvedBy string, blocks []ToolApprovalBlock, expected map[string]string, save func() error, bound bool, inc int64, admission *admissionBinding) error {
 	blockNames := make([]string, 0, len(blocks))
 	for _, block := range blocks {
 		blockNames = append(blockNames, block.ToolName)
 	}
 	var commitErr error
 	titleIntent, _ := ctx.Value(titleIntentKey{}).(*serverTitleIntent)
-	if tc, ok := approver.(ServerTitleApprovalCommitter); ok && titleIntent != nil && len(titleIntent.titles) > 0 {
+	if admission != nil {
+		ac, ok := approver.(ScanAdmissionCommitter)
+		if !ok || !bound || titleIntent != nil {
+			return fmt.Errorf("atomic scan admission unavailable for %q", serverName)
+		}
+		commitErr = ac.CommitScanAdmissionAt(serverName, inc, func() (func(), error) {
+			return s.holdAdmission(admission)
+		}, save)
+	} else if tc, ok := approver.(ServerTitleApprovalCommitter); ok && titleIntent != nil && len(titleIntent.titles) > 0 {
 		titleIntent.approved, commitErr = tc.CommitServerApprovalTitlesAt(serverName, inc, blockNames, expected, titleIntent.titles, approvedBy, save)
 	} else if ic, ok := approver.(IncarnationServerApprovalCommitter); ok && bound {
 		// Spec 116 FR-014 + Spec 117 FR-011: the incarnation is checked
@@ -2873,17 +2923,10 @@ func (s *Service) RejectServer(ctx context.Context, serverName string) error {
 
 // --- Integrity ---
 
-// HasApprovalBaseline reports whether an integrity baseline already exists for
-// the server — i.e. it has been approved/unquarantined at least once. The
-// spec-086 admission gate uses this to distinguish a first-time admission
-// quarantine (auto-approve on a clean baseline scan) from a deliberate operator
-// re-quarantine of an already-admitted server (never silently auto-approved).
+// HasApprovalBaseline also returns true when absence cannot be established.
+// Both automatic scan launch and release must respect a prior approval.
 func (s *Service) HasApprovalBaseline(serverName string) bool {
-	if s.storage == nil {
-		return false
-	}
-	baseline, err := s.storage.GetIntegrityBaseline(serverName)
-	return err == nil && baseline != nil
+	return s.requireFirstAdmission(serverName) != nil
 }
 
 // CheckIntegrity verifies a server's runtime integrity against its baseline

@@ -378,6 +378,9 @@ type ScanContext struct {
 	ScannedFiles   []string `json:"scanned_files,omitempty"` // List of files that were scanned (capped at MaxScannedFiles)
 	TotalFiles     int      `json:"total_files"`             // Total file count (may be > len(ScannedFiles) if capped)
 	TotalSizeBytes int64    `json:"total_size_bytes"`        // Total size of scanned source
+	// SourceMayDiffer is true when the server runs its own copy of the package,
+	// which may differ from the scanned one.
+	SourceMayDiffer bool `json:"source_may_differ,omitempty"`
 }
 
 // ScannerJobStatus tracks a single scanner's execution within a scan job

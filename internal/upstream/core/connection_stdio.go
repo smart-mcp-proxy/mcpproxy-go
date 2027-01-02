@@ -97,7 +97,10 @@ func (c *Client) connectStdio(ctx context.Context) error {
 	var cidFile string
 
 	// Check if this will be a Docker command (either explicit or through isolation)
-	willUseDocker := isDockerRunCommand(c.config.Command, args)
+	c.adoptLiveConfig()
+	useMXC := c.usesMXC()
+	c.runsInMXC.Store(false)
+	willUseDocker := !useMXC && isDockerRunCommand(c.config.Command, args)
 	if !willUseDocker && c.isolationManager != nil {
 		willUseDocker = c.isolationManager.ShouldIsolate(c.config)
 	}
@@ -143,9 +146,17 @@ func (c *Client) connectStdio(ctx context.Context) error {
 	// Determine final command and args based on isolation settings
 	var finalCommand string
 	var finalArgs []string
+	workingDir := c.config.WorkingDir
 
-	// Check if Docker isolation should be used
-	if c.isolationManager != nil && c.isolationManager.ShouldIsolate(c.config) {
+	if useMXC {
+		mxc, err := c.wrapWithMXC(ctx, envVars, false)
+		if err != nil {
+			return err
+		}
+		defer mxc.Release()
+		finalCommand, finalArgs, envVars, workingDir = mxc.Path, mxc.Args, mxc.Env, mxc.Dir
+		c.isDockerCommand = false
+	} else if c.isolationManager != nil && c.isolationManager.ShouldIsolate(c.config) { // Check if Docker isolation should be used
 		c.logger.Info("Docker isolation enabled for server",
 			zap.String("server", c.config.Name),
 			zap.String("original_command", c.config.Command))
@@ -232,9 +243,9 @@ func (c *Client) connectStdio(ctx context.Context) error {
 
 	// Upstream transport with working directory support and process group management
 	var stdioTransport *uptransport.Stdio
-	if c.config.WorkingDir != "" {
+	if workingDir != "" {
 		// CRITICAL FIX: Use enhanced CommandFunc with process group management for proper cleanup
-		commandFunc := createEnhancedWorkingDirCommandFunc(c, c.config.WorkingDir, c.logger)
+		commandFunc := createEnhancedWorkingDirCommandFunc(c, workingDir, c.logger)
 		stdioTransport = uptransport.NewStdioWithOptions(finalCommand, envVars, finalArgs,
 			uptransport.WithCommandFunc(commandFunc))
 	} else {
@@ -282,6 +293,7 @@ func (c *Client) connectStdio(ctx context.Context) error {
 	if err := c.startStdioAdmitted(ctx); err != nil {
 		return fmt.Errorf("failed to start stdio client: %w", err)
 	}
+	c.runsInMXC.Store(useMXC)
 
 	// CRITICAL FIX: Enable stderr monitoring IMMEDIATELY after starting the process
 	// This ensures we capture startup errors (like missing API keys) even if
@@ -298,6 +310,10 @@ func (c *Client) connectStdio(ctx context.Context) error {
 	// so c.serverInfo is populated and tool discovery/search can proceed.
 	// Use the caller's context with timeout to avoid hanging.
 	if err := c.initialize(ctx); err != nil {
+		if useMXC {
+			err = c.explainMXCFailure(err)
+		}
+
 		// CRITICAL FIX: Cleanup Docker containers when initialization fails
 		// This prevents container accumulation when servers timeout during startup
 		if c.isDockerCommand {

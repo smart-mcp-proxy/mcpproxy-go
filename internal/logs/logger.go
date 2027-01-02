@@ -6,7 +6,10 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"io"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -180,12 +183,35 @@ type rotatingSink struct {
 // file on every Write, so there is nothing buffered to flush.
 func (s *rotatingSink) Sync() error { return nil }
 
+// usedDirs holds the folders of all log files of this process.
+var usedDirs struct {
+	sync.Mutex
+	paths []string
+}
+
+func rememberDir(dir string) {
+	usedDirs.Lock()
+	defer usedDirs.Unlock()
+	if !slices.Contains(usedDirs.paths, dir) {
+		usedDirs.paths = append(usedDirs.paths, dir)
+	}
+}
+
+// UsedDirs returns every folder that this process has opened a log file in. A
+// logger keeps its folder when log_dir changes without a restart.
+func UsedDirs() []string {
+	usedDirs.Lock()
+	defer usedDirs.Unlock()
+	return slices.Clone(usedDirs.paths)
+}
+
 func newRotatingSink(config *config.LogConfig) (*rotatingSink, error) {
 	// Get log file path with custom directory support
 	logFilePath, err := GetLogFilePathWithDir(config.LogDir, config.Filename)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get log file path: %w", err)
 	}
+	rememberDir(filepath.Dir(logFilePath))
 
 	// Create lumberjack logger for log rotation
 	return &rotatingSink{Logger: &lumberjack.Logger{

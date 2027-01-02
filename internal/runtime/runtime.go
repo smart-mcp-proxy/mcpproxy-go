@@ -485,6 +485,8 @@ type Runtime struct {
 	policyWork policyWorkGroup
 	// titleWork tracks title decisions that follow a config commit.
 	titleWork policyWorkGroup
+	// scannerPolicy applies committed signature-bundle policy changes.
+	scannerPolicy scannerPolicyWorker
 	// pinStoreOverride replaces the storage manager as the target of a token
 	// pin rewrite (UpdateConfig); tests inject failures through it.
 	pinStoreOverride ProfilePinStore
@@ -1387,6 +1389,7 @@ func (r *Runtime) Close() error {
 	// Spec 149: no policy write (config mirror, revision) lands after Close.
 	r.policyWork.closeAndWait()
 	// Spec 137: nor does a title decision that follows a config commit.
+	r.scannerPolicy.stop()
 	r.titleWork.closeAndWait()
 
 	r.mu.Lock()
@@ -3309,7 +3312,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			if len(serverStatus.Config.Env) > 0 {
 				serverMap["env"] = serverStatus.Config.Env
 			}
-			if isoMap, effMap := buildIsolationMaps(globalIsolation, serverStatus.Config); isoMap != nil {
+			if isoMap, effMap := buildIsolationMaps(globalIsolation, serverStatus.Config, connected && r.runsInMXC(serverStatus.Name)); isoMap != nil {
 				serverMap["isolation"] = isoMap
 				serverMap["isolation_effective"] = effMap
 			}

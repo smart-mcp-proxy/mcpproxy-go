@@ -583,8 +583,8 @@ func (e *Engine) effectiveIsolationMode(requestMode string) string {
 // nothing is wrong.
 //
 // isolationMode is THIS server's resolved isolation mode (per-server override
-// already applied by the caller); under "sandbox"/"none" Docker scanner plugins
-// are skipped (MCP-34.4).
+// already applied by the caller); under "sandbox"/"mxc"/"none" Docker scanner
+// plugins are skipped (MCP-34.4).
 func (e *Engine) resolveScanners(requestedIDs []string, isolationMode string) ([]resolvedScanner, error) {
 	all := e.registry.List()
 
@@ -608,7 +608,7 @@ func (e *Engine) resolveScanners(requestedIDs []string, isolationMode string) ([
 		// `isolationMode` is per-server resolved, so a server pinned to
 		// isolation.mode:docker still runs Docker scanners under a global
 		// sandbox default, and vice versa.
-		if mode := isolationMode; mode == "sandbox" || mode == "none" {
+		if mode := isolationMode; mode == "sandbox" || mode == "mxc" || mode == "none" {
 			return fmt.Sprintf("Docker-based scanner %s skipped: isolation mode %q runs no Docker containers, so Docker scanner plugins cannot run for this server. "+
 				"In-process scanners still ran. To run Docker scanners, set isolation.mode to \"docker\" for this server on a host with a working Docker daemon. "+
 				"See docs/errors/MCPX_DOCKER_SNAP_APPARMOR.md.", s.ID, mode)

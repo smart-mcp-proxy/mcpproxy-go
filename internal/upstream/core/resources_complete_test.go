@@ -84,8 +84,8 @@ func TestClient_CompleteResourceArgument(t *testing.T) {
 	})
 }
 
-// On SSE a long tool call holds the request lock: a completion and a read give
-// up at their own deadline instead of waiting for it.
+// On SSE a long tool call holds the request lock: a completion, a read and a
+// listing give up at their own deadline instead of waiting for it.
 func TestClient_ResourceRequestsStopWaitingForSSE(t *testing.T) {
 	up := &templateSuggestions{}
 	c := templateSuggestionClient(t, up, mcpserver.WithCompletions())
@@ -104,13 +104,23 @@ func TestClient_ResourceRequestsStopWaitingForSSE(t *testing.T) {
 			_, err := c.ReadResource(ctx, "file:///a")
 			return err
 		},
+		"resource listing": func(ctx context.Context) error {
+			_, _, err := c.ListResources(ctx)
+			return err
+		},
+		"template listing": func(ctx context.Context) error {
+			_, _, err := c.ListResourceTemplates(ctx)
+			return err
+		},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		done := make(chan error, 1)
 		go func() { done <- send(ctx) }()
 		select {
 		case err := <-done:
-			require.ErrorIs(t, err, ErrResourceReadRefused, name)
+			if !strings.HasSuffix(name, "listing") {
+				require.ErrorIs(t, err, ErrResourceReadRefused, name)
+			}
 			require.ErrorIs(t, err, context.DeadlineExceeded, name)
 		case <-time.After(5 * time.Second):
 			t.Fatalf("%s: still waiting for the lock after the deadline", name)

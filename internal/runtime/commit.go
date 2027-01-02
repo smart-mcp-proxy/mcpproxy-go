@@ -23,6 +23,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/qahooks"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/configsvc"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
@@ -128,6 +129,10 @@ type CommitTx struct {
 	base   *configsvc.Snapshot
 	next   *config.Config
 
+	// policyChanged: the commit changes the scanner policy (Spec 137 FR-010).
+	// durable: its disk and storage writes are done.
+	policyChanged, durable bool
+
 	baseNames map[string]bool
 	created   map[string]bool   // created in this tx and absent from base
 	removed   map[string]bool   // present in base and removed in this tx
@@ -144,6 +149,10 @@ type CommitTx struct {
 	quarantineDecided map[string]bool
 
 	hooks []approvalHook
+	// An automatic admission acquires this under the approval lock.
+	// Keep the checked policy and bundle stable through the storage flip.
+	releaseAdmission func()
+
 	// titleApprovals are staged by an approval hook and written in this
 	// commit's storage transaction (Spec 137 FR-012), under the title gate
 	// of titleApprovalServer.
@@ -853,6 +862,14 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		return &CommitResult{Changes: changes}, nil, nil
 	}
 
+	// Spec 137 FR-010: from here until the scanner runs the new policy, no
+	// clean verdict counts. Before the first durable write, and before the
+	// hooks: one of them may hold the bundle publication.
+	if tx.policyChanged = scannerPolicyChanged(base.Config, tx.next); tx.policyChanged {
+		settle := scanner.BeginPolicyCommit(tx.next.Security)
+		defer func() { settle(tx.durable) }()
+	}
+
 	// Step 4: approval locks for changed names (sorted), then the hooks.
 	lockSet := map[string]bool{}
 	for name := range changes {
@@ -898,6 +915,10 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	sort.Strings(lockNames)
 	unlocks := make([]func(), 0, len(lockNames))
 	releaseLocks := func() {
+		if tx.releaseAdmission != nil {
+			tx.releaseAdmission()
+			tx.releaseAdmission = nil
+		}
 		for i := len(unlocks) - 1; i >= 0; i-- {
 			unlocks[i]()
 		}
@@ -979,6 +1000,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 			return nil, nil, fmt.Errorf("failed to commit server configuration to storage: %w", serr)
 		}
 	}
+	tx.durable = true
 	purged, failedPurges := r.commitIndexPurge(tx, changes, batch, stored)
 	r.commitMemoryPurgeHeld(purgeReports)
 	if tx.reconcile || len(tx.removed) > 0 || len(tx.replaced) > 0 || (batch != nil && len(batch.Removes) > 0) {
@@ -1428,6 +1450,9 @@ func (r *Runtime) afterCommitFunc(tx *CommitTx, res *CommitResult, snap *configs
 			if tx.base != nil {
 				r.onSkillsConfigChanged(tx.base.Config, tx.next)
 				r.reevaluateTitlesAfterCommit(tx.base.Config, tx.next)
+				if tx.policyChanged {
+					r.scannerPolicy.request()
+				}
 			}
 			r.runCommitWorkers(tx, res, snap)
 			r.notifyTelemetryInOrder(res.Generation, tx.next)

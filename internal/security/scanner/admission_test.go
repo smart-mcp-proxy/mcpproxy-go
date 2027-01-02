@@ -3,6 +3,7 @@ package scanner
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,12 +29,13 @@ func (m *mockUnquarantinerForAdmission) CheckAdmissionContracts(string, map[stri
 func TestAdmitScannedServer_Evidence(t *testing.T) {
 	good := func() *ScanJob {
 		return &ScanJob{ID: "j1", ServerName: "srv", Status: ScanJobStatusCompleted, ScanPass: ScanPassSecurityScan,
-			Admission: &AdmissionEvidence{Verdict: "clean", Complete: true, BundleDigest: CurrentBundleDigest()}}
+			Admission: &AdmissionEvidence{Verdict: "clean", Complete: true, BundleDigest: CurrentBundleDigest(), Generation: ServingGeneration()}}
 	}
 	cases := map[string]struct {
 		change func(*ScanJob)
 		want   string
 	}{
+		"signature re-check":     {func(j *ScanJob) { j.ScanContext = &ScanContext{BundleDigest: CurrentBundleDigest()} }, "signature re-check"},
 		"external scanners only": {func(j *ScanJob) { j.Admission = nil }, "no result of the built-in tool scanner"},
 		"dry run":                {func(j *ScanJob) { j.DryRun = true }, "only a completed security scan"},
 		"failed":                 {func(j *ScanJob) { j.Status = ScanJobStatusFailed }, "only a completed security scan"},
@@ -70,4 +72,129 @@ func TestAdmissionContracts_MatchTheStoredRecord(t *testing.T) {
 		_, ok := admissionContracts([]byte(bad))
 		assert.False(t, ok, bad)
 	}
+}
+
+type admissionBaselineStore struct {
+	Storage
+	err error
+}
+
+func (s admissionBaselineStore) GetIntegrityBaseline(string) (*IntegrityBaseline, error) {
+	return nil, s.err
+}
+
+func TestAdmissionBaselineReadErrorFailsClosed(t *testing.T) {
+	s := &Service{}
+	require.True(t, s.HasApprovalBaseline("srv"))
+	for _, err := range []error{nil, context.Canceled, ErrIntegrityBaselineNotFound} {
+		s.storage = admissionBaselineStore{err: err}
+		require.Equal(t, err != ErrIntegrityBaselineNotFound, s.HasApprovalBaseline("srv"))
+	}
+}
+
+func TestAdmissionBundleAndPolicyHold(t *testing.T) {
+	svc, _, _ := newTestService(t)
+	check, info := activeBundleSnapshot()
+	t.Cleanup(func() { storeBundle(check, info) })
+	a := &admissionBinding{
+		job:     &ScanJob{ServerName: "srv", Admission: &AdmissionEvidence{BundleDigest: info.FullDigest, Generation: ServingGeneration()}},
+		checker: &admitAll{},
+	}
+	require.NoError(t, checkAdmissionBundle(info.FullDigest))
+
+	other := info
+	other.FullDigest = "rotated"
+	storeBundle(check, other)
+	_, err := svc.holdAdmission(a)
+	require.ErrorIs(t, err, ErrAdmissionOutdated)
+
+	other = info
+	other.CoverageDegraded = true
+	storeBundle(check, other)
+	_, err = svc.holdAdmission(a)
+	require.ErrorContains(t, err, "degraded")
+	storeBundle(check, info)
+	_, err = svc.holdAdmission(a)
+	require.ErrorIs(t, err, ErrAdmissionOutdated, "the bundle came back, the generation did not")
+	a.job.Admission.Generation = ServingGeneration()
+
+	svc.admissionPolicyMu.Lock()
+	_, err = svc.holdAdmission(a)
+	svc.admissionPolicyMu.Unlock()
+	require.ErrorIs(t, err, ErrAdmissionOutdated)
+
+	release, err := svc.holdAdmission(a)
+	require.NoError(t, err)
+	bundleWritable := bundlePublicationMu.TryLock()
+	if bundleWritable {
+		bundlePublicationMu.Unlock()
+	}
+	policyWritable := svc.admissionPolicyMu.TryLock()
+	if policyWritable {
+		svc.admissionPolicyMu.Unlock()
+	}
+	release()
+	assert.False(t, bundleWritable)
+	assert.False(t, policyWritable)
+	require.True(t, bundlePublicationMu.TryLock())
+	bundlePublicationMu.Unlock()
+	require.True(t, svc.admissionPolicyMu.TryLock())
+	svc.admissionPolicyMu.Unlock()
+}
+
+func TestAdmissionRetryRefusesReplacementAndReconnect(t *testing.T) {
+	provider := &cachedScanProvider{info: &ServerInfo{Name: "srv"}}
+	svc, _, _ := newCachedScanService(t, provider)
+	job := &ScanJob{ServerName: "srv", Incarnation: 42, AdmissionRescans: 1}
+	ctx := WithAdmissionRetry(context.Background(), job)
+	require.Equal(t, 2, AdmissionRescansFrom(ctx))
+	_, err := svc.StartScan(ctx, "srv", false, nil, "")
+	require.ErrorContains(t, err, "first admission")
+	require.Zero(t, provider.upstreamTouches())
+	job.Incarnation = 0
+	_, err = svc.StartScan(WithAdmissionRetry(context.Background(), job), "srv", false, nil, "")
+	require.ErrorContains(t, err, "inspection connection")
+	require.Zero(t, provider.ensureConnectedCalls.Load())
+	require.Zero(t, provider.getServerToolsCalls.Load())
+}
+
+func TestAdmissionRetryRefusesBusyScanner(t *testing.T) {
+	provider := &cachedScanProvider{info: &ServerInfo{Name: "srv"}}
+	svc, _, _ := newCachedScanService(t, provider)
+	svc.engine.mu.Lock()
+	svc.engine.activeScans["srv"] = &ScanJob{ID: "other", ServerName: "srv", Status: ScanJobStatusRunning}
+	svc.engine.mu.Unlock()
+	ctx := WithAdmissionRetry(context.Background(), &ScanJob{ServerName: "srv"})
+	_, err := svc.StartScan(ctx, "srv", false, nil, "")
+	require.ErrorIs(t, err, ErrScanInProgress)
+	require.Zero(t, provider.upstreamTouches())
+	require.Equal(t, "other", svc.engine.GetActiveJob("srv").ID)
+}
+
+// A newer clean job satisfies the normal approval gate. It cannot replace
+// missing or mismatched evidence from the live job, even on an older core.
+func TestAdmissionRejectsUnboundReportsAndLegacyApprovers(t *testing.T) {
+	svc, store, _ := newTestService(t)
+	legacy := &admitAll{}
+	svc.SetServerUnquarantiner(legacy)
+	job := &ScanJob{ID: "live", ServerName: "srv", Status: ScanJobStatusCompleted, ScanPass: ScanPassSecurityScan,
+		Admission: &AdmissionEvidence{Generation: ServingGeneration(), Verdict: "clean", Complete: true, BundleDigest: CurrentBundleDigest()}}
+	newer := *job
+	newer.ID = "later"
+	newer.StartedAt = time.Now()
+	newer.Scanners = []string{inProcessTPAScannerID}
+	require.NoError(t, store.SaveScanJob(&newer))
+	report := &ScanReport{ID: "later-report", JobID: newer.ID, ServerName: "srv", ScannerID: inProcessTPAScannerID}
+	require.NoError(t, store.SaveScanReport(report))
+	admit := func() error { return svc.AdmitScannedServer(context.Background(), job) }
+	require.ErrorContains(t, admit(), "missing built-in report")
+	live := *report
+	live.ID, live.JobID, live.Incarnation = "live-report", job.ID, 1
+	require.NoError(t, store.SaveScanReport(&live))
+	require.ErrorContains(t, admit(), "invalid report")
+	live.Incarnation = 0
+	require.NoError(t, store.SaveScanReport(&live))
+	require.ErrorContains(t, admit(), "atomic scan admission unavailable")
+	require.Empty(t, legacy.approved)
+	require.False(t, svc.HasApprovalBaseline("srv"))
 }

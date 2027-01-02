@@ -71,6 +71,7 @@ func TestAdminActionDoors_LoginDecisions(t *testing.T) {
 	e := newAdminE2E(t, func(c *config.Config) { c.MCPOAuthEnabled = true })
 	reg := registerSignInClient(t, e)
 	seen := 0
+	require.Len(t, e.adminLines(&seen), 1, "the registration's own line")
 	one := func(action, request string) (line, target map[string]interface{}) {
 		t.Helper()
 		lines := e.adminLines(&seen)
@@ -247,4 +248,59 @@ func TestAdminActionDoors_LoginDecisions(t *testing.T) {
 	require.Equal(t, target["client_ref"], lines[1]["target"].(map[string]interface{})["ref"])
 	require.Equal(t, "req-f1", lines[0]["request_id"])
 	require.Equal(t, "req-f1", lines[1]["request_id"])
+}
+
+// A registration is stored before anyone signed in: its caller is anonymous,
+// and nothing the caller wrote about itself reaches the line.
+func TestAdminActionDoors_LoginRegister(t *testing.T) {
+	useTempHome(t)
+	e := newAdminE2E(t, func(c *config.Config) { c.MCPOAuthEnabled = true })
+	seen := 0
+	post := func(body string) int {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, e.base+"/oauth/register", strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Request-Id", "chosen-by-the-caller")
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	// Refused registrations store nothing and write nothing.
+	require.Equal(t, http.StatusBadRequest, post(`{"redirect_uris":[]}`))
+	require.Equal(t, http.StatusBadRequest, post(`not json`))
+	require.Empty(t, e.adminLines(&seen))
+
+	// The public endpoint does not take its request id from the caller.
+	require.Equal(t, http.StatusCreated, post(`{"redirect_uris":["`+oauthTestRedirect+`"]}`))
+	lines := e.adminLines(&seen)
+	require.Len(t, lines, 1)
+	require.NotEqual(t, "chosen-by-the-caller", lines[0]["request_id"])
+
+	ids := map[string]bool{}
+	for range 2 {
+		id := registerSignInClient(t, e)
+		lines := e.adminLines(&seen)
+		require.Len(t, lines, 1)
+		l := lines[0]
+		require.Equal(t, "login.register", l["action"])
+		require.Equal(t, map[string]interface{}{"kind": "anonymous"}, l["caller"])
+		require.Equal(t, map[string]interface{}{"kind": "login_registration", "name": id}, l["target"])
+		require.Equal(t, "api", l["source"])
+		require.NotContains(t, l, "trigger")
+		require.NotContains(t, l, "policy")
+		require.NotContains(t, l, "changes")
+		requestID, _ := l["request_id"].(string)
+		require.NotEmpty(t, requestID)
+		require.False(t, ids[requestID], "each request has its own id")
+		ids[requestID] = true
+		raw, _ := json.Marshal(l)
+		require.NotContains(t, string(raw), "Private Reported Name")
+		require.NotContains(t, string(raw), oauthTestRedirect)
+		stored, err := e.env.proxyServer.runtime.StorageManager().GetOAuthRegistration(id)
+		require.NoError(t, err)
+		require.Equal(t, stored.CreatedAt.Format("2006-01-02T15:04:05.000000000Z"), l["ts"], "the stored time")
+	}
 }

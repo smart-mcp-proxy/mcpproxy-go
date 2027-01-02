@@ -1558,7 +1558,7 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 			zap.Any("extra_params", masked))
 	}
 
-	wrapper := NewOAuthTransportWrapper(env.transport(), extraParams, logger)
+	wrapper := NewOAuthTransportWrapper(GuardedTransport(env.transport()), extraParams, logger)
 	lateEnv := env
 	lateEnv.Ctx = nil // the build context ends with the connection attempt
 	lateConfig := *serverConfig

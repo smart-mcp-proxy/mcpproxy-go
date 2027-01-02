@@ -98,6 +98,20 @@ type Client struct {
 	// Isolation manager for Docker isolation
 	isolationManager *IsolationManager
 
+	// liveConfig is the newest global config (SetGlobalConfig), nil until the
+	// first push. launchConfig is the one the current launch uses, and
+	// isolationManager belongs to it. Both change only under c.mu, in
+	// adoptLiveConfig, so one launch never mixes two configs.
+	liveConfig   atomic.Pointer[config.Config]
+	launchConfig *config.Config
+
+	// mxcRelease ends the hold on the working_dir of a launcher server that
+	// starts in MXC. Set by buildLauncherCmd, called by connectWithLauncher.
+	mxcRelease func()
+	// runsInMXC says whether the last started process runs in MXC. Atomic,
+	// because the server list reads it while Connect holds c.mu.
+	runsInMXC atomic.Bool
+
 	// Connection state protection
 	mu         sync.RWMutex
 	connected  bool
@@ -454,6 +468,7 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 		id:                    id,
 		config:                resolvedServerConfig,
 		globalConfig:          globalConfig,
+		launchConfig:          globalConfig,
 		storage:               storage,
 		secretResolver:        secretResolver, // Store resolver for future use
 		unresolvedSecrets:     unresolved,
@@ -549,6 +564,24 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 	}
 
 	return c, nil
+}
+
+// SetGlobalConfig sets the global config that the next launch takes its
+// isolation from. A running process keeps the isolation it started with.
+func (c *Client) SetGlobalConfig(cfg *config.Config) { c.liveConfig.Store(cfg) }
+
+// adoptLiveConfig makes a launch use the newest isolation settings, also when
+// it is an automatic reconnect of the same client. c.mu must be held.
+func (c *Client) adoptLiveConfig() {
+	cfg := c.liveConfig.Load()
+	if cfg == nil || cfg == c.launchConfig {
+		return
+	}
+	c.launchConfig = cfg
+	c.isolationManager = nil
+	if cfg.DockerIsolation != nil {
+		c.isolationManager = NewIsolationManager(cfg.DockerIsolation)
+	}
 }
 
 // IsConnected returns whether the client is currently connected
@@ -1250,7 +1283,9 @@ func (c *Client) refreshTokenWithStoredCredentials(ctx context.Context, tokenEnd
 		data.Set("client_secret", record.ClientSecret)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(data.Encode()))
+	sendCtx := oauth.WithTokenSend(ctx, oauth.SendRefresh, tokenEndpoint, record.ClientID, record.ClientSecret,
+		oauth.SentCredential{Name: "refresh_token", Value: record.RefreshToken})
+	req, err := http.NewRequestWithContext(sendCtx, http.MethodPost, tokenEndpoint, strings.NewReader(data.Encode()))
 	if err != nil {
 		// Nothing was sent (a malformed token endpoint, for example).
 		return nil, oauth.MarkRefreshNotSent(fmt.Errorf("failed to create refresh request: %w", err))
@@ -1262,7 +1297,7 @@ func (c *Client) refreshTokenWithStoredCredentials(ctx context.Context, tokenEnd
 	// The instance's gated transport (FR-024): a retired instance sends no
 	// refresh token and no client secret.
 	httpClient := &http.Client{
-		Transport:     c.Gate().HTTPTransport(),
+		Transport:     oauth.GuardedTransport(c.Gate().HTTPTransport()),
 		Timeout:       30 * time.Second,
 		CheckRedirect: oauth.CredentialCheckRedirect,
 	}
@@ -1279,7 +1314,7 @@ func (c *Client) refreshTokenWithStoredCredentials(ctx context.Context, tokenEnd
 		oauth.LogTokenRequest(ctx, c.oauthLogger(), "refresh_token", status, logErr, time.Since(sentAt))
 	}()
 	if err != nil {
-		return nil, fmt.Errorf("failed to send refresh request: %w", err)
+		return nil, markIfRefused(fmt.Errorf("failed to send refresh request: %w", err))
 	}
 	defer resp.Body.Close()
 

@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,7 +15,7 @@ import (
 // given address ("" = generic) and returns the described view.
 func (fx *oauthFx) suggestFor(name, client string) *AuthorizationView {
 	fx.t.Helper()
-	resp, rerr, err := fx.svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: name})
+	resp, rerr, err := fx.svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: name})
 	require.NoError(fx.t, err)
 	require.Nil(fx.t, rerr)
 	id := fx.authorize(resp["client_id"].(string), client)

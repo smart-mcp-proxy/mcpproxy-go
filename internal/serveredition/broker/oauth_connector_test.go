@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 )
 
 // connectorTestConfig returns a ConnectorConfig pointed at the given token and
@@ -402,4 +405,42 @@ func mustQuery(t *testing.T, rawURL, key string) string {
 		t.Fatalf("missing query param %q in %q", key, rawURL)
 	}
 	return v
+}
+
+// Spec 135 plan D0: the connector's client sends no POST that was not marked.
+func TestOAuthConnector_ClientIsGuarded(t *testing.T) {
+	m := newMockTokenServer(t)
+	c := newTestConnector(t, connectorTestConfig(m.srv.URL))
+	resp, err := c.client.PostForm(m.srv.URL, url.Values{"client_secret": {"s"}})
+	if resp != nil {
+		resp.Body.Close()
+	}
+	var refused *oauth.SendRefusedError
+	if !errors.As(err, &refused) {
+		t.Fatalf("want a refused send, got %v", err)
+	}
+	if m.lastForm != nil {
+		t.Fatal("the request reached the token endpoint")
+	}
+}
+
+// A credential in a configured endpoint's query reaches neither the browser
+// nor, through the error the callback handler logs, the log.
+func TestOAuthConnector_EndpointQueryCredential(t *testing.T) {
+	cfg := connectorTestConfig("https://auth.example.com/token?api_key=s3cr3t")
+	_, err := newTestConnector(t, cfg).postToken(context.Background(), url.Values{}, "code", "verifier")
+	if err == nil || strings.Contains(err.Error(), "s3cr3t") {
+		t.Fatalf("want a refusal without the query, got %v", err)
+	}
+
+	cfg = connectorTestConfig("https://auth.example.com/token")
+	cfg.AuthorizationEndpoint += "?api_key=s3cr3t"
+	c := newTestConnector(t, cfg)
+	authURL, _, err := c.BuildAuthorizationURL("user-1")
+	if err == nil || authURL != "" || strings.Contains(err.Error(), "s3cr3t") {
+		t.Fatalf("want a refusal without the query, got %q, %v", authURL, err)
+	}
+	if c.HasPendingFlow() {
+		t.Fatal("a refused sign-in leaves no pending flow")
+	}
 }

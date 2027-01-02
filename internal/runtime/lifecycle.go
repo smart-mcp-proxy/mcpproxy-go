@@ -59,6 +59,9 @@ func (r *Runtime) StartBackgroundInitialization() {
 		r.logger.Info("TPA bundle refresher background process started")
 	}
 
+	// Spec 137 FR-010: after the refresher, which reads the same policy.
+	r.startScannerPolicyWorker(r.appCtx, scannerPolicyRetry)
+
 	// Spec 120 FR-011: one-time notice that servers with no trust_mode run
 	// under the scan default (spec 119) and that their clean-scanned holds
 	// are released. Persisted marker; nothing on a fresh install.
@@ -632,6 +635,16 @@ func (r *Runtime) serverIsQuarantined(serverName string) bool {
 // review without indexing it. The caller is the explicit refresh route, which
 // is invoked after the scanner's temporary inspection connection is ready.
 func (r *Runtime) captureQuarantinedToolDefinitions(ctx context.Context, serverName string) error {
+	return r.captureReviewTools(ctx, serverName, nil)
+}
+
+// CaptureScanReviewAt only follows up on the original inspection. Unlike a
+// manual refresh it must never start a replacement or fall through to indexing.
+func (r *Runtime) CaptureScanReviewAt(ctx context.Context, name string, inc int64) error {
+	return r.captureReviewTools(ctx, name, &inc)
+}
+
+func (r *Runtime) captureReviewTools(ctx context.Context, serverName string, expected *int64) error {
 	if r.upstreamManager == nil {
 		return fmt.Errorf("upstream manager not initialized")
 	}
@@ -640,7 +653,7 @@ func (r *Runtime) captureQuarantinedToolDefinitions(ctx context.Context, serverN
 	// An explicit review refresh is an inspection-only operation: grant the
 	// supervisor's bounded exemption, request a connection, then re-fetch the
 	// live client as reconciliation may replace it.
-	if r.supervisor != nil {
+	if expected == nil && r.supervisor != nil {
 		if err := r.supervisor.RequestInspectionExemption(serverName, 15*time.Minute); err != nil {
 			r.logger.Warn("Failed to grant inspection exemption for definition capture", zap.String("server", serverName), zap.Error(err))
 		}
@@ -660,6 +673,12 @@ func (r *Runtime) captureQuarantinedToolDefinitions(ctx context.Context, serverN
 			// before the list (Spec 116 FR-008a): a capture from an instance a
 			// commit has since superseded is dropped and re-listed.
 			instanceGen := client.Generation()
+			if expected != nil {
+				inc, ok := r.ServerIncarnation(serverName)
+				if !ok || inc != *expected || !r.serverIsQuarantined(serverName) {
+					return serverReplacedError(serverName)
+				}
+			}
 			// Bind this inspection result to the connection that supplied it.
 			// RequestInspectionExemption may reconcile while tools/list is in
 			// flight, replacing the managed client. Capturing an old client's

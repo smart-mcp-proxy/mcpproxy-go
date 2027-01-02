@@ -6,6 +6,9 @@ import (
 	"time"
 
 	"github.com/mark3labs/mcp-go/client"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
 // A login's code exchange must store its token and the client registration it
@@ -66,4 +69,41 @@ func TestPersistentTokenStore_LoginSaveWritesTokenAndClientTogether(t *testing.T
 		t.Fatal(err)
 	}
 	assertPair("client-c", "", "rt-e", 1111, "http://127.0.0.1:1111/cb")
+}
+
+// Spec 135 FR-012: a login replaces the grant and its client, so the issuer
+// of the old ones no longer describes the row. A refresh keeps it.
+func TestPersistentTokenStore_LoginDropsTheOldIssuerBinding(t *testing.T) {
+	db := newTestBolt(t)
+	const name, url = "login-issuer", "https://login-issuer.example.com/mcp"
+	key := GenerateServerKey(name, url)
+	store := NewPersistentTokenStore(name, url, db)
+	save := func(ctx context.Context, rt string) *storage.OAuthTokenRecord {
+		t.Helper()
+		if err := store.SaveToken(ctx, &client.Token{AccessToken: "at-" + rt, RefreshToken: rt, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		rec, err := db.GetOAuthToken(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	login := WithLoginClient(context.Background(), LoginClient{ClientID: "c"})
+	rec := save(login, "rt-1")
+	want := storage.OAuthIssuerBinding{Issuer: "https://as.example", Target: "https://as.example", Source: string(IssuerSourceDiscovered)}
+	if ok, err := db.BindOAuthIssuer(key, name, commitview.CredentialBinding{}, rec.Revision, want); err != nil || !ok {
+		t.Fatalf("bind: %v %v", ok, err)
+	}
+	if err := db.UpdateOAuthToken(key, func(rec *storage.OAuthTokenRecord) error { rec.MixUpProtected = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	rec = save(context.Background(), "rt-2")
+	if got, err := rec.IssuerBinding(); err != nil || got != want || !rec.MixUpProtected {
+		t.Fatalf("after a refresh: %+v, %v, protected=%v; want the binding kept", got, err, rec.MixUpProtected)
+	}
+	rec = save(login, "rt-3")
+	if got, err := rec.IssuerBinding(); err != nil || !got.IsZero() || rec.MixUpProtected {
+		t.Fatalf("after a login: %+v, %v, protected=%v; want unbound", got, err, rec.MixUpProtected)
+	}
 }

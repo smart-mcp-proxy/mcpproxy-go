@@ -208,6 +208,7 @@ func (c *ScanContext) forScopedReader() *ScanContext {
 	}
 	return &ScanContext{
 		SourceMethod:    c.SourceMethod,
+		SourceMayDiffer: c.SourceMayDiffer,
 		DockerIsolation: c.DockerIsolation,
 		ServerProtocol:  c.ServerProtocol,
 		ToolsExported:   c.ToolsExported,

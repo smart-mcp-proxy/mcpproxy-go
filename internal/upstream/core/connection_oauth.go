@@ -1193,7 +1193,7 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 					regErr = fmt.Errorf("server does not support dynamic client registration: metadata missing")
 				}
 			}()
-			regErr = oauthHandler.RegisterClient(ctx, "mcpproxy-go")
+			regErr = c.registerOAuthClient(ctx, oauthHandler)
 		}()
 
 		if regErr != nil {
@@ -1308,11 +1308,14 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 	if flowErr := c.emptyClientIDFlowError(authURL, "", dcrErr); flowErr != nil {
 		return flowErr
 	}
+	if err := c.checkAuthorizationURL(authURL, oauthHandler, issuerCheck, extraParams); err != nil {
+		return err
+	}
 
 	// A persisted DCR client the authorization server has since deleted is
 	// re-registered once instead of opening a browser on a dead client_id.
 	if !hasStaticCredentials && hasPersistedCredentials {
-		recoveredURL, staleErr := c.recoverStaleDCRClient(ctx, oauthHandler, oauthConfig.ClientID, authURL, state, codeChallenge, extraParams, "")
+		recoveredURL, staleErr := c.recoverStaleDCRClient(ctx, oauthHandler, issuerCheck, oauthConfig.ClientID, authURL, state, codeChallenge, extraParams, "")
 		if staleErr != nil {
 			return staleErr
 		}
@@ -1557,7 +1560,7 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 					regErr = fmt.Errorf("server does not support dynamic client registration: metadata missing")
 				}
 			}()
-			regErr = oauthHandler.RegisterClient(ctx, "mcpproxy-go")
+			regErr = c.registerOAuthClient(ctx, oauthHandler)
 		}()
 
 		if regErr != nil {
@@ -1635,11 +1638,14 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 	if flowErr := c.emptyClientIDFlowError(authURL, result.CorrelationID, dcrErr); flowErr != nil {
 		return result, flowErr
 	}
+	if err := c.checkAuthorizationURL(authURL, oauthHandler, issuerCheck, extraParams); err != nil {
+		return result, err
+	}
 
 	// A persisted DCR client the authorization server has since deleted is
 	// re-registered once instead of opening a browser on a dead client_id.
 	if !hasStaticCredentials && hasPersistedCredentials {
-		recoveredURL, staleErr := c.recoverStaleDCRClient(ctx, oauthHandler, oauthConfig.ClientID, authURL, state, codeChallenge, extraParams, result.CorrelationID)
+		recoveredURL, staleErr := c.recoverStaleDCRClient(ctx, oauthHandler, issuerCheck, oauthConfig.ClientID, authURL, state, codeChallenge, extraParams, result.CorrelationID)
 		if staleErr != nil {
 			return result, staleErr
 		}
@@ -1770,6 +1776,8 @@ func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.O
 		}
 		ctx = oauth.WithLoginClient(ctx, login)
 	}
+	ctx = c.markSend(ctx, h, oauth.SendExchange, exp.TokenEndpoint,
+		oauth.SentCredential{Name: "code", Value: code}, oauth.SentCredential{Name: "code_verifier", Value: codeVerifier})
 	var exchangeErr error
 	if !exp.Skip && (exp.Expected.Source == oauth.IssuerSourceDiscovered || exp.Expected.Source == oauth.IssuerSourceConfigured) {
 		exchangeErr = h.ProcessAuthorizationCallback(ctx, q, codeVerifier)
@@ -1813,7 +1821,9 @@ func (c *Client) armIssuerCheck(ctx context.Context, h *uptransport.OAuthHandler
 	exp := oauth.IssuerExpectation{
 		Expected: oauth.ExpectedIssuerFromMetadata(source, meta.Issuer, meta.AuthorizationResponseIssParameterSupported,
 			configuredURL, meta.AuthorizationEndpoint, meta.TokenEndpoint, meta.RegistrationEndpoint),
-		Skip: c.config.OAuth != nil && c.config.OAuth.SkipIssuerValidation != nil && *c.config.OAuth.SkipIssuerValidation,
+		Skip:                  c.config.OAuth != nil && c.config.OAuth.SkipIssuerValidation != nil && *c.config.OAuth.SkipIssuerValidation,
+		AuthorizationEndpoint: meta.AuthorizationEndpoint,
+		TokenEndpoint:         meta.TokenEndpoint,
 	}
 	exp.Expected.MetadataWaived = waived
 	var ch <-chan oauth.CallbackResult
@@ -2383,7 +2393,7 @@ func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *clie
 					regErr = fmt.Errorf("DCR panicked: %v", r)
 				}
 			}()
-			regErr = oauthHandler.RegisterClient(ctx, "mcpproxy-go")
+			regErr = c.registerOAuthClient(ctx, oauthHandler)
 		}()
 
 		if regErr != nil {
@@ -2463,12 +2473,16 @@ func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *clie
 		dropWaiter()
 		return "", nil, "", "", nil, flowErr
 	}
+	if err := c.checkAuthorizationURL(authURL, oauthHandler, issuerCheck, extraParams); err != nil {
+		dropWaiter()
+		return "", nil, "", "", nil, err
+	}
 
 	// A persisted DCR client the authorization server has since deleted is
 	// re-registered once instead of handing out a URL the server answers with
 	// HTTP 400 "Invalid client_id" and never redirects back from.
 	if !hasStaticCredentials && hasPersistedCredentials {
-		recoveredURL, staleErr := c.recoverStaleDCRClient(ctx, oauthHandler, oauthConfig.ClientID, authURL, state, codeChallenge, extraParams, correlationID)
+		recoveredURL, staleErr := c.recoverStaleDCRClient(ctx, oauthHandler, issuerCheck, oauthConfig.ClientID, authURL, state, codeChallenge, extraParams, correlationID)
 		if staleErr != nil {
 			dropWaiter()
 			return "", nil, "", "", nil, staleErr

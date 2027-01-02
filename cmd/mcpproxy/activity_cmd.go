@@ -1344,7 +1344,7 @@ func init() {
 	activityCmd.AddCommand(newActivitySessionCmd())
 
 	// List command flags
-	activityListCmd.Flags().StringVarP(&activityType, "type", "t", "", "Filter by type (comma-separated for multiple): tool_call, system_start, system_stop, internal_tool_call, config_change, policy_decision, quarantine_change, server_change, preflight, profile_change, upstream_event")
+	activityListCmd.Flags().StringVarP(&activityType, "type", "t", "", "Filter by type (comma-separated for multiple): "+strings.Join(storage.ValidActivityTypes, ", "))
 	activityListCmd.Flags().StringVarP(&activityServer, "server", "s", "", "Filter by server name")
 	activityListCmd.Flags().StringVar(&activityTool, "tool", "", "Filter by tool name")
 	activityListCmd.Flags().StringVar(&activityStatus, "status", "", "Filter by status: success, error, blocked, rejected")
@@ -1373,7 +1373,7 @@ func init() {
 	activityListCmd.Flags().StringVar(&activityTo, "to", "", "Filter records before this time (RFC3339 or relative); alias of --end-time")
 
 	// Watch command flags
-	activityWatchCmd.Flags().StringVarP(&activityType, "type", "t", "", "Filter by type (comma-separated): tool_call, system_start, system_stop, internal_tool_call, config_change, policy_decision, quarantine_change, server_change, preflight, profile_change, upstream_event")
+	activityWatchCmd.Flags().StringVarP(&activityType, "type", "t", "", "Filter by type (comma-separated): tool_call, system_start, system_stop, internal_tool_call, config_change, policy_decision, quarantine_change, resource_read")
 	activityWatchCmd.Flags().StringVarP(&activityServer, "server", "s", "", "Filter by server name")
 	// Spec 109-k: view + --from/--to
 	registerActivityScopeFlags(activityWatchCmd)
@@ -1400,7 +1400,7 @@ func init() {
 	activityExportCmd.Flags().StringVarP(&activityExportFormat, "format", "f", "json", "Export file format: json (JSON Lines), csv")
 	activityExportCmd.Flags().BoolVar(&activityIncludeBodies, "include-bodies", false, "Include full request/response bodies")
 	// Reuse list filter flags for export
-	activityExportCmd.Flags().StringVarP(&activityType, "type", "t", "", "Filter by type (comma-separated): tool_call, system_start, system_stop, internal_tool_call, config_change, policy_decision, quarantine_change, server_change, preflight, profile_change, upstream_event")
+	activityExportCmd.Flags().StringVarP(&activityType, "type", "t", "", "Filter by type (comma-separated): "+strings.Join(storage.ValidActivityTypes, ", "))
 	activityExportCmd.Flags().StringVarP(&activityServer, "server", "s", "", "Filter by server name")
 	activityExportCmd.Flags().StringVar(&activityTool, "tool", "", "Filter by tool name")
 	activityExportCmd.Flags().StringVar(&activityStatus, "status", "", "Filter by status: success, error, blocked, rejected")
@@ -1974,6 +1974,11 @@ func displayActivityEvent(eventType, eventData, outputFormat string) {
 	if eventCategory == "tool_title_change" {
 		eventCategory = getStringField(event, "activity_type")
 	}
+	// "activity.system.start" and "activity.system.stop" are recorded as
+	// system_start and system_stop.
+	if eventCategory == "system" && len(parts) >= 3 {
+		eventCategory += "_" + parts[2]
+	}
 
 	// Apply client-side filters
 	if activityServer != "" {
@@ -1991,21 +1996,14 @@ func displayActivityEvent(eventType, eventData, outputFormat string) {
 		}
 	}
 	if activityType != "" {
-		if eventCategory != activityType {
+		if !activityTypeListed(activityType, eventCategory) {
 			return
 		}
 	} else if activityView != "" {
 		// Spec 109-k: --view is overridden by an explicit --type (checked above).
 		viewTypes, err := activityViewTypeFilter(activityView)
 		if err == nil && viewTypes != "" {
-			matched := false
-			for _, vt := range strings.Split(viewTypes, ",") {
-				if eventCategory == vt {
-					matched = true
-					break
-				}
-			}
-			if !matched {
+			if !activityTypeListed(viewTypes, eventCategory) {
 				return
 			}
 			// The calls view lists one row per attempt: a policy decision
@@ -2087,6 +2085,16 @@ func displayActivityEvent(eventType, eventData, outputFormat string) {
 	}
 
 	fmt.Println(line)
+}
+
+// activityTypeListed reports whether a comma-separated --type value names typ.
+func activityTypeListed(list, typ string) bool {
+	for _, t := range strings.Split(list, ",") {
+		if strings.TrimSpace(t) == typ {
+			return true
+		}
+	}
+	return false
 }
 
 // activityWatchScopeMatches applies the Spec 108 scope filters to one streamed

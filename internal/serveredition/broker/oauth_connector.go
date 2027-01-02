@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -127,7 +128,7 @@ func NewOAuthConnector(store CredentialStore, cfg ConnectorConfig, logger *zap.L
 		store:     store,
 		cfg:       cfg,
 		serverKey: oauth.GenerateServerKey(cfg.ServerName, cfg.ServerURL),
-		client:    &http.Client{Timeout: 30 * time.Second, CheckRedirect: oauth.CredentialCheckRedirect},
+		client:    &http.Client{Transport: oauth.GuardedTransport(nil), Timeout: 30 * time.Second, CheckRedirect: oauth.CredentialCheckRedirect},
 		logger:    logger.Named("oauth-connector").With(zap.String("server", cfg.ServerName)),
 		audit:     audit,
 		pending:   make(map[string]*pendingFlow),
@@ -192,11 +193,6 @@ func (c *OAuthConnector) BuildAuthorizationURL(userID string) (authURL, state st
 	}
 	challenge := codeChallengeS256(verifier)
 
-	c.mu.Lock()
-	c.gcExpiredLocked()
-	c.pending[state] = &pendingFlow{userID: userID, verifier: verifier, createdAt: c.now()}
-	c.mu.Unlock()
-
 	params := url.Values{
 		"response_type":         {"code"},
 		"client_id":             {c.cfg.ClientID},
@@ -216,7 +212,16 @@ func (c *OAuthConnector) BuildAuthorizationURL(userID string) (authURL, state st
 	if strings.Contains(c.cfg.AuthorizationEndpoint, "?") {
 		sep = "&"
 	}
-	return c.cfg.AuthorizationEndpoint + sep + params.Encode(), state, nil
+	authURL = c.cfg.AuthorizationEndpoint + sep + params.Encode()
+	if err := oauth.CheckAuthorizationURL(authURL, c.cfg.AuthorizationEndpoint, c.cfg.ClientID); err != nil {
+		return "", "", fmt.Errorf("oauth connector: %w", err)
+	}
+
+	c.mu.Lock()
+	c.gcExpiredLocked()
+	c.pending[state] = &pendingFlow{userID: userID, verifier: verifier, createdAt: c.now()}
+	c.mu.Unlock()
+	return authURL, state, nil
 }
 
 // CheckIssuer applies RFC 9207 to a callback query when the operator named the
@@ -258,7 +263,7 @@ func (c *OAuthConnector) Complete(ctx context.Context, state, code string) (*Ups
 		"client_id":     {c.cfg.ClientID},
 		"code_verifier": {flow.verifier},
 	}
-	tok, err := c.postToken(ctx, form)
+	tok, err := c.postToken(ctx, form, code, flow.verifier)
 	if err != nil {
 		c.emitConnect(ctx, flow.userID, "token endpoint exchange failed")
 		return nil, err
@@ -303,10 +308,12 @@ type oauthTokenResponse struct {
 
 // postToken sends a form-encoded request to the upstream token endpoint and
 // decodes the response. The gateway authenticates with client_secret when set.
-func (c *OAuthConnector) postToken(ctx context.Context, form url.Values) (*oauthTokenResponse, error) {
+func (c *OAuthConnector) postToken(ctx context.Context, form url.Values, code, verifier string) (*oauthTokenResponse, error) {
 	if c.cfg.ClientSecret != "" {
 		form.Set("client_secret", c.cfg.ClientSecret)
 	}
+	ctx = oauth.WithTokenSend(ctx, oauth.SendExchange, c.cfg.TokenEndpoint, c.cfg.ClientID, c.cfg.ClientSecret,
+		oauth.SentCredential{Name: "code", Value: code}, oauth.SentCredential{Name: "code_verifier", Value: verifier})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("oauth connector: build token request: %w", err)
@@ -316,6 +323,12 @@ func (c *OAuthConnector) postToken(ctx context.Context, form url.Values) (*oauth
 
 	resp, err := c.client.Do(req)
 	if err != nil {
+		// *url.Error quotes the configured URL with its query, and the callback
+		// handler logs this error.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		return nil, fmt.Errorf("oauth connector: token request failed: %w", err)
 	}
 	defer resp.Body.Close()

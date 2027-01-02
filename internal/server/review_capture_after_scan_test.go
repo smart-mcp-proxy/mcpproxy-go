@@ -39,7 +39,10 @@ func newReviewCaptureTestServer(t *testing.T, fn func(ctx context.Context, name 
 func runScanDecision(t *testing.T, s *Server, server, status string, repeat int) {
 	t.Helper()
 	for i := 0; i < repeat; i++ {
-		s.handleScanDecision(&scanner.ScanJob{ID: "job-1", ServerName: server, Status: status})
+		job, err := s.runtime.StorageManager().GetScanJob("job-1")
+		require.NoError(t, err)
+		job.ServerName, job.Status = server, status
+		s.handleScanDecision(job)
 	}
 }
 
@@ -86,9 +89,22 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 		// Once the capture finished the guard is released, so a later settle
 		// can capture again.
 		require.Eventually(t, func() bool {
-			_, busy := s.reviewCaptureInFlight.Load("srv")
+			_, busy := captureInFlight(s, "srv")
 			return !busy
 		}, 3*time.Second, 5*time.Millisecond)
+	})
+
+	t.Run("incomplete event cannot borrow the previous export", func(t *testing.T) {
+		called := make(chan struct{}, 1)
+		s := newReviewCaptureTestServer(t, func(context.Context, string) error {
+			called <- struct{}{}
+			return nil
+		})
+		s.handleScanDecision(&scanner.ScanJob{ID: "job-2", ServerName: "srv",
+			Status: scanner.ScanJobStatusCompleted, ScanPass: scanner.ScanPassSecurityScan})
+		_, busy := captureInFlight(s, "srv")
+		require.False(t, busy)
+		require.Empty(t, called)
 	})
 
 	t.Run("failed scan does not capture", func(t *testing.T) {
@@ -112,4 +128,9 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		assert.Equal(t, int32(0), calls.Load())
 	})
+}
+
+func captureInFlight(s *Server, name string) (any, bool) {
+	inc, _ := s.ServerIncarnation(name)
+	return s.reviewCaptureInFlight.Load(serverInstance{name, inc})
 }

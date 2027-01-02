@@ -282,7 +282,7 @@ cache that a plain `uvx <pkg>` populates — so a locally-run Python MCP server
 resolves to its real source from the local cache (no network) before step 5's
 published fetch is reached, and works in air-gapped deployments.
 
-The resolved method and path are recorded on the scan job and visible via both the text and JSON report. The `source_method` field reports how source was obtained: `docker_extract`, `npx_cache`, `uvx_cache`, `working_dir`, `npm_pack`, `pip_download`, `url`, or `tool_definitions_only`. See [Security Commands → scan](/cli/security-commands#security-scan) for more.
+The resolved method and path are recorded on the scan job and visible via both the text and JSON report. The `source_method` field reports how source was obtained: `docker_extract`, `npx_cache`, `uvx_cache`, `working_dir`, `npm_pack`, `pip_download`, `url`, or `tool_definitions_only`. A server with `isolation.mode: mxc` runs packages from a folder of its own, which the scanner does not read. The report then has `source_may_differ: true`, because the scanned copy can be another version. See [Security Commands → scan](/cli/security-commands#security-scan) for more.
 
 #### Published package fetch (npx / uvx)
 

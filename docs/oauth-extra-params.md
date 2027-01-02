@@ -86,7 +86,8 @@ For Azure AD and other providers with custom OAuth endpoints, MCPProxy automatic
 ## Security & Validation
 
 - Reserved OAuth 2.0 parameters (`client_id`, `client_secret`, `redirect_uri`, `code`, `state`, `code_verifier`, `code_challenge`, `code_challenge_method`) are **rejected** at config load time
-- Extra parameters are injected into all OAuth 2.0 requests: authorization, token exchange, and token refresh
+- Extra parameters are added to the authorization URL, the token exchange and the token refresh
+- Credentials are sent only in the token exchange and refresh, never in the authorization URL, which the browser stores in its history: `client_assertion` (and `client_assertion_type`), `assertion`, `password`, `secret`, `token`, `api_key`, `key`, `credential`, `sig`, `signature`, and the other exact names MCPProxy masks in URLs. A warning in the log names each parameter that was left out. Names that only contain such a word, like `token_access_type`, still go into the authorization URL
 - Parameter values containing secrets are automatically masked in logs (see `internal/oauth/masking.go`)
 
 ## Debugging
