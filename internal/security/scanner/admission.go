@@ -198,10 +198,22 @@ func (s *Service) holdAdmission(a *admissionBinding) (func(), error) {
 		s.admissionPolicyMu.RUnlock()
 		return nil, fmt.Errorf("%w: the signatures or the scanner policy changed since", ErrAdmissionOutdated)
 	}
-	return func() {
+	releaseAll := func() {
 		release()
 		s.admissionPolicyMu.RUnlock()
-	}, nil
+	}
+	// Another scan may have started or finished since the caller read the
+	// verdict (issue #2604). One that is still running decides for itself. Asked
+	// last: an out-of-date scan is to be repeated, this one is not.
+	status := "not_scanned"
+	if summary := s.scanSummary(job.ServerName); summary != nil {
+		status = summary.Status
+	}
+	if status != "clean" {
+		releaseAll()
+		return nil, fmt.Errorf("the latest scan of %q is not clean (%s)", job.ServerName, status)
+	}
+	return releaseAll, nil
 }
 
 // loggedBaselineErrs holds, per server name, the last baseline read error
