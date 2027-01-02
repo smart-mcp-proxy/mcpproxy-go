@@ -33,9 +33,15 @@ mcpproxy review list
 ```
 
 ```
-SERVER      KIND           QUARANTINED  ENABLED  PENDING  CHANGED  TITLES  SKILLS  TIERS               SCAN
-filesystem  server_review  true         true     0        0        0       -       map[destructive:1]  map[verdict:clean]
+SERVER      KIND           QUARANTINED  ENABLED  PENDING  CHANGED  TITLES  SKILLS  TIERS          SCAN
+filesystem  server_review  true         true     0        0        0       -       1 destructive  clean
 ```
+
+`TIERS` and `SCAN` are filled for quarantined servers only; a trusted server in the queue shows `-` in both.
+
+`TIERS` counts the server's tools per tier, for example `13 read, 1 write`.
+
+`SCAN` shows the verdict of the last scan only when that scan covers the tool definitions as they are now, with the risk score when it is above 0. Otherwise it says why there is no current verdict: `out of date`, `not scanned`, `in progress`, `tools not captured` or `tools not analysed`. `mcpproxy review show <server>` says what to do about it.
 
 `TITLES` counts tools with a title awaiting review. A title never holds a tool, so a trusted server can be queued with `PENDING=0` and `CHANGED=0` only for its titles; approve them with `mcpproxy review approve <server> --approve-titles`.
 
