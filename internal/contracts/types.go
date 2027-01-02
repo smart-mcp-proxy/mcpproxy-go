@@ -497,10 +497,9 @@ type Tool struct {
 	// hashes existed).
 	Hash string `json:"hash,omitempty"`
 
-	// Listing fields (Spec 137 FR-020). In this release every one of them
-	// except title_pending is filled for a positively authenticated
-	// ADMINISTRATOR only and omitted for agent tokens; the agent-facing
-	// re-emission arrives in a later release.
+	// Listing fields (Spec 137 FR-020). Every caller gets icons,
+	// defer_loading, task_support, title and title_pending; the others are
+	// filled for a positively authenticated ADMINISTRATOR only.
 	// All are omitted when the upstream does not set them, so a tool without
 	// extras is byte-identical to before.
 
@@ -519,7 +518,6 @@ type Tool struct {
 	Meta        json.RawMessage `json:"meta,omitempty" swaggertype:"object"`
 	MetaDropped string          `json:"meta_dropped,omitempty"`
 	// Title is the emitted top-level title (Spec 137): approved and servable.
-	// Administrator-only until the re-emission release.
 	Title string `json:"title,omitempty"`
 	// TitlePending is true when either title waits for review. Every caller
 	// gets it; the text itself is administrator-only (FR-013a).

@@ -13,14 +13,30 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 )
 
-// Spec 137 PR-1 (FR-020, administrator fields only): the captured listing
-// extras reach the REST tool payloads of positively authenticated
-// administrators. Agent tokens get none of the new fields in this PR (no
-// agent-facing change until the title review lands, PR-2/PR-3).
+// Spec 137 FR-020: the captured listing extras in the REST tool payloads.
+// Every caller gets the icons, defer_loading, task_support and the emitted
+// titles; everything else is for administrators.
 
 var listingFieldKeys = []string{
 	"icons", "icons_dropped", "defer_loading", "task_support", "meta", "meta_dropped",
 	"pending_title", "title_invalid", "annotations_title_invalid", "listing", "listing_digest",
+}
+
+var adminListingFieldKeys = []string{
+	"icons_dropped", "meta", "meta_dropped",
+	"approved_title", "approved_annotations_title", "pending_title", "pending_annotations_title",
+	"title_invalid", "annotations_title_invalid", "listing", "listing_digest",
+}
+
+func assertAgentListingFields(t *testing.T, tool map[string]interface{}) {
+	t.Helper()
+	assert.Equal(t, []interface{}{map[string]interface{}{"src": "https://example.com/i.png", "mime_type": "image/png", "sizes": []interface{}{"48x48"}, "theme": "light"}}, tool["icons"])
+	assert.Equal(t, true, tool["defer_loading"])
+	assert.Equal(t, "optional", tool["task_support"])
+	assert.Equal(t, "Emitted top title", tool["title"])
+	for _, k := range adminListingFieldKeys {
+		assert.NotContains(t, tool, k, "administrator-only key %q", k)
+	}
 }
 
 func listingFixtureExtras() *config.ToolListingExtras {
@@ -107,7 +123,7 @@ func TestToolListingFields_AdministratorSeesCapturedFields(t *testing.T) {
 	}
 }
 
-func TestToolListingFields_AgentTokenGetsNoNewFields(t *testing.T) {
+func TestToolListingFields_AgentTokenGetsAgentFieldsOnly(t *testing.T) {
 	for _, path := range []string{"/api/v1/tools", "/api/v1/servers/github/tools"} {
 		t.Run(path, func(t *testing.T) {
 			srv := NewServer(newListingFieldsController(true), zaptest.NewLogger(t).Sugar(), nil)
@@ -115,14 +131,9 @@ func TestToolListingFields_AgentTokenGetsNoNewFields(t *testing.T) {
 			tools := fetchTools(t, srv, path, token)
 			tool := tools["create_issue"]
 			require.NotNil(t, tool)
-			for _, k := range listingFieldKeys {
-				assert.NotContains(t, tool, k, "agent tokens get none of the new fields in PR-1")
-			}
+			assertAgentListingFields(t, tool)
 			raw, _ := json.Marshal(tool)
-			for _, k := range []string{"title", "approved_title", "approved_annotations_title", "pending_title", "pending_annotations_title", "title_invalid", "annotations_title_invalid"} {
-				assert.NotContains(t, tool, k, "administrator-only key %q", k)
-			}
-			for _, marker := range []string{"Create a GitHub issue", "example.com/i.png", "vendor/x", "eussi", "Record", "Emitted top title", "Approved top text", "Approved ann text"} {
+			for _, marker := range []string{"Create a GitHub issue", "vendor/x", "eussi", "Record", "Approved top text", "Approved ann text"} {
 				assert.NotContains(t, string(raw), marker)
 			}
 			// Spec 137 FR-013a: the emitted annotations.title and the
@@ -142,9 +153,7 @@ func TestToolListingFields_ControllerFallbackFollowsSameRule(t *testing.T) {
 
 	srv = NewServer(newListingFieldsController(false), zaptest.NewLogger(t).Sugar(), nil)
 	agent := fetchTools(t, srv, "/api/v1/tools", newToolHashAgentToken(t, srv))
-	for _, k := range listingFieldKeys {
-		assert.NotContains(t, agent["create_issue"], k)
-	}
+	assertAgentListingFields(t, agent["create_issue"])
 }
 
 // Spec 137 FR-020: a row from the index fallback carries no incarnation of

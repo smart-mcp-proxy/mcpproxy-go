@@ -431,6 +431,7 @@ func (p *MCPProxyServer) handleDescribeToolOnSurface(ctx context.Context, reques
 		// FR-010: the definition IS the full-mode entry (same builder, so the
 		// shared fields cannot drift) minus the ranked-only score — a lookup
 		// is not a ranked search.
+		opts.describe = true
 		entry := p.buildToolEntry(&config.SearchResult{Tool: meta}, config.ToolResponseModeFull, opts)
 		delete(entry, "score")
 

@@ -628,13 +628,13 @@ func ConvertGenericToolsToTyped(genericTools []map[string]interface{}) []Tool {
 	return tools
 }
 
-// ApplyToolListingAdminFields copies the captured listing extras (Spec 137)
-// onto tool. It is the ADMINISTRATOR projection: the caller must have decided
-// that the request is positively authenticated as an administrator
-// (FR-020); ConvertGenericToolsToTyped never copies these fields. nil extras
-// leave tool untouched. Slices are copied, never shared with the stored
-// extras.
-func ApplyToolListingAdminFields(tool *Tool, e *config.ToolListingExtras) {
+// ApplyToolListingFields copies the captured listing extras (Spec 137 FR-020)
+// onto tool. Every caller gets the icons, defer_loading and task_support;
+// _meta and the drop diagnostics only when admin is set, which the caller may
+// do only for a request positively authenticated as an administrator.
+// ConvertGenericToolsToTyped never copies these fields. nil extras leave tool
+// untouched. Slices are copied, never shared with the stored extras.
+func ApplyToolListingFields(tool *Tool, e *config.ToolListingExtras, admin bool) {
 	if tool == nil || e == nil {
 		return
 	}
@@ -644,6 +644,11 @@ func ApplyToolListingAdminFields(tool *Tool, e *config.ToolListingExtras) {
 			tool.Icons[i] = ToolIcon{Src: ic.Src, MIMEType: ic.MIMEType, Sizes: append([]string(nil), ic.Sizes...), Theme: ic.Theme}
 		}
 	}
+	tool.DeferLoading = e.DeferLoading
+	tool.TaskSupport = e.TaskSupport
+	if !admin {
+		return
+	}
 	if e.IconsDropped != nil {
 		d := &ToolIconsDropped{Count: e.IconsDropped.Count}
 		for _, it := range e.IconsDropped.Items {
@@ -651,8 +656,6 @@ func ApplyToolListingAdminFields(tool *Tool, e *config.ToolListingExtras) {
 		}
 		tool.IconsDropped = d
 	}
-	tool.DeferLoading = e.DeferLoading
-	tool.TaskSupport = e.TaskSupport
 	if len(e.Meta) > 0 {
 		tool.Meta = append([]byte(nil), e.Meta...)
 	}
@@ -673,10 +676,9 @@ type ToolTitleFields struct {
 }
 
 // ApplyToolTitleFields sets tool's titles. Every caller gets the emitted
-// annotations.title and the title_pending flag; admin (a positively
-// authenticated administrator, never defaulted to true) also gets the
-// emitted top-level title, the approved and pending values and the
-// diagnostics (FR-013a, FR-020).
+// titles and the title_pending flag; admin (a positively authenticated
+// administrator, never defaulted to true) also gets the approved and pending
+// values and the diagnostics (FR-013a, FR-020).
 func ApplyToolTitleFields(tool *Tool, f ToolTitleFields, admin bool) {
 	if tool == nil {
 		return
@@ -687,10 +689,10 @@ func ApplyToolTitleFields(tool *Tool, f ToolTitleFields, admin bool) {
 		tool.Annotations = &ToolAnnotation{Title: f.AnnotationsTitle}
 	}
 	tool.TitlePending = f.PendingTitle != "" || f.PendingAnnotationsTitle != ""
+	tool.Title = f.Title
 	if !admin {
 		return
 	}
-	tool.Title = f.Title
 	tool.ApprovedTitle, tool.ApprovedAnnotationsTitle = f.ApprovedTitle, f.ApprovedAnnotationsTitle
 	tool.PendingTitle, tool.PendingAnnotationsTitle = f.PendingTitle, f.PendingAnnotationsTitle
 	tool.TitleInvalid, tool.AnnotationsTitleInvalid = f.TitleInvalid, f.AnnotationsTitleInvalid

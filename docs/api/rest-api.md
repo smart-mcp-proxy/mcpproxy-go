@@ -1016,13 +1016,15 @@ receive each approved tool's current schema-hash pin in `hash`
 (`sha256/v{N}:{hex}`) — the authoring surface for `POST /api/v1/preflight`
 pins. Agent tokens never receive hashes.
 
-**Tool listing fields (administrators only).** Newer MCP servers list tools
+**Tool listing fields.** Newer MCP servers list tools
 with fields beyond `annotations`: a top-level `title`, `icons`, `_meta`,
 `defer_loading` and `execution.taskSupport`. mcpproxy captures them at
-discovery, validates and caps them, and shows them to administrators on both
-tool listings. Agent tokens do not receive any of these fields yet, except the
-`title_pending` flag (never the text); their `annotations.title` is the emitted
-(approved) value. Each field is omitted when the upstream does not set it.
+discovery, validates and caps them, and returns them on both tool listings.
+Every caller gets `title`, `icons`, `defer_loading`, `task_support` and the
+`title_pending` flag; `title` and `annotations.title` are the approved values.
+The other fields in the table are for administrators only. Each field is
+omitted when the upstream does not set it. The rows of a server that is not
+connected can come from the search index, which does not hold these fields yet.
 
 | Field | Meaning |
 |-------|---------|
@@ -1032,7 +1034,8 @@ tool listings. Agent tokens do not receive any of these fields yet, except the
 | `meta_dropped` | `too_large` (over 16 KiB) or `server_budget`. One server's icons and `_meta` together are capped at 2 MiB per discovery. The first tool over the cap, and every tool after it, loses both. |
 | `defer_loading` | The upstream's `defer_loading` hint. |
 | `task_support` | `forbidden`, `optional`, `required`, or `unknown` for any other value. mcpproxy does not support tasks yet, so it never forwards the value. |
-| `title` | The emitted top-level title: approved and servable (Spec 137). |
+| `title` | The approved top-level title. |
+| `title_pending` | `true` when a title waits for review. The text itself is not returned to agent tokens. |
 | `approved_title`, `approved_annotations_title` | The last approved values. |
 | `pending_title`, `pending_annotations_title` | Valid captured titles that no review has approved yet. Upstream text. |
 | `title_invalid`, `annotations_title_invalid` | `{reason, preview}` for a title that failed validation. The reason is `too_long` (over 256 characters), `control_char` or `bidi_control`. The preview has at most 64 characters, with control characters written as `\u{XXXX}`. The raw value is not kept. |
@@ -1047,7 +1050,7 @@ changes a tool's approval hash, so upgrading holds no tool for review.
 #### GET /api/v1/servers/{name}/tools
 
 List tools for a specific server. Carries the same operator-tier `hash` pin
-field and administrator-only tool listing fields as the global listing.
+field and the same tool listing fields as the global listing.
 
 #### POST /api/v1/preflight
 

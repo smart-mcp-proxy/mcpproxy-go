@@ -4484,8 +4484,8 @@ func (s *Server) handleGetServerTools(w http.ResponseWriter, r *http.Request) {
 // admin is true only for a request positively authenticated as an
 // administrator (disclosureTier == TierOperator). It (Spec 098 T020)
 // publishes the approval record's current hash as a preflight pin and (Spec
-// 137 FR-020) the captured listing fields: icons, _meta, flags, the pending
-// title and drop/invalid diagnostics. Callers derive it from the request's
+// 137 FR-020) _meta, the approved and pending titles and the drop/invalid
+// diagnostics. Callers derive it from the request's
 // disclosure tier — never pass true unconditionally: the agent-token tier must
 // not receive hashes (Spec 098 FR-013) or upstream text no review has
 // approved (Spec 137 FR-013a).
@@ -4495,16 +4495,14 @@ func (s *Server) handleGetServerTools(w http.ResponseWriter, r *http.Request) {
 func (s *Server) enrichServerTools(serverID string, tools []map[string]interface{}, admin bool, incarnation int64) []contracts.Tool {
 	discloseHash := admin
 	typedTools := contracts.ConvertGenericToolsToTyped(tools)
-	if admin {
-		// ConvertGenericToolsToTyped emits exactly one typed tool per generic
-		// row, in order.
-		for i := range typedTools {
-			if i >= len(tools) {
-				break
-			}
-			if extras, ok := tools[i]["listing"].(*config.ToolListingExtras); ok {
-				contracts.ApplyToolListingAdminFields(&typedTools[i], extras)
-			}
+	// ConvertGenericToolsToTyped emits exactly one typed tool per generic row,
+	// in order.
+	for i := range typedTools {
+		if i >= len(tools) {
+			break
+		}
+		if extras, ok := tools[i]["listing"].(*config.ToolListingExtras); ok {
+			contracts.ApplyToolListingFields(&typedTools[i], extras, admin)
 		}
 	}
 

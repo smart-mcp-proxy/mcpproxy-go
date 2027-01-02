@@ -16,6 +16,8 @@ Some MCP clients no longer put every MCP tool definition in the model's context.
 
 Clients that load every tool up front (for example Cursor, Windsurf or Gemini CLI) need none of this.
 
+An upstream server can also mark single tools with `defer_loading`. MCPProxy passes that hint on in `direct` mode, independently of everything on this page. See [Tool listing fields](search-discovery.md#tool-listing-fields).
+
 :::note Verified against vendor documentation
 Each snippet below was checked against the client's own documentation on 24 November 2026. Clients change these settings often, so confirm against the linked page for your version. A row marked **not verified** means the vendor documentation showed no per-server setting.
 :::

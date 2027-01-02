@@ -451,6 +451,7 @@ func renderFullDirectTool(entry *directCatalogEntry, description string) mcp.Too
 	}
 
 	applyToolOutputSchemaJSON(&mcpTool, entry.OutputSchemaJSON)
+	applyListingExtras(&mcpTool, entry.Listing)
 
 	return mcpTool
 }
@@ -470,6 +471,7 @@ func renderFullDirectTool(entry *directCatalogEntry, description string) mcp.Too
 func renderDeferredDirectTool(entry *directCatalogEntry, description string) mcp.Tool {
 	mcpTool := mcp.NewToolWithRawSchema(entry.DisplayName, description, json.RawMessage(deferredDirectInputSchema))
 	mcpTool.Annotations = directToolAnnotations(entry.Annotations)
+	applyListingExtras(&mcpTool, entry.Listing)
 	return mcpTool
 }
 
@@ -1751,6 +1753,7 @@ func (p *MCPProxyServer) refreshDirectModeToolsLocked() {
 	// a changed RequiredPermission — while the listing stays byte-identical.
 	toolsFP := toolSetFingerprint(serverTools)
 	routingFP := cat.routingFingerprint()
+	describeFP := cat.describeOnlyFingerprint()
 	unchanged := directSurfaceUnchanged(p.directSurfaceToolsFP, p.directSurfaceRoutingFP, toolsFP, routingFP)
 	// Spec 104: the auto rungs can change where this surface does not (a
 	// schema edit is invisible while it is deferred), and the reverse.
@@ -1758,6 +1761,13 @@ func (p *MCPProxyServer) refreshDirectModeToolsLocked() {
 	if unchanged && (auto == nil || p.autoRouting.directUnchanged(auto)) {
 		p.logger.Debug("direct mode tools unchanged; skipping rebuild",
 			zap.Int("tool_count", len(directTools)))
+		if describeFP != p.directSurfaceDescribeFP {
+			// Spec 137 FR-019: describe_tool shows a field the listing does
+			// not. It reads the catalog, so only that is published: no tool is
+			// registered again and no client is told its list changed.
+			p.publishDirectCatalog(cat)
+			p.directSurfaceDescribeFP = describeFP
+		}
 		p.announceTitleDivergencesLocked()
 		return
 	}
@@ -1775,6 +1785,7 @@ func (p *MCPProxyServer) refreshDirectModeToolsLocked() {
 	p.publishDirectCatalog(cat)
 	p.directSurfaceToolsFP = toolsFP
 	p.directSurfaceRoutingFP = routingFP
+	p.directSurfaceDescribeFP = describeFP
 	p.refreshSingleServerSurfacesLocked(cat)
 	p.announceTitleDivergencesLocked()
 	p.autoRouting.wake()

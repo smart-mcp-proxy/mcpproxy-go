@@ -2203,6 +2203,8 @@ func (r *Runtime) applyInventoryGuarded(ctx context.Context, serverName string, 
 	// state is one map lookup per tool per discovery.
 	r.warmSignatureCache(filterBlockedTools(newTools, approvalResult.BlockedTools))
 
+	extrasChanged := r.listingExtrasChangedHeld(serverName, newTools)
+
 	// 6. Publish: last-good snapshot, capture stamp and StateView (held),
 	// only now that every write of the pass landed (FR-018).
 	if err := complete(); err != nil {
@@ -2249,6 +2251,11 @@ func (r *Runtime) applyInventoryGuarded(ctx context.Context, serverName string, 
 			"modified": len(modifiedTools),
 			"removed":  len(removedTools) + len(recordOnlyRemoved),
 		})
+	}
+	if extrasChanged {
+		// Spec 137 SC-006: agents see these fields, and no contract change
+		// has to come with them.
+		r.emitServersChanged(reasonToolListingChanged, map[string]any{"server": serverName})
 	}
 
 	return nil

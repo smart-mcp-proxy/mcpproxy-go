@@ -4708,9 +4708,8 @@ components:
         tier:
           $ref: '#/components/schemas/contracts.Tier'
         title:
-          description: |-
-            Title is the emitted top-level title (Spec 137): approved and servable.
-            Administrator-only until the re-emission release.
+          description: 'Title is the emitted top-level title (Spec 137): approved
+            and servable.'
           type: string
         title_invalid:
           $ref: '#/components/schemas/contracts.ToolTitleInvalid'

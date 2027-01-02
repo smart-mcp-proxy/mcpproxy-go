@@ -52,6 +52,34 @@ const (
 // republisher, so a dropped event does not lose it.
 const reasonToolTitlesChanged = "tool_titles_changed"
 
+// reasonToolListingChanged is the servers.changed reason for a change of the
+// other listing extras (icons, _meta, defer_loading, task_support) of an
+// otherwise unchanged server. It is delivered like a title change, so a
+// dropped event does not leave agents the old values (Spec 137 SC-006).
+const reasonToolListingChanged = "tool_listing_changed"
+
+// listingExtrasChangedHeld reports whether tools carry other listing extras
+// than serverName's last published inventory. A tool either side does not list
+// counts as having none. Titles are not covered. The caller holds the server's
+// approval lock and has not published tools yet.
+func (r *Runtime) listingExtrasChangedHeld(serverName string, tools []*config.ToolMetadata) bool {
+	before, _, _ := r.lastGoodSnapshotWithCapture(serverName)
+	digests := make(map[string]string, len(before))
+	for _, t := range before {
+		if d := toollisting.ListingDigest(t.Listing); d != "" {
+			digests[config.RawToolName(t)] = d
+		}
+	}
+	for _, t := range tools {
+		name := config.RawToolName(t)
+		if toollisting.ListingDigest(t.Listing) != digests[name] {
+			return true
+		}
+		delete(digests, name)
+	}
+	return len(digests) > 0
+}
+
 // SetTitleRepublisher installs the MCP layer's listener for title changes
 // (Spec 137 FR-017a): changed is false after each fresh listing
 // of the server was applied, whatever its titles. It is called with the server's approval lock held, so it

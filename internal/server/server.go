@@ -4810,6 +4810,12 @@ func (s *Server) serverToolMapsBound(serverName string, includeOutputSchema, req
 			}
 		}
 
+		// Spec 137 FR-020: the REST fallback carries the captured extras,
+		// scanner input does not.
+		if !includeOutputSchema && tool.Listing != nil {
+			toolMap["listing"] = tool.Listing
+		}
+
 		result[i] = toolMap
 	}
 
@@ -6469,6 +6475,9 @@ func (p *configServerInfoProvider) GetAllServerTools() (map[string][]map[string]
 		tools, err := p.server.GetServerTools(sc.Name)
 		if err != nil || len(tools) == 0 {
 			continue
+		}
+		for _, tool := range tools {
+			delete(tool, "listing") // REST only; scans read the contract
 		}
 		all[sc.Name] = tools
 	}

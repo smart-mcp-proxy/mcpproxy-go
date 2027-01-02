@@ -313,6 +313,8 @@ type MCPProxyServer struct {
 	// own mutex because it has no such lock today.
 	directSurfaceToolsFP   string
 	directSurfaceRoutingFP string
+	// directSurfaceDescribeFP covers what only describe_tool shows.
+	directSurfaceDescribeFP string
 
 	codeExecRefreshMu sync.Mutex
 	codeExecSurfaceFP string
@@ -8899,6 +8901,8 @@ type toolIdentity struct {
 	// zero when Found is false.
 	Description string
 	Annotations *config.ToolAnnotations
+	// Listing holds the captured listing extras, without titles (Spec 137).
+	Listing *config.ToolListingExtras
 }
 
 // Unresolved reports the D4 refusal condition: the server is known and
@@ -9086,6 +9090,7 @@ func (p *MCPProxyServer) resolveExactToolIdentityIn(servers map[string]*statevie
 			identity.Found = true
 			identity.Description = serverStatus.Tools[i].Description
 			identity.Annotations = serverStatus.Tools[i].Annotations
+			identity.Listing = serverStatus.Tools[i].Listing
 			return identity
 		}
 	}

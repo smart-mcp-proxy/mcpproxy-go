@@ -110,6 +110,11 @@ type directCatalogEntry struct {
 
 	Annotations *config.ToolAnnotations
 
+	// Listing holds the upstream's other listing fields (Spec 137 FR-017):
+	// the emitted top-level title, icons, _meta, defer_loading and task
+	// support; nil when it sets none.
+	Listing *config.ToolListingExtras
+
 	// RequiredPermission is derived from the UPSTREAM annotations above, exactly
 	// as dispatch derives it — never from the registered mcp.Tool's annotations,
 	// which carry mcp-go's NewTool defaults (destructiveHint=true unless
@@ -147,6 +152,7 @@ func (e *directCatalogEntry) toolMetadata() *config.ToolMetadata {
 		OutputSchemaJSON: e.OutputSchemaJSON,
 		Hash:             e.Hash,
 		Annotations:      e.Annotations,
+		Listing:          e.Listing,
 	}
 }
 
@@ -263,6 +269,7 @@ func buildDirectCatalog(tools []*config.ToolMetadata, logger *zap.Logger) *direc
 			OutputSchemaJSON:   t.OutputSchemaJSON,
 			Hash:               t.Hash,
 			Annotations:        t.Annotations,
+			Listing:            t.Listing,
 			RequiredPermission: requiredPermissionForDirectTool(t.Annotations),
 		}
 		cat.byDisplayName[name] = entry

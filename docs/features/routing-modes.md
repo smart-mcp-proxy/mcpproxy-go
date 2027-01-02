@@ -403,7 +403,7 @@ Direct mode exposes every upstream tool directly to the AI agent. Each tool appe
 - Zero learning curve: tools work exactly like native MCP tools
 - Single round-trip: no search step needed, call any tool directly
 - Maximum compatibility: works with any MCP client without special handling
-- Tool annotations (readOnlyHint, destructiveHint) are preserved from upstream
+- Tool annotations (readOnlyHint, destructiveHint) are preserved from upstream, and so are titles, icons, `_meta` and `defer_loading` ([details](search-discovery.md#tool-listing-fields))
 
 **Cons:**
 - High token cost: all tool definitions are sent in every request context
