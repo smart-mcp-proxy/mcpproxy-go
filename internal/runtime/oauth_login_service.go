@@ -373,7 +373,7 @@ func canonicalResource(origin, resource string) string {
 // Register validates an RFC 7591 request and stores a pending registration.
 // The first return is the 201 body; the second a refusal shaped for the
 // client; the third an internal failure.
-func (s *OAuthLoginService) Register(req mcplogin.RegistrationRequest) (map[string]any, *mcplogin.RegError, error) {
+func (s *OAuthLoginService) Register(ctx context.Context, req mcplogin.RegistrationRequest) (map[string]any, *mcplogin.RegError, error) {
 	if !s.Enabled() {
 		return nil, nil, ErrOAuthFeatureDisabled // the HTTP layer answers 404; nothing is written
 	}
@@ -394,6 +394,10 @@ func (s *OAuthLoginService) Register(req mcplogin.RegistrationRequest) (map[stri
 	}); err != nil {
 		return nil, nil, err
 	}
+	s.adminAudit.record(ctx, AdminRecord{
+		At: now, Action: audit.ActionLoginRegister, Target: audit.LoginRegistrationTarget(id),
+		Decider: &Decider{Kind: DeciderAnonymous},
+	})
 	return reg.Response(now), nil, nil
 }
 

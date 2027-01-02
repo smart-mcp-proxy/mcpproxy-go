@@ -61,6 +61,7 @@ func TestAdminActionDoors_TokenEndpoint(t *testing.T) {
 	e := newAdminE2E(t, func(c *config.Config) { c.MCPOAuthEnabled = true })
 	reg := registerSignInClient(t, e)
 	seen := 0
+	require.Len(t, e.adminLines(&seen), 1, "the registration's own line")
 	revision := func(id string) string {
 		t.Helper()
 		rev, err := e.env.proxyServer.runtime.StorageManager().ClientBindingRevision(id)
