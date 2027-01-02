@@ -12,6 +12,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 )
 
 // ActorPoolSimple is a simplified facade over UpstreamManager that delegates all operations.
@@ -158,33 +159,37 @@ func (p *ActorPoolSimple) ConnectAll(ctx context.Context) error {
 	return p.manager.ConnectAll(ctx)
 }
 
-// GetServerState returns the current state of a server from the manager.
-// Phase 7.1 FIX: Fetches tools for the specific server to avoid blocking all servers.
-func (p *ActorPoolSimple) GetServerState(name string) (*ServerState, error) {
-	client, exists := p.manager.GetClient(name)
-	if !exists {
-		return nil, fmt.Errorf("server %s not found", name)
+// snapshotClientState captures a consistent ServerState from a managed client.
+// Connected is derived from connInfo.State == types.StateReady so Connected and
+// ConnectionInfo can never disagree across a concurrent state transition, and
+// ConnectionEpoch is re-sampled if it moved while reading connInfo.
+func snapshotClientState(name string, client *managed.Client) *ServerState {
+	epoch := client.ConnectionEpoch()
+	connInfo := client.GetConnectionInfo()
+	for range 3 {
+		cur := client.ConnectionEpoch()
+		if cur == epoch {
+			break
+		}
+		epoch = cur
+		connInfo = client.GetConnectionInfo()
 	}
 
-	connected := client.IsConnected()
-	config := client.GetConfig() // Thread-safe config access
+	cfg := client.GetConfig()
+	connected := connInfo.State == types.StateReady
 
 	state := &ServerState{
 		Name:            name,
-		Config:          config,
-		Enabled:         config.Enabled,
+		Config:          cfg,
 		Connected:       connected,
-		ConnectionEpoch: client.ConnectionEpoch(),
+		ConnectionEpoch: epoch,
 		InstanceID:      client.InstanceID(),
+		ConnectionInfo:  &connInfo,
 	}
-
-	if config.Quarantined {
-		state.Quarantined = true
+	if cfg != nil {
+		state.Enabled = cfg.Enabled
+		state.Quarantined = cfg.Quarantined
 	}
-
-	// Get connection info
-	connInfo := client.GetConnectionInfo()
-	state.ConnectionInfo = &connInfo
 
 	// Phase 7.1 FIX: Don't fetch tools here! It blocks on slow servers.
 	// Tools are populated via:
@@ -192,11 +197,20 @@ func (p *ActorPoolSimple) GetServerState(name string) (*ServerState, error) {
 	// 2. Cached tool count from managed client (non-blocking)
 	// State updates happen via events, not synchronous tool fetching.
 	if connected {
-		// Use cached tool count (non-blocking) instead of fetching tools
 		state.ToolCount = client.GetCachedToolCountNonBlocking()
 	}
 
-	return state, nil
+	return state
+}
+
+// GetServerState returns the current state of a server from the manager.
+// Phase 7.1 FIX: Fetches tools for the specific server to avoid blocking all servers.
+func (p *ActorPoolSimple) GetServerState(name string) (*ServerState, error) {
+	client, exists := p.manager.GetClient(name)
+	if !exists {
+		return nil, fmt.Errorf("server %s not found", name)
+	}
+	return snapshotClientState(name, client), nil
 }
 
 // GetAllStates returns the current state of all servers from the manager.
@@ -207,32 +221,7 @@ func (p *ActorPoolSimple) GetAllStates() map[string]*ServerState {
 	clients := p.manager.GetAllClients()
 
 	for name, client := range clients {
-		connected := client.IsConnected()
-
-		state := &ServerState{
-			Name:            name,
-			Config:          client.GetConfig(),
-			Enabled:         client.GetConfig().Enabled,
-			Connected:       connected,
-			ConnectionEpoch: client.ConnectionEpoch(),
-			InstanceID:      client.InstanceID(),
-		}
-
-		if client.GetConfig().Quarantined {
-			state.Quarantined = true
-		}
-
-		// Get connection info
-		connInfo := client.GetConnectionInfo()
-		state.ConnectionInfo = &connInfo
-
-		// Phase 7.1 FIX: Don't fetch tools synchronously! Use cached data instead.
-		if connected {
-			// Use cached tool count (non-blocking)
-			state.ToolCount = client.GetCachedToolCountNonBlocking()
-		}
-
-		states[name] = state
+		states[name] = snapshotClientState(name, client)
 	}
 
 	return states
