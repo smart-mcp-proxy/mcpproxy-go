@@ -1,6 +1,7 @@
 package stdiobridge
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -146,6 +147,10 @@ func TestCaseCollisionLinear(t *testing.T) {
 		}
 		return fastest
 	}
+	// The check does read these members.
+	_, err := parseFrame(bytes.Replace(frame(2), []byte(`"k1"`), []byte(`"K0"`), 1), "")
+	require.ErrorIs(t, err, errEnvelope)
+
 	// Scaling, not wall clock (race and coverage builds slow both sizes alike):
 	// sixteen times the members cost 16x to 25x, and about 250x under a
 	// quadratic collision check. The bound sits well clear of both, so that a

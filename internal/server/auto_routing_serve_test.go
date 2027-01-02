@@ -714,11 +714,12 @@ func TestAutoServing_ThroughTheRealServer(t *testing.T) {
 	})
 	// The direct listing is rebuilt in the background once the upstream's tools
 	// are known, so right after startup it may hold the built-ins only.
-	var fixed map[string]string
-	require.Eventually(t, func() bool {
+	fixed := connectAuto(t, env.baseURL()+"/mcp/all", "").tools()
+	for deadline := time.Now().Add(20 * time.Second); fixed["gw__echo_headers"] == ""; {
+		require.True(t, time.Now().Before(deadline), "/mcp/all never listed the upstream's tools")
+		time.Sleep(200 * time.Millisecond)
 		fixed = connectAuto(t, env.baseURL()+"/mcp/all", "").tools()
-		return fixed["gw__echo_headers"] != ""
-	}, 20*time.Second, 200*time.Millisecond, "/mcp/all never listed the upstream's tools")
+	}
 	for _, path := range []string{"/mcp", "/v1/tool_code"} {
 		require.Eventuallyf(t, func() bool {
 			got := connectAuto(t, env.baseURL()+path, "").tools()
