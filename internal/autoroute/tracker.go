@@ -20,6 +20,10 @@ type Input struct {
 	Scope      Scope
 	Revision   string
 	Budget     int
+	// ReachableServers is how many servers this caller can reach. While
+	// unavailable-server outcomes are on, the direct surfaces reserve room
+	// for that many entries. Zero reserves nothing.
+	ReachableServers int
 	Encoding   string
 	Candidates [3]Candidate
 	Fallback   Reason
@@ -151,7 +155,7 @@ func (t *Tracker) Release(scopeKey string) {
 }
 
 func decideRecord(in Input, h *History, now time.Time) Record {
-	v := Decide(in.Candidates, in.Budget, h)
+	v := Decide(in.Candidates, in.Budget, h, in.ReachableServers)
 	rec := newRecord(in, now)
 	rec.Rung, rec.Reason, rec.Held = v.Rung, v.Reason, v.Held
 	rec.Encoding, rec.Revision, rec.Candidates = in.Encoding, in.Revision, in.Candidates

@@ -41,11 +41,44 @@ func TestDecide(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Decide(tt.candidates, 1000, tt.history)
+			got := Decide(tt.candidates, 1000, tt.history, 0)
 			if got.Rung != tt.rung || got.Reason != tt.reason || got.Held != tt.held {
 				t.Fatalf("got %s/%s held=%v, want %s/%s held=%v", got.Rung, got.Reason, got.Held, tt.rung, tt.reason, tt.held)
 			}
 		})
+	}
+}
+
+// #2569: a direct surface leaves room for the unavailable-server list. The
+// floor does not, and a reserve of zero leaves the configured budget alone.
+func TestDecide_ReservesRoomForUnavailableServers(t *testing.T) {
+	// 1000 tokens, one reachable server: the direct limit is 960.
+	one := Decide(measured(970, 500, 300), 1000, nil, 1)
+	if one.Rung != DirectDeferred {
+		t.Fatalf("one server: got %s, want %s", one.Rung, DirectDeferred)
+	}
+	none := Decide(measured(970, 500, 300), 1000, nil, 0)
+	if none.Rung != DirectFull {
+		t.Fatalf("outcomes off: got %s, want %s", none.Rung, DirectFull)
+	}
+	// Twenty is the cap, so a twenty-first server reserves nothing more.
+	capped := Decide(measured(200, 100, 50), 800, nil, 21)
+	if capped.Rung != RetrieveCompact {
+		t.Fatalf("over the cap: got %s, want %s", capped.Rung, RetrieveCompact)
+	}
+	under := Decide(measured(200, 100, 50), 800, nil, 14)
+	if under.Rung != DirectFull {
+		t.Fatalf("under the reserve: got %s, want %s", under.Rung, DirectFull)
+	}
+	// The reserve can use the whole budget. The floor still fits.
+	gone := Decide(measured(10, 10, 10), 40, nil, 1)
+	if gone.Rung != RetrieveCompact || gone.Reason != Fitted {
+		t.Fatalf("reserve uses the budget: got %s/%s", gone.Rung, gone.Reason)
+	}
+	// A negative count is not a reach; it reserves nothing.
+	bad := Decide(measured(970, 500, 300), 1000, nil, -3)
+	if bad.Rung != DirectFull {
+		t.Fatalf("negative reach: got %s, want %s", bad.Rung, DirectFull)
 	}
 }
 

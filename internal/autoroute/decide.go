@@ -116,6 +116,35 @@ type Verdict struct {
 	Eligible Eligibility
 }
 
+// unavailableServerReserve is how many tokens one unavailable-server entry
+// can take in the first tools/list page (Spec 128 SC-003). At most
+// maxUnavailableServerEntries are listed; the rest is only a count.
+const (
+	unavailableServerReserve    = 40
+	maxUnavailableServerEntries = 20
+)
+
+// directSurfaceBudget is the budget a direct surface is judged against.
+// Those pages carry _meta.app.mcpproxy/unavailable_servers, which is not part
+// of the measured listing and changes when a server goes down. Reserving
+// min(reachable, 20) * 40 tokens keeps a short outage from moving the session
+// to another surface, and keeps the delivered page inside the configured
+// budget. Zero means the outcomes are off, so nothing is reserved. A reserve
+// at least as large as the budget leaves no room: the surface does not fit.
+func directSurfaceBudget(budget, reachableServers int) int {
+	if reachableServers < 0 {
+		reachableServers = 0
+	}
+	if reachableServers > maxUnavailableServerEntries {
+		reachableServers = maxUnavailableServerEntries
+	}
+	reserve := reachableServers * unavailableServerReserve
+	if reserve >= budget {
+		return 0
+	}
+	return budget - reserve
+}
+
 // eligible applies the FR-007 table. tokens is an integer, so comparing with
 // the band rounded towards the budget is the same as the exact comparison.
 func eligible(tokens, budget int, prior *bool) bool {
@@ -131,8 +160,11 @@ func eligible(tokens, budget int, prior *bool) bool {
 }
 
 // Decide picks the first eligible candidate in preference order; the floor is
-// unconditional. Every candidate must carry a measurement.
-func Decide(candidates [3]Candidate, budget int, h *History) Verdict {
+// unconditional. Every candidate must carry a measurement. The two direct
+// surfaces are judged against budget minus the unavailable-server reserve
+// (see directSurfaceBudget); the floor is not, because its page has no such
+// list. The recorded budget stays the configured one.
+func Decide(candidates [3]Candidate, budget int, h *History, reachableServers int) Verdict {
 	var ok, plain [3]bool
 	for i, c := range candidates {
 		var prior *bool
@@ -140,8 +172,12 @@ func Decide(candidates [3]Candidate, budget int, h *History) Verdict {
 			p := h.Eligible.of(c.Rung)
 			prior = &p
 		}
-		ok[i] = eligible(*c.Tokens, budget, prior)
-		plain[i] = *c.Tokens <= budget
+		limit := budget
+		if c.Rung != RetrieveCompact {
+			limit = directSurfaceBudget(budget, reachableServers)
+		}
+		ok[i] = eligible(*c.Tokens, limit, prior)
+		plain[i] = *c.Tokens <= limit
 	}
 	v := Verdict{
 		Rung:     first(ok),

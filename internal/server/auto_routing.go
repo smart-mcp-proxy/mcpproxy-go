@@ -160,6 +160,11 @@ func (r *autoRouter) propose(ctx context.Context) (b *autoBinding, publish func(
 		cfg := r.p.currentConfig()
 		caller := r.callerOf(ctx)
 		in = autoroute.Input{ScopeKey: caller.key, Scope: caller.label, Budget: cfg.EffectiveContextBudgetTokens()}
+		// Outcomes off, or names withheld: the direct pages carry no list, so
+		// nothing is reserved. The count itself is filled once the catalog settles.
+		if cfg.AgentServerOutcomesEnabled() && cfg.AdvertiseUpstreamServersEnabled() {
+			in.ReachableServers = -1
+		}
 		r.measure(ctx, cfg, caller, &in)
 		if samePolicy(policy, r.p.policySnapshot()) {
 			break
@@ -308,10 +313,17 @@ func (r *autoRouter) measure(ctx context.Context, cfg *config.Config, caller aut
 		}
 	}
 	in.Servers = sorted(slices.Collect(maps.Keys(covered))) // with those only the catalog still holds
+	if in.ReachableServers < 0 {
+		// How many of those the caller can reach. A short outage does not
+		// change this, so the reserved room stays put (#2569).
+		in.ReachableServers = len(in.Servers)
+	}
 	in.Encoding = tokens.SafeGetDefaultEncoding(tokenizer)
 	// The budget stays outside the hash: it is read from the override registry,
 	// which also holds the API key, and CodeQL cannot tell the two apart.
-	in.Revision = fmt.Sprintf("%d-%s", in.Budget, hashJSON([]any{hashes, in.Encoding, in.ScopeKey}))
+	// The reachable count is in it: adding a server changes the reserved room
+	// even when the measured listings do not.
+	in.Revision = fmt.Sprintf("%d-%d-%s", in.Budget, in.ReachableServers, hashJSON([]any{hashes, in.Encoding, in.ScopeKey}))
 }
 
 func (r *autoRouter) tokenizer() tokens.Tokenizer {
