@@ -2469,7 +2469,7 @@ type IsolationRequest struct {
 	// Enabled exists ONLY to detect and reject an echoed-back read. It is the
 	// effective state on the read surface and is never writable; see validate().
 	Enabled NullableBool `json:"enabled,omitempty" swaggertype:"boolean"`
-	// ModeOverride sets `isolation.mode` ("docker" | "sandbox" | "none").
+	// ModeOverride sets `isolation.mode` ("docker" | "sandbox" | "mxc" | "none").
 	// nil leaves the persisted value alone; an empty string clears it. An
 	// unrecognized value is rejected with a 400 rather than persisted.
 	ModeOverride *string   `json:"mode_override,omitempty"`

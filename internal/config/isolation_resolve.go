@@ -57,6 +57,10 @@ const (
 	// but this host cannot enforce it (any non-Linux OS, or a Linux kernel
 	// without Landlock), so the child process runs unconfined.
 	IsolationSourceSandboxUnavailable = "sandbox-unavailable"
+	// IsolationSourceMXCNotRunning: mode is "mxc", and the server does not run
+	// in MXC now. It is stopped, MXC refused to start it, or it has run since
+	// before the mode changed.
+	IsolationSourceMXCNotRunning = "mxc-not-running"
 	// IsolationSourceUnsupportedMode: the configured mode is not one the spawn
 	// path implements, so nothing wraps the child process. Reachable from a
 	// hand-edited config file; the write surfaces reject unknown modes.
@@ -77,9 +81,9 @@ func ValidateIsolationModeOverride(mode *IsolationMode) error {
 		return nil
 	}
 	if !mode.IsValid() {
-		return fmt.Errorf("invalid isolation mode %q: must be one of: %s, %s, %s "+
+		return fmt.Errorf("invalid isolation mode %q: must be one of: %s, %s, %s, %s "+
 			"(values are case-sensitive; send an empty string to clear the override and inherit the global setting)",
-			*mode, IsolationModeDocker, IsolationModeSandbox, IsolationModeNone)
+			*mode, IsolationModeDocker, IsolationModeSandbox, IsolationModeMXC, IsolationModeNone)
 	}
 	return nil
 }
@@ -145,7 +149,16 @@ type ResolvedIsolation struct {
 // their own entry points and must not be answered from this one:
 // ResolveScannerIsolationMode (may Docker-based SCANNER containers run against
 // this server) and ServerDependsOnDocker (does starting it need a daemon).
+//
+// For "mxc" the config alone is not enough, so Isolated is false here. See
+// ResolveRunningIsolation.
 func ResolveIsolation(globalConfig *DockerIsolationConfig, serverConfig *ServerConfig) ResolvedIsolation {
+	return ResolveRunningIsolation(globalConfig, serverConfig, false)
+}
+
+// ResolveRunningIsolation is ResolveIsolation for a caller that knows the
+// server's process: runsInMXC says whether that process runs in MXC now.
+func ResolveRunningIsolation(globalConfig *DockerIsolationConfig, serverConfig *ServerConfig, runsInMXC bool) ResolvedIsolation {
 	globalMode := globalConfig.ResolvedMode() // nil-safe; returns none for nil
 
 	var iso *IsolationConfig
@@ -161,13 +174,14 @@ func ResolveIsolation(globalConfig *DockerIsolationConfig, serverConfig *ServerC
 		switch {
 		case serverConfig == nil || serverConfig.Command == "":
 			mode, source = IsolationModeNone, IsolationSourceNotStdio
-		case IsDockerCommand(serverConfig.Command):
+		// MXC keeps its mode for docker commands: the spawn path refuses them.
+		case mode != IsolationModeMXC && IsDockerCommand(serverConfig.Command):
 			mode, source = IsolationModeNone, IsolationSourceAlreadyDocker
 		}
 	}
 
 	// Capability gate: does the spawn path actually confine this mode here?
-	isolated, source := isolationDelivered(mode, source)
+	isolated, source := isolationDelivered(mode, source, runsInMXC)
 
 	return ResolvedIsolation{
 		Mode:       mode,
@@ -234,7 +248,7 @@ func ResolveScannerIsolationMode(globalConfig *DockerIsolationConfig, serverConf
 // falls through both branches and launches unwrapped. Anything this function
 // calls unisolated is exactly what those branches decline to wrap or what
 // wrapWithSandbox degrades to unconfined.
-func isolationDelivered(mode IsolationMode, source string) (isolated bool, refinedSource string) {
+func isolationDelivered(mode IsolationMode, source string, runsInMXC bool) (isolated bool, refinedSource string) {
 	switch mode {
 	case IsolationModeNone:
 		return false, source
@@ -243,6 +257,11 @@ func isolationDelivered(mode IsolationMode, source string) (isolated bool, refin
 	case IsolationModeSandbox:
 		if !sandboxEnforceable() {
 			return false, IsolationSourceSandboxUnavailable
+		}
+		return true, source
+	case IsolationModeMXC:
+		if !runsInMXC {
+			return false, IsolationSourceMXCNotRunning
 		}
 		return true, source
 	default:

@@ -83,9 +83,9 @@ func ScanDefaultTrustMessage(names []string) string {
 // with OAuth tokens) and connect to the admin socket in that directory, which
 // trusts every connection without a key — a sandboxed child minted an agent
 // token over it. Landlock confines writes only; neither mode hides either.
-// Servers resolved to docker, servers that run docker themselves and servers
-// with no child process are not listed. Returns "" when there is nothing to
-// report.
+// Servers resolved to docker or mxc (which hides both), servers that run docker
+// themselves and servers with no child process are not listed. Returns "" when
+// there is nothing to report.
 func StdioSocketExposureFinding(cfg *Config) string {
 	if cfg == nil || !cfg.EnableSocket {
 		return ""
@@ -98,7 +98,7 @@ func StdioSocketExposureFinding(cfg *Config) string {
 			// here too).
 			continue
 		}
-		if ResolveIsolation(cfg.DockerIsolation, s).Mode == IsolationModeDocker {
+		if mode := ResolveIsolation(cfg.DockerIsolation, s).Mode; mode == IsolationModeDocker || mode == IsolationModeMXC {
 			continue
 		}
 		exposed = append(exposed, strconv.Quote(s.Name))

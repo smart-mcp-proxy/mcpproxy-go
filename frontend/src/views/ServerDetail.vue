@@ -1451,6 +1451,7 @@
                     Source: <code class="bg-base-300 px-1 rounded text-xs">{{ scanContext.source_path }}</code>
                     <span v-if="scanContext.total_files"> ({{ scanContext.total_files }} files, {{ formatFileSize(scanContext.total_size_bytes) }})</span>
                   </p>
+                  <p v-if="scanContext.source_may_differ" class="text-sm text-warning">The server runs its own copy of this package, which may differ from the scanned one.</p>
                   <p class="text-sm text-base-content/60">
                     Protocol: {{ scanContext.server_protocol }}
                     <span v-if="scanContext.server_command"> &bull; Command: {{ scanContext.server_command }}</span>

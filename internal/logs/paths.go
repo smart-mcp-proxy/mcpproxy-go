@@ -105,19 +105,28 @@ func GetLogFilePath(filename string) (string, error) {
 	return filepath.Join(logDir, filename), nil
 }
 
+// ExpandLogDir returns the folder that a configured log directory names: a
+// leading "~/" is the home directory.
+func ExpandLogDir(logDir string) (string, error) {
+	if strings.HasPrefix(logDir, "~/") {
+		homeDir, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(homeDir, logDir[2:]), nil
+	}
+	return logDir, nil
+}
+
 // GetLogFilePathWithDir returns the full path for a log file in a custom log directory
 func GetLogFilePathWithDir(logDir, filename string) (string, error) {
 	if logDir == "" {
 		return GetLogFilePath(filename)
 	}
 
-	// Expand user home directory if needed
-	if strings.HasPrefix(logDir, "~/") {
-		homeDir, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		logDir = filepath.Join(homeDir, logDir[2:])
+	logDir, err := ExpandLogDir(logDir)
+	if err != nil {
+		return "", err
 	}
 
 	if err := EnsureLogDir(logDir); err != nil {

@@ -98,6 +98,20 @@ type Client struct {
 	// Isolation manager for Docker isolation
 	isolationManager *IsolationManager
 
+	// liveConfig is the newest global config (SetGlobalConfig), nil until the
+	// first push. launchConfig is the one the current launch uses, and
+	// isolationManager belongs to it. Both change only under c.mu, in
+	// adoptLiveConfig, so one launch never mixes two configs.
+	liveConfig   atomic.Pointer[config.Config]
+	launchConfig *config.Config
+
+	// mxcRelease ends the hold on the working_dir of a launcher server that
+	// starts in MXC. Set by buildLauncherCmd, called by connectWithLauncher.
+	mxcRelease func()
+	// runsInMXC says whether the last started process runs in MXC. Atomic,
+	// because the server list reads it while Connect holds c.mu.
+	runsInMXC atomic.Bool
+
 	// Connection state protection
 	mu         sync.RWMutex
 	connected  bool
@@ -454,6 +468,7 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 		id:                    id,
 		config:                resolvedServerConfig,
 		globalConfig:          globalConfig,
+		launchConfig:          globalConfig,
 		storage:               storage,
 		secretResolver:        secretResolver, // Store resolver for future use
 		unresolvedSecrets:     unresolved,
@@ -549,6 +564,24 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 	}
 
 	return c, nil
+}
+
+// SetGlobalConfig sets the global config that the next launch takes its
+// isolation from. A running process keeps the isolation it started with.
+func (c *Client) SetGlobalConfig(cfg *config.Config) { c.liveConfig.Store(cfg) }
+
+// adoptLiveConfig makes a launch use the newest isolation settings, also when
+// it is an automatic reconnect of the same client. c.mu must be held.
+func (c *Client) adoptLiveConfig() {
+	cfg := c.liveConfig.Load()
+	if cfg == nil || cfg == c.launchConfig {
+		return
+	}
+	c.launchConfig = cfg
+	c.isolationManager = nil
+	if cfg.DockerIsolation != nil {
+		c.isolationManager = NewIsolationManager(cfg.DockerIsolation)
+	}
 }
 
 // IsConnected returns whether the client is currently connected

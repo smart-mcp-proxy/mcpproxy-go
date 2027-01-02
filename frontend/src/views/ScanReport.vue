@@ -88,6 +88,9 @@
             <span v-if="scanContext.source_method" class="badge badge-outline badge-sm">
               Source: {{ scanContext.source_method }}
             </span>
+            <span v-if="scanContext.source_may_differ" class="badge badge-warning badge-sm">
+              The server runs its own copy, which may differ
+            </span>
             <span v-if="scanContext.docker_isolation" class="badge badge-info badge-sm">
               Docker Isolated
             </span>

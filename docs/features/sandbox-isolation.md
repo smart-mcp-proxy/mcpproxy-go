@@ -1,7 +1,7 @@
 ---
 title: "Native Sandbox Isolation"
 sidebar_label: "Sandbox Isolation"
-description: "Isolate stdio MCP servers on Linux without Docker using the Landlock LSM plus resource limits."
+description: "Isolate stdio MCP servers without Docker: Landlock plus resource limits on Linux, or opt-in MXC on Windows."
 ---
 
 # Native Sandbox Isolation (Linux, no Docker)
@@ -23,6 +23,9 @@ both modes. If you run stdio servers you do not fully trust outside `docker`
 isolation, **`enable_socket: false` is the setting that matters**. Details and
 the verified matrix: [What the sandbox does not hide](#what-the-sandbox-does-not-hide).
 :::
+
+On Windows, `sandbox` does nothing. There is a separate, opt-in mode instead:
+[Windows with MXC](#windows-with-mxc).
 
 ## Enabling
 
@@ -141,6 +144,133 @@ The same exposure applies to a server-edition container that runs stdio
 children next to its `/data` volume unless Docker isolation is turned on
 there.
 
+## Windows with MXC
+
+[MXC](https://github.com/microsoft/mxc) is Microsoft's open-source sandbox. Set
+the mode to `mxc`, globally or per server, to run stdio servers in it.
+
+:::caution MXC sends telemetry to Microsoft that cannot be turned off
+Official MXC builds send
+[required telemetry](https://github.com/microsoft/mxc/blob/main/docs/telemetry.md)
+to Microsoft. MCPProxy's own `telemetry.enabled: false` and
+`MCPPROXY_TELEMETRY=false` do **not** change that. This is why `mxc` is a mode of
+its own and off by default: `mode: sandbox` and `enabled: true` never start MXC.
+:::
+
+### Turning it on
+
+1. Install the latest Windows 11 updates. MXC needs build 26100.9278 (24H2),
+   26200.9278 (25H2), 26300.9550, 28000.2804 (26H1) or later.
+2. Download `mxc-release-binaries.zip` from the
+   [MXC releases](https://github.com/microsoft/mxc/releases), or take the `bin`
+   folder of the npm package `@microsoft/mxc-sdk`.
+3. Set the environment variable `MXC_BIN_DIR` to the full path of the folder that
+   holds `x64` and `arm64`. MCPProxy does not look in `PATH`. Choose a folder that
+   only you and programs you trust can change.
+4. Set the mode, and give the server a `working_dir` if it must change your files:
+
+```json
+{
+  "mcpServers": [
+    { "name": "files", "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\work\\project"],
+      "working_dir": "C:\\work\\project",
+      "isolation": { "mode": "mxc" } }
+  ]
+}
+```
+
+A server that is already running keeps its isolation until it starts again. After a
+change to the global `docker_isolation.mode`, or to where MCPProxy keeps its own
+files, restart your servers. An automatic reconnect also uses the new settings.
+
+**A server that MXC cannot protect does not start.** That includes a missing
+`wxc-exec.exe` and an older Windows. Its `last_error` says what to do. MCPProxy
+never falls back to running it unconfined.
+
+### What a server can do
+
+| | `mxc` on Windows | `sandbox` on Linux |
+|---|---|---|
+| Write | `working_dir`, a folder of its own, and a temporary folder that MXC makes for each start | `working_dir`, the temp folder and the shared package caches |
+| Read | Everything you can read, **except** [MCPProxy's own files](#what-stays-hidden) | Everything you can read |
+| Admin socket or pipe | Blocked | Reachable while `enable_socket` is on |
+| Internet | Yes. `network_mode: none` [turns it off](#what-does-not-work) | Yes |
+| Other devices on your local network | [Do not rely on it](#what-does-not-work), in either direction | Yes |
+| Programs on this PC over `localhost` | No (`network_mode: host` allows it) | Yes |
+
+- **Own folder.** Each server has one in `%LOCALAPPDATA%\mcpproxy\mxc`, and a second
+  MCPProxy with its own data directory uses other ones. It is the current folder when
+  there is no `working_dir`. MCPProxy does not delete it when you remove the server.
+  Delete it yourself before you give the same name to another server.
+- **`npx` and `uvx`** work. Their downloads go to the server's own folder, not to
+  your shared caches, because you also run what is in those outside the sandbox.
+  So the first start downloads again. A variable in the server's `env`, such as
+  `npm_config_cache`, wins over this.
+- **Arguments** reach a program unchanged, so `%NAME%` stays as it is. Use
+  `${env:NAME}` in the config instead. Only `.cmd` and `.bat` files, such as `npx`,
+  start through `cmd.exe`, as without MXC. It expands `%NAME%`, can change quotes, and
+  allows 8,191 characters. To avoid that, start `node` with the path of the script.
+- **`network_mode`** takes `bridge` (the default), `host` or `none`. Any other
+  value is refused. The other container settings, such as `memory_limit`, `image`
+  and `extra_args`, have no effect.
+- **HTTP and SSE servers with a `command`** need `network_mode: host`, because
+  MCPProxy connects to them over a local port. They can then reach other programs
+  on this PC too. If the global mode changes to or from `mxc` while you sign in to such
+  a server, MCPProxy starts it again after the sign-in. If the server itself handles the
+  sign-in, you may have to sign in once more.
+
+### What stays hidden
+
+- The data directory, and the default one (`~/.mcpproxy`) if you use another.
+- The folder of the config file. If that file is a link, also the folder it leads to.
+- The logs, the folder of `audit_log.path`, and `tls.certs_dir`. After a change of
+  `logging.log_dir`, the old folder stays hidden until MCPProxy restarts, because
+  running loggers still write to it.
+- The files for the API key, the OAuth token key, `tls.key_file`, `policy_file` and
+  `security.tpa_bundle_path`.
+- The file behind each link that lies directly in one of these folders, such as a
+  `config.db` that you moved.
+
+If you run a second MCPProxy with its own data directory, this one does not know its
+folders and cannot hide them.
+
+### What does not work
+
+- **Other private files stay readable**, such as `~/.ssh` and your projects. With
+  internet access, a server can send them away. Use `docker` for servers that you
+  do not trust.
+- **The network rules have gaps in MXC itself:**
+  - MXC's documentation says that the default mode blocks private addresses. On a test
+    PC, one in another subnet was still reachable. So do not count on the default mode
+    to protect devices on your network, or to reach them.
+  - With `network_mode: none`, a server can still send data out through the Windows
+    `WebClient` service while that service runs
+    ([microsoft/mxc#1930](https://github.com/microsoft/mxc/issues/1930)).
+  - On some Windows builds, MCPProxy cannot connect to an HTTP or SSE server in MXC,
+    even with `network_mode: host`, and its start times out
+    ([microsoft/mxc#2055](https://github.com/microsoft/mxc/issues/2055)).
+- **`docker` commands** are refused. Set `isolation.mode: none` for them if the
+  global mode is `mxc`.
+- **A `working_dir`** is refused if it holds your home folder, `wxc-exec.exe` or
+  `mcpproxy.exe`, if it overlaps the hidden files above, if its path goes through a
+  link, or if it is on a network share.
+- **Programs on a network share** or a mapped network drive are refused as `command`,
+  and the search for the program skips such folders in `PATH`. MCPProxy searches outside
+  the sandbox, so it would contact the other machine even with `network_mode: none`.
+  Two cases remain: a link on a local drive that leads to a share, and network folders
+  in the `PATH` of Windows itself. MCPProxy checks that those exist when it sets up a
+  server, in every isolation mode.
+- **Security scans** of an `npx` or `uvx` server read your shared cache, its
+  `working_dir` or the published package, not the copy in the server's own folder. The
+  report says that the copy may differ.
+- **uv can fail the first time it has to download Python** itself. Install Python
+  first.
+- **The command and `env` together** are limited to about 24,000 characters.
+- **No memory or CPU limits.**
+- **Only MCP servers run in MXC.** Commands in `services` and the package
+  downloads of the security scanner do not.
+
 ## Platform support
 
 | Platform | `mode: sandbox` behavior |
@@ -154,6 +284,10 @@ The API says so too: where the sandbox cannot be enforced, a server with
 `isolation_effective.source: "sandbox-unavailable"` (its `mode` stays `sandbox`,
 because on Linux the wrapper still applies its rlimits). The read surface never
 claims confinement the spawn path will not deliver.
+
+On Windows, `mode: mxc` is enforced or the server does not start. `isolated` is
+`true` only while that server runs in MXC. Otherwise it is `false` and the source is
+`mxc-not-running`, also for a server that has run since before you changed the mode.
 
 See also: [Docker Isolation](/features/docker-isolation) for the Docker mode, and
 the [non-Docker sandbox spike](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/main/docs/development/sandbox-spike-mcp-34.md) for the

@@ -2076,6 +2076,9 @@ func printScanContextSection(report map[string]interface{}) {
 	if path := getMapString(ctx, "source_path"); path != "" {
 		fmt.Printf("  Path:             %s\n", path)
 	}
+	if differs, _ := ctx["source_may_differ"].(bool); differs {
+		fmt.Println("  Note:             the server runs its own copy of this package, which may differ from the scanned one")
+	}
 	if proto := getMapString(ctx, "server_protocol"); proto != "" {
 		fmt.Printf("  Protocol:         %s\n", proto)
 	}

@@ -739,13 +739,14 @@ components:
           description: Memory limit for containers
           type: string
         mode:
-          description: 'Isolation mode: "docker" | "sandbox" | "none" (MCP-34.2).
+          description: 'Isolation mode: "docker" | "sandbox" | "mxc" | "none" (MCP-34.2).
             Unset per-server inherits the global mode; unset globally falls back to
             the legacy "enabled" flag (true ⇒ docker, false ⇒ none)'
           type: string
           x-enum-varnames:
           - IsolationModeDocker
           - IsolationModeSandbox
+          - IsolationModeMXC
           - IsolationModeNone
         network_mode:
           description: 'Docker network mode (default: bridge)'
@@ -872,13 +873,14 @@ components:
           type: string
       type: object
     config.IsolationMode:
-      description: 'Isolation mode: "docker" | "sandbox" | "none" (MCP-34.2). Unset
-        per-server inherits the global mode; unset globally falls back to the legacy
-        "enabled" flag (true ⇒ docker, false ⇒ none)'
+      description: 'Isolation mode: "docker" | "sandbox" | "mxc" | "none" (MCP-34.2).
+        Unset per-server inherits the global mode; unset globally falls back to the
+        legacy "enabled" flag (true ⇒ docker, false ⇒ none)'
       type: string
       x-enum-varnames:
       - IsolationModeDocker
       - IsolationModeSandbox
+      - IsolationModeMXC
       - IsolationModeNone
     config.LogConfig:
       description: Logging configuration
@@ -3156,7 +3158,7 @@ components:
         mode_override:
           description: |-
             ModeOverride is the RAW per-server `isolation.mode` override
-            ("docker" | "sandbox" | "none"). Absent means "inherit".
+            ("docker" | "sandbox" | "mxc" | "none"). Absent means "inherit".
           type: string
         network_mode:
           type: string
@@ -3204,18 +3206,21 @@ components:
             Isolated reports whether the process is actually CONFINED. It is NOT
             simply Mode != "none": "sandbox" on a host that cannot enforce Landlock
             (any non-Linux OS, or a kernel without the LSM) runs the server
-            unconfined, and Source then says "sandbox-unavailable" (GH #1142).
+            unconfined, and Source then says "sandbox-unavailable" (GH #1142). For
+            "mxc" it is true only while the server runs in MXC, and Source says
+            "mxc-not-running" otherwise.
           type: boolean
         mode:
           description: |-
-            Mode is the effective isolation mode: "docker" | "sandbox" | "none" —
+            Mode is the effective isolation mode: "docker" | "sandbox" | "mxc" | "none" —
             exactly what the spawn path branches on.
           type: string
         source:
           description: |-
             Source names the deciding rule: "global", "server-mode",
             "server-opt-out", "server-opt-in-ignored", "not-stdio",
-            "already-docker", "sandbox-unavailable" or "unsupported-mode".
+            "already-docker", "sandbox-unavailable", "mxc-not-running" or
+            "unsupported-mode".
             Treat an unrecognized value as "global".
           type: string
       type: object
@@ -6153,7 +6158,7 @@ components:
           type: string
         mode_override:
           description: |-
-            ModeOverride sets `isolation.mode` ("docker" | "sandbox" | "none").
+            ModeOverride sets `isolation.mode` ("docker" | "sandbox" | "mxc" | "none").
             nil leaves the persisted value alone; an empty string clears it. An
             unrecognized value is rejected with a 400 rather than persisted.
           type: string

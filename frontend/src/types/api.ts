@@ -251,12 +251,13 @@ export interface ServerIsolationConfig {
 // rule that produced it, so the UI can explain "inherits global: docker"
 // instead of rendering an ambiguous toggle. Read-only; never sent on PATCH.
 export interface ServerIsolationEffective {
-  mode: string // 'docker' | 'sandbox' | 'none' — what the spawn path branches on
+  mode: string // 'docker' | 'sandbox' | 'mxc' | 'none' — what the spawn path branches on
   isolated: boolean // actually CONFINED; not simply mode !== 'none' (see 'sandbox-unavailable')
   global_mode?: string
   inherited: boolean
   // 'global' | 'server-mode' | 'server-opt-out' | 'server-opt-in-ignored' |
-  // 'not-stdio' | 'already-docker' | 'sandbox-unavailable' | 'unsupported-mode'.
+  // 'not-stdio' | 'already-docker' | 'sandbox-unavailable' | 'mxc-not-running' |
+  // 'unsupported-mode'.
   // Treat unknown values as 'global'.
   source?: string
 }
