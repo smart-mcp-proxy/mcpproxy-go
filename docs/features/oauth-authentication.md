@@ -244,9 +244,18 @@ refresh is postponed rather than reported as a change.
 The check runs each time the stored sign-in is used, for a request or for a
 refresh. A connection keeps the metadata it started with, so a change is
 noticed at the next connect. An access token that is still valid keeps working
-while the metadata is unavailable. A configured `oauth.client_secret` is still
-sent when you sign in to the new server; that follows in a later change
-([#2044](https://github.com/smart-mcp-proxy/mcpproxy-go/issues/2044)).
+while the metadata is unavailable.
+
+A client secret you configured (`oauth.client_secret`, or a credential in
+`oauth.extra_params`) belongs to the authorization server it was first used
+with. MCPProxy remembers that server apart from the sign-in, as a fingerprint of
+the secret, so logging out does not reset it. A sign-in or refresh that would
+send the secret to another server is refused before the browser opens. This also
+applies when you edit `url` or `oauth.auth_server_metadata_url` yourself so that
+another server is found. Configure a new secret, or, if the same secret is right
+for the new server, remove the server from MCPProxy and add it again. Changing
+only `client_id` or the scopes does not reset it, and renaming the server keeps
+it.
 
 #### Whose metadata it is (metadata `issuer`)
 

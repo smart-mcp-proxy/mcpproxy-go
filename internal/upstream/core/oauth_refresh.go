@@ -122,7 +122,7 @@ func (c *Client) oauthRefreshOnce(handler *transport.OAuthHandler) oauth.Refresh
 			} else if metadata == nil || metadata.TokenEndpoint == "" {
 				return nil, oauth.MarkRefreshNotSent(fmt.Errorf("token endpoint not found in server metadata for %s", c.config.Name))
 			}
-			if err := c.ensureIssuerBound(source, handler, metadata, rec); err != nil {
+			if err := c.ensureIssuerBound(source, handler, metadata, rec, true); err != nil {
 				return nil, err
 			}
 			// mcp-go >= v1.3 refreshes only with issuer provenance. The row
@@ -162,7 +162,7 @@ func (c *Client) refreshWithStoredCredentials(ctx context.Context, source *issue
 		return nil, oauth.MarkRefreshNotSent(fmt.Errorf("token endpoint not found in server metadata for %s", c.config.Name))
 	}
 
-	if err := c.ensureIssuerBound(source, handler, metadata, rec); err != nil {
+	if err := c.ensureIssuerBound(source, handler, metadata, rec, false); err != nil {
 		return nil, err
 	}
 
@@ -310,7 +310,8 @@ type issuerSource struct {
 // ensureIssuerBound allows a refresh of rec to be sent to metadata's server, or
 // says why not (Spec 135 FR-009, FR-011). Call it after the metadata is
 // loaded and right before the request. *rec may become the newly bound row.
-func (c *Client) ensureIssuerBound(source *issuerSource, handler *transport.OAuthHandler, metadata *transport.AuthServerMetadata, rec *storage.OAuthTokenRecord) error {
+// withSecrets: the request also carries the configured client secrets (FR-012).
+func (c *Client) ensureIssuerBound(source *issuerSource, handler *transport.OAuthHandler, metadata *transport.AuthServerMetadata, rec *storage.OAuthTokenRecord, withSecrets bool) error {
 	if c.storage == nil {
 		return nil
 	}
@@ -328,9 +329,39 @@ func (c *Client) ensureIssuerBound(source *issuerSource, handler *transport.OAut
 		// A handler this package did not build: its metadata is all there is.
 		check.Current = storage.OAuthIssuerBinding{Issuer: metadata.Issuer, Target: metadata.Issuer, Source: string(oauth.IssuerSourceDiscovered)}
 	}
-	err := oauth.EnsureBound(c.storage, oauth.GenerateServerKey(c.config.Name, c.config.URL), c.config.Name, c.CredentialBinding(), rec, check)
+	// The secrets are looked at first, so that a refusal binds nothing, and
+	// recorded last, when the row does not stand in the way.
+	var err error
+	if withSecrets {
+		err = c.ensureSecretsBound(check, false)
+	}
+	if err == nil {
+		err = oauth.EnsureBound(c.storage, oauth.GenerateServerKey(c.config.Name, c.config.URL), c.config.Name, c.CredentialBinding(), rec, check)
+	}
+	if err == nil && withSecrets {
+		err = c.ensureSecretsBound(check, true)
+	}
 	c.noteSignInRefused(err)
 	return err
+}
+
+// ensureSecretsBound is oauth.EnsureSecretsBound for this server.
+func (c *Client) ensureSecretsBound(check oauth.IssuerCheck, record bool) error {
+	if c.storage == nil {
+		return nil
+	}
+	return oauth.EnsureSecretsBound(c.storage, oauth.GenerateServerKey(c.config.Name, c.config.URL), c.config.Name, c.CredentialBinding(), check, record)
+}
+
+// secretsRefused returns why the configured client secrets cannot be used with
+// the authorization server of snap, nil when nothing is known against it.
+func (c *Client) secretsRefused(snap *oauth.Snapshot) error {
+	if snap == nil {
+		return nil
+	}
+	check := c.issuerCheck()
+	check.Current, check.Provisional = snap.Binding(), snap.Provisional()
+	return c.ensureSecretsBound(check, false)
 }
 
 // checkAccessToken decides whether the connection built from source may attach
@@ -352,8 +383,8 @@ func (c *Client) checkAccessToken(source *issuerSource, rec *storage.OAuthTokenR
 // issuerCheck is the part of the check that comes from the configuration.
 func (c *Client) issuerCheck() oauth.IssuerCheck {
 	return oauth.IssuerCheck{
-		Skip:             c.config.OAuth != nil && c.config.OAuth.SkipIssuerValidation != nil && *c.config.OAuth.SkipIssuerValidation,
-		ConfiguredSecret: c.staticClientSecret() != "" || len(c.extraParamCredentials()) > 0,
+		Skip:    c.config.OAuth != nil && c.config.OAuth.SkipIssuerValidation != nil && *c.config.OAuth.SkipIssuerValidation,
+		Secrets: oauth.ConfiguredClientSecrets(c.config.OAuth),
 	}
 }
 

@@ -65,7 +65,7 @@ func TestRename_MovesTrustStateAndPurgesTheRest(t *testing.T) {
 		purgetest.ToolApprovals, purgetest.SkillApprovals, purgetest.SkillFiles, purgetest.SkillsAnnounced,
 		purgetest.OAuthTokens, purgetest.Baselines, purgetest.ScanReports, purgetest.ScanJobs,
 		purgetest.ScanJobIndex, purgetest.ToolHash, purgetest.ToolBaseline, purgetest.Upstream,
-		purgetest.Instructions,
+		purgetest.Instructions, purgetest.OAuthSecrets,
 	} {
 		assert.Equal(t, 1, moved[bucket], "%s must move to the new name", bucket)
 	}

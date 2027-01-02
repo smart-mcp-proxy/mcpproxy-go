@@ -54,11 +54,13 @@ func (o *OAuthTokenRecord) ClearIssuerBinding() {
 // the record is still unbound and at observedRev, the revision the caller
 // read, in one transaction. It reports whether it bound; on false the caller
 // must reload the record and check it against its own issuer, never use the
-// credentials it read. A bound record has a new revision.
+// credentials it read. A bound record has a new revision. staticSecrets are the
+// configured client secrets in use with the record: those with no authorization
+// server yet get issuer in the same write.
 //
 // A record over the seal limit (tokenseal.ErrPlaintextTooLarge, FR-011a) or
 // one the key cannot open stays as it is, and the error is returned.
-func (b *BoltDB) BindOAuthIssuer(serverKey, server string, binding commitview.CredentialBinding, observedRev uint64, issuer OAuthIssuerBinding) (bool, error) {
+func (b *BoltDB) BindOAuthIssuer(serverKey, server string, binding commitview.CredentialBinding, observedRev uint64, issuer OAuthIssuerBinding, staticSecrets ...string) (bool, error) {
 	if !issuer.complete() {
 		return false, ErrOAuthIssuerBindingPartial
 	}
@@ -74,6 +76,9 @@ func (b *BoltDB) BindOAuthIssuer(serverKey, server string, binding commitview.Cr
 		}
 		rec.Issuer, rec.DiscoveryTarget, rec.IssuerSource = issuer.Issuer, issuer.Target, issuer.Source
 		rec.MixUpProtected = false // no login under this binding checked a callback
+		if _, err := bindStaticSecretsTx(tx, b.oauthKey, serverKey, server, binding, staticSecrets, issuer); err != nil {
+			return err
+		}
 		bound = true
 		return putOAuthRecord(tx.Bucket([]byte(OAuthTokenBucket)), b.oauthKey, serverKey, rec)
 	})

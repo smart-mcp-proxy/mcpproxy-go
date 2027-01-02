@@ -16,6 +16,7 @@ import (
 
 	"go.etcd.io/bbolt"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
@@ -34,6 +35,7 @@ const (
 	SkillsAnnounced = "skills_announced"
 	OAuthTokens     = "oauth_tokens"
 	OAuthCompletion = "oauth_completion"
+	OAuthSecrets    = "oauth_static_client_bindings"
 	Baselines       = "integrity_baselines"
 	ScanReports     = "security_reports"
 	ScanJobs        = "security_scan_jobs"
@@ -91,6 +93,9 @@ func Seed(t *testing.T, mgr *storage.Manager, name string) {
 		RefreshToken: "rt-" + name, TokenType: "Bearer", ClientID: "cid-" + name,
 		ClientSecret: "secret-" + name, Created: now, Updated: now,
 	}), "oauth token")
+	_, err := db.BindOAuthStaticSecrets(OAuthKey(name), name, commitview.CredentialBinding{}, []string{"static-" + name},
+		storage.OAuthIssuerBinding{Issuer: "https://as.example", Target: "https://as.example", Source: "discovered"})
+	must(err, "oauth static client binding")
 	must(db.SaveOAuthCompletionEvent(&storage.OAuthCompletionEvent{ServerName: name, CompletedAt: now}), "oauth completion")
 	must(mgr.SaveIntegrityBaseline(&scanner.IntegrityBaseline{ServerName: name, ApprovedAt: now, ApprovedBy: "seed"}), "baseline")
 	jobID := fmt.Sprintf("scan-%s-%d", name, now.UnixNano())
@@ -207,6 +212,11 @@ func Counts(t *testing.T, mgr *storage.Manager, name string) map[string]int {
 				out[OAuthTokens]++
 			}
 		})
+		each(storage.OAuthStaticClientBindingsBucket, func(k, _ []byte) {
+			if bytes.HasPrefix(k, prefix) {
+				out[OAuthSecrets]++
+			}
+		})
 		each(storage.OAuthCompletionBucket, func(_, v []byte) {
 			var ev storage.OAuthCompletionEvent
 			if json.Unmarshal(v, &ev) == nil && ev.ServerName == name {
@@ -270,7 +280,7 @@ func AssertPurged(t *testing.T, mgr *storage.Manager, name, path string) {
 func AssertSeeded(t *testing.T, mgr *storage.Manager, name string) {
 	t.Helper()
 	c := Counts(t, mgr, name)
-	for _, bucket := range []string{Identities, ToolCalls, ToolApprovals, PromptApprovals, SkillApprovals, SkillFiles, OAuthTokens,
+	for _, bucket := range []string{Identities, ToolCalls, ToolApprovals, PromptApprovals, SkillApprovals, SkillFiles, OAuthTokens, OAuthSecrets,
 		OAuthCompletion, Baselines, ScanReports, ScanJobs, ScanJobIndex, ToolHash, ToolBaseline, Instructions} {
 		if c[bucket] == 0 {
 			t.Fatalf("fixture: %s has no key of %q", bucket, name)

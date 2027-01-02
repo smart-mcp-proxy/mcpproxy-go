@@ -60,7 +60,8 @@ func (r PurgeReport) Total() int {
 // transaction. Every key match is exact for the bucket's key format:
 //
 //   - upstreams, integrity_baselines: key == name
-//   - tool_approvals, prompt_approvals, toolhash: key prefix "name:" (server
+//   - tool_approvals, prompt_approvals, toolhash,
+//     oauth_static_client_bindings: key prefix "name:" (server
 //     names cannot contain ':', config validation; toolhash keys are
 //     "server:tool", T046)
 //   - oauth_tokens: key == name (legacy) or name + "_" + 16 lowercase hex
@@ -101,7 +102,7 @@ func purgeServerTx(tx *bbolt.Tx, name string) (PurgeReport, error) {
 	note(PurgeKeyToolCallBuckets, buckets)
 
 	prefix := []byte(name + ":")
-	for _, bucket := range []string{ToolApprovalBucket, PromptApprovalBucket, ToolHashBucket} {
+	for _, bucket := range []string{ToolApprovalBucket, PromptApprovalBucket, ToolHashBucket, OAuthStaticClientBindingsBucket} {
 		n, err := deleteKeysTx(tx, bucket, func(k, _ []byte) bool { return bytes.HasPrefix(k, prefix) })
 		if err != nil {
 			return rep, fmt.Errorf("%s: %w", bucket, err)
@@ -299,6 +300,7 @@ func (m *Manager) PurgeSetCounts(name string) (map[string]int, error) {
 		count(ToolApprovalBucket, hasPrefix)
 		count(PromptApprovalBucket, hasPrefix)
 		count(ToolHashBucket, hasPrefix)
+		count(OAuthStaticClientBindingsBucket, hasPrefix)
 		count(SkillApprovalBucket, func(k, v []byte) bool { return skillRecordBelongsTo(k, v, name) })
 		count(SkillsAnnouncedBucket, exact)
 		count(InstructionsBucket, exact)
