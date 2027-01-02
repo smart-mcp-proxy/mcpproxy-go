@@ -128,38 +128,77 @@ var runnerBinaries = map[string]bool{"npx": true, "uvx": true, "pipx": true}
 // the runner binary, e.g. ["npx","-y","@modelcontextprotocol/server-filesystem"]
 // -> "server-filesystem". Exported so the CLI and httpapi preview can reuse it
 // verbatim.
+//
+// A name is shown and saved unmasked, so a word that holds a credential is
+// never used for it.
 func SuggestNameFromCommand(parts []string) string {
-	if len(parts) == 0 {
+	// A quoted assignment such as "GITHUB_TOKEN=ghp_..." is the command. Name
+	// the server from the rest of the line instead.
+	skipped := false
+	for len(parts) > 0 && isSecretAssignment(parts[0]) {
+		parts = parts[1:]
+		skipped = true
+	}
+	if len(parts) == 0 || (skipped && strings.HasPrefix(parts[0], "-")) {
 		return "pasted-server"
 	}
-	// A quoted assignment such as "GITHUB_TOKEN=ghp_..." is the command, and
-	// using it as the name would put the secret in the preview and the saved
-	// server name. Name the server from the rest of the line instead.
-	if oauth.LiveRedaction.Leaf("command", parts[0]) != parts[0] {
-		return SuggestNameFromCommand(parts[1:])
-	}
-	base := parts[0]
-	if idx := strings.LastIndexByte(base, '/'); idx >= 0 && idx+1 < len(base) {
-		base = base[idx+1:]
-	}
+	base := lastPathElement(parts[0])
 
 	if runnerBinaries[base] {
 		for _, a := range parts[1:] {
 			if a == "" || strings.HasPrefix(a, "-") {
 				continue
 			}
-			pkg := a
-			if idx := strings.LastIndexByte(pkg, '/'); idx >= 0 && idx+1 < len(pkg) {
-				pkg = pkg[idx+1:]
+			// Only the first candidate counts: a later word may be the value
+			// of a flag such as --token.
+			if name := packageName(a); name != "" {
+				return name
 			}
-			if idx := strings.IndexByte(pkg, '@'); idx > 0 {
-				pkg = pkg[:idx]
-			}
-			if oauth.LiveRedaction.Leaf("command", pkg) != pkg {
-				continue
-			}
-			return pkg
+			return base
 		}
 	}
+	if redactorChanges(base) {
+		return "pasted-server"
+	}
 	return base
+}
+
+// packageName returns the bare name of a package argument, without its scope
+// and version, or "" when the argument holds a credential.
+func packageName(arg string) string {
+	// Cut a "==1.2.3" pin first, so that barcode==1.2.3 is not taken for an
+	// assignment.
+	if idx := strings.Index(arg, "=="); idx > 0 {
+		arg = arg[:idx]
+	}
+	if isSecretAssignment(arg) {
+		return ""
+	}
+	name := lastPathElement(arg)
+	if idx := strings.IndexByte(name, '@'); idx > 0 {
+		name = name[:idx]
+	}
+	if redactorChanges(name) {
+		return ""
+	}
+	return name
+}
+
+// isSecretAssignment reports whether word is a NAME=value whose value the
+// redactor masks. It looks at the whole word, before any part is cut off.
+func isSecretAssignment(word string) bool {
+	return envAssignmentRegex.MatchString(word) && redactorChanges(word)
+}
+
+func redactorChanges(s string) bool {
+	return oauth.LiveRedaction.Leaf("command", s) != s
+}
+
+// lastPathElement returns what follows the last slash, or s itself when
+// nothing does.
+func lastPathElement(s string) string {
+	if idx := strings.LastIndexByte(s, '/'); idx >= 0 && idx+1 < len(s) {
+		return s[idx+1:]
+	}
+	return s
 }

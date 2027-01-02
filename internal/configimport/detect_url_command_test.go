@@ -201,6 +201,34 @@ func TestSuggestNameFromCommand_SkipsCredentialShapedCommand(t *testing.T) {
 	}
 }
 
+// TestCommandParser_NameSkipsOnlyCredentials pins both sides of the rule: an
+// ordinary name is kept even when the redactor would change the word it came
+// from, and a rejected word never promotes a later one.
+func TestCommandParser_NameSkipsOnlyCredentials(t *testing.T) {
+	p := &CommandParser{}
+	for _, tc := range []struct{ line, want string }{
+		{`uvx mcp-barcode==1.2.3`, "mcp-barcode"},
+		{`uvx barcode==1.2.3`, "barcode"},
+		{`uvx mcp-server-qrcode==0.3.1`, "mcp-server-qrcode"},
+		{`/nix/store/abcdfghijklmnpqrsvwxyz0123456789-nodejs/bin/npx -y demo`, "demo"},
+		{`uvx mcp-barcode==1.2.3 --token orchid.7`, "mcp-barcode"},
+		{`npx 'TOKEN=/orchid.7'`, "npx"},
+		{`npx 'TOKEN=/orchid.7' --token orchid.8`, "npx"},
+		{`"TOKEN=/orchid.7" npx demo`, "demo"},
+		{`"TOKEN=/orchid.7"`, "pasted-server"},
+		{`"TOKEN=/orchid.7" --token orchid.8`, "pasted-server"},
+		{`"FOO=bar" --stdio`, "FOO=bar"},
+	} {
+		parsed, err := p.Parse([]byte(tc.line))
+		if err != nil {
+			t.Fatalf("Parse(%s) error = %v", tc.line, err)
+		}
+		if got := parsed[0].Name; got != tc.want {
+			t.Errorf("%s: name = %q, want %q", tc.line, got, tc.want)
+		}
+	}
+}
+
 // TestSuggestNameFromCommand_PrefersPackageForRunners pins that npx/uvx/pipx
 // runners suggest the package name, not the runner binary, as the server
 // name.

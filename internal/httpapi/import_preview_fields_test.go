@@ -268,6 +268,13 @@ func TestImportPreview_QuotedSecretCommandDoesNotLeakIntoName(t *testing.T) {
 	if bytesContains(rr.Body.Bytes(), secret) {
 		t.Fatalf("preview leaked the quoted command secret: %s", rr.Body.String())
 	}
+	var wrapped wrappedImportResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &wrapped); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(wrapped.Data.Imported) != 1 || wrapped.Data.Imported[0].Name != "demo" {
+		t.Fatalf("expected one server named demo, got %+v", wrapped.Data.Imported)
+	}
 }
 
 func TestImportPreview_RedactsCredentialShapedCommandFromSummary(t *testing.T) {
