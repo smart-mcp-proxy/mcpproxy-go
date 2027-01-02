@@ -575,7 +575,7 @@ func (c *Client) tryOAuthAuth(ctx context.Context) (oauthErr error) {
 			}
 
 			// CRITICAL FIX: If we have a valid persisted token, skip browser flow
-			if skipBrowserFlow {
+			if skipBrowserFlow && c.issuerChanged.Load() == nil {
 				c.logger.Info("🔄 OAuth authorization error during MCP init but valid token exists - skipping browser flow",
 					zap.String("server", c.config.Name),
 					zap.String("tip", "Token should be used on next connection attempt"))
@@ -923,7 +923,9 @@ func (c *Client) trySSEOAuthAuth(ctx context.Context) (oauthErr error) {
 			// CRITICAL FIX: If we have a valid persisted token (e.g., from CLI OAuth),
 			// skip browser flow and return retriable error. The token exists but
 			// the mcp-go client needs to pick it up on retry.
-			if skipBrowserFlow {
+			// The stored token is not for this server any more (Spec 135): a
+			// retry would be refused again, without the reason.
+			if skipBrowserFlow && c.issuerChanged.Load() == nil {
 				c.logger.Info("🔄 SSE OAuth authorization error but valid token exists - skipping browser flow",
 					zap.String("server", c.config.Name),
 					zap.String("tip", "Token should be used on next connection attempt"))
@@ -1830,11 +1832,8 @@ func (c *Client) armIssuerCheck(ctx context.Context, h *uptransport.OAuthHandler
 	}
 	// The stored registration was loaded while the metadata was unavailable,
 	// and belongs to another server. The next sign-in leaves it out.
-	if id := h.GetClientID(); id != "" && !c.isStaticOAuthClient() && c.storage != nil {
-		rec, recErr := c.storage.GetOAuthTokenBound(oauth.GenerateServerKey(c.config.Name, c.config.URL), c.CredentialBinding())
-		if recErr == nil && rec.ClientID == id && oauth.BoundElsewhere(rec, binding) {
-			return oauth.IssuerExpectation{}, nil, c.signInAgainFlowError("", fmt.Sprintf("Server '%s' now uses a different authorization server than the stored OAuth client registration", c.config.Name))
-		}
+	if oauth.ConfigRegistrationElsewhere(oauthConfig, binding) {
+		return oauth.IssuerExpectation{}, nil, c.signInAgainFlowError("", fmt.Sprintf("Server '%s' now uses a different authorization server than the stored OAuth client registration", c.config.Name))
 	}
 	exp := oauth.IssuerExpectation{
 		Expected: oauth.ExpectedIssuerFromMetadata(source, meta.Issuer, meta.AuthorizationResponseIssParameterSupported,

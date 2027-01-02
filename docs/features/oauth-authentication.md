@@ -240,8 +240,8 @@ ignores a different issuer at the same address, but nothing else. If a metadata
 address is failing and the authorization server cannot be confirmed, the
 refresh is postponed rather than reported as a change.
 
-The check runs when a token is refreshed. An access token that is not due for
-a refresh is still used, and a configured `oauth.client_secret` is still sent
+The check runs before a refresh is sent. An access token that is still valid
+and not being refreshed is still used, and a configured `oauth.client_secret` is still sent
 when you sign in to the new server; both follow in a later change
 ([#2044](https://github.com/smart-mcp-proxy/mcpproxy-go/issues/2044)).
 

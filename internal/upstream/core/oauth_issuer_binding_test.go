@@ -209,34 +209,93 @@ func TestSwap_SignInAgainRegistersAndReplaces(t *testing.T) {
 // registration was loaded before it was known to belong to another server. The
 // sign-in stops before its URL or the client secret goes anywhere.
 func TestArmIssuerCheck_RefusesAForeignRegistration(t *testing.T) {
-	r := newIssuerRig(t, false, "", elsewhere)
-	cfg, _, err := oauth.CreateOAuthConfigWithEnv(oauth.Env{}, r.c.config, r.db, zap.NewNop())
-	require.NoError(t, err)
-	cfg.ClientID, cfg.ClientSecret = "dcr-client", "secret-a"
-	hc, err := transport.CreateHTTPClient(r.c.httpTransportConfig(r.c.config, cfg))
-	require.NoError(t, err)
-	_, _, err = r.c.armIssuerCheck(context.Background(), extractOAuthHandler(hc), cfg, nil, "st")
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "secret-a")
+	for _, foreign := range []bool{true, false} {
+		r := newIssuerRig(t, false, "", elsewhere)
+		bound := elsewhere
+		if !foreign {
+			bound = r.here()
+		}
+		rebind := func(b storage.OAuthIssuerBinding) {
+			require.NoError(t, r.db.UpdateOAuthToken(r.key, func(rec *storage.OAuthTokenRecord) error {
+				rec.ClientSecret = "secret-a"
+				rec.Issuer, rec.DiscoveryTarget, rec.IssuerSource = b.Issuer, b.Target, b.Source
+				return nil
+			}))
+		}
+		rebind(bound)
+		r.as.metadataDown.Store(true)
+		oauth.InvalidateDiscovery(r.c.config.URL)
+		cfg, _, err := oauth.CreateOAuthConfigWithEnv(oauth.Env{}, r.c.config, r.db, zap.NewNop())
+		require.NoError(t, err)
+		require.Equal(t, "dcr-client", cfg.ClientID, "nothing is known against it yet")
+		// A concurrent sign-in replaces the row; the handler keeps what it read.
+		rebind(r.here())
+		r.as.metadataDown.Store(false)
+		oauth.InvalidateDiscovery(r.c.config.URL)
+		hc, err := transport.CreateHTTPClient(r.c.httpTransportConfig(r.c.config, cfg))
+		require.NoError(t, err)
+		exp, _, err := r.c.armIssuerCheck(context.Background(), extractOAuthHandler(hc), cfg, nil, "st")
+		if foreign {
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "secret-a")
+			continue
+		}
+		require.NoError(t, err)
+		assert.Equal(t, r.here(), exp.Binding)
+	}
+}
 
-	require.NoError(t, r.db.UpdateOAuthToken(r.key, func(rec *storage.OAuthTokenRecord) error {
-		b := r.here()
-		rec.Issuer, rec.DiscoveryTarget, rec.IssuerSource = b.Issuer, b.Target, b.Source
-		return nil
-	}))
-	exp, _, err := r.c.armIssuerCheck(context.Background(), extractOAuthHandler(hc), cfg, nil, "st")
+// Both servers may assign the same client id, so the id alone does not say
+// whose row it is.
+func TestPersistDCR_SameIDOfAnotherServer_RowKept(t *testing.T) {
+	r := newIssuerRig(t, false, "", elsewhere)
+	_, err := r.c.persistDCRRegistration(context.Background(), "dcr-client", "secret-b", r.here())
 	require.NoError(t, err)
-	assert.Equal(t, r.here(), exp.Binding)
+	assert.Empty(t, r.record(t).ClientSecret)
+	_, err = r.c.persistDCRRegistration(context.Background(), "dcr-client", "secret-a", elsewhere)
+	require.NoError(t, err)
+	assert.Equal(t, "secret-a", r.record(t).ClientSecret)
+}
+
+// A reconnect during a refresh does not change which metadata the refresh is
+// checked against.
+func TestRefresh_ReconnectKeepsItsOwnSnapshot(t *testing.T) {
+	r := newIssuerRig(t, false, "", storage.OAuthIssuerBinding{})
+	refresh := r.c.oauthRefreshFunc(r.c.GetOAuthHandler())
+	r.c.issuerSource.Store(&issuerSource{})
+	_, err := refresh(context.Background(), r.record(t))
+	require.NoError(t, err)
+	got, err := r.record(t).IssuerBinding()
+	require.NoError(t, err)
+	assert.Equal(t, r.here(), got)
+
+	sent := r.as.tokenRequests.Load()
+	_, err = r.c.oauthRefreshFunc(r.c.GetOAuthHandler())(context.Background(), r.record(t))
+	require.Error(t, err, "a handler whose snapshot is gone sends nothing")
+	assert.True(t, oauth.RefreshWasNotSent(err))
+	assert.Equal(t, sent, r.as.tokenRequests.Load())
 }
 
 // mcp-go replaces the refresh error with its own "authorization required", so
 // the connect attempt has to bring the reason back.
 func TestSwap_ConnectReportsTheChange(t *testing.T) {
-	f := newStaleDCRFixtureWithOptions(t, oauthserver.Options{}, "swap-connect")
+	for _, protocol := range []string{"http", "sse"} {
+		for name, left := range map[string]time.Duration{"expired": -time.Hour, "still valid": 6 * time.Second} {
+			t.Run(protocol+"/"+name, func(t *testing.T) { connectReportsTheChange(t, protocol, left) })
+		}
+	}
+}
+
+func connectReportsTheChange(t *testing.T, protocol string, left time.Duration) {
+	f := newStaleDCRFixtureWithOptions(t, oauthserver.Options{}, "swap-connect-"+protocol)
 	require.NoError(t, f.db.SaveOAuthToken(&storage.OAuthTokenRecord{ServerName: f.key, DisplayName: f.name,
-		AccessToken: "at-a", RefreshToken: "rt-a", ClientID: "client-a", CallbackPort: freePort(t), ExpiresAt: time.Now().Add(-time.Hour),
+		AccessToken: "at-a", RefreshToken: "rt-a", ClientID: "client-a", CallbackPort: freePort(t), ExpiresAt: time.Now().Add(left),
 		Issuer: elsewhere.Issuer, DiscoveryTarget: elsewhere.Target, IssuerSource: elsewhere.Source}))
 	c := f.client(t, &config.OAuthConfig{Scopes: []string{"read"}})
+	c.config.Protocol = protocol
+	if left > 0 {
+		time.Sleep(left/2 + 200*time.Millisecond) // a short token is due for a refresh at half its life
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	err := c.Connect(ctx)

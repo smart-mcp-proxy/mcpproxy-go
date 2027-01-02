@@ -79,6 +79,17 @@ func BoundElsewhere(rec *storage.OAuthTokenRecord, cur storage.OAuthIssuerBindin
 	return err != nil || (!stored.IsZero() && !BindingEqual(stored, cur))
 }
 
+// ConfigRegistrationElsewhere reports whether the client registration cfg was
+// built with was stored for another authorization server than cur. That is
+// known only now when the metadata was unavailable at the time.
+func ConfigRegistrationElsewhere(cfg *client.OAuthConfig, cur storage.OAuthIssuerBinding) bool {
+	if cfg == nil || cfg.HTTPClient == nil {
+		return false
+	}
+	w, ok := cfg.HTTPClient.Transport.(*OAuthTransportWrapper)
+	return ok && BoundElsewhere(w.registration, cur)
+}
+
 // IssuerChangedError refuses to send a credential to an authorization server
 // it was not issued by (MCPX_OAUTH_ISSUER_CHANGED). It shows issuers as
 // origins only.

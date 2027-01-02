@@ -108,8 +108,8 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 > (6) `CredentialsIssuer` is not set: the library compares the issuer only and
 > knows neither the target nor the overrides, so the row is checked first and
 > the library gets the issuer of the checked metadata. Still open in T026/T027:
-> binding and refusal when `GetToken` serves an access token that is not due for
-> a refresh, the in-memory store, freshness (FR-009b), and the binding
+> binding and refusal when `GetToken` serves an access token without sending a
+> refresh (not due, or an earlier terminal failure is remembered), the in-memory store, freshness (FR-009b), and the binding
 > precondition in the refresh save. A configured secret is still sent at a
 > sign-in to the new server until T028.
 

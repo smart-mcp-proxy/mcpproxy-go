@@ -314,7 +314,11 @@ func TestRefreshCoordinator_IssuerChangeIsNotRemembered(t *testing.T) {
 		f.mu.Lock()
 		f.failErr = MarkRefreshNotSent(newIssuerChangedError(bindA, bindB, false))
 		f.mu.Unlock()
+		var told []RefreshOutcome
+		c.SetCompletionHook(func(o RefreshOutcome) { told = append(told, o) })
 		_, _, err := c.Do(context.Background(), f.req(trigger, "rt-0"))
+		require.Len(t, told, 1, "the refresh manager learns the reason")
+		assert.True(t, told[0].Class.IsTerminal())
 		var changed *IssuerChangedError
 		require.ErrorAs(t, err, &changed)
 		f.mu.Lock()

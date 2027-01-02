@@ -663,8 +663,15 @@ func (c *RefreshCoordinator) flight(ctx context.Context, req RefreshRequest, st 
 		return nil, 0, false, refreshErr
 	}
 	// Spec 135 plan D4: nothing was sent either. The next attempt checks
-	// again, so it works as soon as the server is the bound one.
+	// again, so it works as soon as the server is the bound one. The refresh
+	// manager is told, so that the server's health shows the reason.
 	if asIssuerChanged(refreshErr) != nil {
+		c.mu.Lock()
+		hook := c.hook
+		c.mu.Unlock()
+		if hook != nil {
+			hook(RefreshOutcome{ServerName: req.ServerName, Key: req.Key, Binding: req.Binding, Trigger: req.Trigger, Class: RefreshClassTerminalOther, Err: refreshErr, ExpiresAt: rec.ExpiresAt})
+		}
 		return nil, 0, false, refreshErr
 	}
 

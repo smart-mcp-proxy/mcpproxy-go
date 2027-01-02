@@ -95,13 +95,18 @@ func (c *Client) persistDCRRegistration(ctx context.Context, clientID, clientSec
 		callbackPort = callbackServer.Port
 		redirectURI = callbackServer.EffectiveRedirectURI()
 	}
-	if rec, err := c.storage.GetOAuthTokenBound(serverKey, c.CredentialBinding()); err == nil && oauth.BoundElsewhere(rec, issuer) {
-		return callbackPort, nil
-	}
 	oauth.BeforePersistHook(c.config.Name, c.CredentialBinding())
 	// A registration made while a logout cleared the stored one is not kept.
 	saved, err := c.storage.SaveOAuthClientIfBoundAnd(serverKey, c.config.Name, c.CredentialBinding(), storage.OAuthClientSaveIfUnsetOrSame, clientID, clientSecret, callbackPort, redirectURI,
-		func() error { return oauth.CheckNotSignedOut(ctx) })
+		func(stored *storage.OAuthTokenRecord) error {
+			if oauth.BoundElsewhere(stored, issuer) {
+				return errStoredClientElsewhere
+			}
+			return oauth.CheckNotSignedOut(ctx)
+		})
+	if errors.Is(err, errStoredClientElsewhere) {
+		return callbackPort, nil
+	}
 	if err != nil {
 		return callbackPort, err
 	}
@@ -110,6 +115,8 @@ func (c *Client) persistDCRRegistration(ctx context.Context, clientID, clientSec
 	}
 	return callbackPort, nil
 }
+
+var errStoredClientElsewhere = errors.New("the stored OAuth client registration belongs to another authorization server")
 
 // storedDCRClientCleared reports whether storage, read under this instance's
 // binding, holds no client registration for serverKey. A read error (an

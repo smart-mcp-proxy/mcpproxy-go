@@ -90,6 +90,8 @@ func (c *Client) oauthRefreshFunc(handler *transport.OAuthHandler) oauth.Refresh
 }
 
 func (c *Client) oauthRefreshOnce(handler *transport.OAuthHandler) oauth.RefreshFunc {
+	// Taken now: a reconnect may replace it while the refresh is running.
+	source := c.issuerSource.Load()
 	return func(ctx context.Context, rec *storage.OAuthTokenRecord) (*client.Token, error) {
 		// Spec 116 PR4: live-QA park point (quickstart L4, -tags qa_hooks
 		// only), then the early exit of a retired instance. The token
@@ -121,7 +123,7 @@ func (c *Client) oauthRefreshOnce(handler *transport.OAuthHandler) oauth.Refresh
 			} else if metadata == nil || metadata.TokenEndpoint == "" {
 				return nil, oauth.MarkRefreshNotSent(fmt.Errorf("token endpoint not found in server metadata for %s", c.config.Name))
 			}
-			if err := c.ensureIssuerBound(handler, metadata, rec); err != nil {
+			if err := c.ensureIssuerBound(source, handler, metadata, rec); err != nil {
 				return nil, err
 			}
 			// mcp-go >= v1.3 refreshes only with issuer provenance. The row
@@ -135,7 +137,7 @@ func (c *Client) oauthRefreshOnce(handler *transport.OAuthHandler) oauth.Refresh
 			// in the error text; scrub it before it reaches logs/events.
 			return tok, oauth.ScrubRefreshError(markIfRefused(err), c.sentClientSecrets(handler, rec.RefreshToken, rec.ClientSecret)...)
 		case rec.ClientID != "" && c.storage != nil:
-			return c.refreshWithStoredCredentials(ctx, handler, rec)
+			return c.refreshWithStoredCredentials(ctx, source, handler, rec)
 		default:
 			return nil, oauth.ErrNoClientCredentials
 		}
@@ -146,7 +148,7 @@ func (c *Client) oauthRefreshOnce(handler *transport.OAuthHandler) oauth.Refresh
 // record and persists the result through one read-modify-write transaction
 // that only applies while the stored grant is still the flight's generation
 // (FR-006, FR-006a). It never writes back a record read before the network call.
-func (c *Client) refreshWithStoredCredentials(ctx context.Context, handler *transport.OAuthHandler, rec *storage.OAuthTokenRecord) (*client.Token, error) {
+func (c *Client) refreshWithStoredCredentials(ctx context.Context, source *issuerSource, handler *transport.OAuthHandler, rec *storage.OAuthTokenRecord) (*client.Token, error) {
 	c.logger.Info("Using stored DCR credentials for token refresh",
 		zap.String("server", c.config.Name),
 		zap.String("client_id", rec.ClientID[:min(8, len(rec.ClientID))]+"..."))
@@ -161,7 +163,7 @@ func (c *Client) refreshWithStoredCredentials(ctx context.Context, handler *tran
 		return nil, oauth.MarkRefreshNotSent(fmt.Errorf("token endpoint not found in server metadata for %s", c.config.Name))
 	}
 
-	if err := c.ensureIssuerBound(handler, metadata, rec); err != nil {
+	if err := c.ensureIssuerBound(source, handler, metadata, rec); err != nil {
 		return nil, err
 	}
 
@@ -307,7 +309,7 @@ type issuerSource struct {
 // ensureIssuerBound allows a refresh of rec to be sent to metadata's server, or
 // says why not (Spec 135 FR-009, FR-011). Call it after the metadata is
 // loaded and right before the request. *rec may become the newly bound row.
-func (c *Client) ensureIssuerBound(handler *transport.OAuthHandler, metadata *transport.AuthServerMetadata, rec *storage.OAuthTokenRecord) error {
+func (c *Client) ensureIssuerBound(source *issuerSource, handler *transport.OAuthHandler, metadata *transport.AuthServerMetadata, rec *storage.OAuthTokenRecord) error {
 	if c.storage == nil {
 		return nil
 	}
@@ -316,8 +318,11 @@ func (c *Client) ensureIssuerBound(handler *transport.OAuthHandler, metadata *tr
 		ConfiguredSecret: c.staticClientSecret() != "" || len(c.extraParamCredentials()) > 0,
 	}
 	var snap *oauth.Snapshot
-	if src := c.issuerSource.Load(); src != nil && src.handler == handler {
-		snap = oauth.ConfigSnapshot(src.config)
+	if source != nil {
+		if source.handler != handler {
+			return oauth.MarkRefreshNotSent(fmt.Errorf("the connection of %s was replaced while its token refresh started", c.config.Name))
+		}
+		snap = oauth.ConfigSnapshot(source.config)
 	}
 	if snap != nil {
 		check.Current, check.Provisional = snap.Binding(), snap.Provisional()

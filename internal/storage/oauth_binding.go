@@ -470,12 +470,18 @@ func (b *BoltDB) SaveOAuthClientIfBound(serverKey, server string, binding commit
 
 // SaveOAuthClientIfBoundAnd is SaveOAuthClientIfBound with one more
 // precondition: an error from precondition (nil: none), which runs inside the
-// transaction, is returned and nothing is written.
-func (b *BoltDB) SaveOAuthClientIfBoundAnd(serverKey, server string, binding commitview.CredentialBinding, mode OAuthClientSaveMode, clientID, clientSecret string, callbackPort int, redirectURI string, precondition func() error) (bool, error) {
+// transaction, is returned and nothing is written. It gets the stored record,
+// nil when there is none under binding, and must not change it.
+func (b *BoltDB) SaveOAuthClientIfBoundAnd(serverKey, server string, binding commitview.CredentialBinding, mode OAuthClientSaveMode, clientID, clientSecret string, callbackPort int, redirectURI string, precondition func(stored *OAuthTokenRecord) error) (bool, error) {
 	saved := false
 	err := b.db.Update(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket([]byte(OAuthTokenBucket))
+		record, readErr := getOAuthRecordTx(bucket, b.oauthKey, serverKey)
+		if readErr != nil || !OAuthRecordVisible(record, binding) {
+			record = nil
+		}
 		if precondition != nil {
-			if err := precondition(); err != nil {
+			if err := precondition(record); err != nil {
 				return err
 			}
 		}
@@ -483,13 +489,11 @@ func (b *BoltDB) SaveOAuthClientIfBoundAnd(serverKey, server string, binding com
 		if err != nil || !allowed {
 			return err
 		}
-		bucket := tx.Bucket([]byte(OAuthTokenBucket))
-		now := time.Now()
-		record, err := getOAuthRecordTx(bucket, b.oauthKey, serverKey)
-		if err != nil {
-			return err
+		if readErr != nil {
+			return readErr
 		}
-		if record == nil || !OAuthRecordVisible(record, binding) {
+		now := time.Now()
+		if record == nil {
 			record = &OAuthTokenRecord{ServerName: serverKey, Created: now}
 		} else {
 			switch mode {

@@ -40,12 +40,17 @@ type rotatingAuthServer struct {
 	n             int
 	revoked       bool
 	clientIDs     []string
+	metadataDown  atomic.Bool
 }
 
 func newRotatingAuthServer(t *testing.T) *rotatingAuthServer {
 	as := &rotatingAuthServer{currentRT: "rt-0", valid: map[string]bool{"at-0": true}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
+		if as.metadataDown.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issuer":                 as.srv.URL,
