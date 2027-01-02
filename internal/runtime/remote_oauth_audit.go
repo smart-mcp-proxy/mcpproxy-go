@@ -12,8 +12,9 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
-// remote_oauth_audit.go — Spec 133 PR-1b: the admin_action records of the
-// administrator doors of remote sign-in (Spec 145). Each door collects its
+// remote_oauth_audit.go — Spec 133 PR-1b: the admin_action records of remote
+// sign-in (Spec 145): the administrator doors, and what a remote client does
+// at the public addresses, where the proxy decides. Each door collects its
 // records under its locks and writes them after releasing them.
 
 // remoteAuditName is how the audit lines of one door name its remote client.
@@ -74,6 +75,15 @@ func (n *remoteAuditName) forgotten(out *adminOutbox, logins int, at time.Time) 
 		changes = []audit.Change{audit.Literal(audit.FieldLogins, audit.Count(logins), audit.Count(0))}
 	}
 	n.client(out, audit.ActionClientForget, at, changes)
+}
+
+// issued is the login an exchange stored for an approval.
+func (n *remoteAuditName) issued(out *adminOutbox, g *storage.RemoteOAuthGrant, handle string) {
+	if n == nil {
+		return
+	}
+	out.add(AdminRecord{At: g.ApprovedAt, Action: audit.ActionLoginIssue,
+		Target: audit.IssuedLoginTarget(g.GrantID, handle, n.id, n.ref, n.explicit)})
 }
 
 func (n *remoteAuditName) revoked(out *adminOutbox, grants []storage.RemoteOAuthGrant, at time.Time) {

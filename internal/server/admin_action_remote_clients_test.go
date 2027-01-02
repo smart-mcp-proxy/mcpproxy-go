@@ -5,6 +5,7 @@ package server
 // Spec 133 PR-1b: the administrator doors of remote sign-in (Spec 145).
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -94,9 +95,10 @@ func TestAdminActionDoors_RemoteSignIn(t *testing.T) {
 	call(http.MethodPut, clients+"/dot/native", "", map[string]any{"native": false})
 	require.Empty(t, e.adminLines(&seen))
 
-	reg, regErr, err := svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{redirect}, ClientName: "Private Reported Name"})
+	reg, regErr, err := svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{redirect}, ClientName: "Private Reported Name"})
 	require.NoError(t, err)
 	require.Nil(t, regErr)
+	e.adminLines(&seen)
 	registration := reg["client_id"].(string)
 	verifier := strings.Repeat("v", 43)
 	sum := sha256.Sum256([]byte(verifier))
@@ -131,8 +133,9 @@ func TestAdminActionDoors_RemoteSignIn(t *testing.T) {
 		require.NoError(t, err)
 		u, err := url.Parse(v.Redirect)
 		require.NoError(t, err)
-		_, terr := svc.Exchange(runtime.RemoteTokenInput{Code: u.Query().Get("code"), RedirectURI: redirect, ClientID: registration, CodeVerifier: verifier})
+		_, terr := svc.Exchange(context.Background(), runtime.RemoteTokenInput{Code: u.Query().Get("code"), RedirectURI: redirect, ClientID: registration, CodeVerifier: verifier})
 		require.Nil(t, terr)
+		e.adminLines(&seen) // the login itself: TestAdminActionDoors_RemotePublicEndpoints
 	}
 
 	// Deciding a request.
