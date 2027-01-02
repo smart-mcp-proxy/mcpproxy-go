@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -173,6 +174,58 @@ func TestCommandParser_PreviewNeverExecutes(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("preview must never execute the pasted command")
+	}
+}
+
+// A quoted word such as "GITHUB_TOKEN=ghp_..." is the command, and that
+// command used to become the server name. The name then carried the secret
+// into the preview, the rename warning, and the saved config.
+func TestSuggestNameFromCommand_SkipsCredentialShapedCommand(t *testing.T) {
+	const secret = "ghp_1234567890abcdefghijABCDEFGHIJ123456"
+	name := SuggestNameFromCommand([]string{"GITHUB_TOKEN=" + secret, "npx", "demo"})
+	if strings.Contains(name, secret) {
+		t.Fatalf("suggested name %q contains the command secret", name)
+	}
+	if name != "demo" {
+		t.Fatalf("suggested name = %q, want demo", name)
+	}
+
+	alone := SuggestNameFromCommand([]string{"GITHUB_TOKEN=" + secret})
+	if strings.Contains(alone, secret) || alone == "" {
+		t.Fatalf("suggested name for a lone secret command = %q", alone)
+	}
+
+	runner := SuggestNameFromCommand([]string{"npx", "-y", secret})
+	if strings.Contains(runner, secret) {
+		t.Fatalf("suggested name %q contains the package secret", runner)
+	}
+}
+
+// TestCommandParser_NameSkipsOnlyCredentials pins both sides of the rule: an
+// ordinary name is kept even when the redactor would change the word it came
+// from, and a rejected word never promotes a later one.
+func TestCommandParser_NameSkipsOnlyCredentials(t *testing.T) {
+	p := &CommandParser{}
+	for _, tc := range []struct{ line, want string }{
+		{`uvx mcp-barcode==1.2.3`, "mcp-barcode"},
+		{`uvx barcode==1.2.3`, "barcode"},
+		{`uvx mcp-server-qrcode==0.3.1`, "mcp-server-qrcode"},
+		{`/nix/store/abcdfghijklmnpqrsvwxyz0123456789-nodejs/bin/npx -y demo`, "demo"},
+		{`uvx mcp-barcode==1.2.3 --token orchid.7`, "mcp-barcode"},
+		{`npx 'TOKEN=/orchid.7'`, "npx"},
+		{`npx 'TOKEN=/orchid.7' --token orchid.8`, "npx"},
+		{`"TOKEN=/orchid.7" npx demo`, "demo"},
+		{`"TOKEN=/orchid.7"`, "pasted-server"},
+		{`"TOKEN=/orchid.7" --token orchid.8`, "pasted-server"},
+		{`"FOO=bar" --stdio`, "FOO=bar"},
+	} {
+		parsed, err := p.Parse([]byte(tc.line))
+		if err != nil {
+			t.Fatalf("Parse(%s) error = %v", tc.line, err)
+		}
+		if got := parsed[0].Name; got != tc.want {
+			t.Errorf("%s: name = %q, want %q", tc.line, got, tc.want)
+		}
 	}
 }
 

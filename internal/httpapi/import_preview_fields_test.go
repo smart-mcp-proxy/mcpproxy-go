@@ -249,6 +249,34 @@ func TestImportPreview_UsesSharedCredentialEnrichment(t *testing.T) {
 	}
 }
 
+func TestImportPreview_QuotedSecretCommandDoesNotLeakIntoName(t *testing.T) {
+	const secret = "ghp_1234567890abcdefghijABCDEFGHIJ123456"
+	logger := zap.NewNop().Sugar()
+	server := NewServer(&mockImportController{apiKey: "test-key"}, logger, nil)
+	body, _ := json.Marshal(ImportRequest{
+		Content:            `"GITHUB_TOKEN=` + secret + `" npx demo`,
+		AllowPasteFallback: true,
+	})
+	req := httptest.NewRequest("POST", "/api/v1/servers/import/json?preview=true", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-API-Key", "test-key")
+	rr := httptest.NewRecorder()
+	server.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if bytesContains(rr.Body.Bytes(), secret) {
+		t.Fatalf("preview leaked the quoted command secret: %s", rr.Body.String())
+	}
+	var wrapped wrappedImportResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &wrapped); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(wrapped.Data.Imported) != 1 || wrapped.Data.Imported[0].Name != "demo" {
+		t.Fatalf("expected one server named demo, got %+v", wrapped.Data.Imported)
+	}
+}
+
 func TestImportPreview_RedactsCredentialShapedCommandFromSummary(t *testing.T) {
 	const credentialCommand = "ghp_1234567890abcdefghijABCDEFGHIJ123456"
 	logger := zap.NewNop().Sugar()
