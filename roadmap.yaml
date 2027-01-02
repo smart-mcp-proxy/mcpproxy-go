@@ -1401,10 +1401,10 @@ epics:
     note: "Released in v0.77.0: approval gate, Web UI review, delivery to agents on /mcp. Follow-ups: #2492."
   - id: upstream-resources
     title: "Spec 139 upstream resources on /mcp"
-    status: in_progress
+    status: done
     spec: specs/139-upstream-resources
     depends_on: [skills-over-mcp]
-    note: "Issue #1969. PR-1 released in v0.76.0, PR-2 in v0.77.0. tasks.md boxes are unticked although both merged."
+    note: "Issue #1969. PR-1 released in v0.76.0, PR-2 in v0.77.0; PR-3 merged after v0.79.2. Subscriptions for 2026-07-28 clients wait for #532."
     tasks:
       - id: upstream-resources-read
         title: "PR-1: list and read upstream resources"
@@ -1418,7 +1418,8 @@ epics:
         depends_on: [upstream-resources-read]
       - id: upstream-resources-subscribe
         title: "PR-3: resources/subscribe and resources/updated"
-        status: todo
+        status: done
+        pr: "#2557"
         depends_on: [upstream-resources-list-changed]
   - id: tasks-extension
     title: "Spec 138 long-running tool calls through MCP tasks"

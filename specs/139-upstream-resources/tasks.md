@@ -5,7 +5,18 @@
 
 **Tests**: Required (constitution V, TDD). Every implementation task is preceded by a failing test.
 
-**Organization**: PR-1 (US1–US4) is detailed; PR-2 (US5 list part, US6) and PR-3 (US5 subscriptions) are phase-level and are broken down when they start.
+**Organization**: PR-1 (US1–US4) is detailed; PR-2 (US5 list part, US6) and PR-3 (US5 subscriptions) are phase-level.
+
+**Shipped in**:
+
+| Tasks | Pull requests | Release |
+|---|---|---|
+| T001–T027 (PR-1) | #2104; the missing T019 tests in #2575 | v0.76.0 |
+| T028, T029 (PR-2) | #2124 | v0.77.0 |
+| T030 (PR-3, upstream half) | #2542 | see T031 |
+| T031 (PR-3, client half) | #2557 | after v0.79.2, not released yet |
+
+What is left is under [Not built](#not-built).
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -71,7 +82,7 @@
 
 - [x] T025 [P] Wire `expose_resources` into the `upstream_servers` tool schema/handlers (`internal/server/mcp.go`), the REST server payload and `contracts` types, with tests (config "5 wiring points")
 - [x] T026 [P] Write `docs/features/upstream-resources.md`, add both settings to `docs/configuration.md`, add a "Recent Changes" line to `CLAUDE.md` by hand
-- [ ] T027 Run both golangci-lint v2 commands, `go test -race` for `internal/resourceaddr`, `internal/upstream/...`, `internal/config/...`, `internal/storage/...`, `internal/server/...` (skip regex), `internal/httpapi/...`, and `./scripts/test-api-e2e.sh`
+- [x] T027 Run both golangci-lint v2 commands, `go test -race` for `internal/resourceaddr`, `internal/upstream/...`, `internal/config/...`, `internal/storage/...`, `internal/server/...` (skip regex), `internal/httpapi/...`, and `./scripts/test-api-e2e.sh` (recorded as passed in the descriptions of #2104 and #2124; CI was green on both and on the PR-3 pull requests)
 
 ## Phase 8: PR-2 — list changes and single-server endpoint (US5 list part, US6)
 
@@ -84,6 +95,16 @@
 - [x] T031 [US5] Session subscription registry in `internal/server/mcp_resources_subs.go` (mcpproxy's own, not mcp-go's `SessionWithResourceSubscriptionsErr` as planned), refcounted upstream subscriptions, reach re-check on delivery, reconnect re-subscribe, release on session unregister, for the 2025-11-25 era (the only one the MCP endpoints accept; `subscriptions/listen` of 2026-07-28 comes with lifting that pin); `subscribe:true`; `closes #1969` on this PR
 
 ---
+
+## Not built
+
+Every task above is done. These points are open or were left out on purpose:
+
+- **Part of FR-030: subscriptions for 2026-07-28 clients** (`subscriptions/listen`). MCPProxy's MCP endpoints do not accept that protocol version yet (`clientFacingProtocolVersions`), so no client can ask for it. It comes with lifting that pin (#532).
+- **Server names with a `/` on `/mcp/s/<server>`.** The route cuts the name at the first slash, so `team/docs` cannot be reached there. This is older than this spec and affects tools too.
+- **Not offered, documented in `docs/features/upstream-resources.md`:** subscriptions over stdio, on the remote MCP address and for server-edition user sessions.
+
+Added after the plan: completion of template arguments on the aggregated endpoints (#2565, not released yet). `/mcp/s/<server>` and the remote address do not offer it.
 
 ## Dependencies & Execution Order
 

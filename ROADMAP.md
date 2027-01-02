@@ -133,8 +133,8 @@ graph LR
   classDef in_progress fill:#1f6feb,stroke:#0b3d91,color:#ffffff;
   classDef in_review fill:#9a6700,stroke:#5c3d00,color:#ffffff;
   classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
-  class sandbox_isolation,scanner_v2,analytics_dashboard,scanner_simplification,tpa_db,schema_deferred,agent_scope_hardening,auto_routing_mode,sso,upstream_resilience,mcp_credential_lifecycle,config_commit_consistency,review_bound_approvals,quarantine_approval_pilot,auto_rescan_on_change,pin_visibility_boundary,scan_default_trust,scan_structural_gate,oauth_token_encryption,skills_over_mcp,profile_argument_rules,skills_review_ux,client_oauth_login,webui_simplify,policy_language,remote_browser_login,instructions_approval done;
-  class ux_audit,action_log_transparency,token_bench,telemetry_identity,telemetry_v7_churn,mcp_2026_upgrade,profiles_v3,ux_navigation_consistency,oauth_client_hardening,tool_listing_fields,upstream_resources,tasks_extension in_progress;
+  class sandbox_isolation,scanner_v2,analytics_dashboard,scanner_simplification,tpa_db,schema_deferred,agent_scope_hardening,auto_routing_mode,sso,upstream_resilience,mcp_credential_lifecycle,config_commit_consistency,review_bound_approvals,quarantine_approval_pilot,auto_rescan_on_change,pin_visibility_boundary,scan_default_trust,scan_structural_gate,oauth_token_encryption,skills_over_mcp,profile_argument_rules,skills_review_ux,client_oauth_login,webui_simplify,policy_language,remote_browser_login,instructions_approval,upstream_resources done;
+  class ux_audit,action_log_transparency,token_bench,telemetry_identity,telemetry_v7_churn,mcp_2026_upgrade,profiles_v3,ux_navigation_consistency,oauth_client_hardening,tool_listing_fields,tasks_extension in_progress;
   class pending_call_outcome,cimd_client_registration,config_as_code in_review;
   class remote_access_tunnel,tool_graph,server_list_outcomes,per_user_upstream_credentials,policy_review_rules,policy_templates,completion_proxying todo;
 ```
@@ -639,36 +639,6 @@ graph LR
 | Task | Status | Refs |
 | --- | --- | --- |
 | Promote retrieval-D1 from report-only to PR-blocking (spec 065 FR-009/SC-005), and adjudicate the CN-002 frozen-corpus question | ⚪ Todo | `MCP-742` |
-
-</details>
-
-<details>
-<summary>🔵 Spec 139 upstream resources on /mcp — In progress</summary>
-
-> Issue #1969. PR-1 released in v0.76.0, PR-2 in v0.77.0. tasks.md boxes are unticked although both merged.
-
-Spec: [139-upstream-resources](./specs/139-upstream-resources/)
-
-```mermaid
-graph LR
-  upstream_resources_read["PR-1: list and read upstream resources"]
-  upstream_resources_list_changed["PR-2: list_changed forwarding and /mcp/s reso…"]
-  upstream_resources_subscribe["PR-3: resources/subscribe and resources/updat…"]
-
-  upstream_resources_read --> upstream_resources_list_changed
-  upstream_resources_list_changed --> upstream_resources_subscribe
-
-  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
-  classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
-  class upstream_resources_read,upstream_resources_list_changed done;
-  class upstream_resources_subscribe todo;
-```
-
-| Task | Status | Refs |
-| --- | --- | --- |
-| PR-1: list and read upstream resources | 🟢 Done | #2104 |
-| PR-2: list_changed forwarding and /mcp/s resources | 🟢 Done | #2124 |
-| PR-3: resources/subscribe and resources/updated | ⚪ Todo | — |
 
 </details>
 
@@ -1707,6 +1677,34 @@ Spec: [146-instructions-approval](./specs/146-instructions-approval/) · PR: #21
 </details>
 
 <details>
+<summary>🟢 Spec 139 upstream resources on /mcp — Done</summary>
+
+> Issue #1969. PR-1 released in v0.76.0, PR-2 in v0.77.0; PR-3 merged after v0.79.2. Subscriptions for 2026-07-28 clients wait for #532.
+
+Spec: [139-upstream-resources](./specs/139-upstream-resources/)
+
+```mermaid
+graph LR
+  upstream_resources_read["PR-1: list and read upstream resources"]
+  upstream_resources_list_changed["PR-2: list_changed forwarding and /mcp/s reso…"]
+  upstream_resources_subscribe["PR-3: resources/subscribe and resources/updat…"]
+
+  upstream_resources_read --> upstream_resources_list_changed
+  upstream_resources_list_changed --> upstream_resources_subscribe
+
+  classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
+  class upstream_resources_read,upstream_resources_list_changed,upstream_resources_subscribe done;
+```
+
+| Task | Status | Refs |
+| --- | --- | --- |
+| PR-1: list and read upstream resources | 🟢 Done | #2104 |
+| PR-2: list_changed forwarding and /mcp/s resources | 🟢 Done | #2124 |
+| PR-3: resources/subscribe and resources/updated | 🟢 Done | #2557 |
+
+</details>
+
+<details>
 <summary>🟢 Spec 141 mcpproxy stdio bridge command — Done</summary>
 
 > Released in v0.77.0; idle-session fixes in v0.79.1 (#2465) and v0.79.2 (#2468). tasks.md boxes (0/56) are unticked although the command shipped.
@@ -1742,7 +1740,6 @@ PR: #2128 #2135 #2141
 | Planning/docs truth automation | In progress | P2 | — |  |  |
 | Spec 137 preserve the new tool listing fields (titles, icons, output schema) with review and withholding | In progress | P2 | — | [137-tool-listing-fields](./specs/137-tool-listing-fields/) |  |
 | Discovery-quality eval harness (Spec 065 second half) | In progress | P3 | — | [065-evaluation-foundation](./specs/065-evaluation-foundation/) |  |
-| Spec 139 upstream resources on /mcp | In progress |  | 30/31 (97%) | [139-upstream-resources](./specs/139-upstream-resources/) |  |
 | Spec 138 long-running tool calls through MCP tasks | In progress |  | 9/32 (28%) | [138-tasks-extension](./specs/138-tasks-extension/) |  |
 | Spec 126 day-two activation (E3) | In progress |  | — |  | #1712 |
 | Spec 114 typed pending-call outcome + call correlation for long-running stdio tool calls | In review | P2 | — |  | #1536 |
@@ -1804,6 +1801,7 @@ PR: #2128 #2135 #2141
 | Spec 149 policy document: policy.yaml with argument rules, CEL conditions, limits, ask and proposals | Done |  | 155/157 (99%) | [149-policy-language](./specs/149-policy-language/) | #2265 #2266 #2269 #2270 #2272 #2273 #2274 #2277 #2279 #2289 #2295 #2319 #2377 #2407 |
 | Spec 145 remote browser login through your own tunnel | Done |  | — | [145-remote-oauth-tunnel](./specs/145-remote-oauth-tunnel/) | #2165 #2171 #2172 #2175 #2176 #2178 #2250 #2409 |
 | Spec 146 reviewed upstream server instructions | Done |  | — | [146-instructions-approval](./specs/146-instructions-approval/) | #2161 #2163 #2154 |
+| Spec 139 upstream resources on /mcp | Done |  | 31/31 (100%) | [139-upstream-resources](./specs/139-upstream-resources/) |  |
 | Spec 141 mcpproxy stdio bridge command | Done |  | 4/56 (7%) | [141-stdio-command](./specs/141-stdio-command/) | #2129 #2465 #2468 |
 | Helper services that servers depend on, and catalog recipes that bring them | Done |  | — |  | #2128 #2135 #2141 |
 
@@ -1957,7 +1955,7 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [136-tool-labels](./specs/136-tool-labels/) | — | — |
 | [137-tool-listing-fields](./specs/137-tool-listing-fields/) | — | — |
 | [138-tasks-extension](./specs/138-tasks-extension/) | `in-flight` | 9/32 (28%) |
-| [139-upstream-resources](./specs/139-upstream-resources/) | `shipped` | 30/31 (97%) |
+| [139-upstream-resources](./specs/139-upstream-resources/) | `shipped` | 31/31 (100%) |
 | [140-delegated-review](./specs/140-delegated-review/) | — | — |
 | [141-stdio-command](./specs/141-stdio-command/) | `in-flight` | 4/56 (7%) |
 | [145-remote-oauth-tunnel](./specs/145-remote-oauth-tunnel/) | — | — |
