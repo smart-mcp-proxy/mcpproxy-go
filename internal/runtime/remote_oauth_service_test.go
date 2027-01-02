@@ -98,7 +98,7 @@ func (h *remoteHarness) admin() Actor { return Actor{Kind: "admin", Name: "cli"}
 
 func (h *remoteHarness) register() string {
 	h.t.Helper()
-	resp, regErr, err := h.svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{remoteRedirectT}, ClientName: "ChatGPT"})
+	resp, regErr, err := h.svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{remoteRedirectT}, ClientName: "ChatGPT"})
 	require.NoError(h.t, err)
 	require.Nil(h.t, regErr)
 	return resp["client_id"].(string)
@@ -140,7 +140,7 @@ func (h *remoteHarness) signIn(client string) (TokenResult, string) {
 	require.NoError(h.t, err)
 	require.Equal(h.t, remoteOriginT, u.Query().Get("iss"))
 	require.Equal(h.t, "st-1", u.Query().Get("state"))
-	tok, terr := h.svc.Exchange(RemoteTokenInput{Code: u.Query().Get("code"), RedirectURI: remoteRedirectT, ClientID: reg, CodeVerifier: remoteVerifier})
+	tok, terr := h.svc.Exchange(context.Background(), RemoteTokenInput{Code: u.Query().Get("code"), RedirectURI: remoteRedirectT, ClientID: reg, CodeVerifier: remoteVerifier})
 	require.Nil(h.t, terr)
 	return tok, reg
 }
@@ -188,11 +188,11 @@ func TestRemoteOAuth_FullFlowAndTokenUse(t *testing.T) {
 	require.ErrorIs(t, err, ErrOAuthUnauthorized)
 
 	// Refresh rotates; the old refresh token replays -> grant revoked.
-	r2, terr := h.svc.Refresh(RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
+	r2, terr := h.svc.Refresh(context.Background(), RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
 	require.Nil(t, terr)
 	_, _, err = h.svc.AuthenticateRemote(tok.AccessToken, "chatgpt", h.now())
 	require.Error(t, err, "rotated access token is dead")
-	_, terr = h.svc.Refresh(RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
+	_, terr = h.svc.Refresh(context.Background(), RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
 	require.NotNil(t, terr)
 	_, _, err = h.svc.AuthenticateRemote(r2.AccessToken, "chatgpt", h.now())
 	require.Error(t, err, "replay revoked the grant")
@@ -210,7 +210,7 @@ func TestRemoteOAuth_AllowRemoteOffRefusesWithoutRotating(t *testing.T) {
 	var fb *ErrRemoteForbidden
 	require.True(t, errors.As(err, &fb), "got %v", err)
 	require.False(t, h.svc.RemoteGrantLive(g.GrantID, g.AccessHash, "dot-readonly"), "open streams close")
-	_, terr := h.svc.Refresh(RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
+	_, terr := h.svc.Refresh(context.Background(), RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
 	require.NotNil(t, terr)
 	require.Equal(t, TokenErrInvalidGrant, terr.Code)
 
@@ -219,7 +219,7 @@ func TestRemoteOAuth_AllowRemoteOffRefusesWithoutRotating(t *testing.T) {
 	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = &on })
 	_, _, err = h.svc.AuthenticateRemote(tok.AccessToken, "chatgpt", h.now())
 	require.NoError(t, err)
-	_, terr = h.svc.Refresh(RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
+	_, terr = h.svc.Refresh(context.Background(), RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
 	require.Nil(t, terr, "refresh token unchanged by the refused attempt")
 }
 
@@ -256,12 +256,12 @@ func TestRemoteOAuth_AuthorizeUnknownAndIneligibleLookAlike(t *testing.T) {
 
 func TestRemoteOAuth_LoopbackCodesAndTokensRefused(t *testing.T) {
 	h := newRemoteHarness(t)
-	_, terr := h.svc.Exchange(RemoteTokenInput{Code: "mcp_oac_whatever"})
+	_, terr := h.svc.Exchange(context.Background(), RemoteTokenInput{Code: "mcp_oac_whatever"})
 	require.NotNil(t, terr)
 	key := []byte("0123456789abcdef0123456789abcdef")
 	gid, _ := mcplogin.NewGrantID()
 	local, _, _ := mcplogin.NewRefreshToken(key, gid)
-	_, terr = h.svc.Refresh(RemoteTokenInput{RefreshToken: local})
+	_, terr = h.svc.Refresh(context.Background(), RemoteTokenInput{RefreshToken: local})
 	require.NotNil(t, terr)
 	loopAccess, _ := mcplogin.NewAccessToken()
 	_, _, err := h.svc.AuthenticateRemote(loopAccess, "chatgpt", h.now())
@@ -282,7 +282,7 @@ func TestRemoteOAuth_ModeOffCancelsAndFencesCodes(t *testing.T) {
 	h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = false })
 	require.Greater(t, h.svc.Epoch(), epoch)
 	h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = true })
-	_, terr := h.svc.Exchange(RemoteTokenInput{Code: code.Query().Get("code"), RedirectURI: remoteRedirectT, ClientID: reg, CodeVerifier: remoteVerifier})
+	_, terr := h.svc.Exchange(context.Background(), RemoteTokenInput{Code: code.Query().Get("code"), RedirectURI: remoteRedirectT, ClientID: reg, CodeVerifier: remoteVerifier})
 	require.NotNil(t, terr, "a code of an older generation is refused")
 }
 
@@ -338,7 +338,7 @@ func TestRemoteOAuth_AbsoluteLifetime(t *testing.T) {
 	tok, reg := h.signIn("chatgpt")
 	for range 4 {
 		h.advance(25 * 24 * time.Hour)
-		next, terr := h.svc.Refresh(RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
+		next, terr := h.svc.Refresh(context.Background(), RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
 		if terr != nil {
 			return // refused at or before the 90-day cap
 		}
@@ -371,11 +371,11 @@ func TestRemoteOAuth_PausedExchangeKeepsTheCode(t *testing.T) {
 	code, reg := h.approvedCode("chatgpt")
 	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = nil })
 	in := RemoteTokenInput{Code: code, RedirectURI: remoteRedirectT, ClientID: reg, CodeVerifier: remoteVerifier}
-	_, terr := h.svc.Exchange(in)
+	_, terr := h.svc.Exchange(context.Background(), in)
 	require.NotNil(t, terr)
 	on := true
 	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = &on })
-	_, terr = h.svc.Exchange(in)
+	_, terr = h.svc.Exchange(context.Background(), in)
 	require.Nil(t, terr, "the code survives the refused attempt")
 }
 
@@ -452,7 +452,7 @@ func TestRemoteOAuth_OpenRequestsEnd(t *testing.T) {
 	require.Equal(t, e, h.svc.Epoch())
 	require.False(t, h.svc.RemoteGrantLive(g.GrantID, g.AccessHash, "dot-readonly"), "pinned to the old profile")
 
-	_, terr := h.svc.Refresh(RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
+	_, terr := h.svc.Refresh(context.Background(), RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
 	require.Nil(t, terr)
 	require.False(t, h.svc.RemoteGrantLive(g.GrantID, g.AccessHash, "dot-two"), "the replaced access token")
 }

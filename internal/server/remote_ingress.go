@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/remoteingress"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
@@ -625,6 +627,19 @@ func (s *Server) serveRemote(w http.ResponseWriter, r *http.Request, d remoteDec
 	case remoteRouteWait:
 		s.remoteWait(w, r, d, res)
 	}
+}
+
+// tagRemoteSignIn gives a public sign-in request the metadata its audit lines
+// need (Spec 133), as the loopback routes get: the API mount, the client IP
+// under the trusted-proxy rule, and one request id. The X-MCPProxy-Client and
+// X-MCPProxy-Surface headers are not read: whoever sends them is anonymous.
+func (s *Server) tagRemoteSignIn(r *http.Request, door string) context.Context {
+	ctx := reqcontext.WithRequestMeta(r.Context(), reqcontext.RequestMeta{
+		ClientIP: config.ForwardedHeaders(r, s.trustedProxiesProvider()()).ClientIP,
+		Mount:    reqcontext.MountAPI,
+		Surface:  "api",
+	})
+	return withOAuthRequestID(ctx, door)
 }
 
 // serveRemoteUpstreamCallback serves an admitted upstream OAuth callback

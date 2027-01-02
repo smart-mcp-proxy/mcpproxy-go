@@ -46,7 +46,7 @@ func newRemoteAdminHarness(t *testing.T) *remoteAdminHarness {
 // user code.
 func (h *remoteAdminHarness) pendingRemote(client string) (string, string) {
 	h.t.Helper()
-	reg, rerr, err := h.remote.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{remoteAdminRedirect}, ClientName: "ChatGPT"})
+	reg, rerr, err := h.remote.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{remoteAdminRedirect}, ClientName: "ChatGPT"})
 	require.NoError(h.t, err)
 	require.Nil(h.t, rerr)
 	sum := sha256.Sum256([]byte(strings.Repeat("v", 43)))
@@ -173,7 +173,7 @@ func TestRemoteOAuthREST_Status(t *testing.T) {
 func TestRemoteOAuthREST_NativeClients(t *testing.T) {
 	h := newRemoteAdminHarness(t)
 	loopback := mcplogin.RegistrationRequest{RedirectURIs: []string{"http://127.0.0.1:1455/callback"}, ClientName: "Codex"}
-	_, rerr, err := h.remote.Register(loopback)
+	_, rerr, err := h.remote.Register(context.Background(), loopback)
 	require.NoError(t, err)
 	require.NotNil(t, rerr)
 
@@ -181,7 +181,7 @@ func TestRemoteOAuthREST_NativeClients(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"native":true`)
 	assert.Contains(t, w.Body.String(), `"mcp_url":"`+remoteAdminOrigin+`/mcp/oauth/codex"`)
-	_, rerr, err = h.remote.Register(loopback)
+	_, rerr, err = h.remote.Register(context.Background(), loopback)
 	require.NoError(t, err)
 	require.Nil(t, rerr)
 

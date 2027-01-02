@@ -326,7 +326,7 @@ func (s *Server) remoteRegister(w http.ResponseWriter, r *http.Request, _ remote
 		oauthJSONError(w, http.StatusBadRequest, mcplogin.ErrCodeInvalidClientMetadata, "the body must be a JSON object")
 		return
 	}
-	resp, regErr, err := svc.Register(req)
+	resp, regErr, err := svc.Register(s.tagRemoteSignIn(r, "oauth-register"), req)
 	switch {
 	case errors.Is(err, runtime.ErrRemoteDisabled):
 		oauthJSONError(w, http.StatusNotFound, "not_found", "not found")
@@ -634,11 +634,12 @@ func (s *Server) remoteToken(w http.ResponseWriter, r *http.Request, _ remoteing
 		res  runtime.TokenResult
 		terr *runtime.TokenError
 	)
+	ctx := s.tagRemoteSignIn(r, "oauth-token")
 	switch grantType {
 	case "authorization_code":
-		res, terr = svc.Exchange(in)
+		res, terr = svc.Exchange(ctx, in)
 	case "refresh_token":
-		res, terr = svc.Refresh(in)
+		res, terr = svc.Refresh(ctx, in)
 	default:
 		oauthJSONError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code and refresh_token are supported")
 		return

@@ -674,7 +674,7 @@ func (s *RemoteOAuthService) ProfileRenamed(from, to string) {
 
 // Register validates an RFC 7591 request against the redirect allow-list and
 // stores a remote registration.
-func (s *RemoteOAuthService) Register(req mcplogin.RegistrationRequest) (map[string]any, *mcplogin.RegError, error) {
+func (s *RemoteOAuthService) Register(ctx context.Context, req mcplogin.RegistrationRequest) (map[string]any, *mcplogin.RegError, error) {
 	cfg := s.cfg()
 	if remoteOrigin(cfg) == "" {
 		return nil, nil, ErrRemoteDisabled
@@ -695,6 +695,10 @@ func (s *RemoteOAuthService) Register(req mcplogin.RegistrationRequest) (map[str
 	}); err != nil {
 		return nil, nil, err
 	}
+	s.adminAudit.record(ctx, AdminRecord{
+		At: now, Action: audit.ActionLoginRegister, Target: audit.LoginRegistrationTarget(id),
+		Decider: &Decider{Kind: DeciderAnonymous},
+	})
 	s.logger.Info("remote login: client registered", zap.String("registration", id))
 	return reg.Response(now), nil, nil
 }
@@ -1241,7 +1245,7 @@ func (s *RemoteOAuthService) AuthenticRefresh(token string) (string, bool) {
 // resource must equal the current configured resource, the client must still
 // be eligible and bound to the approved profile; the grant is stored in one
 // transaction.
-func (s *RemoteOAuthService) Exchange(in RemoteTokenInput) (TokenResult, *TokenError) {
+func (s *RemoteOAuthService) Exchange(ctx context.Context, in RemoteTokenInput) (TokenResult, *TokenError) {
 	if remoteOrigin(s.cfg()) == "" || !strings.HasPrefix(in.Code, mcplogin.RemoteCodePrefix) {
 		return TokenResult{}, errInvalidGrant
 	}
@@ -1261,6 +1265,8 @@ func (s *RemoteOAuthService) Exchange(in RemoteTokenInput) (TokenResult, *TokenE
 	if err != nil {
 		return TokenResult{}, errTokenServer
 	}
+	out := adminOutbox{decider: loginPolicy(audit.PolicyLoginExchange)}
+	defer s.flushAudit(ctx, &out)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.commitLock != nil {
@@ -1276,8 +1282,12 @@ func (s *RemoteOAuthService) Exchange(in RemoteTokenInput) (TokenResult, *TokenE
 	var (
 		grant  storage.RemoteOAuthGrant
 		target bool
+		// burned is the approval whose code this exchange used up.
+		burned   *mcplogin.RemoteRequest
+		burnedAt time.Time
 	)
 	commit := func(r mcplogin.RemoteRequest) error {
+		burned, burnedAt = &r, s.now()
 		if !mcplogin.VerifyS256(in.CodeVerifier, r.CodeChallenge) || in.ClientID != r.RegistrationID || in.RedirectURI != r.RedirectURI {
 			return errExchangeRefused
 		}
@@ -1321,6 +1331,9 @@ func (s *RemoteOAuthService) Exchange(in RemoteTokenInput) (TokenResult, *TokenE
 		return nil
 	}
 	_, err = reqs.ConsumeChecked(in.Code, gen, precheck, commit)
+	if err != nil && burned != nil {
+		s.auditName(burned.ClientID).decision(&out, audit.ActionLoginCancel, burned.Handle, burnedAt)
+	}
 	switch {
 	case err == nil:
 	case target:
@@ -1331,7 +1344,8 @@ func (s *RemoteOAuthService) Exchange(in RemoteTokenInput) (TokenResult, *TokenE
 		s.logger.Error("remote login: token exchange failed", zap.Error(err))
 		return TokenResult{}, errTokenServer
 	}
-	s.writeGrantRow(context.Background(), profile.ChangeIssue, Actor{Kind: grant.ApprovedBy.Kind, Name: grant.ApprovedBy.Name}, grant, grant.ApprovedProfile, "")
+	s.auditName(grant.Client).issued(&out, &grant, burned.Handle)
+	s.writeGrantRow(ctx, profile.ChangeIssue, Actor{Kind: grant.ApprovedBy.Kind, Name: grant.ApprovedBy.Name}, grant, grant.ApprovedProfile, "")
 	return ts.result(grant.AccessExpiresAt, grant.ApprovedAt), nil
 }
 
@@ -1339,9 +1353,11 @@ func (s *RemoteOAuthService) Exchange(in RemoteTokenInput) (TokenResult, *TokenE
 // binding, profile, allow_remote, resource) is checked before anything
 // rotates: an ineligible client gets invalid_grant with no state change, so
 // its refresh token works again once the switch is back on (OQ-17).
-func (s *RemoteOAuthService) Refresh(in RemoteTokenInput) (TokenResult, *TokenError) {
+func (s *RemoteOAuthService) Refresh(ctx context.Context, in RemoteTokenInput) (TokenResult, *TokenError) {
 	// The eligibility check and the rotation are one step against a config
 	// change (allow_remote off, a rebind): same locks as Exchange.
+	out := adminOutbox{decider: loginPolicy(audit.PolicyLoginReplay)}
+	defer s.flushAudit(ctx, &out)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.commitLock != nil {
@@ -1390,7 +1406,8 @@ func (s *RemoteOAuthService) Refresh(in RemoteTokenInput) (TokenResult, *TokenEr
 	case storage.RefreshRotated:
 		return ts.result(rotated.AccessExpiresAt, now), nil
 	case storage.RefreshReplay:
-		s.writeGrantRow(context.Background(), profile.ChangeReplayRevoke, Actor{Kind: "system", Name: "refresh_replay"}, rotated, rotated.ApprovedProfile, "replay")
+		s.auditName(rotated.Client).revoked(&out, []storage.RemoteOAuthGrant{rotated}, now)
+		s.writeGrantRow(ctx, profile.ChangeReplayRevoke, Actor{Kind: "system", Name: "refresh_replay"}, rotated, rotated.ApprovedProfile, "replay")
 		return TokenResult{}, errInvalidGrant
 	}
 	return TokenResult{}, errInvalidGrant

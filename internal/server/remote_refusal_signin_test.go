@@ -150,7 +150,7 @@ func TestRemoteRefusalLog_LoginRevokedDuringUpload(t *testing.T) {
 	_, err := svc.CreateClient(ctx, admin, "chatgpt", "ChatGPT", "phone")
 	require.NoError(t, err)
 
-	reg, regErr, err := svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{redirect}, ClientName: "ChatGPT"})
+	reg, regErr, err := svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{redirect}, ClientName: "ChatGPT"})
 	require.NoError(t, err)
 	require.Nil(t, regErr)
 	regID := reg["client_id"].(string)
@@ -167,7 +167,7 @@ func TestRemoteRefusalLog_LoginRevokedDuringUpload(t *testing.T) {
 	require.NoError(t, err)
 	back, err := url.Parse(done.Redirect)
 	require.NoError(t, err)
-	tok, terr := svc.Exchange(runtime.RemoteTokenInput{Code: back.Query().Get("code"), RedirectURI: redirect, ClientID: regID, CodeVerifier: verifier})
+	tok, terr := svc.Exchange(context.Background(), runtime.RemoteTokenInput{Code: back.Query().Get("code"), RedirectURI: redirect, ClientID: regID, CodeVerifier: verifier})
 	require.Nil(t, terr)
 
 	reached := false

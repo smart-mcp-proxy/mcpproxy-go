@@ -29,7 +29,7 @@ func (h *remoteHarness) createNative(id string) {
 
 func (h *remoteHarness) registerNative(uris ...string) string {
 	h.t.Helper()
-	resp, regErr, err := h.svc.Register(mcplogin.RegistrationRequest{RedirectURIs: uris, ClientName: "Codex"})
+	resp, regErr, err := h.svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: uris, ClientName: "Codex"})
 	require.NoError(h.t, err)
 	require.Nil(h.t, regErr)
 	return resp["client_id"].(string)
@@ -46,7 +46,7 @@ func TestRemoteOAuthNative_RegistrationNeedsADesktopClient(t *testing.T) {
 	h := newRemoteHarness(t)
 	_, err := h.svc.CreateClient(context.Background(), h.admin(), "chatgpt", "", "dot-readonly")
 	require.NoError(t, err)
-	_, regErr, err := h.svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{codexRegisteredT}})
+	_, regErr, err := h.svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{codexRegisteredT}})
 	require.NoError(t, err)
 	require.NotNil(t, regErr, "no desktop client: loopback refused, as before")
 	assert.Equal(t, mcplogin.ErrCodeInvalidRedirectURI, regErr.Code)
@@ -57,7 +57,7 @@ func TestRemoteOAuthNative_RegistrationNeedsADesktopClient(t *testing.T) {
 	h.registerNative("http://[::1]/callback")
 	for _, bad := range []string{"http://127.1:1455/callback", "http://127.0.0.1.evil.com/callback",
 		"http://user@127.0.0.1/callback", "codex://callback", "http://example.com/callback"} {
-		_, regErr, err := h.svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{bad}})
+		_, regErr, err := h.svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{bad}})
 		require.NoError(t, err)
 		assert.NotNil(t, regErr, bad)
 	}
@@ -65,7 +65,7 @@ func TestRemoteOAuthNative_RegistrationNeedsADesktopClient(t *testing.T) {
 	// Turning the last desktop client off closes loopback registration again.
 	_, err = h.svc.SetClientNative(context.Background(), h.admin(), "codex", false)
 	require.NoError(t, err)
-	_, regErr, err = h.svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{codexRegisteredT}})
+	_, regErr, err = h.svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{codexRegisteredT}})
 	require.NoError(t, err)
 	require.NotNil(t, regErr)
 }
@@ -93,7 +93,7 @@ func TestRemoteOAuthNative_FullFlowAnyPort(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, remoteOriginT, u.Query().Get("iss"))
 
-	tok, terr := h.svc.Exchange(RemoteTokenInput{Code: u.Query().Get("code"), RedirectURI: presented, ClientID: reg, CodeVerifier: remoteVerifier})
+	tok, terr := h.svc.Exchange(context.Background(), RemoteTokenInput{Code: u.Query().Get("code"), RedirectURI: presented, ClientID: reg, CodeVerifier: remoteVerifier})
 	require.Nil(t, terr)
 	require.True(t, strings.HasPrefix(tok.AccessToken, mcplogin.RemoteAccessTokenPrefix))
 	require.True(t, strings.HasPrefix(tok.RefreshToken, mcplogin.RemoteRefreshTokenPrefix))
@@ -219,25 +219,25 @@ func TestRemoteOAuthNative_CodeFencedAtExchange(t *testing.T) {
 	// The token request must name the redirect of the authorization, port
 	// included.
 	code := h.nativeCode(reg, "http://127.0.0.1:40001/callback")
-	_, terr := h.svc.Exchange(in(code, codexRegisteredT))
+	_, terr := h.svc.Exchange(context.Background(), in(code, codexRegisteredT))
 	require.NotNil(t, terr)
 
 	// The flag is cleared directly in storage (no cancel): Exchange itself
 	// refuses the delivered code.
 	code = h.nativeCode(reg, codexRegisteredT)
 	require.NoError(t, h.store.SetRemoteOAuthClientNative("codex", false, h.now()))
-	_, terr = h.svc.Exchange(in(code, codexRegisteredT))
+	_, terr = h.svc.Exchange(context.Background(), in(code, codexRegisteredT))
 	require.NotNil(t, terr)
 	require.NoError(t, h.store.SetRemoteOAuthClientNative("codex", true, h.now()))
 
 	// allow_remote off refuses as for any remote client, without burning it.
 	code = h.nativeCode(reg, codexRegisteredT)
 	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = nil })
-	_, terr = h.svc.Exchange(in(code, codexRegisteredT))
+	_, terr = h.svc.Exchange(context.Background(), in(code, codexRegisteredT))
 	require.NotNil(t, terr)
 	on := true
 	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = &on })
-	_, terr = h.svc.Exchange(in(code, codexRegisteredT))
+	_, terr = h.svc.Exchange(context.Background(), in(code, codexRegisteredT))
 	require.Nil(t, terr)
 }
 

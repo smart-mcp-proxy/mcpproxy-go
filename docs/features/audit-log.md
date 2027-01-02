@@ -346,12 +346,19 @@ actions, from the Web UI, the macOS app, `/api/v1/oauth/remote/…` and
 Binding, unmarking, revoking and removing also end a sign-in that was approved but not
 completed; each one adds a `login.cancel`.
 
+What a remote client does itself, at the public addresses, writes the lines of a local
+browser login: `login.register` when it registers (`caller.kind` is `anonymous`),
+`login.issue` when it exchanges an approved sign-in, `login.cancel` when that exchange
+fails and uses up the code, and `login.revoke` with `policy: login_replay` when it
+presents an old refresh token again. A used code presented again is refused and changes
+nothing. The `origin` of these lines is `local`, as for every request that arrives
+through the tunnel.
+
 Not recorded yet: that `mcpproxy oauth remote reset` removed the remote-mode marker (a
-reset with no remote client writes no line); a binding that renaming or deleting a profile rewrites; an approval
-cancelled, or a remote login revoked, by a configuration change (browser login or remote
-mode switched off, another public origin); and what a remote client does itself: its
-registration, the login it stores, and a login revoked because an old refresh token was
-presented again.
+reset with no remote client writes no line); a binding that renaming or deleting a
+profile rewrites; and an approval cancelled, or a remote login revoked, by a
+configuration change (browser login or remote mode switched off, another public
+origin).
 
 A policy write that changes a binding, an approved proposal included, is recorded in
 the activity log as `policy_change`, not here.

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -69,7 +70,8 @@ func TestRemoteOAuthAudit_WrittenAfterTheLock(t *testing.T) {
 	for _, r := range rec.recs {
 		got = append(got, r.Action)
 	}
-	require.Equal(t, []string{audit.ActionClientBind, audit.ActionLoginApprove, audit.ActionLoginDeny, audit.ActionClientBind,
+	require.Equal(t, []string{audit.ActionClientBind, audit.ActionLoginRegister, audit.ActionLoginApprove, audit.ActionLoginIssue,
+		audit.ActionLoginRegister, audit.ActionLoginDeny, audit.ActionClientBind,
 		audit.ActionLoginRevoke, audit.ActionClientForget, audit.ActionClientBind, audit.ActionClientForget}, got)
 }
 
@@ -86,7 +88,9 @@ func TestRemoteOAuthAudit_ChangesWorkWithoutTheName(t *testing.T) {
 	h.svc.store = noRemoteNameStore{h.svc.store}
 	failures := audit.BuildFailures()
 	h.everyRemoteDoor("dot")
-	require.Empty(t, rec.recs)
+	for _, r := range rec.recs {
+		require.Equal(t, audit.ActionLoginRegister, r.Action, "a registration names no client")
+	}
 	require.Greater(t, audit.BuildFailures(), failures)
 }
 
@@ -108,4 +112,71 @@ func TestRemoteOAuthAudit_NameOrigin(t *testing.T) {
 	_, explicit, err = h.store.RemoteClientAuditName("absent")
 	require.NoError(t, err)
 	require.False(t, explicit)
+}
+
+// A replayed refresh token is revoked and recorded after the lock, and stays
+// revoked when its client cannot be named.
+func TestRemoteOAuthAudit_Replay(t *testing.T) {
+	for _, named := range []bool{true, false} {
+		h := newRemoteHarness(t)
+		ctx := context.Background()
+		_, err := h.svc.CreateClient(ctx, h.admin(), "dot", "", "dot-readonly")
+		require.NoError(t, err)
+		tok, reg := h.signIn("dot")
+		rec := h.audited()
+		if !named {
+			h.svc.store = noRemoteNameStore{h.svc.store}
+		}
+		next, terr := h.svc.Refresh(ctx, RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
+		require.Nil(t, terr)
+		require.Empty(t, rec.recs)
+		for range 2 {
+			_, terr = h.svc.Refresh(ctx, RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
+			require.NotNil(t, terr)
+		}
+		_, terr = h.svc.Refresh(ctx, RemoteTokenInput{RefreshToken: next.RefreshToken, ClientID: reg})
+		require.NotNil(t, terr, "the login is revoked")
+		if !named {
+			require.Empty(t, rec.recs)
+			continue
+		}
+		require.Len(t, rec.recs, 1)
+		require.Equal(t, audit.ActionLoginRevoke, rec.recs[0].Action)
+		require.Equal(t, loginPolicy(audit.PolicyLoginReplay), rec.recs[0].Decider)
+	}
+}
+
+type noRemoteCommitStore struct{ RemoteOAuthStore }
+
+func (noRemoteCommitStore) CommitRemoteOAuthGrant(storage.RemoteOAuthGrant, string) error {
+	return errors.New("disk full")
+}
+
+// Only an exchange that used up the approved code is a login.cancel: one
+// refused while the profile is paused leaves the code usable.
+func TestRemoteOAuthAudit_ExchangeFailure(t *testing.T) {
+	h := newRemoteHarness(t)
+	ctx := context.Background()
+	_, err := h.svc.CreateClient(ctx, h.admin(), "dot", "", "dot-readonly")
+	require.NoError(t, err)
+	code, reg := h.approvedCode("dot")
+	rec := h.audited()
+	in := RemoteTokenInput{Code: code, RedirectURI: remoteRedirectT, ClientID: reg, CodeVerifier: remoteVerifier}
+	on := true
+	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = nil })
+	_, terr := h.svc.Exchange(ctx, in)
+	require.NotNil(t, terr)
+	require.Empty(t, rec.recs, "nothing changed")
+	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = &on })
+
+	store := h.svc.store
+	h.svc.store = noRemoteCommitStore{store}
+	_, terr = h.svc.Exchange(ctx, in)
+	require.Equal(t, errTokenServer, terr)
+	h.svc.store = store
+	_, terr = h.svc.Exchange(ctx, in)
+	require.NotNil(t, terr, "the code is used up")
+	require.Len(t, rec.recs, 1)
+	require.Equal(t, audit.ActionLoginCancel, rec.recs[0].Action)
+	require.Equal(t, loginPolicy(audit.PolicyLoginExchange), rec.recs[0].Decider)
 }
