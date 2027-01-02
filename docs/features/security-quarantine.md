@@ -645,7 +645,7 @@ new-server admission and tool-change approval (superseding the binary
 
 - The built-in tool scanner of that scan must have read every tool definition, with full signature coverage, and found nothing. A scan run only with external scanners never admits a server.
 - When the server is released, every tool that would become callable must match a definition that scan read: name, description, both schemas and the safety hints. Titles are reviewed separately and do not count.
-- If a contract changes or a different signature bundle becomes active, the server stays quarantined. MCPProxy can retry up to three times on the original server. A busy scanner or a lost inspection connection can stop retries earlier. Run a fresh scan or review the server manually in that case.
+- If a contract changes, a different signature bundle becomes active, or the signature settings (`security.tpa_bundle_path`, signing, fetch) change, the server stays quarantined. After a settings change, MCPProxy waits until the scanner uses the new settings before it retries. MCPProxy can retry up to three times on the original server. A busy scanner or a lost inspection connection can stop retries earlier. Run a fresh scan or review the server manually in that case.
 - MCPProxy verifies the contracts and prior approval state under the server approval lock. It keeps the checked signatures stable through the storage update. A previous approval or an unreadable approval history prevents automatic release.
 - Dry runs and re-protection scans never admit a server. A later clean signature re-check can coexist with a valid live scan. A non-clean current summary still blocks admission, and the approval records the live scan's report IDs.
 
@@ -941,6 +941,10 @@ the server finishes (a dry run does not count), and after a new signature
 bundle is activated. A title that is already approved is never withdrawn by
 this. A clean scan adopts a title only while the signatures it used are still
 the active ones; if they change at that moment, the title is scanned again.
+The same holds while a saved change of the signature settings is not in force
+in the scanner yet: no title is adopted, and the withheld ones are decided again
+once it is. mcpproxy checks every 10 seconds that the scanner runs the saved
+settings.
 
 **Approving a title.** Only a review-bound approval that names the tool's
 title approves it: `POST /api/v1/servers/{id}/tools/approve` with

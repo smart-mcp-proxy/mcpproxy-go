@@ -9,8 +9,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
@@ -148,6 +150,104 @@ func TestAdmission_RescansAreBounded(t *testing.T) {
 	assert.Len(t, fake.startedScans(), maxAdmissionRescans)
 }
 
+// Spec 137 FR-010: the scan must have run under the policy and signatures that
+// are active, committed and applied when the server is released.
+func TestAdmission_BoundToTheScannerPolicy(t *testing.T) {
+	reset := func() {
+		scanner.SetBundleRuntime(nil, "")
+		scanner.ConfigureBundleFromConfig(nil, zap.NewNop())
+	}
+	signed := &config.SecurityConfig{RequireSignedBundle: true}
+	cases := map[string]struct {
+		change func()
+		admits bool
+	}{
+		"unchanged":                {change: func() {}, admits: true},
+		"another policy applied":   {change: func() { scanner.ConfigureBundleFromConfig(signed, zap.NewNop()) }},
+		"another policy committed": {change: func() { scanner.BeginPolicyCommit(signed)(true) }},
+		"committed and put in force": {change: func() {
+			scanner.BeginPolicyCommit(signed)(true)
+			scanner.ConfigureBundleFromConfig(signed, zap.NewNop())
+		}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			reset()
+			t.Cleanup(reset)
+			lister := &fakeLiveToolLister{connected: true, tools: []*config.ToolMetadata{benignTool()}}
+			s, svc := newScanIntegrationServer(t, lister, scanModeServer("srv", true))
+			jobs := decisionJobs(svc)
+			_, err := svc.StartScan(context.Background(), "srv", false, nil, "")
+			require.NoError(t, err)
+			job := <-jobs
+
+			tc.change()
+			err = svc.AdmitScannedServer(context.Background(), job)
+			stored, gerr := s.runtime.StorageManager().GetUpstreamServer("srv")
+			require.NoError(t, gerr)
+			assert.Equal(t, tc.admits, !stored.Quarantined)
+			if !tc.admits {
+				require.ErrorIs(t, err, scanner.ErrAdmissionOutdated)
+				return
+			}
+			require.NoError(t, err)
+			// Released: a new policy can be applied.
+			scanner.ConfigureBundleFromConfig(signed, zap.NewNop())
+		})
+	}
+}
+
+// While the committed signature settings are not in force, the next scan waits;
+// a server that no longer awaits admission afterwards is not scanned.
+func TestAdmission_RescanWaitsForTheScannerPolicy(t *testing.T) {
+	reset := func() {
+		scanner.SetBundleRuntime(nil, "")
+		scanner.ConfigureBundleFromConfig(nil, zap.NewNop())
+	}
+	signed := &config.SecurityConfig{RequireSignedBundle: true}
+	for name, tc := range map[string]struct {
+		meanwhile func(*config.ServerConfig)
+		scans     int
+	}{
+		"still waiting": {meanwhile: func(*config.ServerConfig) {}, scans: 1},
+		"manual":        {meanwhile: func(sc *config.ServerConfig) { sc.TrustMode = string(config.TrustModeManual) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reset()
+			t.Cleanup(reset)
+			fake := newFakeSecurityScanner()
+			fake.approveErr = fmt.Errorf("%w: test", scanner.ErrAdmissionOutdated)
+			fake.scanResult = map[string]*scanner.ScanSummary{"srv": {Status: "clean"}}
+			fake.summaries["srv"] = &scanner.ScanSummary{Status: "clean"}
+			sc := scanModeServer("srv", true)
+			sc.Enabled = true
+			s := newAdmissionTestServer(t, fake, sc)
+			require.NoError(t, s.runtime.CommitConfig(s.runtime.Config()))
+			job := completedScan("srv")
+			inc, ok := s.ServerIncarnation("srv")
+			require.True(t, ok)
+			job.Incarnation = inc
+
+			scanner.BeginPolicyCommit(signed)(true)
+			s.maybeAutoApproveScanSettled(context.Background(), job)
+			time.Sleep(150 * time.Millisecond)
+			assert.Empty(t, fake.startedScans())
+
+			_, err := s.runtime.Commit("test", func(tx *runtime.CommitTx) error {
+				return tx.UpdateServer("srv", func(sc *config.ServerConfig) error { tc.meanwhile(sc); return nil })
+			})
+			require.NoError(t, err)
+			scanner.ConfigureBundleFromConfig(signed, zap.NewNop())
+			if tc.scans > 0 {
+				require.Eventually(t, func() bool { return len(fake.startedScans()) > 0 }, 10*time.Second, 10*time.Millisecond)
+			} else {
+				time.Sleep(300 * time.Millisecond)
+			}
+			assert.Len(t, fake.startedScans(), tc.scans)
+		})
+	}
+}
+
 func TestAdmissionOperatorRequarantineWins(t *testing.T) {
 	lister := &fakeLiveToolLister{connected: true, tools: []*config.ToolMetadata{benignTool()}}
 	s, svc := newScanIntegrationServer(t, lister, scanModeServer("srv", true))
@@ -236,7 +336,9 @@ func TestAdmissionBaselineUsesLiveReportIDs(t *testing.T) {
 func TestAdmissionRetryBusyOrReplaced(t *testing.T) {
 	fake := newFakeSecurityScanner()
 	fake.startScanErr = scanner.ErrScanInProgress
-	s := newAdmissionTestServer(t, fake, scanModeServer("srv", true))
+	sc := scanModeServer("srv", true)
+	sc.Enabled = true
+	s := newAdmissionTestServer(t, fake, sc)
 	job := completedScan("srv")
 	inc, ok := s.ServerIncarnation("srv")
 	require.True(t, ok)
@@ -299,7 +401,7 @@ func TestAdmissionReviewCaptureRejectsReplacement(t *testing.T) {
 	stale := *job
 	stale.Incarnation++
 	s.maybeCaptureReviewDefinitions(&stale)
-	_, running := s.reviewCaptureInFlight.Load("srv")
+	_, running := s.reviewCaptureInFlight.Load(serverInstance{"srv", stale.Incarnation})
 	require.False(t, running)
 	require.Empty(t, done)
 	s.maybeCaptureReviewDefinitions(job)
@@ -308,4 +410,90 @@ func TestAdmissionReviewCaptureRejectsReplacement(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the current scan did not start a capture")
 	}
+}
+
+// A server disabled while its new scan is being started stays disabled: the
+// retry never connects, and connecting is what switches a server on.
+func TestAdmissionRetryLeavesADisabledServerOff(t *testing.T) {
+	sc := scanModeServer("srv", true)
+	sc.Enabled = true
+	lister := &fakeLiveToolLister{connected: true, tools: []*config.ToolMetadata{benignTool()}}
+	s, svc := newScanIntegrationServer(t, lister, sc)
+	require.NoError(t, s.runtime.CommitConfig(s.runtime.Config()))
+	jobs := decisionJobs(svc)
+	_, err := svc.StartScan(context.Background(), "srv", false, nil, "")
+	require.NoError(t, err)
+	job := <-jobs
+
+	_, err = s.runtime.Commit("test", func(tx *runtime.CommitTx) error { return tx.SetEnabled("srv", false) })
+	require.NoError(t, err)
+	svc.SetServerInfoProvider(&configServerInfoProvider{cfg: s.runtime.Config(), liveConfig: s.runtime.Config, server: s})
+	_, err = svc.StartScan(scanner.WithAdmissionRetry(context.Background(), job), "srv", false, nil, "")
+	require.ErrorContains(t, err, "original inspection connection unavailable")
+	assert.False(t, s.findServerConfig("srv").Enabled)
+}
+
+// A server re-added under the name of one that was scanned at admission gets
+// its own scan.
+func TestAdmissionScanOfAReAddedServer(t *testing.T) {
+	fake := newFakeSecurityScanner()
+	s := newAdmissionTestServer(t, fake, scanModeServer("srv", true))
+	scan := func(want int) {
+		t.Helper()
+		s.maybeStartAdmissionScan(context.Background(), s.findServerConfig("srv"))
+		s.maybeStartAdmissionScan(context.Background(), s.findServerConfig("srv"))
+		require.Eventually(t, func() bool { return len(fake.startedScans()) >= want }, 5*time.Second, 5*time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
+		require.Len(t, fake.startedScans(), want)
+	}
+	scan(1)
+	_, err := s.runtime.Commit("test", func(tx *runtime.CommitTx) error {
+		if err := tx.RemoveServer("srv"); err != nil {
+			return err
+		}
+		return tx.CreateServer(scanModeServer("srv", true))
+	})
+	require.NoError(t, err)
+	scan(2)
+}
+
+// A capture of a removed server that still runs does not take the one of the
+// server that got its name.
+func TestReviewCaptureOfAReAddedServer(t *testing.T) {
+	sc := scanModeServer("srv", true)
+	sc.Enabled = true
+	s := newAdmissionTestServer(t, newFakeSecurityScanner(), sc)
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	s.reviewCaptureFn = func(context.Context, string) error {
+		started <- struct{}{}
+		<-release
+		return nil
+	}
+	capture := func(id string) {
+		t.Helper()
+		inc, ok := s.ServerIncarnation("srv")
+		require.True(t, ok)
+		job := completedScan("srv")
+		job.ID, job.Incarnation = id, inc
+		job.ScanContext = &scanner.ScanContext{ToolsExported: 1}
+		require.NoError(t, s.runtime.StorageManager().SaveScanJob(job))
+		s.maybeCaptureReviewDefinitions(job)
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no capture started for " + id)
+		}
+	}
+	capture("old")
+	_, err := s.runtime.Commit("test", func(tx *runtime.CommitTx) error {
+		if err := tx.RemoveServer("srv"); err != nil {
+			return err
+		}
+		next := *sc
+		return tx.CreateServer(&next)
+	})
+	require.NoError(t, err)
+	capture("new")
 }

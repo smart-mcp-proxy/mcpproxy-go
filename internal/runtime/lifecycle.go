@@ -59,6 +59,9 @@ func (r *Runtime) StartBackgroundInitialization() {
 		r.logger.Info("TPA bundle refresher background process started")
 	}
 
+	// Spec 137 FR-010: after the refresher, which reads the same policy.
+	r.startScannerPolicyWorker(r.appCtx, scannerPolicyRetry)
+
 	// Spec 120 FR-011: one-time notice that servers with no trust_mode run
 	// under the scan default (spec 119) and that their clean-scanned holds
 	// are released. Persisted marker; nothing on a fresh install.
