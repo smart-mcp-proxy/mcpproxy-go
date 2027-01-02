@@ -6537,6 +6537,12 @@ func (p *configServerInfoProvider) IsConnected(serverName string) bool {
 	if !exists {
 		return false
 	}
+	// A server replaced under the same name is not connected by the old one's
+	// connection (issue #2604). Incarnation zero is the pre-boot snapshot, as in
+	// the supervisor's reconcile: the same server.
+	if committed, known := p.server.ServerIncarnation(serverName); known && serverStatus.Incarnation != 0 && serverStatus.Incarnation != committed {
+		return false
+	}
 	return serverStatus.Connected
 }
 

@@ -42,9 +42,13 @@ func cacheToolsAs(s *Server, serverName string, inc int64) {
 // the old one may still be around. A scan of the new server never reads them.
 func TestScanExport_ReplacedServer(t *testing.T) {
 	setup := func(t *testing.T) (*Server, *configServerInfoProvider, int64) {
-		s := newAdmissionTestServer(t, newFakeSecurityScanner(), scanModeServer("q-srv", true))
+		s := newAdmissionTestServer(t, newFakeSecurityScanner())
+		sc := scanModeServer("q-srv", true)
+		sc.Protocol, sc.Command = "stdio", "true"
+		require.NoError(t, s.AddServer(context.Background(), sc))
 		inc, ok := s.ServerIncarnation("q-srv")
 		require.True(t, ok)
+		require.Positive(t, inc, "a committed server has a real incarnation")
 		return s, &configServerInfoProvider{cfg: s.runtime.Config(), liveConfig: s.runtime.Config, server: s}, inc
 	}
 	serve := func(p *configServerInfoProvider, l scanToolLister) {
@@ -90,6 +94,21 @@ func TestScanExport_ReplacedServer(t *testing.T) {
 		assert.Len(t, tools, 1)
 		assert.Zero(t, live.callCount())
 	})
+}
+
+// TestScanProvider_ReplacedServerIsNotConnected: the old server's connection is
+// not the new one's, so a scan connects the new server instead of failing its
+// export and waiting for the next servers.changed.
+func TestScanProvider_ReplacedServerIsNotConnected(t *testing.T) {
+	s := newAdmissionTestServer(t, newFakeSecurityScanner(), scanModeServer("q-srv", true))
+	inc, ok := s.ServerIncarnation("q-srv")
+	require.True(t, ok)
+	p := &configServerInfoProvider{cfg: s.runtime.Config(), liveConfig: s.runtime.Config, server: s}
+
+	cacheToolsAs(s, "q-srv", inc)
+	assert.True(t, p.IsConnected("q-srv"))
+	cacheToolsAs(s, "q-srv", inc+1)
+	assert.False(t, p.IsConnected("q-srv"))
 }
 
 // TestAdmissionScan_ReplacedServerKeepsItsHold runs the real scanner: harmless
