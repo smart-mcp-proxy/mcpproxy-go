@@ -69,10 +69,13 @@ func (r *Runtime) MutateConfig(
 	mutate func(desired *config.Config) (ChangeHint, error),
 	tokens TokenRewrite,
 ) (*ConfigApplyResult, *ConfigDiff, error) {
+	// Spec 133: collected under the locks, written after they are released.
+	out := adminOutbox{}
+	defer func() { out.flush(ctx, r.adminAudit) }()
 	unlock := r.LockBindingWrites()
 	defer unlock()
 	if r.PolicyStoreActive() {
-		return r.mutateConfigViaPolicyLocked(ctx, actor, mutate, tokens)
+		return r.mutateConfigViaPolicyLocked(ctx, actor, mutate, tokens, &out)
 	}
 	defer r.adoptPolicyIfNeededLocked()
 
@@ -89,7 +92,7 @@ func (r *Runtime) MutateConfig(
 		mutateErr = err
 		return nil, err
 	}
-	result, applyErr := r.applyConfigWith(func(base *config.Config) (*config.Config, error) {
+	result, applyErr := r.applyConfigWith(&out, func(base *config.Config) (*config.Config, error) {
 		var err error
 		before, err = r.GetDesiredConfig()
 		if err != nil {
@@ -252,7 +255,7 @@ func (r *Runtime) GuardedApplyConfig(newCfg *config.Config, cfgPath string) (*Co
 				func(d *config.Config) (ChangeHint, error) {
 					d.Profiles, d.AnonymousProfile = newCfg.Profiles, newCfg.AnonymousProfile
 					return ChangeHint{}, nil
-				}, TokenRewrite{}); err != nil {
+				}, TokenRewrite{}, nil); err != nil {
 				return nil, err
 			}
 		}

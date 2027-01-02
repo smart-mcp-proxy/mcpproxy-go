@@ -36,11 +36,14 @@ func TestCancelAllReport(t *testing.T) {
 	if _, err := s.Approve(b.ID, Decision{ClientID: "c"}); err != nil {
 		t.Fatal(err)
 	}
-	ids, n := s.CancelAllReport()
+	ids, approved, n := s.CancelAllReport()
 	if n != 2 || len(ids) != 1 || ids[0] != a.ID {
 		t.Fatalf("ids=%v n=%d", ids, n)
 	}
-	if ids, n = s.CancelAllReport(); n != 0 || len(ids) != 0 {
+	if len(approved) != 1 || approved[0].RequestID != b.ID || approved[0].ClientID != "c" || approved[0].At.IsZero() {
+		t.Fatalf("approved=%v", approved)
+	}
+	if ids, approved, n = s.CancelAllReport(); n != 0 || len(ids) != 0 || len(approved) != 0 {
 		t.Fatal("second call finds nothing")
 	}
 }

@@ -8,17 +8,21 @@ import (
 // CancelAllReport cancels every pending and approved-but-unconsumed request in
 // ONE critical section and returns the ids of the requests that were still
 // pending, so a caller can announce them without a race between listing and
-// cancelling.
-func (s *Store) CancelAllReport() (pendingIDs []string, cancelled int) {
+// cancelling, and the approved ones, whose code stops working.
+func (s *Store) CancelAllReport() (pendingIDs []string, approved []CancelledApproval, cancelled int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for id := range s.reqs {
-		if r := s.live(id); r != nil && r.Status == StatusPending {
-			pendingIDs = append(pendingIDs, id)
+	cancelled = s.cancelWhere(func(r *Request) bool {
+		if r.Status == StatusApproved {
+			approved = append(approved, CancelledApproval{RequestID: r.ID, ClientID: r.Decision.ClientID, At: s.now()})
+		} else {
+			pendingIDs = append(pendingIDs, r.ID)
 		}
-	}
+		return true
+	})
 	sort.Strings(pendingIDs)
-	return pendingIDs, s.cancelWhere(func(*Request) bool { return true })
+	sort.Slice(approved, func(i, j int) bool { return approved[i].RequestID < approved[j].RequestID })
+	return pendingIDs, approved, cancelled
 }
 
 // CancelledApproval is one approved request whose unused code a cancellation

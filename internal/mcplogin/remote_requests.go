@@ -481,10 +481,19 @@ func (s *RemoteStore) ConsumeChecked(code string, gen uint64, precheck, commit f
 // advances the generation, so every outstanding code (an exchange already in
 // flight included) is refused.
 func (s *RemoteStore) CancelAll() int {
+	return s.CancelAllReport(func(RemoteRequest) {})
+}
+
+// CancelAllReport is CancelAll that shows each request to report, as it was
+// just before its cancellation, in the same critical section.
+func (s *RemoteStore) CancelAllReport(report func(RemoteRequest)) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.gen++
-	return s.cancelWhereLocked(func(RemoteRequest) bool { return true })
+	return s.cancelWhereLocked(func(r RemoteRequest) bool {
+		report(r)
+		return true
+	})
 }
 
 // CancelWhere cancels the pending and approved-but-unexchanged requests match

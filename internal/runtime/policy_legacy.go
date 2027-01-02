@@ -43,6 +43,7 @@ func (r *Runtime) mutateConfigViaPolicyLocked(
 	actor Actor,
 	mutate func(desired *config.Config) (ChangeHint, error),
 	tokens TokenRewrite,
+	out *adminOutbox,
 ) (*ConfigApplyResult, *ConfigDiff, error) {
 	expect, err := r.reconcilePolicyFileLocked()
 	if err != nil {
@@ -118,7 +119,7 @@ func (r *Runtime) mutateConfigViaPolicyLocked(
 	// again on the config read under the commit lock, so a concurrent server
 	// write is not reverted by the copy read above (Spec 116).
 	applyOther := func() error {
-		res, aerr := r.applyConfigWith(func(base *config.Config) (*config.Config, error) {
+		res, aerr := r.applyConfigWith(out, func(base *config.Config) (*config.Config, error) {
 			// The mutation sees the profile keys it saw the first time, so a
 			// profile step it repeats (an add) does not trip on its own write.
 			c := cloneCommitConfig(base)

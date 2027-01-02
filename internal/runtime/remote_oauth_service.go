@@ -1515,8 +1515,9 @@ func (s *RemoteOAuthService) Touch(grantID string) {
 // is published and returns what runs after a successful publish. Remote mode
 // switched off cancels every request and advances the generation; a changed
 // origin also revokes every grant bound to the old one, permanently; a
-// removed redirect URI cancels the requests that use it.
-func (s *RemoteOAuthService) beginConfigChange(prev, next *config.Config) (release func(), published func()) {
+// removed redirect URI cancels the requests that use it. The audit records of
+// the approvals and logins it ends go to out.
+func (s *RemoteOAuthService) beginConfigChange(prev, next *config.Config, out *adminOutbox) (release func(), published func()) {
 	if s == nil {
 		return func() {}, func() {}
 	}
@@ -1564,16 +1565,25 @@ func (s *RemoteOAuthService) beginConfigChange(prev, next *config.Config) (relea
 	}
 	s.lifecycleMu.Lock()
 	reqs := s.existingRequests()
+	names := s.auditNames()
+	var approved cancelledRemote
 	switch {
 	case turnedOff || revokeOthers:
 		if reqs != nil {
-			reqs.CancelAll()
+			reqs.CancelAllReport(func(r mcplogin.RemoteRequest) { approved.note(r, s.now()) })
 		}
 	default:
 		if reqs != nil {
-			reqs.CancelWhere(func(r mcplogin.RemoteRequest) bool { return slices.Contains(removed, r.RedirectURI) })
+			reqs.CancelWhere(func(r mcplogin.RemoteRequest) bool {
+				if !slices.Contains(removed, r.RedirectURI) {
+					return false
+				}
+				approved.note(r, s.now())
+				return true
+			})
 		}
 	}
+	approved.record(out, names)
 	published = func() {}
 	if paused {
 		published = func() { s.bumpScope(pausedKeys...) }
@@ -1584,11 +1594,15 @@ func (s *RemoteOAuthService) beginConfigChange(prev, next *config.Config) (relea
 			pausedPublish()
 			s.epoch.Add(1)
 			if revokeOthers && s.store != nil {
+				now := s.now().UTC()
 				if gs, err := s.store.RevokeRemoteOAuthGrantsWhere(func(g storage.RemoteOAuthGrant) bool { return g.Issuer != rawNew },
-					storage.RemoteRevokeOriginChanged, s.now().UTC()); err != nil {
+					storage.RemoteRevokeOriginChanged, now); err != nil {
 					s.logger.Error("remote login: cannot revoke grants of the previous public origin", zap.Error(err))
 				} else if len(gs) > 0 {
 					s.logger.Info("remote login: revoked grants of the previous public origin", zap.Int("count", len(gs)))
+					for i := range gs {
+						names(gs[i].Client).revoked(out, gs[i:i+1], now)
+					}
 				}
 			}
 		}

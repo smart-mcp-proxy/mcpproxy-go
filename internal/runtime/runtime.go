@@ -2402,10 +2402,14 @@ func (r *Runtime) ApplyConfig(newCfg *config.Config, cfgPath string) (*ConfigApp
 // A path read before the lock and handed in as an explicit destination would,
 // after a concurrent ApplyConfig moved the file from A to B, write and
 // republish A — silently reverting the move.
-func (r *Runtime) applyConfigWith(build func(desired *config.Config) (*config.Config, error)) (*ConfigApplyResult, error) {
+//
+// The audit records of the sign-ins the apply ends go to out, which the caller
+// writes after its locks (nil: the commit writes them, without a caller).
+func (r *Runtime) applyConfigWith(out *adminOutbox, build func(desired *config.Config) (*config.Config, error)) (*ConfigApplyResult, error) {
 	var result *ConfigApplyResult
 	var fnErr error
 	_, err := r.Commit("api_apply_config", func(tx *CommitTx) error {
+		tx.auditTo(out)
 		cfgPath := r.funnelConfigPath()
 		desired, derr := r.GetDesiredConfig()
 		if derr != nil {

@@ -279,19 +279,20 @@ func (s *OAuthLoginService) existingRequests() *mcplogin.Store {
 func (s *OAuthLoginService) CancelAll(reason string) int {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
-	return s.cancelAllLocked(reason)
+	return s.cancelAllLocked(reason, nil)
 }
 
 // beginDisable is the switch-off boundary: it takes the lifecycle lock, cancels
 // every request and returns the release the caller runs AFTER the new config
 // is visible. A BeginAuthorization either created its request before this ran
-// (and it is cancelled here) or waits and then sees the switch off.
-func (s *OAuthLoginService) beginDisable(reason string) (release func()) {
+// (and it is cancelled here) or waits and then sees the switch off. The audit
+// records of the approved requests go to out (nil records none).
+func (s *OAuthLoginService) beginDisable(reason string, out *adminOutbox) (release func()) {
 	s.lifecycleMu.Lock()
 	// Pending and approved sign-in requests are cancelled here, before the new
 	// configuration is published. If the publish then FAILS the feature stays on
 	// and those requests stay cancelled: acceptable, the client starts again.
-	s.cancelAllLocked(reason)
+	s.cancelAllLocked(reason, out)
 	return s.lifecycleMu.Unlock
 }
 
@@ -305,12 +306,17 @@ func (s *OAuthLoginService) disablePublished() { s.disableEpoch.Add(1) }
 
 // cancelAllLocked snapshots the pending ids and cancels everything in one
 // request-store critical section (s.lifecycleMu held).
-func (s *OAuthLoginService) cancelAllLocked(reason string) int {
+func (s *OAuthLoginService) cancelAllLocked(reason string, out *adminOutbox) int {
 	reqs := s.existingRequests()
 	if reqs == nil {
 		return 0
 	}
-	pending, n := reqs.CancelAllReport()
+	pending, approved, n := reqs.CancelAllReport()
+	if out != nil {
+		for _, c := range approved {
+			s.recordLoginDecision(out, audit.ActionLoginCancel, c.RequestID, c.ClientID, c.At)
+		}
+	}
 	for _, id := range pending {
 		s.publishDecided(id, string(mcplogin.StatusCancelled))
 	}
