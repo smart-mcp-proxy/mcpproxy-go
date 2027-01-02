@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -126,7 +127,11 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 			}
 			stillDisabled := reviewStillDisabled(reachable)
 			if !yes {
-				printReviewReachable(server, reviewEnabledTools(reachable))
+				shown := reachable
+				if fromReview == "" {
+					shown = reviewEnabledTools(reachable)
+				}
+				printReviewReachable(server, shown)
 				confirmed, err := confirm(fmt.Sprintf("Approve review for server '%s'?", server))
 				if err != nil || !confirmed {
 					return reviewDeclined("Approval cancelled.", err)
@@ -135,7 +140,7 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 			if !approveInstructions {
 				err := runReviewWrite(server, "tools/approve", body)
 				if err == nil {
-					noteToolsStillDisabled(server, stillDisabled)
+					noteReviewedStillDisabled(server, stillDisabled)
 				}
 				return err
 			}
@@ -147,7 +152,7 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 				if err := printReviewWrite(server, "tools/approve", response); err != nil {
 					return err
 				}
-				noteToolsStillDisabled(server, stillDisabled)
+				noteReviewedStillDisabled(server, stillDisabled)
 				if instrHash == "" {
 					return nil
 				}
@@ -165,7 +170,7 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 			response, err = withInstructionsOutcome(response, outcome)
 			if err == nil {
 				err = printReviewWrite(server, "tools/approve", response)
-				noteToolsStillDisabled(server, stillDisabled)
+				noteReviewedStillDisabled(server, stillDisabled)
 			}
 			if instrErr != nil {
 				return instrErr
@@ -223,7 +228,11 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 				}
 			}
 			if !yes {
-				printReviewReachable(server, reviewReachableAfterServerApproval(state.tools, block))
+				shown := reviewReachableAfterServerApproval(state.tools, block)
+				if fromReview == "" {
+					shown = reviewEnabledTools(shown)
+				}
+				printReviewReachable(server, shown)
 			}
 		} else if len(tools) > 0 || len(except) > 0 {
 			// Nothing to select from: dropping --tools/--except would approve blind.
@@ -243,7 +252,8 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 		}
 		// Only tools named with --tools: --all says itself that blocked
 		// tools stay blocked.
-		noteToolsStillDisabled(server, reviewStillDisabled(reviewNamedTools(state.tools, tools)))
+		named := slices.DeleteFunc(slices.Clone(tools), func(n string) bool { return slices.Contains(except, n) })
+		noteReviewedStillDisabled(server, reviewStillDisabled(reviewNamedTools(state.tools, named)))
 		return nil
 	}}
 	approve.Flags().BoolVar(&all, "all", false, "Approve every pending or changed tool; tools blocked earlier stay blocked (default: only read-only tools with a clean scan, as on the Web and macOS review screens)")
@@ -706,7 +716,9 @@ func reviewNamedTools(tools []reviewToolState, names []string) []reviewToolState
 }
 
 // reviewEnabledTools leaves out the tools an approval cannot make callable:
-// it does not change the enabled switch or the server's config.
+// it does not change the enabled switch or the server's config. Not for a
+// saved review (--from-review): those switches may have moved since, and the
+// confirmation must not leave out a tool that becomes callable.
 func reviewEnabledTools(tools []reviewToolState) []reviewToolState {
 	var out []reviewToolState
 	for _, t := range tools {
@@ -727,6 +739,19 @@ func reviewStillDisabled(tools []reviewToolState) []string {
 		}
 	}
 	return names
+}
+
+// noteReviewedStillDisabled prints the still-disabled note for names, the
+// tools the review showed as disabled, that are disabled now.
+func noteReviewedStillDisabled(server string, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	client, _, err := newSecurityCLIClient()
+	if err != nil {
+		return
+	}
+	noteToolsStillDisabled(server, stillDisabledTools(client, server, names))
 }
 
 // reviewReachableAfterServerApproval is what a server approval with block

@@ -839,7 +839,7 @@ mcpproxy tools list --server=github-server --log-level=trace
 **Output Columns (global view):**
 - NAME, SERVER, STATE (enabled/disabled/config-denied), APPROVAL, USAGE, LAST USED, DESCRIPTION
 
-With `--server` the table has NAME, STATE, APPROVAL, HELD and DESCRIPTION. STATE and APPROVAL
+With `--server` and a running daemon the table has NAME, STATE, APPROVAL, HELD and DESCRIPTION. STATE and APPROVAL
 are separate: a tool can be approved and still disabled, for example after it was blocked.
 
 ---
@@ -922,7 +922,8 @@ mcpproxy tools approve --server github --all -o json
 - Prints `OK <server>: approved N tool(s)` per server group; exits non-zero if
   any server group failed
 - Does not enable a tool that was blocked or disabled. Such a tool is named on stderr
-  with the command that enables it: `mcpproxy tools enable <server>:<tool>`
+  with the command that enables it: `mcpproxy tools enable <server>:<tool>`. A tool the
+  server config denies (`enabled_tools` / `disabled_tools`) gets no note: change the config
 - `-o json|yaml` (or `MCPPROXY_OUTPUT`) emits a structured per-server result array
 
 ---

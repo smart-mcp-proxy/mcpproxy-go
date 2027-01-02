@@ -116,9 +116,15 @@ func resolveToolApprovalTargets(args []string, server string, all bool) (groups 
 	return groups, false, nil
 }
 
+// stillDisabledLookupTimeout bounds each read behind the still-disabled note.
+// The reads have their own deadline, so a slow one never costs the approval.
+var stillDisabledLookupTimeout = 5 * time.Second
+
 // heldToolNames names the server's tools that wait for review. It only feeds
 // the still-disabled note, so a failed read names none.
-func heldToolNames(ctx context.Context, client *cliclient.Client, server string) []string {
+func heldToolNames(client *cliclient.Client, server string) []string {
+	ctx, cancel := context.WithTimeout(context.Background(), stillDisabledLookupTimeout)
+	defer cancel()
 	tools, err := client.GetServerTools(ctx, server)
 	if err != nil {
 		return nil
@@ -135,10 +141,12 @@ func heldToolNames(ctx context.Context, client *cliclient.Client, server string)
 // stillDisabledTools returns which of names are disabled after an approval.
 // Tools the server config denies are left out: `tools enable` cannot enable
 // them. The approval is already done, so a failed read names none.
-func stillDisabledTools(ctx context.Context, client *cliclient.Client, server string, names []string) []string {
+func stillDisabledTools(client *cliclient.Client, server string, names []string) []string {
 	if len(names) == 0 {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), stillDisabledLookupTimeout)
+	defer cancel()
 	tools, err := client.GetServerTools(ctx, server)
 	if err != nil {
 		return nil
@@ -156,8 +164,12 @@ func stillDisabledTools(ctx context.Context, client *cliclient.Client, server st
 // enable them. It goes to stderr so JSON/YAML stdout stays parseable.
 func noteToolsStillDisabled(server string, names []string) {
 	for _, name := range names {
+		target := shellQuoteArg(cliSafeText(server + ":" + name))
+		if strings.HasPrefix(target, "-") {
+			target = "-- " + target
+		}
 		fmt.Fprintf(os.Stderr, "Note: tool '%s' on server '%s' is still disabled; approving does not enable it. Enable it with: mcpproxy tools enable %s\n",
-			cliSafeText(name), cliSafeText(server), shellQuoteArg(cliSafeText(server+":"+name)))
+			cliSafeText(name), cliSafeText(server), target)
 	}
 }
 
@@ -218,11 +230,11 @@ func runToolsApproval(args []string, block bool) error {
 		} else {
 			named := tools
 			if allMode {
-				named = heldToolNames(ctx, client, srv)
+				named = heldToolNames(client, srv)
 			}
 			count, callErr = client.ApproveTools(ctx, srv, tools, allMode)
 			if callErr == nil && count > 0 {
-				disabled[srv] = stillDisabledTools(ctx, client, srv, named)
+				disabled[srv] = stillDisabledTools(client, srv, named)
 			}
 		}
 		res := serverResult{Server: srv, All: allMode, Tools: tools, Count: count}

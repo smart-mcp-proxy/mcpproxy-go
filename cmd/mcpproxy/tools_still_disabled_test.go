@@ -5,9 +5,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -76,6 +80,7 @@ func TestApproveSaysToolIsStillDisabled(t *testing.T) {
 		{name: "review approve a blocked tool", review: true, args: []string{"srv", "--tools", "read_a", "--yes"}, noted: true},
 		{name: "review approve an enabled tool", review: true, args: []string{"srv", "--tools", "read_b", "--yes"}},
 		{name: "review approve everything held", review: true, pending: true, args: []string{"srv", "--yes"}, noted: true},
+		{name: "review approve, tool excluded", review: true, quarantined: true, args: []string{"srv", "--tools", "read_a,read_b", "--except", "read_a", "--yes"}},
 		{name: "review approve a quarantined server", review: true, quarantined: true, args: []string{"srv", "--tools", "read_a", "--yes"}, noted: true},
 	} {
 		for _, format := range []string{"table", "json"} {
@@ -117,6 +122,52 @@ func TestToolsStillDisabledNoteIsSafeToPrintAndCopy(t *testing.T) {
 	_, stderr := captureStd(func() { noteToolsStillDisabled("my srv", []string{"a\x1b[2Jb"}) })
 	require.NotContains(t, stderr, "\x1b")
 	require.Contains(t, stderr, "mcpproxy tools enable 'my srv:a")
+
+	_, stderr = captureStd(func() { noteToolsStillDisabled("-srv", []string{"a"}) })
+	require.Contains(t, stderr, "mcpproxy tools enable -- -srv:a\n")
+}
+
+// The note's reads must not cost the approval, and a saved review may be older
+// than the tool's switch.
+func TestApproveDoesNotDependOnStillDisabledLookup(t *testing.T) {
+	old := stillDisabledLookupTimeout
+	stillDisabledLookupTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { stillDisabledLookupTimeout = old; toolsApprovalServer, toolsApprovalAll = "", false })
+	stall, approvals := true, 0
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/servers/srv/tools":
+			if stall {
+				<-r.Context().Done()
+				return
+			}
+			_, _ = w.Write([]byte(`{"success":true,"data":{"tools":[{"name":"read_a","approval_status":"approved","disabled":false}]}}`))
+		case "/api/v1/servers/srv/tools/approve":
+			approvals++
+			_, _ = w.Write([]byte(`{"success":true,"data":{"approved":1,"message":"Approved"}}`))
+		default:
+			_, _ = w.Write([]byte(`{"success":true,"data":{"running":true}}`))
+		}
+	}))
+	defer daemon.Close()
+	withReviewDaemon(t, daemon.URL)
+
+	_, _, err := runCLI(t, newToolsApproveCmd, "table", "--server", "srv", "--all")
+	require.NoError(t, err)
+	require.Equal(t, 1, approvals)
+
+	stall = false
+	saved := filepath.Join(t.TempDir(), "review.json")
+	require.NoError(t, os.WriteFile(saved, []byte(`{"server":{"name":"srv","quarantined":false},"tools":[{"name":"read_a","tier":"read","approval_status":"pending","disabled":true,"current_hash":"h"}]}`), 0o600))
+	var prompted bool
+	stdout, stderr, err := runCLI(t, func() *cobra.Command {
+		return newReviewCommand(func(string) (bool, error) { prompted = true; return true, nil })
+	}, "table", "approve", "srv", "--from-review", saved)
+	require.NoError(t, err)
+	require.True(t, prompted)
+	require.Contains(t, stdout, "read_a (read, pending)", "a tool enabled since the review was saved becomes callable")
+	require.NotContains(t, stderr, "still disabled")
 }
 
 func TestServerToolRowsShowState(t *testing.T) {
