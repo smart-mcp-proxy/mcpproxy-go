@@ -159,6 +159,13 @@ func findMXCProgram(command, cwd string, env []string) string {
 		}
 	} else {
 		for _, folder := range filepath.SplitList(lookup("PATH")) {
+			// A relative entry is probed from mcpproxy's current directory.
+			// When that directory is a mapped network drive, the probe reaches
+			// the share before the sandbox applies (#2612). onLocalDrive treats
+			// a path with no volume name as local, so it is not enough here.
+			if !filepath.IsAbs(folder) {
+				continue
+			}
 			if onLocalDrive(folder) {
 				folders = append(folders, folder)
 			}

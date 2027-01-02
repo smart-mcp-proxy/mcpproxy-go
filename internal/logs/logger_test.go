@@ -85,3 +85,37 @@ func TestCreateUpstreamServerLogger_NamespacedNameFlatFile(t *testing.T) {
 	assert.Equal(t, flatPath, filepath.Join(logDir, ServerLogFilename(serverName)),
 		"ServerLogFilename must resolve to the writer's flat file for a namespaced name")
 }
+
+// A log folder reached through a symlink is remembered as the folder the link
+// opens. Remembering the link's own spelling leaves the old target readable
+// after the link is removed or pointed elsewhere (#2612). A folder that cannot
+// be resolved is remembered as it was spelled.
+func TestRememberDirResolvesSymlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "real")
+	require.NoError(t, os.Mkdir(target, 0o700))
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("symlinks are not available here: ", err)
+	}
+	want, err := filepath.EvalSymlinks(link)
+	require.NoError(t, err)
+
+	usedDirs.Lock()
+	saved := append([]string(nil), usedDirs.paths...)
+	usedDirs.paths = nil
+	usedDirs.Unlock()
+	t.Cleanup(func() {
+		usedDirs.Lock()
+		usedDirs.paths = saved
+		usedDirs.Unlock()
+	})
+
+	rememberDir(link)
+	rememberDir(want)
+	assert.Equal(t, []string{link, want}, UsedDirs())
+
+	missing := filepath.Join(root, "not-there-yet")
+	rememberDir(missing)
+	assert.Equal(t, []string{link, want, missing}, UsedDirs())
+}
