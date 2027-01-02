@@ -110,6 +110,13 @@ func (s *Server) setSecurityScanner(svc securityScannerService) {
 	s.securityScanner = svc
 }
 
+// serverInstance keys work done once per configured server, so that a server
+// re-added under the same name gets its own.
+type serverInstance struct {
+	name        string
+	incarnation int64
+}
+
 // Server wraps the MCP proxy server with all its dependencies
 type Server struct {
 	logger  *zap.Logger
@@ -234,12 +241,12 @@ type Server struct {
 	// stream of servers.changed events does not restart the scan. Guarded by
 	// admissionScanMu.
 	admissionScanMu     sync.Mutex
-	admissionScanKicked map[string]bool
+	admissionScanKicked map[string]int64 // name -> incarnation
 
 	// Automatic tool definition capture after a settled scan (see
 	// review_capture.go). reviewCaptureFn defaults to
-	// runtime.RefreshServerTools and is replaceable in tests;
-	// reviewCaptureInFlight is the per-server single-flight guard.
+	// runtime.CaptureScanReviewAt and is replaceable in tests;
+	// reviewCaptureInFlight is the single-flight guard per serverInstance.
 	reviewCaptureFn       func(ctx context.Context, serverName string) error
 	reviewCaptureInFlight sync.Map
 	// scanDecisions holds the servers whose scan decision is running, with the
@@ -461,7 +468,7 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 		listenersDone:       make(chan struct{}),
 		idleSessions:        newIdleSessions(time.Now),
 		observability:       obsManager,
-		admissionScanKicked: make(map[string]bool),
+		admissionScanKicked: make(map[string]int64),
 
 		infoScanKnown:         make(map[string]bool),
 		infoScanQueued:        make(map[string]bool),
@@ -1371,16 +1378,58 @@ func (s *Server) rescanForAdmission(scanSvc securityScannerService, job *scanner
 			zap.String("server", job.ServerName), zap.Error(reason))
 		return
 	}
-	inc, ok := s.ServerIncarnation(job.ServerName)
-	sc := s.findServerConfig(job.ServerName)
-	if !ok || inc != job.Incarnation || sc == nil || !sc.Quarantined || !sc.AdmitsOnCleanScan() ||
-		scanSvc.HasApprovalBaseline(job.ServerName) || s.bundleAdmissionSuspended(job.ServerName) {
+	if !s.stillAwaitsAdmission(scanSvc, job) {
 		return
 	}
 	s.logger.Info("clean scan is out of date; scanning the quarantined server again",
 		zap.String("server", job.ServerName), zap.Error(reason))
 	// Not the decision's context: the scan outlives the decision.
 	ctx := scanner.WithAdmissionRetry(s.informationalScanContext(), job)
+	if !scanner.ScannerPolicyApplied() {
+		// A scan started before the committed signature settings are in force
+		// would be out of date too and use up the attempts.
+		go func() {
+			if waitScannerPolicyApplied(ctx, admissionPolicyWait) && s.stillAwaitsAdmission(scanSvc, job) {
+				s.startAdmissionRescan(ctx, scanSvc, job)
+			}
+		}()
+		return
+	}
+	s.startAdmissionRescan(ctx, scanSvc, job)
+}
+
+// stillAwaitsAdmission reports whether the server job scanned still waits for an
+// automatic admission. Asked again after a wait: it may have been released or
+// replaced meanwhile. A disabled server needs no check: the retry never connects.
+func (s *Server) stillAwaitsAdmission(scanSvc securityScannerService, job *scanner.ScanJob) bool {
+	inc, ok := s.ServerIncarnation(job.ServerName)
+	sc := s.findServerConfig(job.ServerName)
+	return ok && inc == job.Incarnation && sc != nil && sc.Quarantined && sc.AdmitsOnCleanScan() &&
+		!scanSvc.HasApprovalBaseline(job.ServerName) && !s.bundleAdmissionSuspended(job.ServerName)
+}
+
+// admissionPolicyWait is longer than the scanner takes to repair a lost policy
+// change (the runtime compares them every 10 seconds).
+const admissionPolicyWait = time.Minute
+
+// waitScannerPolicyApplied waits at most limit and is false only when ctx ended.
+func waitScannerPolicyApplied(ctx context.Context, limit time.Duration) bool {
+	deadline := time.After(limit)
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for !scanner.ScannerPolicyApplied() {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-deadline:
+			return true
+		case <-tick.C:
+		}
+	}
+	return ctx.Err() == nil
+}
+
+func (s *Server) startAdmissionRescan(ctx context.Context, scanSvc securityScannerService, job *scanner.ScanJob) {
 	if _, err := scanSvc.StartScan(ctx, job.ServerName, false, nil, ""); err != nil {
 		s.logger.Warn("could not start the new scan; the server stays quarantined",
 			zap.String("server", job.ServerName), zap.Error(err))
@@ -1473,12 +1522,13 @@ func (s *Server) maybeStartAdmissionScan(ctx context.Context, sc *config.ServerC
 		return
 	}
 	name := sc.Name
+	inc, _ := s.ServerIncarnation(name)
 	s.admissionScanMu.Lock()
-	if s.admissionScanKicked[name] {
+	if kicked, ok := s.admissionScanKicked[name]; ok && kicked == inc {
 		s.admissionScanMu.Unlock()
 		return
 	}
-	s.admissionScanKicked[name] = true
+	s.admissionScanKicked[name] = inc
 	s.admissionScanMu.Unlock()
 
 	s.logger.Info("triggering admission baseline scan for scan-mode server (spec 086 FR-011)",
@@ -1489,7 +1539,9 @@ func (s *Server) maybeStartAdmissionScan(ctx context.Context, sc *config.ServerC
 				zap.String("server", name),
 				zap.Error(err))
 			s.admissionScanMu.Lock()
-			delete(s.admissionScanKicked, name)
+			if s.admissionScanKicked[name] == inc {
+				delete(s.admissionScanKicked, name)
+			}
 			s.admissionScanMu.Unlock()
 		}
 	}()

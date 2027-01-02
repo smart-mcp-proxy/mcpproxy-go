@@ -13,7 +13,7 @@ import (
 
 // ErrAdmissionOutdated is returned when a clean scan no longer describes what
 // its admission would release: a tool was discovered or changed since, or
-// another signature bundle is active. The server stays quarantined; a new scan
+// another signature bundle or scanner policy is active. The server stays quarantined; a new scan
 // can admit it.
 var ErrAdmissionOutdated = errors.New("the scan is out of date")
 
@@ -29,6 +29,9 @@ type AdmissionEvidence struct {
 	Complete bool
 	// BundleDigest names the signature bundle the scan used.
 	BundleDigest string
+	// Generation is the ServingGeneration the scan started under. It moves
+	// with the published bundle and with the scanner policy.
+	Generation uint64
 	// Contracts maps each analysed tool's exact raw name to the
 	// hash.ToolAdmissionDigest of every contract analysed under it.
 	Contracts map[string][]string
@@ -140,6 +143,12 @@ func (s *Service) AdmitScannedServer(ctx context.Context, job *ScanJob) error {
 	if err := checker.CheckAdmissionContracts(job.ServerName, job.Admission.Contracts); err != nil {
 		return err
 	}
+	// Checked again in the commit; here it saves the work in between.
+	release, ok := HoldBundlePublication(job.Admission.Generation)
+	if !ok {
+		return fmt.Errorf("%w: the signatures or the scanner policy changed since", ErrAdmissionOutdated)
+	}
+	release()
 	binding := &admissionBinding{job: job, checker: checker}
 	return s.approveServer(ctx, job.ServerName, false, config.ScanAutoApprovedBy, nil, nil, job.Incarnation, binding)
 }
@@ -175,15 +184,16 @@ func (s *Service) holdAdmission(a *admissionBinding) (func(), error) {
 	if !s.admissionPolicyMu.TryRLock() {
 		return nil, fmt.Errorf("%w: scanner policy is changing", ErrAdmissionOutdated)
 	}
-	gen := ServingGeneration()
 	if err := checkAdmissionBundle(job.Admission.BundleDigest); err != nil {
 		s.admissionPolicyMu.RUnlock()
 		return nil, err
 	}
-	release, ok := HoldBundlePublication(gen)
+	// The generation of the scan, not the current one: a policy committed or
+	// applied since the scan started puts its verdict out of date.
+	release, ok := HoldBundlePublication(job.Admission.Generation)
 	if !ok {
 		s.admissionPolicyMu.RUnlock()
-		return nil, fmt.Errorf("%w: signature coverage changed during admission", ErrAdmissionOutdated)
+		return nil, fmt.Errorf("%w: the signatures or the scanner policy changed since", ErrAdmissionOutdated)
 	}
 	return func() {
 		release()

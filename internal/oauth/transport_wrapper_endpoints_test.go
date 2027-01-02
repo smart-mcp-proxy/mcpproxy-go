@@ -283,3 +283,58 @@ func TestWrapper_RewritesMetadataBehindARedirect(t *testing.T) {
 	assert.Equal(t, "https://idp.example.com/a", doc["authorization_endpoint"])
 	assert.Equal(t, []any{"x"}, doc["scopes_supported"])
 }
+
+// Spec 135 plan D0: a provider that serves both endpoints at one URL gets the
+// extra parameters in the token form, never in the query.
+func TestWrapper_SharedEndpointKeepsExtraParamsOutOfTheQuery(t *testing.T) {
+	var query, body string
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		query, body = r.URL.RawQuery, string(b)
+		_, _ = rw.Write([]byte(`{"access_token":"x","token_type":"Bearer"}`))
+	}))
+	defer srv.Close()
+	w := newEndpointWrapper(t, zap.NewNop(), map[string]string{"api_key": "k"}, "https://mcp.example.com/mcp", "",
+		discoveryOverrides{authz: srv.URL + "/oauth", token: srv.URL + "/oauth"})
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/oauth", strings.NewReader("grant_type=refresh_token"))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := w.RoundTrip(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Empty(t, query)
+	assert.Contains(t, body, "api_key=k")
+}
+
+// A provider may tell its endpoints apart only by the query. A marked
+// registration is never taken for one of the others.
+func TestWrapper_RegistrationGetsNoExtraParams(t *testing.T) {
+	var query, body, contentType string
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		query, body, contentType = r.URL.RawQuery, string(b), r.Header.Get("Content-Type")
+		rw.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	register := srv.URL + "/oauth?op=register"
+	for name, ov := range map[string]discoveryOverrides{
+		"token path":         {authz: srv.URL + "/authorize", token: srv.URL + "/oauth?op=token"},
+		"authorization path": {authz: srv.URL + "/oauth?op=authorize", token: srv.URL + "/token"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newEndpointWrapper(t, zap.NewNop(), map[string]string{"api_key": "k", "resource": "r"}, "https://mcp.example.com/mcp", "", ov)
+			w.inner = GuardedTransport(w.inner)
+			ctx := WithSendContext(t.Context(), SendContext{Op: SendRegister, Endpoint: register})
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, register, strings.NewReader(`{"client_name":"x"}`))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := w.RoundTrip(req)
+			require.NoError(t, err)
+			_ = resp.Body.Close()
+			assert.Equal(t, "op=register", query)
+			assert.Equal(t, "application/json", contentType)
+			assert.Contains(t, body, `"client_name":"x"`)
+			assert.NotContains(t, body, "api_key")
+		})
+	}
+}

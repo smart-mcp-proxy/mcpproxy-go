@@ -241,11 +241,9 @@ func listResourcePages[T any](
 	if !ok {
 		return nil, none, nil
 	}
-	if transportType == "sse" {
-		c.sseRequestMu.Lock()
-		defer c.sseRequestMu.Unlock()
-	}
-	release, err := c.beginRequest(ctx, method)
+	// Gives up at the listing's own deadline: a long tool call can hold the
+	// SSE lock past it.
+	release, err := c.acquireResourceSend(ctx, transportType, method)
 	if err != nil {
 		return nil, ResourceListing{}, err
 	}

@@ -51,6 +51,16 @@ func (c *Client) applyExtraParamsToAuthURL(authURL string, extraParams map[strin
 	}
 	query := parsedURL.Query()
 	for key, value := range extraParams {
+		switch oauth.ClassifyParam(key) {
+		case oauth.ParamPlain, oauth.ParamClientID:
+		default:
+			// Spec 135 FR-010b: it belongs in the token request, where the
+			// transport wrapper adds it, or to the flow itself.
+			c.logger.Warn("oauth.extra_params entry left out of the authorization URL",
+				zap.String("server", c.config.Name),
+				zap.String("key", key))
+			continue
+		}
 		query.Set(key, value)
 		c.logger.Debug("Added extra OAuth parameter to authorization URL",
 			zap.String("server", c.config.Name),
@@ -147,7 +157,7 @@ func (c *Client) registerOAuthClientSafely(ctx context.Context, oauthHandler *up
 			regErr = fmt.Errorf("server does not support dynamic client registration: metadata missing")
 		}
 	}()
-	return oauthHandler.RegisterClient(ctx, "mcpproxy-go")
+	return c.registerOAuthClient(ctx, oauthHandler)
 }
 
 // authorizationURLSafely builds the authorization URL, converting a panic into
@@ -192,7 +202,7 @@ func (c *Client) authorizationURLSafely(ctx context.Context, oauthHandler *uptra
 // through a callback port change while its refresh token needs it. That
 // client stays stored until the exchange saves the new one, so a sign-in
 // that is abandoned leaves the refresh token usable.
-func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptransport.OAuthHandler, persistedClientID, authURL, state, codeChallenge string, extraParams map[string]string, correlationID string) (string, error) {
+func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptransport.OAuthHandler, issuerCheck oauth.IssuerExpectation, persistedClientID, authURL, state, codeChallenge string, extraParams map[string]string, correlationID string) (string, error) {
 	if persistedClientID == "" || oauthHandler == nil {
 		return authURL, nil
 	}
@@ -370,6 +380,9 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 		})
 	}
 	newURL = c.applyExtraParamsToAuthURL(newURL, extraParams)
+	if err := c.checkAuthorizationURL(newURL, oauthHandler, issuerCheck, extraParams); err != nil {
+		return "", err
+	}
 
 	// Exactly one re-registration per attempt: probe the fresh client once
 	// and stop if it is rejected too.

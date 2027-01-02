@@ -89,7 +89,7 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 		// Once the capture finished the guard is released, so a later settle
 		// can capture again.
 		require.Eventually(t, func() bool {
-			_, busy := s.reviewCaptureInFlight.Load("srv")
+			_, busy := captureInFlight(s, "srv")
 			return !busy
 		}, 3*time.Second, 5*time.Millisecond)
 	})
@@ -102,7 +102,7 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 		})
 		s.handleScanDecision(&scanner.ScanJob{ID: "job-2", ServerName: "srv",
 			Status: scanner.ScanJobStatusCompleted, ScanPass: scanner.ScanPassSecurityScan})
-		_, busy := s.reviewCaptureInFlight.Load("srv")
+		_, busy := captureInFlight(s, "srv")
 		require.False(t, busy)
 		require.Empty(t, called)
 	})
@@ -128,4 +128,9 @@ func TestReviewCaptureAfterScanSettled(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		assert.Equal(t, int32(0), calls.Load())
 	})
+}
+
+func captureInFlight(s *Server, name string) (any, bool) {
+	inc, _ := s.ServerIncarnation(name)
+	return s.reviewCaptureInFlight.Load(serverInstance{name, inc})
 }

@@ -309,7 +309,7 @@ func newAdmissionTestServer(t *testing.T, fake securityScannerService, servers .
 		logger:              zap.NewNop(),
 		runtime:             rt,
 		securityScanner:     fake,
-		admissionScanKicked: make(map[string]bool),
+		admissionScanKicked: make(map[string]int64),
 	}
 }
 

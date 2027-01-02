@@ -144,8 +144,8 @@ var (
 	servingGeneration   uint64
 )
 
-// ServingGeneration changes whenever the active corpus or its coverage does
-// (Spec 137 FR-010). A decision based on a scan reads it before the
+// ServingGeneration changes whenever the active corpus or its coverage does,
+// and when a scanner policy is committed or applied (Spec 137 FR-010). A decision based on a scan reads it before the
 // scan and passes it to HoldBundlePublication before it writes.
 func ServingGeneration() uint64 {
 	activeBundleSnapshot() // install the default first: that is a publication too
@@ -155,12 +155,13 @@ func ServingGeneration() uint64 {
 }
 
 // HoldBundlePublication holds off the next publication until release is called,
-// provided gen is still the serving generation; otherwise ok is false and
+// provided gen is still the serving generation and the scanner runs the
+// committed policy; otherwise ok is false and
 // nothing is held. Keep the hold to one short write: no scan, no second hold
 // and no call that configures or activates a bundle.
 func HoldBundlePublication(gen uint64) (release func(), ok bool) {
 	bundlePublicationMu.RLock()
-	if servingGeneration != gen {
+	if servingGeneration != gen || !policyAppliedLocked() {
 		bundlePublicationMu.RUnlock()
 		return nil, false
 	}
@@ -264,6 +265,23 @@ func logBundle(log *zap.Logger, info BundleInfo) {
 func storeBundle(check *BundleCheck, info BundleInfo) {
 	bundlePublicationMu.Lock()
 	defer bundlePublicationMu.Unlock()
+	storeBundleLocked(check, info)
+}
+
+// storeBundleUnder publishes the pair and the policy that produced it in one
+// step, so no decision sees one without the other.
+func storeBundleUnder(policy string, check *BundleCheck, info BundleInfo) {
+	bundlePublicationMu.Lock()
+	defer bundlePublicationMu.Unlock()
+	if appliedPolicy != policy {
+		appliedPolicy = policy
+		servingGeneration++
+	}
+	storeBundleLocked(check, info)
+}
+
+// storeBundleLocked publishes the pair. Caller holds bundlePublicationMu.
+func storeBundleLocked(check *BundleCheck, info BundleInfo) {
 	// A status-only update (a refused candidate, a new timestamp) is not a new
 	// generation. activeBundle* only change under bundlePublicationMu.
 	if old, was := snapshotBundle(); (old == nil) != (check == nil) || was.FullDigest != info.FullDigest ||

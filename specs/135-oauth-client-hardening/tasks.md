@@ -82,12 +82,22 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 > the default endpoints are on the issuer's own host; (6) a server that does not
 > answer the POST probe with 401 is probed with a GET, where an SSE server sends
 > its challenge, because mcp-go no longer reads it for discovery.
+>
+> PR-2e ships the last-hop guard (T017). Decisions: (1) the mark carries the
+> endpoint and the credential values the caller took from this flow or the stored
+> row; stored issuer bindings join the check with D4 (T025–T028); (2) the token
+> endpoint of a code exchange is the one recorded when the sign-in started;
+> (3) `oauth.extra_params` of class 1, 3 and 4 are left out of the authorization
+> URL with a warning instead of failing the sign-in, as FR-010b asks; the rest of
+> `ClassifyExtraParam` stays with D4; (4) a provider that serves both endpoints
+> at one URL gets the extra parameters in the token form only; (5) token
+> revocation (`internal/oauth/revoke.go`) keeps its own client and checks.
 
 ## Phase 4: Enforcement core (PR-2, plan D0)
 
 - [x] T015 Test `TestResolver_ScopeAndLoginValidatorPathsTerminal`, `TestResolver_LibraryNeverRunsOwnCandidateLoop` (`internal/oauth/issuer_resolver_test.go`)
 - [x] T016 `oauth.ResolveASMetadata` + immutable `Snapshot` used by preflight, scope discovery, login validator, configured URL and wrapper (`internal/oauth/issuer_resolver.go`, `internal/oauth/config.go`, `internal/oauth/discovery.go`)
-- [ ] T017 `SendContext` + `GuardedTransport` on the wrapper, direct refresh and broker clients; `CheckAuthorizationURL` (`internal/oauth/guard.go`, `internal/upstream/core/client.go`, `internal/serveredition/broker/oauth_connector.go`); tests `TestGuard_*`, `TestAuthorizationURL_*`
+- [x] T017 `SendContext` + `GuardedTransport` on the wrapper, direct refresh and broker clients; `CheckAuthorizationURL` (`internal/oauth/guard.go`, `internal/upstream/core/client.go`, `internal/serveredition/broker/oauth_connector.go`); tests `TestGuard_*`, `TestAuthorizationURL_*`
 
 ## Phase 5: User Story 1 — wrong-AS sign-in refused (PR-2, P1, FR-002–FR-005, plan D2)
 

@@ -81,7 +81,7 @@ func TestOAuthEndpointOverrides_EndToEndWithMCPGoHandler(t *testing.T) {
 	h := transport.NewOAuthHandler(*cfg)
 	ctx := context.Background()
 
-	require.NoError(t, h.RegisterClient(ctx, "mcpproxy-go"))
+	require.NoError(t, h.RegisterClient(WithSendContext(ctx, SendContext{Op: SendRegister, Endpoint: idp.URL + "/real/register"}), "mcpproxy-go"))
 	assert.Equal(t, "dyn-client", h.GetClientID())
 
 	h.SetExpectedState("st")
@@ -93,7 +93,7 @@ func TestOAuthEndpointOverrides_EndToEndWithMCPGoHandler(t *testing.T) {
 	assert.Equal(t, idpURL.Host, u.Host, "FR-031: authorization URL host equals the authorization_endpoint override")
 	assert.Equal(t, "/real/authorize", u.Path)
 
-	require.NoError(t, h.ProcessAuthorizationResponse(ctx, "code123", "st", "verifier"))
+	require.NoError(t, h.ProcessAuthorizationResponse(WithTokenSend(ctx, SendExchange, idp.URL+"/real/token", "dyn-client", "dyn-secret", SentCredential{"code", "code123"}, SentCredential{"code_verifier", "verifier"}), "code123", "st", "verifier"))
 	tok, err := cfg.TokenStore.GetToken(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "at", tok.AccessToken)
@@ -102,7 +102,7 @@ func TestOAuthEndpointOverrides_EndToEndWithMCPGoHandler(t *testing.T) {
 	// current metadata (Spec 135 FR-019; mcp-go >= v1.3 refuses without it).
 	md, err := h.GetServerMetadata(ctx)
 	require.NoError(t, err)
-	_, err = h.RefreshToken(WithRefreshProvenance(ctx, "rt1", md.Issuer), "rt1")
+	_, err = h.RefreshToken(WithTokenSend(WithRefreshProvenance(ctx, "rt1", md.Issuer), SendRefresh, md.TokenEndpoint, "dyn-client", "dyn-secret", SentCredential{"refresh_token", "rt1"}), "rt1")
 	require.NoError(t, err)
 
 	mu.Lock()
@@ -153,7 +153,7 @@ func TestOAuthEndpointOverrides_UnreachableMetadataNeverHitsDefaults(t *testing.
 	cfg, err := createOAuthConfigInternal(defaultEnv(), sc, nil, nil, zap.NewNop())
 	require.NoError(t, err)
 	h := transport.NewOAuthHandler(*cfg)
-	require.NoError(t, h.RegisterClient(context.Background(), "mcpproxy-go"))
+	require.NoError(t, h.RegisterClient(WithSendContext(context.Background(), SendContext{Op: SendRegister, Endpoint: idp.URL + "/o2/register"}), "mcpproxy-go"))
 	h.SetExpectedState("s")
 	authURL, err := h.GetAuthorizationURL(context.Background(), "s", "c")
 	require.NoError(t, err)

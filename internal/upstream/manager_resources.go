@@ -112,13 +112,15 @@ type ResourceStamp struct {
 // (its server reported incomplete), so completed results cannot pile up past
 // the budget. listEach returns when every listing has finished or ctx is
 // done, whichever is first: a listing still running then (session recovery
-// can outlast its deadline) is abandoned and its result discarded.
+// can outlast its deadline) is abandoned and its result discarded, and a
+// refresh that ran out of time logs how many servers that left out.
 func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, what string,
 	list func(context.Context, *managed.Client) ([]T, managed.StampedListing, error), size func(T) int,
 ) []listOutcome[T] {
 	out := make([]listOutcome[T], len(clients))
 	var mu sync.Mutex
 	closed := false
+	finished := 0
 	budget := maxAggregatedListingBytes
 	sem := make(chan struct{}, resourceListParallel)
 	var wg sync.WaitGroup
@@ -132,6 +134,13 @@ func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, 
 				return
 			}
 			defer func() { <-sem }()
+			// Counted in the step that decides the server's outcome, so it is
+			// never both kept and reported as left out.
+			noListing := func() {
+				mu.Lock()
+				finished++
+				mu.Unlock()
+			}
 			sctx, cancel := context.WithTimeout(ctx, resourceListTimeout)
 			defer cancel()
 			// The server may be disabled, quarantined, opted out or replaced
@@ -150,11 +159,13 @@ func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, 
 			// Nothing is sent to a server the caller's own admission refuses
 			// (Spec 139 FR-003: a server with skill history is not asked).
 			if err := live(); err != nil {
+				noListing()
 				return
 			}
 			sctx = core.WithResourceSendCheck(sctx, live)
 			items, listing, err := list(sctx, c)
 			if err != nil {
+				noListing()
 				m.logger.Warn("Failed to list "+what+" from server", zap.String("server", name), zap.Error(err))
 				return
 			}
@@ -167,6 +178,7 @@ func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, 
 			if closed {
 				return
 			}
+			finished++
 			if n > budget {
 				m.logger.Warn("aggregated upstream "+what+" exceeded the listing byte budget; server's listing dropped",
 					zap.String("server", name), zap.Int("budget_bytes", maxAggregatedListingBytes))
@@ -187,7 +199,12 @@ func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, 
 	mu.Lock()
 	closed = true
 	res := append([]listOutcome[T](nil), out...)
+	left := len(clients) - finished
 	mu.Unlock()
+	if left > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		m.logger.Warn("Listing "+what+" ran out of time; the servers left out offer none until the next refresh",
+			zap.Int("servers", len(clients)), zap.Int("left_out", left))
+	}
 	return res
 }
 

@@ -61,7 +61,7 @@ func TestOAuthConfig_PinsClientSecretPost(t *testing.T) {
 	h.SetExpectedState("st")
 	_, err = h.GetAuthorizationURL(ctx, "st", "challenge")
 	require.NoError(t, err)
-	require.NoError(t, h.ProcessAuthorizationResponse(ctx, "code", "st", "verifier"))
+	require.NoError(t, h.ProcessAuthorizationResponse(WithTokenSend(ctx, SendExchange, srv.URL+"/token", "static-id", "static-secret", SentCredential{"code", "code"}, SentCredential{"code_verifier", "verifier"}), "code", "st", "verifier"))
 
 	mu.Lock()
 	defer mu.Unlock()
