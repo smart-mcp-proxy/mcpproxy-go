@@ -117,7 +117,10 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 > metadata never binds an unbound row; (2) a failed binding write (disk full)
 > does not stop a token that is still the stored one, while FR-011 stays strict
 > for everything sent to an authorization server; (3) an incomplete or too large
-> row is refused, and the sign-in prompt says why. Still open in T026/T027: the
+> row is refused, and the sign-in prompt says why. Known gap, accepted under (1):
+> a too large unbound row whose proactive refresh was refused under provisional
+> metadata is still served until the reactive refresh window or the next full
+> discovery. Still open in T026/T027: the
 > in-memory store, freshness (FR-009b: a live connection keeps its snapshot, so
 > a change is noticed at the next connect), and the binding precondition in the
 > refresh save. A configured secret is still sent at a sign-in to the new server
