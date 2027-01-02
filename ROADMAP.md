@@ -645,7 +645,7 @@ graph LR
 <details>
 <summary>🔵 Spec 139 upstream resources on /mcp — In progress</summary>
 
-> Issue #1969. PR-1 released in v0.76.0, PR-2 in v0.77.0. tasks.md boxes are unticked although both merged.
+> Issue #1969. PR-1 released in v0.76.0, PR-2 in v0.77.0; PR-3 merged after v0.79.2. Left: small items T032-T034. Subscriptions for 2026-07-28 clients wait for #532.
 
 Spec: [139-upstream-resources](./specs/139-upstream-resources/)
 
@@ -659,16 +659,14 @@ graph LR
   upstream_resources_list_changed --> upstream_resources_subscribe
 
   classDef done fill:#1f7a1f,stroke:#0d3d0d,color:#ffffff;
-  classDef todo fill:#6e7781,stroke:#3d4248,color:#ffffff;
-  class upstream_resources_read,upstream_resources_list_changed done;
-  class upstream_resources_subscribe todo;
+  class upstream_resources_read,upstream_resources_list_changed,upstream_resources_subscribe done;
 ```
 
 | Task | Status | Refs |
 | --- | --- | --- |
 | PR-1: list and read upstream resources | 🟢 Done | #2104 |
 | PR-2: list_changed forwarding and /mcp/s resources | 🟢 Done | #2124 |
-| PR-3: resources/subscribe and resources/updated | ⚪ Todo | — |
+| PR-3: resources/subscribe and resources/updated | 🟢 Done | #2542 #2557 |
 
 </details>
 
@@ -1742,7 +1740,7 @@ PR: #2128 #2135 #2141
 | Planning/docs truth automation | In progress | P2 | — |  |  |
 | Spec 137 preserve the new tool listing fields (titles, icons, output schema) with review and withholding | In progress | P2 | — | [137-tool-listing-fields](./specs/137-tool-listing-fields/) |  |
 | Discovery-quality eval harness (Spec 065 second half) | In progress | P3 | — | [065-evaluation-foundation](./specs/065-evaluation-foundation/) |  |
-| Spec 139 upstream resources on /mcp | In progress |  | 30/31 (97%) | [139-upstream-resources](./specs/139-upstream-resources/) |  |
+| Spec 139 upstream resources on /mcp | In progress |  | 31/34 (91%) | [139-upstream-resources](./specs/139-upstream-resources/) |  |
 | Spec 138 long-running tool calls through MCP tasks | In progress |  | 9/32 (28%) | [138-tasks-extension](./specs/138-tasks-extension/) |  |
 | Spec 126 day-two activation (E3) | In progress |  | — |  | #1712 |
 | Spec 114 typed pending-call outcome + call correlation for long-running stdio tool calls | In review | P2 | — |  | #1536 |
@@ -1957,7 +1955,7 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [136-tool-labels](./specs/136-tool-labels/) | — | — |
 | [137-tool-listing-fields](./specs/137-tool-listing-fields/) | — | — |
 | [138-tasks-extension](./specs/138-tasks-extension/) | `in-flight` | 9/32 (28%) |
-| [139-upstream-resources](./specs/139-upstream-resources/) | `shipped` | 30/31 (97%) |
+| [139-upstream-resources](./specs/139-upstream-resources/) | `in-flight` | 31/34 (91%) |
 | [140-delegated-review](./specs/140-delegated-review/) | — | — |
 | [141-stdio-command](./specs/141-stdio-command/) | `in-flight` | 4/56 (7%) |
 | [145-remote-oauth-tunnel](./specs/145-remote-oauth-tunnel/) | — | — |
