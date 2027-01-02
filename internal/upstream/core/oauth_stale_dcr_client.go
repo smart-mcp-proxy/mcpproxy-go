@@ -79,7 +79,12 @@ func (c *Client) applyExtraParamsToAuthURL(authURL string, extraParams map[strin
 // it was registered for (Spec 022), so later logins and token refreshes reuse
 // it. It returns the callback port it stored, or errDCRRegistrationSuperseded
 // when another login stored a registration first.
-func (c *Client) persistDCRRegistration(ctx context.Context, clientID, clientSecret string) (int, error) {
+//
+// issuer is the authorization server it was registered with. While the stored
+// row belongs to another one nothing is stored: the code exchange replaces the
+// grant and the registration together (oauth.WithLoginClient), so an abandoned
+// sign-in leaves the row as it was (Spec 135).
+func (c *Client) persistDCRRegistration(ctx context.Context, clientID, clientSecret string, issuer storage.OAuthIssuerBinding) (int, error) {
 	if c.storage == nil || clientID == "" {
 		return 0, nil
 	}
@@ -93,7 +98,15 @@ func (c *Client) persistDCRRegistration(ctx context.Context, clientID, clientSec
 	oauth.BeforePersistHook(c.config.Name, c.CredentialBinding())
 	// A registration made while a logout cleared the stored one is not kept.
 	saved, err := c.storage.SaveOAuthClientIfBoundAnd(serverKey, c.config.Name, c.CredentialBinding(), storage.OAuthClientSaveIfUnsetOrSame, clientID, clientSecret, callbackPort, redirectURI,
-		func() error { return oauth.CheckNotSignedOut(ctx) })
+		func(stored *storage.OAuthTokenRecord) error {
+			if oauth.BoundElsewhere(stored, issuer) {
+				return errStoredClientElsewhere
+			}
+			return oauth.CheckNotSignedOut(ctx)
+		})
+	if errors.Is(err, errStoredClientElsewhere) {
+		return callbackPort, nil
+	}
 	if err != nil {
 		return callbackPort, err
 	}
@@ -102,6 +115,8 @@ func (c *Client) persistDCRRegistration(ctx context.Context, clientID, clientSec
 	}
 	return callbackPort, nil
 }
+
+var errStoredClientElsewhere = errors.New("the stored OAuth client registration belongs to another authorization server")
 
 // storedDCRClientCleared reports whether storage, read under this instance's
 // binding, holds no client registration for serverKey. A read error (an
@@ -342,7 +357,7 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 			zap.String("correlation_id", correlationID),
 			zap.String("old_client_id", persistedClientID),
 			zap.String("new_client_id", newClientID))
-	} else if callbackPort, saveErr := c.persistDCRRegistration(ctx, newClientID, oauthHandler.GetClientSecret()); saveErr != nil && !errors.Is(saveErr, errDCRRegistrationSuperseded) {
+	} else if callbackPort, saveErr := c.persistDCRRegistration(ctx, newClientID, oauthHandler.GetClientSecret(), issuerCheck.Binding); saveErr != nil && !errors.Is(saveErr, errDCRRegistrationSuperseded) {
 		c.logger.Warn("Failed to persist the re-registered DCR credentials - token refresh may fail later",
 			zap.String("server", c.config.Name),
 			logSafeErrorField(saveErr))

@@ -304,6 +304,12 @@ type Client struct {
 	// open gate. Read through Gate(); replaced only by SetGate before use.
 	gate atomic.Pointer[dialgate.Gate]
 
+	// issuerSource is set with the OAuth refresher; issuerChanged is the
+	// outcome of the last issuer check of a refresh, nil when it passed
+	// (Spec 135). A deferred sign-in reports it as its reason.
+	issuerSource  atomic.Pointer[issuerSource]
+	issuerChanged atomic.Pointer[oauth.IssuerChangedError]
+
 	// binding is the committed credential binding of the view this instance
 	// was built for (Spec 116 PR2b). Read through CredentialBinding(); set
 	// only by SetCredentialBinding before use.

@@ -16,6 +16,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/dialgate"
 )
 
@@ -52,6 +53,10 @@ type OAuthTransportWrapper struct {
 	snapshot *Snapshot
 	tokenURL *url.URL
 	authzURL *url.URL
+
+	// registration is the authorization server the stored client registration
+	// in the config belongs to, nil when the config has none. Set at build.
+	registration *storage.OAuthTokenRecord
 }
 
 // setMetadata gives the wrapper its snapshot, or the way to take one later.

@@ -30,6 +30,12 @@ type Snapshot struct {
 	// published is the authorization server's own document, overrides not
 	// applied. nil when it was not found by discovery or the configured URL.
 	published *OAuthServerMetadata
+
+	// What Binding reports: the address the issuer was selected from (""
+	// means the issuer itself), and whether the operator set both endpoints.
+	target      string
+	pinned      bool
+	provisional bool
 }
 
 // ResolveASMetadata finds the authorization server metadata of a server. It is
@@ -56,6 +62,7 @@ func ResolveASMetadata(env Env, sc *config.ServerConfig, logger *zap.Logger) (*S
 				return nil, err
 			}
 			s.published = doc.meta
+			s.target, s.pinned = ov.metadataURL, synthetic
 			return s, nil
 		}
 		if asMetadataRefusal(err) != nil {
@@ -80,6 +87,7 @@ func ResolveASMetadata(env Env, sc *config.ServerConfig, logger *zap.Logger) (*S
 				return nil, err
 			}
 			s.published = res.doc.meta
+			s.target, s.pinned, s.provisional = res.target, synthetic, res.provisional
 			return s, nil
 		}
 		if asMetadataRefusal(err) != nil {
@@ -88,6 +96,8 @@ func ResolveASMetadata(env Env, sc *config.ServerConfig, logger *zap.Logger) (*S
 	}
 
 	if derived, issuer := derivedMetadataURL(ov); derived != "" {
+		var none *noMetadataError
+		provisional := sc.URL != "" && (!errors.As(err, &none) || !none.absent)
 		logger.Info("Using RFC 8414 metadata URL derived from the endpoint override origin",
 			zap.String("server", sc.Name),
 			zap.String("metadata_url", logSafeURL(derived)))
@@ -96,7 +106,12 @@ func ResolveASMetadata(env Env, sc *config.ServerConfig, logger *zap.Logger) (*S
 			if waived {
 				warnMetadataIssuerWaived(logger, sc.Name, issuer, derived, doc.meta.Issuer)
 			}
-			return documentSnapshot(IssuerSourceDiscovered, derived, doc, ov, waived)
+			s, err := documentSnapshot(IssuerSourceDiscovered, derived, doc, ov, waived)
+			if err != nil {
+				return nil, err
+			}
+			s.target, s.pinned, s.provisional = issuer, synthetic, provisional
+			return s, nil
 		}
 		if asMetadataRefusal(err) != nil || !synthetic {
 			return nil, err

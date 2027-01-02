@@ -109,6 +109,10 @@ var oauthReadPathInventory = []string{
 	// callback port); any read error keeps the old behaviour: clear the
 	// registration, never "keep it".
 	"internal/oauth/config.go:registrationHoldsRefreshGrant",
+	// Spec 135: an undecryptable row reads as no registration, as before.
+	"internal/oauth/config.go:storedRegistration",
+	// Returns TokenUndecryptableError, marked as not sent.
+	"internal/oauth/issuer_binding.go:EnsureBound",
 	"internal/oauth/persistent_token_store.go:PersistentTokenStore.GetToken",
 	"internal/oauth/persistent_token_store.go:PersistentTokenStore.loadRecord",
 	"internal/oauth/refresh_manager.go:RefreshManager.lookupToken",
@@ -119,6 +123,9 @@ var oauthReadPathInventory = []string{
 	// GH #2193: an undecryptable row reads as "no stored token" here, but
 	// every manual login is refused on it first
 	// (rejectManualLoginOnUndecryptableToken), so this never decides one.
+	// Spec 135: an undecryptable row leaves the registration the config was
+	// built with to be judged alone; the login pre-flight has refused the row.
+	"internal/upstream/core/connection_oauth.go:Client.armIssuerCheck",
 	"internal/upstream/core/connection_oauth.go:Client.hasStoredOAuthToken",
 	"internal/upstream/core/connection_oauth.go:Client.storedOAuthTokenUndecryptable",
 	"internal/upstream/core/connection_oauth.go:Client.trySSEOAuthAuth",

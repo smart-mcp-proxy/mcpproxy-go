@@ -1594,10 +1594,18 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 		// above may have just cleared a registration that is no longer valid for
 		// this callback port.
 		if storage != nil {
-			persistedClientID, persistedClientSecret, _, _, _, err := storage.GetOAuthClientCredentialsBound(serverKey, env.Binding)
-			if err == nil && persistedClientID != "" {
-				clientID = persistedClientID
-				clientSecret = persistedClientSecret
+			// The registration and the server it belongs to come from one read.
+			persisted := storedRegistration(storage, env, serverKey)
+			if persisted != nil && snapshot != nil && BoundElsewhere(persisted, snapshot.Binding()) {
+				// Spec 135: the next sign-in registers a client with the
+				// current server; the stored one is kept until it completes.
+				registrationMode = "public client (PKCE)"
+				logger.Warn("Stored OAuth client registration belongs to another authorization server; not using it",
+					zap.String("server", serverConfig.Name))
+			} else if persisted != nil {
+				clientID = persisted.ClientID
+				clientSecret = persisted.ClientSecret
+				wrapper.registration = persisted
 				registrationMode = "persisted DCR credentials"
 				logger.Info("✅ Using persisted DCR credentials for token refresh",
 					zap.String("server", serverConfig.Name),
@@ -2598,11 +2606,27 @@ func discoverASScopesCached(env Env, serverConfig *config.ServerConfig, ov disco
 	return doc.meta.ScopesSupported, nil
 }
 
+// storedRegistration is the stored client registration with the authorization
+// server it belongs to, without the tokens; nil when there is none or the row
+// cannot be read.
+func storedRegistration(db *storage.BoltDB, env Env, serverKey string) *storage.OAuthTokenRecord {
+	rec, err := db.GetOAuthTokenBound(serverKey, env.Binding)
+	if err != nil || rec == nil || rec.ClientID == "" {
+		return nil
+	}
+	return &storage.OAuthTokenRecord{ClientID: rec.ClientID, ClientSecret: rec.ClientSecret,
+		Issuer: rec.Issuer, DiscoveryTarget: rec.DiscoveryTarget, IssuerSource: rec.IssuerSource}
+}
+
 // metadataPreflight is the cached result of auth-server + metadata URL discovery.
 type metadataPreflight struct {
 	url    string
 	doc    *asMetadataDoc
 	waived bool // the issuer comparison was waived by the opt-out
+	target string
+	// provisional: an address asked before the one that answered gave no
+	// clear answer (Snapshot.Provisional).
+	provisional bool
 }
 
 // preflightMetadataURL finds the working AS metadata URL (and its document) for
@@ -2661,7 +2685,8 @@ func cachedPreflight(env Env, serverConfig *config.ServerConfig, ov discoveryOve
 
 		// Now find the working metadata URL using the auth server URL (or server URL as fallback)
 		policy := issuerPolicy{named: authServerURL != "", skip: skipIssuerValidation(serverConfig)}
-		workingURL, doc, waived, err := findWorkingMetadataDoc(env, urlToUse, policy, 10*time.Second)
+		found, err := searchMetadataDoc(env, urlToUse, policy, 10*time.Second)
+		workingURL, doc, waived := found.url, found.doc, found.waived
 		if asMetadataRefusal(err) != nil {
 			logger.Warn("Authorization server metadata refused",
 				zap.String("server", serverConfig.Name),
@@ -2697,7 +2722,8 @@ func cachedPreflight(env Env, serverConfig *config.ServerConfig, ov discoveryOve
 		// transport wrapper) needs no second request. Stored atomically with this
 		// result, so an invalidation that raced the fetch discards both.
 		seeds := []discoverySeed{{key: asDocKey(serverConfig.URL, ov, workingURL), val: doc}}
-		return metadataPreflight{url: workingURL, doc: doc, waived: waived}, ttl, seeds, nil
+		found.provisional = found.provisional || (authServerURL == "" && prmUnclear)
+		return found, ttl, seeds, nil
 	})
 	if err != nil {
 		return metadataPreflight{}, err

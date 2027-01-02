@@ -237,10 +237,18 @@ func metadataCheckRedirect(req *http.Request, via []*http.Request) error {
 // the first usable document. A refusal (*MetadataIssuerMismatchError) ends the
 // search; an unreachable or incomplete document does not.
 func findWorkingMetadataDoc(env Env, issuerURL string, policy issuerPolicy, timeout time.Duration) (string, *asMetadataDoc, bool, error) {
+	res, err := searchMetadataDoc(env, issuerURL, policy, timeout)
+	return res.url, res.doc, res.waived, err
+}
+
+// searchMetadataDoc is findWorkingMetadataDoc with the discovery target of the
+// result (plan D4): the issuer that was named, else the form of the MCP URL
+// that the document's address was derived from.
+func searchMetadataDoc(env Env, issuerURL string, policy issuerPolicy, timeout time.Duration) (metadataPreflight, error) {
 	logger := zap.L().Named("oauth.discovery")
 	candidates, err := metadataCandidates(issuerURL, policy.named)
 	if err != nil {
-		return "", nil, false, err
+		return metadataPreflight{}, err
 	}
 	var lastErr error
 	absent := true
@@ -248,7 +256,7 @@ func findWorkingMetadataDoc(env Env, issuerURL string, policy issuerPolicy, time
 		raw, err := httpFetchRaw(env, c.url, timeout)
 		if err != nil {
 			if asMetadataRefusal(err) != nil {
-				return "", nil, false, err
+				return metadataPreflight{}, err
 			}
 			lastErr = err
 			absent = absent && saysNoDocument(err)
@@ -270,15 +278,21 @@ func findWorkingMetadataDoc(env Env, issuerURL string, policy issuerPolicy, time
 		}
 		waived, err := checkMetadataIssuer(doc.meta, c.issuers, policy.skip)
 		if err != nil {
-			return "", nil, false, err
+			return metadataPreflight{}, err
 		}
 		logger.Info("Found working OAuth metadata URL",
 			zap.String("server_url", logSafeURL(issuerURL)),
 			zap.String("metadata_url", logSafeURL(c.url)),
 			zap.String("issuer", logSafeURL(doc.meta.Issuer)))
-		return c.url, doc, waived, nil
+		target := issuerURL
+		if !policy.named {
+			target = c.issuers[0]
+		}
+		// Without a named issuer, an address before this one that failed may
+		// hold the document that was used last time.
+		return metadataPreflight{url: c.url, doc: doc, waived: waived, target: target, provisional: !policy.named && !absent}, nil
 	}
-	return "", nil, false, &noMetadataError{issuer: issuerURL, named: policy.named, absent: absent,
+	return metadataPreflight{}, &noMetadataError{issuer: issuerURL, named: policy.named, absent: absent,
 		err: fmt.Errorf("no working metadata URL found for %s (tried %v): %w",
 			logSafeURL(issuerURL), logSafeURLs(candidateURLs(issuerURL, policy.named)), lastErr)}
 }

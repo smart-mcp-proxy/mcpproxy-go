@@ -171,6 +171,9 @@ func ClassifyRefreshError(err error) (RefreshErrorClass, int) {
 	if err == nil {
 		return RefreshClassSuccess, 0
 	}
+	if asIssuerChanged(err) != nil {
+		return RefreshClassTerminalOther, 0
+	}
 
 	var failure *RefreshFailure
 	if errors.As(err, &failure) && failure.Class != "" {

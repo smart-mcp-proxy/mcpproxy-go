@@ -55,6 +55,7 @@ Run `mcpproxy doctor list-codes` for the machine-readable list.
 - [`MCPX_OAUTH_CALLBACK_MISMATCH`](MCPX_OAUTH_CALLBACK_MISMATCH.md) — redirect URI mismatch
 - [`MCPX_OAUTH_TOKEN_UNDECRYPTABLE`](MCPX_OAUTH_TOKEN_UNDECRYPTABLE.md) — stored token cannot be decrypted with the configured key
 - [`MCPX_OAUTH_ISSUER_MISMATCH`](MCPX_OAUTH_ISSUER_MISMATCH.md) — sign-in response not confirmed as coming from the expected authorization server
+- [`MCPX_OAUTH_ISSUER_CHANGED`](MCPX_OAUTH_ISSUER_CHANGED.md) — the server names another authorization server than the one you signed in with
 - [`MCPX_OAUTH_METADATA_ISSUER_MISMATCH`](MCPX_OAUTH_METADATA_ISSUER_MISMATCH.md) — authorization server metadata names another issuer, or cannot be authenticated
 
 ## HTTP

@@ -389,9 +389,9 @@ func (p *PersistentTokenStore) SaveToken(ctx context.Context, token *client.Toke
 		rec.TokenType = token.TokenType
 		rec.ExpiresAt = token.ExpiresAt
 		rec.Scopes = scopes
+		// Spec 135: a login's grant belongs to the server it was made with.
+		applyLoginIssuer(ctx, rec, !isLogin)
 		if isLogin {
-			// Spec 135: the old grant's issuer does not describe the new one.
-			rec.ClearIssuerBinding()
 			rec.ClientID = login.ClientID
 			rec.ClientSecret = login.ClientSecret
 			if login.CallbackPort > 0 {
@@ -616,6 +616,10 @@ func reactiveTokenOutcome(ctx context.Context, clock func() time.Time, t reactiv
 				refreshed = true
 			case ctx.Err() != nil:
 				return nil, 0, false, ctx.Err()
+			case asIssuerChanged(err) != nil:
+				// The access token belongs to the replaced authorization
+				// server too, so it is not served even while still valid.
+				return nil, 0, false, fmt.Errorf("%w: %w", transport.ErrOAuthAuthorizationRequired, err)
 			case !expired && !accessTokenStillStored(t, rec):
 				// A logout (or a login) replaced the record while the flight
 				// ran: the pre-flight access token is no longer ours to serve.
