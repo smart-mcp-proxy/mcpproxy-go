@@ -2,11 +2,19 @@ package main
 
 import (
 	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
@@ -70,4 +78,49 @@ func TestDisplayActivityEvent_SystemEventLines(t *testing.T) {
 		`{"payload":{"version":"1.2.3","listen_address":"127.0.0.1:8080"},"timestamp":1}`), "Started v1.2.3 on 127.0.0.1:8080")
 	assert.Contains(t, table(string(runtime.EventTypeActivitySystemStop),
 		`{"payload":{"reason":"signal","signal":"SIGTERM"},"timestamp":1}`), "Stopped: signal (signal: SIGTERM)")
+}
+
+// Every type the watch help offers has a stream event. The events are read from
+// the source: a string "activity.<name>" anywhere under internal/ may name one,
+// so a type without such a string can never reach `activity watch`.
+func TestActivityWatchTypeHelp_OnlyStreamedTypes(t *testing.T) {
+	events := map[string]bool{}
+	fset := token.NewFileSet()
+	require.NoError(t, filepath.WalkDir(filepath.Join("..", "..", "internal"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if v, err := strconv.Unquote(lit.Value); err == nil && strings.HasPrefix(v, "activity.") && v != "activity." {
+					events[v] = true
+				}
+			}
+			return true
+		})
+		return nil
+	}))
+	require.True(t, events[string(runtime.EventTypeActivityToolCallCompleted)], "the scan found no stream events")
+
+	oldType, oldView := activityType, activityView
+	t.Cleanup(func() { activityType, activityView = oldType, oldView })
+	activityView = ""
+
+	_, list, ok := strings.Cut(activityWatchCmd.Flags().Lookup("type").Usage, ": ")
+	require.True(t, ok)
+	for _, typ := range strings.Split(list, ", ") {
+		activityType = typ
+		shown := false
+		for event := range events {
+			if !strings.HasSuffix(event, ".started") && captureWatch(t, event, `{"payload":{},"timestamp":1}`) != "" {
+				shown = true
+				break
+			}
+		}
+		assert.True(t, shown, "--type %s is offered, but no stream event has that type", typ)
+	}
 }

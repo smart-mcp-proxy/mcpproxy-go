@@ -205,7 +205,7 @@ mcpproxy activity watch [flags]
 
 | Flag | Short | Default | Description |
 |------|-------|---------|-------------|
-| `--type` | `-t` | | Filter by type (comma-separated for multiple): `tool_call`, `system_start`, `system_stop`, `internal_tool_call`, `config_change`, `policy_decision`, `quarantine_change`, `server_change`, `credential_broker`, `resource_read` |
+| `--type` | `-t` | | Filter by type (comma-separated for multiple): `tool_call`, `system_start`, `system_stop`, `internal_tool_call`, `config_change`, `policy_decision`, `quarantine_change`, `resource_read`. Types that are recorded but not streamed, such as `preflight` or `upstream_event`, are in `activity list` only |
 | `--server` | `-s` | | Filter by server name |
 | `--profile`, `--client`, `--token`, `--client-name` | | | Same scope filters as `activity list`, applied to the `attribution` of each streamed event (`-` selects events with none); `--agent` is a deprecated alias of `--token` |
 | `--view` | | `all` | Filter by view: `calls`, `system`, `all`; overridden by `--type` |
