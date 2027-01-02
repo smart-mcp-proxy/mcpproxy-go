@@ -6489,20 +6489,18 @@ func (p *configServerInfoProvider) EnsureConnected(ctx context.Context, serverNa
 		return fmt.Errorf("server instance not available")
 	}
 	// A scan never switches a server on (issue #2604).
-	if sc := p.server.findServerConfig(serverName); sc != nil && !sc.Enabled {
+	sc := p.server.findServerConfig(serverName)
+	if sc != nil && !sc.Enabled {
 		return scanner.ErrServerDisabled
 	}
 
 	// For quarantined servers, grant inspection exemption before restart.
-	// Without this, the supervisor refuses to connect quarantined servers.
-	supervisor := p.server.runtime.Supervisor()
-	if supervisor != nil {
-		snapshot := supervisor.StateView().Snapshot()
-		if ss, exists := snapshot.Servers[serverName]; exists && ss.Quarantined {
-			if err := supervisor.RequestInspectionExemption(serverName, 15*time.Minute); err != nil {
-				p.server.logger.Warn("Failed to grant inspection exemption for scan",
-					zap.String("server", serverName), zap.Error(err))
-			}
+	// Without this, the supervisor refuses to connect quarantined servers. Asked
+	// of the committed server: the StateView may still show one it replaced.
+	if supervisor := p.server.runtime.Supervisor(); supervisor != nil && sc != nil && sc.Quarantined {
+		if err := supervisor.RequestInspectionExemption(serverName, 15*time.Minute); err != nil {
+			p.server.logger.Warn("Failed to grant inspection exemption for scan",
+				zap.String("server", serverName), zap.Error(err))
 		}
 	}
 

@@ -111,6 +111,23 @@ func TestScanProvider_ReplacedServerIsNotConnected(t *testing.T) {
 	assert.False(t, p.IsConnected("q-srv"))
 }
 
+// TestScanProvider_ReplacedServerGetsItsInspection: whether a scan may connect
+// a quarantined server is asked of the committed server. The StateView can
+// still show the old server of that name, which was not quarantined.
+func TestScanProvider_ReplacedServerGetsItsInspection(t *testing.T) {
+	for _, quarantined := range []bool{true, false} {
+		sc := scanModeServer("q-srv", quarantined)
+		sc.Protocol, sc.URL = "http", "http://127.0.0.1:1/mcp"
+		s := newAdmissionTestServer(t, newFakeSecurityScanner(), sc)
+		s.runtime.Supervisor().StateView().UpdateServer("q-srv", func(st *stateview.ServerStatus) {
+			st.Connected, st.Quarantined, st.Incarnation = true, !quarantined, 99
+		})
+		p := &configServerInfoProvider{cfg: s.runtime.Config(), liveConfig: s.runtime.Config, server: s}
+		_ = p.EnsureConnected(context.Background(), "q-srv")
+		assert.Equal(t, quarantined, s.runtime.Supervisor().IsInspectionExempted("q-srv"), "quarantined=%t", quarantined)
+	}
+}
+
 // TestAdmissionScan_ReplacedServerKeepsItsHold runs the real scanner: harmless
 // tools cached from the old server must not admit the new one, which is
 // malicious.
