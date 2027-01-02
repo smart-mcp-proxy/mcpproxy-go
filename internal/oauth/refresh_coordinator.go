@@ -662,6 +662,11 @@ func (c *RefreshCoordinator) flight(ctx context.Context, req RefreshRequest, st 
 	if dialgate.IsRetired(refreshErr) {
 		return nil, 0, false, refreshErr
 	}
+	// Spec 135 plan D4: nothing was sent either. The next attempt checks
+	// again, so it works as soon as the server is the bound one.
+	if asIssuerChanged(refreshErr) != nil {
+		return nil, 0, false, refreshErr
+	}
 
 	cls, _ := ClassifyRefreshError(refreshErr)
 

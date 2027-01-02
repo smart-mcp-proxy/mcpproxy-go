@@ -45,6 +45,10 @@ const (
 	// the flow's expected issuer (RFC 9207, Spec 135 FR-003). Nothing was
 	// exchanged; the fix is a fresh sign-in.
 	OAuthIssuerMismatch Code = "MCPX_OAUTH_ISSUER_MISMATCH"
+	// OAuthIssuerChanged: the stored sign-in was issued by another
+	// authorization server than the one the upstream names now; nothing was
+	// sent to it (Spec 135 FR-009).
+	OAuthIssuerChanged Code = "MCPX_OAUTH_ISSUER_CHANGED"
 	// OAuthMetadataIssuerMismatch: the authorization server metadata names no
 	// issuer, an ambiguous one or another one, or its request was redirected
 	// to another origin (Spec 135 FR-006, FR-006a).

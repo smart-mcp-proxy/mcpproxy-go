@@ -109,6 +109,11 @@ var oauthReadPathInventory = []string{
 	// callback port); any read error keeps the old behaviour: clear the
 	// registration, never "keep it".
 	"internal/oauth/config.go:registrationHoldsRefreshGrant",
+	// Spec 135: an undecryptable row's registration is not loaded at all, so
+	// "not elsewhere" changes nothing.
+	"internal/oauth/config.go:registrationBoundElsewhere",
+	// Returns TokenUndecryptableError, marked as not sent.
+	"internal/oauth/issuer_binding.go:EnsureBound",
 	"internal/oauth/persistent_token_store.go:PersistentTokenStore.GetToken",
 	"internal/oauth/persistent_token_store.go:PersistentTokenStore.loadRecord",
 	"internal/oauth/refresh_manager.go:RefreshManager.lookupToken",
@@ -119,6 +124,9 @@ var oauthReadPathInventory = []string{
 	// GH #2193: an undecryptable row reads as "no stored token" here, but
 	// every manual login is refused on it first
 	// (rejectManualLoginOnUndecryptableToken), so this never decides one.
+	// Spec 135: an undecryptable row has no registration that could be taken
+	// for another server's; the login pre-flight has already refused it.
+	"internal/upstream/core/connection_oauth.go:Client.armIssuerCheck",
 	"internal/upstream/core/connection_oauth.go:Client.hasStoredOAuthToken",
 	"internal/upstream/core/connection_oauth.go:Client.storedOAuthTokenUndecryptable",
 	"internal/upstream/core/connection_oauth.go:Client.trySSEOAuthAuth",
@@ -127,6 +135,8 @@ var oauthReadPathInventory = []string{
 	"internal/upstream/core/connection_oauth.go:resolveCallbackRedirectURIForPersistence",
 	"internal/upstream/core/oauth_refresh.go:Client.oauthRefreshRequest",
 	"internal/upstream/core/oauth_refresh_replay.go:Client.withRefreshReplay",
+	// The write that follows refuses the undecryptable row itself.
+	"internal/upstream/core/oauth_stale_dcr_client.go:Client.persistDCRRegistration",
 	// Issue #2281: the logout clears read the record they delete, to revoke
 	// it upstream. An undecryptable row is deleted all the same and reported
 	// as Unreadable (revocation "skipped", "token_unreadable"), never as "no

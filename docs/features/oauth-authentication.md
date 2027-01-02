@@ -218,8 +218,32 @@ With it on, a wrong `iss`, or a missing one the metadata advertises, is
 accepted with a warning, and the sign-in is not protected against mix-up. The strict parse above is still
 applied. Changing the setting does not sign the server out.
 
-Stored tokens are not yet bound to their issuer; that follows in a later
-change ([#2044](https://github.com/smart-mcp-proxy/mcpproxy-go/issues/2044)).
+#### The stored sign-in belongs to one authorization server
+
+MCPProxy stores a sign-in together with the authorization server that issued
+it. A sign-in from before this was recorded is attributed to the server found
+at its first token refresh; you do not have to sign in again for that.
+
+If the MCP server later names another authorization server, MCPProxy does not
+send it the stored refresh token or client registration. The server shows
+**Authorization server changed** with
+[`MCPX_OAUTH_ISSUER_CHANGED`](../errors/MCPX_OAUTH_ISSUER_CHANGED.md). If you
+expected the change, sign in again; MCPProxy then registers a new client with
+the new server. If the old authorization server comes back, the stored sign-in
+works again.
+
+These count as a change: another issuer, another address the issuer is found
+at, and a switch between published metadata and the default endpoints. When
+`oauth.authorization_endpoint` and `oauth.token_endpoint` are both configured,
+only the configured authorization endpoint counts. `skip_issuer_validation`
+ignores a different issuer at the same address, but nothing else. If a metadata
+address is failing and the authorization server cannot be confirmed, the
+refresh is postponed rather than reported as a change.
+
+The check runs when a token is refreshed. An access token that is not due for
+a refresh is still used, and a configured `oauth.client_secret` is still sent
+when you sign in to the new server; both follow in a later change
+([#2044](https://github.com/smart-mcp-proxy/mcpproxy-go/issues/2044)).
 
 #### Whose metadata it is (metadata `issuer`)
 

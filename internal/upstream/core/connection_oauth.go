@@ -69,6 +69,9 @@ func (e *ErrOAuthPending) Error() string {
 // stringified error classifies the same way downstream (e.g. health). MCP-1820.
 func (e *ErrOAuthPending) Code() diagnostics.Code {
 	lower := strings.ToLower(e.Error())
+	if strings.Contains(lower, strings.ToLower(diagnostics.OAuthIssuerChangedText)) {
+		return diagnostics.OAuthIssuerChanged
+	}
 	if strings.Contains(lower, "re-login available") ||
 		strings.Contains(lower, "re-authentication required") ||
 		strings.Contains(lower, "server error with stored token") {
@@ -92,6 +95,9 @@ func errOAuthFlowCompletedElsewhere(server string) error {
 // and removing the block is the remedy for a server that needs no sign-in.
 func (c *Client) oauthPendingMessage() string {
 	const base = "login available via Web UI, system tray menu, or 'mcpproxy auth login' CLI command"
+	if changed := c.issuerChanged.Load(); changed != nil {
+		return changed.Error() + " (" + base + ")"
+	}
 	if c.oauthRequiredByConfig() {
 		return base + " (the server's oauth block declares OAuth, so the anonymous probe was skipped; remove the block if this server needs no sign-in)"
 	}
@@ -1215,7 +1221,7 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 			clientID := oauthHandler.GetClientID()
 			clientSecret := oauthHandler.GetClientSecret()
 			if c.storage != nil && clientID != "" {
-				if callbackPort, err := c.persistDCRRegistration(ctx, clientID, clientSecret); errors.Is(err, errDCRRegistrationSuperseded) {
+				if callbackPort, err := c.persistDCRRegistration(ctx, clientID, clientSecret, oauth.ConfigBinding(oauthConfig)); errors.Is(err, errDCRRegistrationSuperseded) {
 					return c.supersededDCRFlowError("")
 				} else if err != nil {
 					c.logger.Warn("Failed to persist DCR credentials - token refresh may fail later",
@@ -1578,7 +1584,7 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 				zap.String("client_id", clientID))
 			// Persist DCR credentials and callback port for future use (Spec 022)
 			if c.storage != nil && clientID != "" {
-				if _, saveErr := c.persistDCRRegistration(ctx, clientID, clientSecret); errors.Is(saveErr, errDCRRegistrationSuperseded) {
+				if _, saveErr := c.persistDCRRegistration(ctx, clientID, clientSecret, oauth.ConfigBinding(oauthConfig)); errors.Is(saveErr, errDCRRegistrationSuperseded) {
 					return nil, c.supersededDCRFlowError("")
 				} else if saveErr != nil {
 					c.logger.Warn("Failed to persist DCR credentials",
@@ -1776,6 +1782,7 @@ func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.O
 		}
 		ctx = oauth.WithLoginClient(ctx, login)
 	}
+	ctx = oauth.WithLoginIssuer(ctx, exp.Binding, decision.Protected)
 	ctx = c.markSend(ctx, h, oauth.SendExchange, exp.TokenEndpoint,
 		oauth.SentCredential{Name: "code", Value: code}, oauth.SentCredential{Name: "code_verifier", Value: codeVerifier})
 	var exchangeErr error
@@ -1794,6 +1801,7 @@ func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.O
 	if err := oauth.RedactSubmittedValues(c.annotateCodeExchangeError(h, exchangeErr), c.sentClientSecrets(h, code, codeVerifier)...); err != nil {
 		return false, err
 	}
+	c.issuerChanged.Store(nil)
 	return login.ClientID != "", nil
 }
 
@@ -1811,12 +1819,22 @@ func (c *Client) armIssuerCheck(ctx context.Context, h *uptransport.OAuthHandler
 	source := oauth.IssuerSourceDiscovered
 	configuredURL := ""
 	waived := false
+	var binding storage.OAuthIssuerBinding
 	if c.config.OAuth != nil && c.config.OAuth.AuthServerMetadataURL != "" {
 		source = oauth.IssuerSourceConfigured
 		configuredURL = c.config.OAuth.AuthServerMetadataURL
 	}
 	if snap := oauth.ConfigSnapshot(oauthConfig); snap != nil {
 		source, waived = snap.Expected.Source, snap.Expected.MetadataWaived
+		binding = snap.Binding()
+	}
+	// The stored registration was loaded while the metadata was unavailable,
+	// and belongs to another server. The next sign-in leaves it out.
+	if id := h.GetClientID(); id != "" && !c.isStaticOAuthClient() && c.storage != nil {
+		rec, recErr := c.storage.GetOAuthTokenBound(oauth.GenerateServerKey(c.config.Name, c.config.URL), c.CredentialBinding())
+		if recErr == nil && rec.ClientID == id && oauth.BoundElsewhere(rec, binding) {
+			return oauth.IssuerExpectation{}, nil, c.signInAgainFlowError("", fmt.Sprintf("Server '%s' now uses a different authorization server than the stored OAuth client registration", c.config.Name))
+		}
 	}
 	exp := oauth.IssuerExpectation{
 		Expected: oauth.ExpectedIssuerFromMetadata(source, meta.Issuer, meta.AuthorizationResponseIssParameterSupported,
@@ -1824,6 +1842,7 @@ func (c *Client) armIssuerCheck(ctx context.Context, h *uptransport.OAuthHandler
 		Skip:                  c.config.OAuth != nil && c.config.OAuth.SkipIssuerValidation != nil && *c.config.OAuth.SkipIssuerValidation,
 		AuthorizationEndpoint: meta.AuthorizationEndpoint,
 		TokenEndpoint:         meta.TokenEndpoint,
+		Binding:               binding,
 	}
 	exp.Expected.MetadataWaived = waived
 	var ch <-chan oauth.CallbackResult
@@ -2411,7 +2430,7 @@ func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *clie
 			// Persist DCR credentials and callback port (Spec 022)
 			clientID := oauthHandler.GetClientID()
 			clientSecret := oauthHandler.GetClientSecret()
-			if _, saveErr := c.persistDCRRegistration(ctx, clientID, clientSecret); errors.Is(saveErr, errDCRRegistrationSuperseded) {
+			if _, saveErr := c.persistDCRRegistration(ctx, clientID, clientSecret, oauth.ConfigBinding(oauthConfig)); errors.Is(saveErr, errDCRRegistrationSuperseded) {
 				return "", nil, "", "", nil, c.supersededDCRFlowError(correlationID)
 			} else if saveErr != nil {
 				c.logger.Warn("Failed to persist DCR credentials",

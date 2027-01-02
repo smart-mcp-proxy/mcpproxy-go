@@ -1,0 +1,247 @@
+package core
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mark3labs/mcp-go/client"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/diagnostics"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
+	"github.com/smart-mcp-proxy/mcpproxy-go/tests/oauthserver"
+)
+
+// issuerRig is a connected-shaped client whose authorization server is as,
+// built from the production OAuth config, with an expired stored token.
+type issuerRig struct {
+	as    *rotatingAuthServer
+	db    *storage.BoltDB
+	key   string
+	c     *Client
+	store client.TokenStore
+}
+
+var elsewhere = storage.OAuthIssuerBinding{Issuer: "https://as-a.example", Target: "https://as-a.example", Source: string(oauth.IssuerSourceDiscovered)}
+
+// newIssuerRig: static selects the handler sub-path of the refresh, otherwise
+// the stored registration is used.
+func newIssuerRig(t *testing.T, static bool, secret string, bound storage.OAuthIssuerBinding) *issuerRig {
+	t.Helper()
+	r := &issuerRig{as: newRotatingAuthServer(t)}
+	mcpSrv := newProtectedMCPServer(t, r.as)
+	db, err := storage.NewBoltDB(t.TempDir(), zap.NewNop().Sugar())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	r.db = db
+	name := strings.NewReplacer("/", "-", "_", "-", " ", "-").Replace(strings.ToLower(t.Name()))
+	stopCallbackServerAfterTest(t, name)
+	sc := &config.ServerConfig{Name: name, URL: mcpSrv.URL, Protocol: "streamable-http", Enabled: true,
+		OAuth: &config.OAuthConfig{AuthServerMetadataURL: r.as.srv.URL + "/.well-known/oauth-authorization-server"}}
+	if static {
+		sc.OAuth.ClientID, sc.OAuth.ClientSecret = "dcr-client", secret
+	}
+	r.key = oauth.GenerateServerKey(sc.Name, sc.URL)
+	require.NoError(t, db.SaveOAuthToken(&storage.OAuthTokenRecord{
+		ServerName: r.key, DisplayName: name, AccessToken: "at-0", RefreshToken: "rt-0", TokenType: "Bearer",
+		ExpiresAt: time.Now().Add(-time.Minute), ClientID: "dcr-client", CallbackPort: freePort(t),
+		Issuer: bound.Issuer, DiscoveryTarget: bound.Target, IssuerSource: bound.Source,
+	}))
+	cfg, _, err := oauth.CreateOAuthConfigWithEnv(oauth.Env{}, sc, db, zap.NewNop())
+	require.NoError(t, err)
+	r.c = &Client{config: sc, storage: db, logger: zap.NewNop()}
+	hc, err := transport.CreateHTTPClient(r.c.httpTransportConfig(sc, cfg))
+	require.NoError(t, err)
+	r.c.client = hc
+	r.c.bindOAuthRefresher(cfg)
+	r.store = cfg.TokenStore
+	return r
+}
+
+// freePort: a registration stored without a callback port is dropped when the
+// OAuth config is built.
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func (r *issuerRig) here() storage.OAuthIssuerBinding {
+	return storage.OAuthIssuerBinding{Issuer: r.as.srv.URL, Target: r.as.srv.URL + "/.well-known/oauth-authorization-server", Source: string(oauth.IssuerSourceConfigured)}
+}
+
+func (r *issuerRig) record(t *testing.T) *storage.OAuthTokenRecord {
+	t.Helper()
+	rec, err := r.db.GetOAuthToken(r.key)
+	require.NoError(t, err)
+	return rec
+}
+
+// Spec 135 SC-002: a grant of server A is not sent to server B, on either
+// refresh sub-path and either trigger.
+func TestSwap_NoCredentialReachesNewAS_Refresh(t *testing.T) {
+	for _, static := range []bool{true, false} {
+		for _, trigger := range []string{"reactive", "proactive"} {
+			t.Run(map[bool]string{true: "handler", false: "stored"}[static]+"/"+trigger, func(t *testing.T) {
+				r := newIssuerRig(t, static, "", elsewhere)
+				var err error
+				if trigger == "reactive" {
+					_, err = r.store.GetToken(context.Background())
+				} else {
+					err = r.c.RefreshOAuthTokenDirect(context.Background())
+				}
+				require.Error(t, err)
+				var changed *oauth.IssuerChangedError
+				require.ErrorAs(t, err, &changed)
+				assert.Zero(t, r.as.tokenRequests.Load(), "nothing was sent to the new server")
+				rec := r.record(t)
+				assert.Equal(t, "rt-0", rec.RefreshToken)
+				got, err := rec.IssuerBinding()
+				require.NoError(t, err)
+				assert.Equal(t, elsewhere, got)
+				msg := r.c.oauthPendingMessage()
+				assert.Contains(t, msg, "https://as-a.example → "+r.as.srv.URL, "a deferred sign-in says why")
+				pending := &ErrOAuthPending{ServerName: "s", Message: msg}
+				assert.Equal(t, diagnostics.OAuthIssuerChanged, pending.Code())
+			})
+		}
+	}
+}
+
+// With a configured secret a sign-in alone is not the answer.
+func TestSwap_ConfiguredSecretAsksForConfiguration(t *testing.T) {
+	r := newIssuerRig(t, true, "configured-secret", elsewhere)
+	err := r.c.RefreshOAuthTokenDirect(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "client credentials")
+	assert.NotContains(t, err.Error(), "configured-secret")
+	assert.Zero(t, r.as.tokenRequests.Load())
+}
+
+// FR-011, US3: an upgrade keeps users signed in. The row is bound by its first
+// refresh, and that write does not make the refresh look superseded.
+func TestUpgrade_LegacyRowsBindOnFirstUse_Refresh(t *testing.T) {
+	for _, static := range []bool{true, false} {
+		t.Run(map[bool]string{true: "handler", false: "stored"}[static], func(t *testing.T) {
+			r := newIssuerRig(t, static, "", storage.OAuthIssuerBinding{})
+			tok, err := r.store.GetToken(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, "at-1", tok.AccessToken)
+			assert.EqualValues(t, 1, r.as.tokenRequests.Load())
+			rec := r.record(t)
+			assert.Equal(t, "rt-1", rec.RefreshToken)
+			got, err := rec.IssuerBinding()
+			require.NoError(t, err)
+			assert.Equal(t, r.here(), got)
+			assert.False(t, rec.MixUpProtected)
+		})
+	}
+}
+
+// The address the sign-in is for is the one it is stored with.
+func TestLogin_StoresItsIssuerBinding(t *testing.T) {
+	f := newStaleDCRFixtureWithOptions(t, oauthserver.Options{IssMode: oauthserver.IssCorrect, AdvertiseIss: true}, "login-stores-binding")
+	c := f.client(t, &config.OAuthConfig{Scopes: []string{"read"}})
+	result, err := quickLogin(t, c)
+	require.NoError(t, err)
+	status, body := browserApprove(t, f.srv, result.AuthURL)
+	require.Equal(t, http.StatusOK, status, body)
+	rec := waitForToken(t, f, "")
+	got, err := rec.IssuerBinding()
+	require.NoError(t, err)
+	assert.Equal(t, f.srv.IssuerURL, got.Issuer)
+	assert.NotEmpty(t, got.Target)
+	assert.True(t, rec.MixUpProtected)
+}
+
+func waitForToken(t *testing.T, f *staleDCRFixture, old string) *storage.OAuthTokenRecord {
+	t.Helper()
+	var rec *storage.OAuthTokenRecord
+	require.Eventually(t, func() bool {
+		r, err := f.db.GetOAuthToken(f.key)
+		if err != nil || r.AccessToken == "" || r.AccessToken == old {
+			return false
+		}
+		rec = r
+		return true
+	}, 10*time.Second, 20*time.Millisecond)
+	return rec
+}
+
+// After the server changed, signing in again works: a new client is
+// registered, the other server's client id and secret are not used, and the
+// stored grant stays until the new one is complete.
+func TestSwap_SignInAgainRegistersAndReplaces(t *testing.T) {
+	f := newStaleDCRFixtureWithOptions(t, oauthserver.Options{IssMode: oauthserver.IssCorrect, AdvertiseIss: true}, "swap-sign-in-again")
+	require.NoError(t, f.db.SaveOAuthToken(&storage.OAuthTokenRecord{ServerName: f.key, DisplayName: f.name,
+		AccessToken: "at-a", RefreshToken: "rt-a", ClientID: "client-a", ClientSecret: "secret-a", CallbackPort: freePort(t), ExpiresAt: time.Now().Add(-time.Hour),
+		Issuer: elsewhere.Issuer, DiscoveryTarget: elsewhere.Target, IssuerSource: elsewhere.Source}))
+	c := f.client(t, &config.OAuthConfig{Scopes: []string{"read"}})
+
+	result, err := quickLogin(t, c)
+	require.NoError(t, err)
+	newID := clientIDOf(t, result.AuthURL)
+	assert.NotEqual(t, "client-a", newID)
+	assert.Equal(t, "client-a", f.storedClientID(t), "an abandoned sign-in leaves the stored grant as it was")
+
+	status, body := browserApprove(t, f.srv, result.AuthURL)
+	require.Equal(t, http.StatusOK, status, body)
+	rec := waitForToken(t, f, "at-a")
+	assert.Equal(t, newID, rec.ClientID)
+	assert.NotEqual(t, "secret-a", rec.ClientSecret)
+	got, err := rec.IssuerBinding()
+	require.NoError(t, err)
+	assert.Equal(t, f.srv.IssuerURL, got.Issuer)
+}
+
+// The metadata was unavailable when the config was built, so the stored
+// registration was loaded before it was known to belong to another server. The
+// sign-in stops before its URL or the client secret goes anywhere.
+func TestArmIssuerCheck_RefusesAForeignRegistration(t *testing.T) {
+	r := newIssuerRig(t, false, "", elsewhere)
+	cfg, _, err := oauth.CreateOAuthConfigWithEnv(oauth.Env{}, r.c.config, r.db, zap.NewNop())
+	require.NoError(t, err)
+	cfg.ClientID, cfg.ClientSecret = "dcr-client", "secret-a"
+	hc, err := transport.CreateHTTPClient(r.c.httpTransportConfig(r.c.config, cfg))
+	require.NoError(t, err)
+	_, _, err = r.c.armIssuerCheck(context.Background(), extractOAuthHandler(hc), cfg, nil, "st")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "secret-a")
+
+	require.NoError(t, r.db.UpdateOAuthToken(r.key, func(rec *storage.OAuthTokenRecord) error {
+		b := r.here()
+		rec.Issuer, rec.DiscoveryTarget, rec.IssuerSource = b.Issuer, b.Target, b.Source
+		return nil
+	}))
+	exp, _, err := r.c.armIssuerCheck(context.Background(), extractOAuthHandler(hc), cfg, nil, "st")
+	require.NoError(t, err)
+	assert.Equal(t, r.here(), exp.Binding)
+}
+
+// mcp-go replaces the refresh error with its own "authorization required", so
+// the connect attempt has to bring the reason back.
+func TestSwap_ConnectReportsTheChange(t *testing.T) {
+	f := newStaleDCRFixtureWithOptions(t, oauthserver.Options{}, "swap-connect")
+	require.NoError(t, f.db.SaveOAuthToken(&storage.OAuthTokenRecord{ServerName: f.key, DisplayName: f.name,
+		AccessToken: "at-a", RefreshToken: "rt-a", ClientID: "client-a", CallbackPort: freePort(t), ExpiresAt: time.Now().Add(-time.Hour),
+		Issuer: elsewhere.Issuer, DiscoveryTarget: elsewhere.Target, IssuerSource: elsewhere.Source}))
+	c := f.client(t, &config.OAuthConfig{Scopes: []string{"read"}})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := c.Connect(ctx)
+	require.Error(t, err)
+	assert.True(t, IsOAuthPending(err), err.Error())
+	assert.Equal(t, diagnostics.OAuthIssuerChanged, diagnostics.Classify(err, diagnostics.ClassifierHints{}), err.Error())
+	assert.EqualValues(t, 0, f.srv.Server.TokenRequestCount())
+}

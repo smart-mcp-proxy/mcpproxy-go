@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -120,9 +121,13 @@ func (c *Client) oauthRefreshOnce(handler *transport.OAuthHandler) oauth.Refresh
 			} else if metadata == nil || metadata.TokenEndpoint == "" {
 				return nil, oauth.MarkRefreshNotSent(fmt.Errorf("token endpoint not found in server metadata for %s", c.config.Name))
 			}
-			// mcp-go >= v1.3 refreshes only with issuer provenance, which
-			// the stored row does not carry yet (Spec 135 PR-2): hand it
-			// the issuer of the metadata it is using, as v1.0 trusted.
+			if err := c.ensureIssuerBound(handler, metadata, rec); err != nil {
+				return nil, err
+			}
+			// mcp-go >= v1.3 refreshes only with issuer provenance. The row
+			// was just checked against this metadata, by rules the library
+			// does not know (target, overrides, the opt-out), so it gets the
+			// issuer of the metadata it is using.
 			sendCtx := c.markSend(oauth.WithRefreshProvenance(ctx, rec.RefreshToken, metadata.Issuer), handler, oauth.SendRefresh, metadata.TokenEndpoint,
 				oauth.SentCredential{Name: "refresh_token", Value: rec.RefreshToken})
 			tok, err := handler.RefreshToken(sendCtx, rec.RefreshToken)
@@ -154,6 +159,10 @@ func (c *Client) refreshWithStoredCredentials(ctx context.Context, handler *tran
 	}
 	if metadata.TokenEndpoint == "" {
 		return nil, oauth.MarkRefreshNotSent(fmt.Errorf("token endpoint not found in server metadata for %s", c.config.Name))
+	}
+
+	if err := c.ensureIssuerBound(handler, metadata, rec); err != nil {
+		return nil, err
 	}
 
 	newToken, err := c.refreshTokenWithStoredCredentials(ctx, metadata.TokenEndpoint, rec)
@@ -279,11 +288,48 @@ func (c *Client) bindOAuthRefresher(oauthConfig *client.OAuthConfig) {
 	if handler == nil {
 		return
 	}
+	c.issuerSource.Store(&issuerSource{handler: handler, config: oauthConfig})
+	c.issuerChanged.Store(nil) // a new connection attempt checks again
 	oauth.BindRefresher(oauthConfig.TokenStore, oauth.RefreshBinding{
 		Refresh:      c.oauthRefreshFunc(handler),
 		StaticClient: c.isStaticOAuthClient(),
 		Logger:       c.oauthLogger(),
 	})
+}
+
+// issuerSource pairs a live OAuth handler with the config it was built from,
+// which holds the metadata snapshot the handler works with.
+type issuerSource struct {
+	handler *transport.OAuthHandler
+	config  *client.OAuthConfig
+}
+
+// ensureIssuerBound allows a refresh of rec to be sent to metadata's server, or
+// says why not (Spec 135 FR-009, FR-011). Call it after the metadata is
+// loaded and right before the request. *rec may become the newly bound row.
+func (c *Client) ensureIssuerBound(handler *transport.OAuthHandler, metadata *transport.AuthServerMetadata, rec *storage.OAuthTokenRecord) error {
+	if c.storage == nil {
+		return nil
+	}
+	check := oauth.IssuerCheck{
+		Skip:             c.config.OAuth != nil && c.config.OAuth.SkipIssuerValidation != nil && *c.config.OAuth.SkipIssuerValidation,
+		ConfiguredSecret: c.staticClientSecret() != "" || len(c.extraParamCredentials()) > 0,
+	}
+	var snap *oauth.Snapshot
+	if src := c.issuerSource.Load(); src != nil && src.handler == handler {
+		snap = oauth.ConfigSnapshot(src.config)
+	}
+	if snap != nil {
+		check.Current, check.Provisional = snap.Binding(), snap.Provisional()
+	} else {
+		// A handler this package did not build: its metadata is all there is.
+		check.Current = storage.OAuthIssuerBinding{Issuer: metadata.Issuer, Target: metadata.Issuer, Source: string(oauth.IssuerSourceDiscovered)}
+	}
+	err := oauth.EnsureBound(c.storage, oauth.GenerateServerKey(c.config.Name, c.config.URL), c.config.Name, c.CredentialBinding(), rec, check)
+	var changed *oauth.IssuerChangedError
+	errors.As(err, &changed)
+	c.issuerChanged.Store(changed)
+	return err
 }
 
 // annotateCodeExchangeError applies the FR-009 one-re-registration rule to an

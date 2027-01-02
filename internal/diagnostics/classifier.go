@@ -60,6 +60,11 @@ func Classify(err error, hints ClassifierHints) Code {
 	return UnknownUnclassified
 }
 
+// OAuthIssuerChangedText starts the text of every MCPX_OAUTH_ISSUER_CHANGED
+// refusal. Consumers that only have the text match this sentence, not the bare
+// code, which a provider's text could mention.
+const OAuthIssuerChangedText = string(OAuthIssuerChanged) + ": this server now uses a different authorization server"
+
 // classifyOAuth recognises OAuth 2.1 / PKCE failure surface-strings emitted
 // by the upstream manager and mcp-go. Producers that want deterministic
 // classification should wrap their terminal error with WrapError(code, err).
@@ -77,6 +82,8 @@ func classifyOAuth(err error, _ ClassifierHints) Code {
 	// merely mentions the code is not taken for the refusal.
 	case strings.Contains(msg, "mcpx_oauth_issuer_mismatch: the sign-in response could not be confirmed"):
 		return OAuthIssuerMismatch
+	case strings.Contains(msg, strings.ToLower(OAuthIssuerChangedText)):
+		return OAuthIssuerChanged
 	case strings.Contains(msg, "mcpx_oauth_metadata_issuer_mismatch: the authorization server metadata could not be confirmed"):
 		return OAuthMetadataIssuerMismatch
 	// Re-auth (a previously-working stored token broke) is matched BEFORE the

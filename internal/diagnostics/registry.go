@@ -201,6 +201,16 @@ func seedOAUTH() {
 		DocsURL: docsURL(OAuthIssuerMismatch),
 	})
 	register(CatalogEntry{
+		Code:        OAuthIssuerChanged,
+		Severity:    SeverityError,
+		UserMessage: "This server now uses a different authorization server than the one you signed in with, so the stored sign-in was not sent to it. If you expected the change, sign in again; if not, check the server first.",
+		FixSteps: []FixStep{
+			{Type: FixStepButton, Label: "Log in again", FixerKey: "oauth_reauth", Destructive: true},
+			{Type: FixStepLink, Label: "What changed and what to check", URL: docsURL(OAuthIssuerChanged)},
+		},
+		DocsURL: docsURL(OAuthIssuerChanged),
+	})
+	register(CatalogEntry{
 		Code:        OAuthMetadataIssuerMismatch,
 		Severity:    SeverityError,
 		UserMessage: "The authorization server metadata of this server could not be confirmed as coming from the issuer it should describe, so no sign-in or connection was attempted. Check the server; a provider known to misreport its issuer can be allowed per server.",

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/diagnostics"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/stringutil"
 )
 
@@ -266,6 +267,11 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 	// the same document, so the fix is the server or its configuration.
 	if !input.Connected && needsConfigDetail == "" && isOAuthMetadataRefusal(input.LastError) {
 		needsConfigSummary, needsConfigDetail = oauthMetadataRefusedSummary, input.LastError
+	}
+	// Spec 135 FR-009: the changed server would also get a configured client
+	// credential, which a login does not replace.
+	if !input.Connected && needsConfigDetail == "" && issuerChangedNeedsConfig(input.LastError) {
+		needsConfigSummary, needsConfigDetail = oauthIssuerChangedSummary, input.LastError
 	}
 
 	if input.Quarantined {
@@ -580,6 +586,24 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 		// User explicitly logged out - needs re-authentication
 		if input.UserLoggedOut {
 			return loggedOutStatus()
+		}
+
+		// Spec 135 FR-009: a refresh found another authorization server.
+		if input.RefreshState == RefreshStateFailed && isOAuthIssuerChanged(input.RefreshLastError) {
+			action, status := ActionLogin, StatusSignInRequired
+			if issuerChangedNeedsConfig(input.RefreshLastError) {
+				action, status = ActionConfigure, StatusNeedsConfig
+			}
+			return &contracts.HealthStatus{
+				Level:      LevelUnhealthy,
+				AdminState: StateEnabled,
+				Summary:    oauthIssuerChangedSummary,
+				Detail:     input.RefreshLastError,
+				Action:     action,
+				Status:     status,
+				Usable:     false,
+				Actions:    []string{action},
+			}
 		}
 
 		// Token expired
@@ -1158,6 +1182,9 @@ func quarantinedAwaitingSignIn(input HealthCalculatorInput) bool {
 // failures (which mcp-go wraps in "authentication strategies failed" noise) are
 // not downgraded to amber.
 func oauthAttentionState(lastError string) (level, action, summary string) {
+	if isOAuthIssuerChanged(lastError) {
+		return LevelUnhealthy, ActionLogin, oauthIssuerChangedSummary
+	}
 	// Only a first-time deferred sign-in (ErrOAuthPending) is amber. Re-auth and
 	// every other genuine OAuth error (revoked token, invalid_grant, …) stays red
 	// because the server was — or should have been — working.
@@ -1302,6 +1329,22 @@ const oauthMetadataRefusedSummary = "Authorization server metadata refused"
 // a text that only mentions the code is not taken for one).
 func isOAuthMetadataRefusal(lastError string) bool {
 	return strings.Contains(lastError, "MCPX_OAUTH_METADATA_ISSUER_MISMATCH: the authorization server metadata could not be confirmed")
+}
+
+// oauthIssuerChangedSummary is the health summary of a server that names
+// another authorization server than its stored sign-in belongs to.
+const oauthIssuerChangedSummary = "Authorization server changed"
+
+// isOAuthIssuerChanged reports whether text is a MCPX_OAUTH_ISSUER_CHANGED
+// refusal.
+func isOAuthIssuerChanged(text string) bool {
+	return strings.Contains(text, diagnostics.OAuthIssuerChangedText)
+}
+
+// issuerChangedNeedsConfig reports whether that refusal is about a configured
+// client credential (oauth.IssuerChangedError.ConfiguredSecret).
+func issuerChangedNeedsConfig(text string) bool {
+	return isOAuthIssuerChanged(text) && strings.Contains(text, "The configured client credentials belong to")
 }
 
 // IsOAuthTokenUndecryptable reports whether hs is the undecryptable-row outcome.

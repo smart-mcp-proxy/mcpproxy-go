@@ -1595,7 +1595,13 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 		// this callback port.
 		if storage != nil {
 			persistedClientID, persistedClientSecret, _, _, _, err := storage.GetOAuthClientCredentialsBound(serverKey, env.Binding)
-			if err == nil && persistedClientID != "" {
+			if err == nil && persistedClientID != "" && registrationBoundElsewhere(storage, env, serverKey, snapshot) {
+				// Spec 135: the next sign-in registers a client with the
+				// current server; the stored one is kept until it completes.
+				registrationMode = "public client (PKCE)"
+				logger.Warn("Stored OAuth client registration belongs to another authorization server; not using it",
+					zap.String("server", serverConfig.Name))
+			} else if err == nil && persistedClientID != "" {
 				clientID = persistedClientID
 				clientSecret = persistedClientSecret
 				registrationMode = "persisted DCR credentials"
@@ -2598,11 +2604,26 @@ func discoverASScopesCached(env Env, serverConfig *config.ServerConfig, ov disco
 	return doc.meta.ScopesSupported, nil
 }
 
+// registrationBoundElsewhere reports whether the stored client registration was
+// made with another authorization server than snap's. An unreadable row is not:
+// its registration is not loaded either.
+func registrationBoundElsewhere(db *storage.BoltDB, env Env, serverKey string, snap *Snapshot) bool {
+	if snap == nil {
+		return false
+	}
+	rec, err := db.GetOAuthTokenBound(serverKey, env.Binding)
+	return err == nil && BoundElsewhere(rec, snap.Binding())
+}
+
 // metadataPreflight is the cached result of auth-server + metadata URL discovery.
 type metadataPreflight struct {
 	url    string
 	doc    *asMetadataDoc
 	waived bool // the issuer comparison was waived by the opt-out
+	target string
+	// provisional: an address asked before the one that answered gave no
+	// clear answer (Snapshot.Provisional).
+	provisional bool
 }
 
 // preflightMetadataURL finds the working AS metadata URL (and its document) for
@@ -2661,7 +2682,8 @@ func cachedPreflight(env Env, serverConfig *config.ServerConfig, ov discoveryOve
 
 		// Now find the working metadata URL using the auth server URL (or server URL as fallback)
 		policy := issuerPolicy{named: authServerURL != "", skip: skipIssuerValidation(serverConfig)}
-		workingURL, doc, waived, err := findWorkingMetadataDoc(env, urlToUse, policy, 10*time.Second)
+		found, err := searchMetadataDoc(env, urlToUse, policy, 10*time.Second)
+		workingURL, doc, waived := found.url, found.doc, found.waived
 		if asMetadataRefusal(err) != nil {
 			logger.Warn("Authorization server metadata refused",
 				zap.String("server", serverConfig.Name),
@@ -2697,7 +2719,8 @@ func cachedPreflight(env Env, serverConfig *config.ServerConfig, ov discoveryOve
 		// transport wrapper) needs no second request. Stored atomically with this
 		// result, so an invalidation that raced the fetch discards both.
 		seeds := []discoverySeed{{key: asDocKey(serverConfig.URL, ov, workingURL), val: doc}}
-		return metadataPreflight{url: workingURL, doc: doc, waived: waived}, ttl, seeds, nil
+		found.provisional = found.provisional || (authServerURL == "" && prmUnclear)
+		return found, ttl, seeds, nil
 	})
 	if err != nil {
 		return metadataPreflight{}, err

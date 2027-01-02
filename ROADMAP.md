@@ -1745,7 +1745,7 @@ PR: #2128 #2135 #2141
 | Spec 108 profiles v3: scoped profiles, client binding, scope-aware observability | In progress | P1 | 194/195 (99%) | [108-profiles-v3](./specs/108-profiles-v3/) |  |
 | Spec 109 navigation, scope filters and cross-surface UX consistency | In progress | P1 | 257/258 (100%) | [109-ux-navigation-consistency](./specs/109-ux-navigation-consistency/) |  |
 | Spec 133 admin_action audit events: who changed the rules, on the JSONL audit line | In progress | P1 | 29/67 (43%) | [133-admin-action-audit](./specs/133-admin-action-audit/) |  |
-| Spec 135 OAuth client hardening: issuer checks on upstream sign-in (mix-up defence) | In progress | P1 | 25/39 (64%) | [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) |  |
+| Spec 135 OAuth client hardening: issuer checks on upstream sign-in (mix-up defence) | In progress | P1 | 26/39 (67%) | [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) |  |
 | Planning/docs truth automation | In progress | P2 | — |  |  |
 | Spec 137 preserve the new tool listing fields (titles, icons, output schema) with review and withholding | In progress | P2 | — | [137-tool-listing-fields](./specs/137-tool-listing-fields/) |  |
 | Discovery-quality eval harness (Spec 065 second half) | In progress | P3 | — | [065-evaluation-foundation](./specs/065-evaluation-foundation/) |  |
@@ -1960,7 +1960,7 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [132-client-oauth-login](./specs/132-client-oauth-login/) | `in-flight` | 65/72 (90%) |
 | [133-admin-action-audit](./specs/133-admin-action-audit/) | `in-flight` | 29/67 (43%) |
 | [134-webui-simplify](./specs/134-webui-simplify/) | — | — |
-| [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) | `in-flight` | 25/39 (64%) |
+| [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) | `in-flight` | 26/39 (67%) |
 | [136-tool-labels](./specs/136-tool-labels/) | — | — |
 | [137-tool-listing-fields](./specs/137-tool-listing-fields/) | — | — |
 | [138-tasks-extension](./specs/138-tasks-extension/) | `in-flight` | 9/32 (28%) |

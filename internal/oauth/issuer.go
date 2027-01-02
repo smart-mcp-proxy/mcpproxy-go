@@ -8,6 +8,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/diagnostics"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
 // IssuerSource says where a flow's expected issuer came from (Spec 135 FR-002).
@@ -52,6 +53,8 @@ type IssuerExpectation struct {
 	// URL and the code exchange are held to them (plan D0).
 	AuthorizationEndpoint string
 	TokenEndpoint         string
+	// Binding is what the login's token is stored with (plan D4).
+	Binding storage.OAuthIssuerBinding
 }
 
 // Armed reports whether the expectation was recorded (a zero value was not).
@@ -60,8 +63,7 @@ func (e IssuerExpectation) Armed() bool { return e.Expected.Source != "" }
 // IssuerDecision is the outcome of an accepted authorization response.
 type IssuerDecision struct {
 	// Protected: iss was present and equal, from an eligible snapshot, with
-	// no check waived. Nothing reports or stores it as mix-up protection
-	// until the stored rows carry their issuer (plan D4).
+	// no check waived. The login stores it with its token (plan D4).
 	Protected bool
 	// Waived names the check that was not applied ("" when none): a
 	// synthetic source or the opt-out accepting a wrong or absent iss.

@@ -92,6 +92,26 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 > `ClassifyExtraParam` stays with D4; (4) a provider that serves both endpoints
 > at one URL gets the extra parameters in the token form only; (5) token
 > revocation (`internal/oauth/revoke.go`) keeps its own client and checks.
+>
+> PR-2f shipped the record fields and `storage.BindOAuthIssuer` (T025, part of
+> T026). PR-2g ships the refresh path of T026 and T027 and
+> `MCPX_OAUTH_ISSUER_CHANGED` (part of T022): `internal/oauth/issuer_binding.go`,
+> `ensureIssuerBound` in `internal/upstream/core/oauth_refresh.go`. Decisions:
+> (1) when the operator sets both the authorization and the token endpoint, the
+> binding is the synthetic one even if a document was fetched, so a metadata
+> outage is not a change; (2) a difference found while a metadata address was
+> failing postpones the refresh instead of reporting a change, and sends nothing
+> either way; (3) one trailing slash is ignored, as in D3; (4) a sign-in with a
+> registration of another server registers a new client and stores it with the
+> token, so an abandoned sign-in leaves the old row; the issuer-transition DCR
+> write stays with T030; (5) the login stores its binding and `MixUpProtected`;
+> (6) `CredentialsIssuer` is not set: the library compares the issuer only and
+> knows neither the target nor the overrides, so the row is checked first and
+> the library gets the issuer of the checked metadata. Still open in T026/T027:
+> binding and refusal when `GetToken` serves an access token that is not due for
+> a refresh, the in-memory store, freshness (FR-009b), and the binding
+> precondition in the refresh save. A configured secret is still sent at a
+> sign-in to the new server until T028.
 
 ## Phase 4: Enforcement core (PR-2, plan D0)
 
@@ -116,7 +136,7 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 
 ## Phase 7: User Stories 2 and 3 — issuer-bound rows, upgrade without re-login (PR-2, P1, FR-009–FR-013, plan D4)
 
-- [ ] T025 [US2] Record fields `Issuer`, `DiscoveryTarget`, `IssuerSource`, `MixUpProtected` (`internal/storage/models.go`); test `TestRecordJSONUnchangedWithoutIssuer`
+- [x] T025 [US2] Record fields `Issuer`, `DiscoveryTarget`, `IssuerSource`, `MixUpProtected` (`internal/storage/models.go`); test `TestRecordJSONUnchangedWithoutIssuer`
 - [ ] T026 [US3] `storage.BindOAuthIssuer` CAS + `oauth.EnsureBound` (`internal/storage/oauth_binding.go`, `internal/oauth/persistent_token_store.go`); tests `TestUpgrade_LegacyRowsBindOnFirstUse_*`, `TestBindOAuthIssuer_RevisionRace`
 - [ ] T027 [US2] Replace `WithRefreshProvenance` (T003) with the row's binding; `CredentialsIssuer` in strict mode; `SendSnapshot` (`internal/upstream/core/oauth_refresh.go`, `internal/oauth/config.go`); tests `TestSwap_NoCredentialReachesNewAS_*`
 - [ ] T028 [US2] Static-client provenance bucket `oauth_static_client_bindings`, `EffectiveExtras`, `ClassifyExtraParam` (`internal/storage/`, `internal/oauth/`); tests `TestStaticProvenance_*`, `TestClassifyExtraParam_PrecedenceAndAliases`
