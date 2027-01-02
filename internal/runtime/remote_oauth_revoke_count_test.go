@@ -21,7 +21,7 @@ func TestRemoteOAuth_RevokedCountSkipsExpiredLogins(t *testing.T) {
 		"forget": func(h *remoteHarness) (int, error) { return h.svc.ForgetClient(ctx, h.admin(), "chatgpt") },
 		"reset": func(h *remoteHarness) (int, error) {
 			h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = false })
-			return h.svc.Reset()
+			return h.svc.Reset(context.Background())
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -67,7 +67,7 @@ func TestRemoteOAuth_ResetCountsAtTheTimeOfTheDelete(t *testing.T) {
 	h.svc.store = clockMovingStore{RemoteOAuthStore: h.svc.store, during: func() { h.advance(2 * time.Minute) }}
 	h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = false })
 
-	n, err := h.svc.Reset()
+	n, err := h.svc.Reset(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, 1, n, "the login was live when the reset deleted it")
 }

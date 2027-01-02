@@ -266,7 +266,7 @@ func TestRemoteOAuthNative_ViewsAndReset(t *testing.T) {
 	assert.True(t, v.Native)
 
 	h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = false })
-	_, err = h.svc.Reset()
+	_, err = h.svc.Reset(context.Background())
 	require.NoError(t, err)
 	c, err := h.store.GetRemoteOAuthClient("codex")
 	require.NoError(t, err)
