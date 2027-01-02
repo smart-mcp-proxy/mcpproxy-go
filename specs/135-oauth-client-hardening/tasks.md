@@ -138,7 +138,9 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 > the old value stays refused, which is the safe side; (3) the value is not
 > sealed: it names a server and holds no credential; (4) a row bound by PR-2g or
 > PR-2h before the bucket existed supplies the binding while nothing is recorded
-> for the server; (5) the way out when the same secret is right for the new
+> for the server, and its first use records it. Known gap, accepted: a logout
+> or OAuth edit between the upgrade and the first use loses it, as it does for
+> a row that was never bound; (5) the way out when the same secret is right for the new
 > server is to remove and re-add the server; (6) an entry also keeps the origin
 > of the token endpoint, compared when `oauth.token_endpoint` is configured,
 > because the issuer does not say where the secret goes then; (7) a configured
