@@ -1,9 +1,14 @@
 package managed
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -11,7 +16,6 @@ import (
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
-	servertest "github.com/mark3labs/mcp-go/server/servertest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -34,17 +38,28 @@ func TestApplyRequestFailure_ApplicationErrorKeepsConnection(t *testing.T) {
 }
 
 // countedResourceUpstream is a fixture server that counts the resource
-// requests reaching it.
+// requests reaching it, over HTTP: the SDK's hooks miss a method the server
+// does not support.
 func countedResourceUpstream(t *testing.T, opts ...mcpserver.ServerOption) (url string, requests *atomic.Int32) {
 	t.Helper()
 	requests = &atomic.Int32{}
-	hooks := &mcpserver.Hooks{}
-	hooks.AddBeforeAny(func(_ context.Context, _ any, method mcp.MCPMethod, _ any) {
-		if strings.HasPrefix(string(method), "resources/") || method == mcp.MethodCompletionComplete {
+	h := mcpserver.NewStreamableHTTPServer(mcpserver.NewMCPServer("up", "0", opts...))
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var msg struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(body, &msg)
+		if strings.HasPrefix(msg.Method, "resources/") || msg.Method == string(mcp.MethodCompletionComplete) {
 			requests.Add(1)
 		}
-	})
-	fixture := servertest.NewTestStreamableHTTPServer(mcpserver.NewMCPServer("up", "0", append(opts, mcpserver.WithHooks(hooks))...))
+		h.ServeHTTP(w, r)
+	}))
 	t.Cleanup(func() { closeHTTPFixture(fixture) })
 	return fixture.URL, requests
 }
@@ -69,6 +84,10 @@ func TestManagedClient_ResourceRequestsNotSent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, rs)
 	assert.True(t, listing.Complete, "nothing to list is a whole listing")
+	ts, listing, err := c.ListResourceTemplates(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, ts)
+	assert.True(t, listing.Complete)
 	assert.Zero(t, requests.Load())
 	assert.True(t, c.IsConnected())
 

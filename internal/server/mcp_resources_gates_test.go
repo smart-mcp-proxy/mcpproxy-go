@@ -14,14 +14,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
 )
 
 // Spec 139 FR-025/FR-029: before a client is told anything, its credential is
 // checked again by its kind; whatever cannot be checked is refused.
 func TestResourceListener_CredentialIsCheckedByKind(t *testing.T) {
-	env := newResourceTestEnv(t, nil)
+	env := newResourceTestEnv(t, func(c *config.Config) { c.MCPOAuthEnabled = true })
 	p := env.proxy
+	require.True(t, env.rt.OAuthLoginService().Enabled(), "the grant lookup must be reached")
 	p.config.APIKey = "first-key"
 
 	admin := func(kind auth.CredentialKind) context.Context {
@@ -119,6 +121,9 @@ func TestResources_BinaryItemAddresses(t *testing.T) {
 	} {
 		got := read(blob(asked), blob(uri))
 		require.NotNil(t, got["error"], name)
+		refusal := got["error"].(map[string]any)
+		assert.EqualValues(t, mcp.RESOURCE_NOT_FOUND, refusal["code"], name)
+		assert.Equal(t, resourceNotFound(adminCtx(), "mcpproxy://upstream/alpha/"+asked).Error(), refusal["message"], name)
 		b, _ := json.Marshal(got)
 		assert.NotContains(t, string(b), "AP8A", name)
 		assert.NotContains(t, string(b), uri, name)
@@ -156,14 +161,28 @@ func TestResourceAggregation_AdmitsResult(t *testing.T) {
 	} {
 		assert.Equal(t, tc.want, agg.admitsResult("s", tc.uri, tc.tmpl, tc.items, cur), name)
 	}
-	assert.False(t, agg.admitsResult("unlisted", "file:///a", "", nil, cur), "a server the generation does not hold")
+
+	// A whole listing admits an extra item it does not name, so here only the
+	// rule itself can refuse one.
+	agg.complete["s"] = true
+	assert.True(t, agg.admitsResult("s", "file:///a", "", []string{"file:///b"}, cur))
+	assert.False(t, agg.admitsResult("s", "file:///a", "", []string{"skill://x/SKILL.md"}, cur), "a skill file")
+	assert.False(t, agg.admitsResult("s", "file:///a", "", []string{"doc:///secret"}, cur), "withheld")
+	assert.False(t, agg.admitsResult("s", "file:///a", "", []string{"doc:///hidden/1"}, cur), "under a withheld pattern")
+
+	agg.exact["unlisted"] = agg.exact["s"]
+	assert.False(t, agg.admitsResult("unlisted", "file:///a", "", nil, cur), "a server with no session in the generation")
 }
 
 // A long upstream error is cut at the limit, never inside a character.
 func TestBoundResourceErrorText(t *testing.T) {
 	short := strings.Repeat("x", maxResourceErrorText)
 	assert.Equal(t, short, boundResourceErrorText(short))
-	got := boundResourceErrorText("x" + strings.Repeat("é", maxResourceErrorText))
+	long := "x" + strings.Repeat("é", maxResourceErrorText)
+	got, marked := strings.CutSuffix(boundResourceErrorText(long), "…")
+	assert.True(t, marked, "the cut is visible")
 	assert.True(t, utf8.ValidString(got))
-	assert.Equal(t, "x"+strings.Repeat("é", (maxResourceErrorText-1)/2)+"…", got)
+	assert.True(t, strings.HasPrefix(long, got))
+	assert.LessOrEqual(t, len(got), maxResourceErrorText)
+	assert.Greater(t, len(got), maxResourceErrorText-2*utf8.UTFMax, "no more is cut than needed")
 }
