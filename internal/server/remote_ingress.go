@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -618,11 +619,11 @@ func (s *Server) serveRemote(w http.ResponseWriter, r *http.Request, d remoteDec
 	case remoteRouteResourceMetadata:
 		oauthWriteJSON(w, http.StatusOK, mcplogin.ProtectedResourceMetadata(d.origin, clientID))
 	case remoteRouteRegister:
-		s.remoteRegister(w, s.tagRemoteSignIn(r, "oauth-register"), res)
+		s.remoteRegister(w, r, res)
 	case remoteRouteAuthorize:
 		s.remoteAuthorize(w, r, d, res)
 	case remoteRouteToken:
-		s.remoteToken(w, s.tagRemoteSignIn(r, "oauth-token"), res)
+		s.remoteToken(w, r, res)
 	case remoteRouteWait:
 		s.remoteWait(w, r, d, res)
 	}
@@ -632,13 +633,13 @@ func (s *Server) serveRemote(w http.ResponseWriter, r *http.Request, d remoteDec
 // need (Spec 133), as the loopback routes get: the API mount, the client IP
 // under the trusted-proxy rule, and one request id. The X-MCPProxy-Client and
 // X-MCPProxy-Surface headers are not read: whoever sends them is anonymous.
-func (s *Server) tagRemoteSignIn(r *http.Request, door string) *http.Request {
+func (s *Server) tagRemoteSignIn(r *http.Request, door string) context.Context {
 	ctx := reqcontext.WithRequestMeta(r.Context(), reqcontext.RequestMeta{
 		ClientIP: config.ForwardedHeaders(r, s.trustedProxiesProvider()()).ClientIP,
 		Mount:    reqcontext.MountAPI,
 		Surface:  "api",
 	})
-	return r.WithContext(withOAuthRequestID(ctx, door))
+	return withOAuthRequestID(ctx, door)
 }
 
 // serveRemoteUpstreamCallback serves an admitted upstream OAuth callback

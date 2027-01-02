@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -143,4 +144,39 @@ func TestRemoteOAuthAudit_Replay(t *testing.T) {
 		require.Equal(t, audit.ActionLoginRevoke, rec.recs[0].Action)
 		require.Equal(t, loginPolicy(audit.PolicyLoginReplay), rec.recs[0].Decider)
 	}
+}
+
+type noRemoteCommitStore struct{ RemoteOAuthStore }
+
+func (noRemoteCommitStore) CommitRemoteOAuthGrant(storage.RemoteOAuthGrant, string) error {
+	return errors.New("disk full")
+}
+
+// Only an exchange that used up the approved code is a login.cancel: one
+// refused while the profile is paused leaves the code usable.
+func TestRemoteOAuthAudit_ExchangeFailure(t *testing.T) {
+	h := newRemoteHarness(t)
+	ctx := context.Background()
+	_, err := h.svc.CreateClient(ctx, h.admin(), "dot", "", "dot-readonly")
+	require.NoError(t, err)
+	code, reg := h.approvedCode("dot")
+	rec := h.audited()
+	in := RemoteTokenInput{Code: code, RedirectURI: remoteRedirectT, ClientID: reg, CodeVerifier: remoteVerifier}
+	on := true
+	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = nil })
+	_, terr := h.svc.Exchange(ctx, in)
+	require.NotNil(t, terr)
+	require.Empty(t, rec.recs, "nothing changed")
+	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = &on })
+
+	store := h.svc.store
+	h.svc.store = noRemoteCommitStore{store}
+	_, terr = h.svc.Exchange(ctx, in)
+	require.Equal(t, errTokenServer, terr)
+	h.svc.store = store
+	_, terr = h.svc.Exchange(ctx, in)
+	require.NotNil(t, terr, "the code is used up")
+	require.Len(t, rec.recs, 1)
+	require.Equal(t, audit.ActionLoginCancel, rec.recs[0].Action)
+	require.Equal(t, loginPolicy(audit.PolicyLoginExchange), rec.recs[0].Decider)
 }

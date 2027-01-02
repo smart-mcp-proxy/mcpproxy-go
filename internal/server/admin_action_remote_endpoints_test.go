@@ -57,6 +57,8 @@ func TestAdminActionDoors_RemotePublicEndpoints(t *testing.T) {
 		req.Host = "mcp.example.com"
 		req.Header.Set("Content-Type", contentType)
 		req.Header.Set("X-MCPProxy-Client", "webui/forged")
+		req.Header.Set("X-MCPProxy-Surface", "web")
+		req.Header.Set("X-Forwarded-For", "198.51.100.23")
 		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
 		defer resp.Body.Close()
@@ -93,6 +95,9 @@ func TestAdminActionDoors_RemotePublicEndpoints(t *testing.T) {
 	require.Equal(t, map[string]interface{}{"kind": "anonymous"}, l["caller"])
 	require.Equal(t, "api", l["source"])
 	require.NotEmpty(t, l["request_id"])
+	// The peer is not in trusted_proxies, and an anonymous caller's own claims
+	// about its surface and name are not recorded.
+	require.Equal(t, map[string]interface{}{"ip": "127.0.0.1", "surface": "api"}, l["client"])
 	require.Equal(t, map[string]interface{}{"kind": "login_registration", "name": registration}, target(l))
 	status, _ = post("/oauth/register", "application/json", `{"redirect_uris":["https://evil.example/cb"]}`)
 	require.Equal(t, http.StatusBadRequest, status)
@@ -163,6 +168,16 @@ func TestAdminActionDoors_RemotePublicEndpoints(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, status)
 	}
 	require.Empty(t, e.adminLines(&seen), "already revoked, or unknown")
+
+	// The forwarded address is recorded once its peer is a trusted proxy.
+	rt := e.env.proxyServer.runtime
+	trusting := *rt.Config()
+	trusting.TrustedProxies = []string{"127.0.0.1/32"}
+	rt.UpdateConfig(&trusting, "")
+	e.adminLines(&seen)
+	status, _ = post("/oauth/register", "application/json", `{"redirect_uris":["`+redirect+`"]}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, map[string]interface{}{"ip": "198.51.100.23", "surface": "api"}, lines("login.register")[0]["client"])
 
 	// A failed exchange burns the approved code.
 	handle, form = approved()
