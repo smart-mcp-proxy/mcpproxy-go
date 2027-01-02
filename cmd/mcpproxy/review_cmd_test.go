@@ -35,7 +35,7 @@ func TestReviewCommandGoldens(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/review":
-			_, _ = w.Write([]byte(`{"success":true,"data":{"count":1,"servers":[{"server":"filesystem","kind":"server_review","quarantined":true,"pending":0,"changed":0,"tier_counts":{"destructive":1},"scan":{"verdict":"clean"}}]}}`))
+			_, _ = w.Write([]byte(`{"success":true,"data":{"count":1,"servers":[{"server":"filesystem","kind":"server_review","quarantined":true,"tier_counts":{"read":0,"write":0,"destructive":1,"unannotated":0,"unknown":0},"scan":{"verdict":"clean","risk_score":0,"coverage":"current","tools_scanned":1}}]}}`))
 		case "/api/v1/servers/filesystem/review":
 			_, _ = w.Write([]byte(`{"success":true,"data":{"server":{"name":"filesystem","quarantined":true},"tools":[{"name":"delete_0","tier":"destructive","approval_status":"pending","scan_verdict":"clean","description":"Delete a file\nThis cannot be undone","input_schema":{"type":"object"}}]}}`))
 		case "/api/v1/servers/trusted/review":

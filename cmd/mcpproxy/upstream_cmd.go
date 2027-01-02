@@ -1306,6 +1306,13 @@ func validateServerExists(cfg *config.Config, serverName string) error {
 	return fmt.Errorf("server '%s' not found in configuration", serverName)
 }
 
+// verbPast is the past form of an action verb ("enable" -> "enabled",
+// "restart" -> "restarted").
+func verbPast(verb string) string { return strings.TrimSuffix(verb, "e") + "ed" }
+
+// verbProgressive is the -ing form of an action verb ("enable" -> "enabling").
+func verbProgressive(verb string) string { return strings.TrimSuffix(verb, "e") + "ing" }
+
 func runUpstreamAction(serverName, action string) error {
 	// Create context with correlation ID and request source tracking
 	ctx := reqcontext.WithMetadata(context.Background(), reqcontext.SourceCLI)
@@ -1344,7 +1351,7 @@ func runUpstreamAction(serverName, action string) error {
 		return fmt.Errorf("failed to %s server: %w", action, err)
 	}
 
-	fmt.Printf("✅ Successfully %sed server '%s'\n", action, serverName)
+	fmt.Printf("✅ Successfully %s server '%s'\n", verbPast(action), serverName)
 	return nil
 }
 
@@ -1381,14 +1388,14 @@ func runUpstreamToolAction(serverName, toolName string, enabled bool) error {
 		return fmt.Errorf("tool actions require running daemon. Start with: mcpproxy serve")
 	}
 
-	// "enable" / "disable" are ASCII verbs, so an inline ASCII-only
-	// title-case is fine here and avoids the deprecated strings.Title.
-	titleVerb := strings.ToUpper(verb[:1]) + verb[1:]
-	fmt.Printf("%sing tool '%s' on server '%s'...\n", titleVerb, toolName, serverName)
+	// "enabling" / "disabling" are ASCII, so an inline ASCII-only title-case
+	// is fine here and avoids the deprecated strings.Title.
+	doing := verbProgressive(verb)
+	fmt.Printf("%s%s tool '%s' on server '%s'...\n", strings.ToUpper(doing[:1]), doing[1:], toolName, serverName)
 	if err := client.SetToolEnabled(ctx, serverName, toolName, enabled); err != nil {
 		return fmt.Errorf("failed to %s tool: %w", verb, err)
 	}
-	fmt.Printf("✅ Tool '%s' %sd on server '%s'\n", toolName, verb, serverName)
+	fmt.Printf("✅ Tool '%s' %s on server '%s'\n", toolName, verbPast(verb), serverName)
 	return nil
 }
 

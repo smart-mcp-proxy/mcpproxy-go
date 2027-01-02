@@ -920,13 +920,65 @@ func reviewApproveWording(server string, total, allowed int, block []string, all
 		fmt.Sprintf("Allowing %d of %d %s; blocking %d: %s", allowed, total, noun(total), len(block), list)
 }
 
-// reviewQueueTitlesCell is the number of tools with a title awaiting review
-// (Spec 137); a core that predates the field omits it.
-func reviewQueueTitlesCell(row map[string]interface{}) string {
-	if n, ok := row["titles_pending"].(float64); ok {
-		return strconv.FormatFloat(n, 'f', -1, 64)
+// reviewQueueCountCell is a count of a review row; the core leaves a zero
+// count out.
+func reviewQueueCountCell(row map[string]interface{}, key string) string {
+	n, _ := row[key].(float64)
+	return strconv.FormatFloat(n, 'f', -1, 64)
+}
+
+// reviewQueueTiersCell is how many tools of each tier the server has, leaving
+// out the tiers with none: "13 read, 1 write".
+func reviewQueueTiersCell(row map[string]interface{}) string {
+	counts, _ := row["tier_counts"].(map[string]interface{})
+	var parts []string
+	for _, tier := range []contracts.Tier{contracts.TierRead, contracts.TierWrite, contracts.TierDestructive, contracts.TierUnannotated, contracts.TierUnknown} {
+		if n, _ := counts[string(tier)].(float64); n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", int(n), tier))
+		}
 	}
-	return "0"
+	if len(parts) == 0 {
+		return "-"
+	}
+	return strings.Join(parts, ", ")
+}
+
+// reviewQueueScanCell is the short form of reviewScanLine: the verdict only
+// when it covers the definitions as they are now, otherwise why it does not.
+func reviewQueueScanCell(row map[string]interface{}) string {
+	scan, ok := row["scan"].(map[string]interface{})
+	if !ok {
+		return "-"
+	}
+	verdict, _ := scan["verdict"].(string)
+	switch coverage, _ := scan["coverage"].(string); coverage {
+	case "":
+		return "none"
+	case "current":
+		if risk, _ := scan["risk_score"].(float64); risk > 0 {
+			return fmt.Sprintf("%s (risk %d/100)", verdict, int(risk))
+		}
+		return verdict
+	case "stale":
+		unscanned, _ := scan["unscanned_tools"].([]interface{})
+		noun := "tools"
+		if len(unscanned) == 1 {
+			noun = "tool"
+		}
+		note := fmt.Sprintf("%d %s not scanned", len(unscanned), noun)
+		if verdict != "" && verdict != "clean" {
+			note += "; was " + verdict
+		}
+		return "out of date (" + note + ")"
+	case "not_captured":
+		return "tools not captured"
+	case "tools_not_scanned":
+		return "tools not analysed"
+	case "scanning":
+		return "in progress"
+	default:
+		return "not scanned"
+	}
 }
 
 // formatReviewResponse drops the REST envelope so CLI JSON/YAML is exactly the
@@ -971,7 +1023,7 @@ func formatReviewResponse(format string, raw []byte, full bool) error {
 			if v, ok := row["enabled"].(bool); ok {
 				enabled = fmt.Sprint(v)
 			}
-			rows = append(rows, []string{fmt.Sprint(row["server"]), fmt.Sprint(row["kind"]), fmt.Sprint(row["quarantined"]), enabled, fmt.Sprint(row["pending"]), fmt.Sprint(row["changed"]), reviewQueueTitlesCell(row), reviewQueueSkillsCell(row), fmt.Sprint(row["tier_counts"]), fmt.Sprint(row["scan"])})
+			rows = append(rows, []string{fmt.Sprint(row["server"]), fmt.Sprint(row["kind"]), fmt.Sprint(row["quarantined"]), enabled, reviewQueueCountCell(row, "pending"), reviewQueueCountCell(row, "changed"), reviewQueueCountCell(row, "titles_pending"), reviewQueueSkillsCell(row), reviewQueueTiersCell(row), reviewQueueScanCell(row)})
 		}
 		out, err := table.FormatTable([]string{"SERVER", "KIND", "QUARANTINED", "ENABLED", "PENDING", "CHANGED", "TITLES", "SKILLS", "TIERS", "SCAN"}, rows)
 		if err != nil {

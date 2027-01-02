@@ -16,10 +16,11 @@ the [Activity Log](activity-log.md): where the activity log is a rich, queryable
 history read back through REST/CLI, the audit log exists only to answer "who called
 what, and what happened" from an external file or stream, with a stable schema a
 security reviewer signs off once. Since Spec 133 it also answers "who changed the
-rules" with `admin_action` lines. They ship slice by slice: today only agent-token
-and custom-client API-key changes are recorded (see [Administrative changes](#administrative-changes-admin_action)),
-so the absence of a line for any other change means "not audited yet", not a
-logging failure.
+rules" with `admin_action` lines. They ship slice by slice: today they cover
+agent tokens, the API keys and profile bindings of clients, Connect, browser logins and
+remote sign-in. [Administrative changes](#administrative-changes-admin_action) lists
+each recorded action and what is still missing, so the absence of a line for any other
+change means "not audited yet", not a logging failure.
 
 There is **no** REST, SSE, MCP, CLI or Web UI surface that reads or lists audit
 lines. The file or stdout stream is the only reader's surface — point a log shipper
@@ -34,7 +35,7 @@ Four event kinds, one schema:
 | `authz` | Once per pre-dispatch authorization decision (`decision: allow` after the last gate passes and before the upstream call, or `decision: deny` at the refusing gate) | one per decision |
 | `tool_call` | Once per completed dispatch whose `authz` line said `allow` — success, upstream error, a post-dispatch output-sanitisation/schema block, or a limiter shed | one per `authz allow` |
 | `auth_event` | Once per terminal login attempt and once per logout (server edition only) | one per attempt |
-| `admin_action` | Once per **committed** administrative effect — a token minted, rotated, revoked or deleted, and (as later slices land) approvals and config changes. See [Administrative changes](#administrative-changes-admin_action) | one per committed effect |
+| `admin_action` | Once per **committed** administrative effect — an agent token or client key created, rotated, revoked or deleted, a client bound to a profile, a browser login approved, issued or revoked; approvals and config changes follow in later slices. See [Administrative changes](#administrative-changes-admin_action) | one per committed effect |
 
 Audited surfaces: `call_tool_read`/`call_tool_write`/`call_tool_destructive`,
 direct-name dispatch, nested `code_execution` sub-calls, and the REST
@@ -256,9 +257,11 @@ refuses or undoes the change (the [sink failure policy](#sink-failure-policy)
 applies). The binding contract is
 [`specs/133-admin-action-audit/contracts/admin-action-line.md`](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/main/specs/133-admin-action-audit/contracts/admin-action-line.md).
 
-**Recorded today** (Spec 133 PR-1a — the operator's agent tokens, the reporter's
-first priority). Tenant-owned tokens of the server edition (`/api/v1/user/tokens…`)
-are not recorded yet; they follow with the server-edition slice:
+**Recorded today** (Spec 133): the operator's agent tokens, clients (their API keys,
+profile bindings and browser logins), Connect and remote sign-in. What is
+[not recorded yet](#not-recorded-yet) is listed after the tables.
+
+Agent tokens:
 
 | `action` | Doors | `changes` |
 |---|---|---|
@@ -267,8 +270,9 @@ are not recorded yet; they follow with the server-edition slice:
 | `token.revoke` | `DELETE /api/v1/tokens/{name}`, `mcpproxy token revoke`, MCP `credentials revoke` with `token` | `/token_prefix` (before), `/revoked` (`false` → `true`) and `/revoked_at` (after, the stored revocation time) — only when the token was not already revoked |
 | `token.delete` | `DELETE /api/v1/tokens/{name}/permanent`, `mcpproxy token delete` | `/token_prefix` (before). Its activity row is a `profile_change` with `change: credential_delete` |
 
-The API keys of clients are recorded too (Spec 133 PR-1b). Their
-`target` is `{kind: client, name, ref}`:
+Clients: their API keys, profile bindings and browser logins. The `target` of a
+`client.*` line is `{kind: client, name, ref}`; the table says what a `login.*` line
+names:
 
 | `action` | Doors | `changes` |
 |---|---|---|
@@ -352,15 +356,27 @@ presented again.
 A policy write that changes a binding, an approved proposal included, is recorded in
 the activity log as `policy_change`, not here.
 
-The rest of the browser-login changes and keyring secrets (the rest of the
-priority-1 list), approvals (priority 2) and config changes (priority 3) follow
-in later slices; the full action list is already part of the schema's closed
-`action` enum. A stored client-credential record (kind `client`) reached through
+A stored client-credential record (kind `client`) reached through
 the token doors — `DELETE /api/v1/tokens/client-<id>` and
 `DELETE /api/v1/tokens/client-<id>/permanent` (and `mcpproxy token revoke|delete
 client-<id>`) — is recorded with a `client` target (above). What decides this is the stored kind, not the name: an agent token that
 happens to be named `client-…` (one created before the prefix was reserved) is
 revoked and deleted with ordinary `token.revoke` / `token.delete` lines.
+
+### Not recorded yet
+
+These follow in later slices. The schema's closed `action` enum already holds the full
+action list, so an action in the enum is not proof that it is written.
+
+- Secrets stored in or deleted from the keyring.
+- A sign-in that is cancelled because browser login was switched off, and the
+  [remote sign-in](remote-oauth.md) changes named above.
+- Approvals: quarantine, tool, prompt and skill reviews, scanners and signature bundles.
+- Config changes: servers, registries, profiles and global settings.
+- The server edition's own changes: tenant-owned tokens (`/api/v1/user/tokens…`), users
+  and shared servers.
+
+### Line format
 
 Example (the CLI over the tray socket rotating a token):
 
