@@ -258,7 +258,11 @@ func TestAdminActionDoors_LoginRegister(t *testing.T) {
 	seen := 0
 	post := func(body string) int {
 		t.Helper()
-		resp, err := http.Post(e.base+"/oauth/register", "application/json", strings.NewReader(body))
+		req, err := http.NewRequest(http.MethodPost, e.base+"/oauth/register", strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Request-Id", "chosen-by-the-caller")
+		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
 		resp.Body.Close()
 		return resp.StatusCode
@@ -268,6 +272,12 @@ func TestAdminActionDoors_LoginRegister(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, post(`{"redirect_uris":[]}`))
 	require.Equal(t, http.StatusBadRequest, post(`not json`))
 	require.Empty(t, e.adminLines(&seen))
+
+	// The public endpoint does not take its request id from the caller.
+	require.Equal(t, http.StatusCreated, post(`{"redirect_uris":["`+oauthTestRedirect+`"]}`))
+	lines := e.adminLines(&seen)
+	require.Len(t, lines, 1)
+	require.NotEqual(t, "chosen-by-the-caller", lines[0]["request_id"])
 
 	ids := map[string]bool{}
 	for range 2 {

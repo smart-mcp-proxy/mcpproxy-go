@@ -24,6 +24,7 @@ func TestOAuthApprove_RecordedWhenCancelledBeforeTheFinalCheck(t *testing.T) {
 	fx.svc.adminAudit = &adminAuditHolder{}
 	fx.svc.adminAudit.set(rec)
 	id := fx.authorize(fx.register(), "")
+	rec.recs = nil // the registration's own record
 	var cancelled []AdminRecord
 	fx.svc.testHookApproveAfterStore = func() { cancelled = fx.svc.CancelForClient("box") }
 	_, err := fx.svc.Approve(fx.ctx(), id, ApprovalChoice{
