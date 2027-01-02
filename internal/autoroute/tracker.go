@@ -16,13 +16,17 @@ const (
 // Input is one session's measurement. Fallback, when set, says why there is
 // none; Candidates and Revision are then ignored.
 type Input struct {
-	ScopeKey   string // identifies the authorization; never exposed
-	Scope      Scope
-	Revision   string
-	Budget     int
-	Encoding   string
-	Candidates [3]Candidate
-	Fallback   Reason
+	ScopeKey string // identifies the authorization; never exposed
+	Scope    Scope
+	Revision string
+	Budget   int
+	// ReachableServers is how many servers this caller can reach. While
+	// unavailable-server outcomes are on, the direct surfaces reserve room
+	// for that many entries. Zero reserves nothing.
+	ReachableServers int
+	Encoding         string
+	Candidates       [3]Candidate
+	Fallback         Reason
 	// Servers are the servers the measurement covers, or that a fallback was
 	// decided for.
 	Servers []string
@@ -151,7 +155,7 @@ func (t *Tracker) Release(scopeKey string) {
 }
 
 func decideRecord(in Input, h *History, now time.Time) Record {
-	v := Decide(in.Candidates, in.Budget, h)
+	v := Decide(in.Candidates, in.Budget, h, in.ReachableServers)
 	rec := newRecord(in, now)
 	rec.Rung, rec.Reason, rec.Held = v.Rung, v.Reason, v.Held
 	rec.Encoding, rec.Revision, rec.Candidates = in.Encoding, in.Revision, in.Candidates

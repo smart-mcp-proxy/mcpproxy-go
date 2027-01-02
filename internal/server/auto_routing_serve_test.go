@@ -42,14 +42,28 @@ func (f *autoFixture) serve(t testing.TB) string {
 // budget makes the next session land on rung.
 func (f *autoFixture) budget(t testing.TB, rung autoroute.Rung) {
 	t.Helper()
-	big := 1 << 30
-	f.rt.Config().ContextBudgetTokens = &big
-	f.p.autoRouting.observeConfig()
+	f.setBudget(1 << 30)
 	rec := f.decide(t, adminRequest())
 	budget := 1 // below everything: the floor
 	if rung != autoroute.RetrieveCompact {
-		budget = *rec.Candidates[slices.Index(autoroute.Rungs[:], rung)].Tokens
+		// With room for one outcome entry per configured server (#2569), which
+		// is the administrator's reach and at least that of every other caller.
+		budget = *rec.Candidates[slices.Index(autoroute.Rungs[:], rung)].Tokens + outcomeReserve(f.rt.Config())
 	}
+	f.setBudget(budget)
+}
+
+// outcomeReserve is what the direct surfaces leave free for an administrator:
+// 40 tokens for each of at most 20 servers, while both switches are on.
+func outcomeReserve(cfg *config.Config) int {
+	if !cfg.AgentServerOutcomesEnabled() || !cfg.AdvertiseUpstreamServersEnabled() {
+		return 0
+	}
+	return 40 * min(len(cfg.Servers), 20)
+}
+
+// setBudget also drops the hysteresis history when the budget is a new one.
+func (f *autoFixture) setBudget(budget int) {
 	f.rt.Config().ContextBudgetTokens = &budget
 	f.p.autoRouting.observeConfig()
 }
@@ -271,6 +285,74 @@ func TestAutoServing_RecordedTokensAreTheReceivedOnes(t *testing.T) {
 }
 
 // FR-029, FR-009: nothing moves an open session off its rung.
+// #2569: the room kept for the unavailable-server list moves a session to the
+// smaller surface. It follows the live switches and the caller's own reach, and
+// not which servers are down.
+func TestAutoServing_ReservesRoomForUnavailableServers(t *testing.T) {
+	var tools []*config.ToolMetadata
+	for _, server := range []string{"a", "b", "c"} {
+		for i := range 8 {
+			tools = append(tools, readTool(server, fmt.Sprintf("tool_%d", i)))
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		servers []string // the token's grant; nil is the administrator
+		reserve int
+	}{
+		{"administrator reaches three", nil, 120},
+		{"token reaches one", []string{"a"}, 40},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAutoFixture(t, tools, func(c *config.Config) { c.EnableCodeExecution = false })
+			f.approve(t, tools...)
+			url, token := f.serve(t), ""
+			if tc.servers != nil {
+				token = f.token(t, "scoped", []string{auth.PermRead}, tc.servers...)
+			}
+			// connect starts a session at budget and returns its surface.
+			connect := func(budget int) (*autoClient, autoroute.Record) {
+				f.setBudget(budget)
+				c := connectAuto(t, url, token)
+				latest := f.p.autoRouting.snapshot().Latest
+				require.Len(t, latest, 1)
+				return c, latest[0]
+			}
+			_, rec := connect(1 << 30)
+			full := *rec.Candidates[0].Tokens
+			require.Less(t, *rec.Candidates[1].Tokens, full-tc.reserve, "the deferred surface fits below the reserve")
+
+			// Every step has its own budget, so no history carries over.
+			no, yes := false, true
+			_, rec = connect(full + tc.reserve - 1)
+			assert.Equal(t, autoroute.DirectDeferred, rec.Rung, "one token short of the reserve")
+			assert.Equal(t, full+tc.reserve-1, rec.BudgetTokens, "the configured budget is recorded")
+
+			f.rt.Config().AgentServerOutcomes = &no
+			_, rec = connect(full)
+			assert.Equal(t, autoroute.DirectFull, rec.Rung, "outcomes off reserve nothing")
+
+			f.rt.Config().AgentServerOutcomes, f.rt.Config().AdvertiseUpstreamServers = &yes, &no
+			_, rec = connect(full + 1)
+			assert.Equal(t, autoroute.DirectFull, rec.Rung, "withheld names reserve nothing")
+
+			f.rt.Config().AdvertiseUpstreamServers = &yes
+			c, rec := connect(full + tc.reserve)
+			assert.Equal(t, autoroute.DirectFull, rec.Rung, "the reserve fits")
+
+			breakServer(f.rt, "a", signInError)
+			_, body := c.rpc("tools/list", `{}`)
+			require.Contains(t, body, "app.mcpproxy/unavailable_servers", "the page the room is kept for")
+			// A new session waits for the server for this long, then is decided.
+			f.clock = f.clock.Add(autoroute.AdmissionWindow)
+			_, rec = connect(full + tc.reserve - 1)
+			assert.Equal(t, autoroute.DirectDeferred, rec.Rung, "an outage changes nothing")
+			_, rec = connect(full + tc.reserve)
+			assert.Equal(t, autoroute.DirectFull, rec.Rung, "an outage changes nothing")
+		})
+	}
+}
+
 func TestAutoServing_ARungIsForLife(t *testing.T) {
 	one, two := readTool("a", "one"), readTool("b", "two")
 	f := newAutoFixture(t, []*config.ToolMetadata{one, two}, nil)

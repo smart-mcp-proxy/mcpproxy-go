@@ -109,8 +109,19 @@ as `app.mcpproxy/unavailable_servers` and
 `app.mcpproxy/unavailable_servers_more`. The `tools` array does not change.
 There a `set_profile` choice does not change which servers are covered, as it
 does not change the listing. Clients that ignore `_meta` do not see the entries.
-`auto` routing does not count them against `context_budget_tokens`, so that a
-server that is down for a moment does not change the surface a client gets.
+`auto` routing reserves room for them instead of counting the list as it is.
+While both switches above are on, each direct surface is judged against
+`context_budget_tokens` minus 40 tokens for every server in the caller's
+reach, up to 20. The reserve depends on how many servers there are and not on how
+many are down. The search surface has
+no such list, so it keeps the full budget. With either switch off, nothing is
+reserved.
+
+The reserve is an estimate, not a limit. An entry takes about 40 tokens with a
+typical server name and more with a long one, so a page with the list can still
+be over the budget. The [10% band](routing-modes.md#when-the-choice-changes)
+applies to the reduced budget too: a surface that fitted before is kept until it
+is more than 10% over it, which can also be slightly over the full budget.
 
 `describe_tool` gives the same reason for a tool on such a server, instead of
 "not found":
