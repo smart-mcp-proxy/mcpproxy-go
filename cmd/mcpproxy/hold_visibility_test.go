@@ -29,17 +29,17 @@ func TestServerScopedToolRows(t *testing.T) {
 	}
 
 	headers, rows := serverToolRows(tools)
-	assert.Equal(t, []string{"NAME", "APPROVAL", "HELD", "DESCRIPTION"}, headers)
+	assert.Equal(t, []string{"NAME", "STATE", "APPROVAL", "HELD", "DESCRIPTION"}, headers)
 	require.Len(t, rows, 2)
 
 	assert.Equal(t, "create_issue", rows[0][0])
-	assert.Equal(t, "changed", rows[0][1], "the server-scoped view must show approval state")
-	assert.Equal(t, "TPA-2026-0001,phrase.injection", rows[0][2],
+	assert.Equal(t, "changed", rows[0][2], "the server-scoped view must show approval state")
+	assert.Equal(t, "TPA-2026-0001,phrase.injection", rows[0][3],
 		"the matched TPA signature ids must be visible here too (FR-018)")
 
 	assert.Equal(t, "list_issues", rows[1][0])
-	assert.Equal(t, "-", rows[1][1], "a tool with no approval record renders a placeholder, not an empty cell")
-	assert.Equal(t, "-", rows[1][2])
+	assert.Equal(t, "-", rows[1][2], "a tool with no approval record renders a placeholder, not an empty cell")
+	assert.Equal(t, "-", rows[1][3])
 }
 
 // TestServerScopedToolRowsEscapesDescription is the other half of finding 3:
@@ -53,7 +53,7 @@ func TestServerScopedToolRowsEscapesDescription(t *testing.T) {
 	})
 	require.Len(t, rows, 1)
 
-	desc := rows[0][3]
+	desc := rows[0][4]
 	assert.NotContains(t, desc, "\u202e", "bidi override must be escaped")
 	assert.NotContains(t, desc, "\u200b", "zero-width space must be escaped")
 	assert.NotContains(t, desc, "\x1b", "ANSI escape must never reach the terminal raw")

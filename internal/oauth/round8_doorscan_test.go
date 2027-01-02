@@ -89,6 +89,11 @@ var rawServerLeafDoors = map[string]string{
 		"Server.maskActivityPayloads before this projection is served.",
 	"internal/httpapi/activity.go:storageToContractActivityForExport": "same rows, same two passes; the export route adds bodies, not new raw config leaves.",
 
+	"cmd/mcpproxy/tools_approval.go:runToolsApproval": "the flagged value is a list of tool NAMES, kept per server " +
+		"for the \"still disabled\" note on stderr; it is not part of the -o json|yaml result. stillDisabledTools reads " +
+		"them from GET /api/v1/servers/{id}/tools and returns only the name field, for names the operator typed or " +
+		"that wait for review. The CLI reads no url, env, header, argument or error text of a server here.",
+
 	// --- a write request, not a read door ---
 	"cmd/mcpproxy/upstream_cmd.go:buildUpstreamPatchBody": "`upstream patch` request body (#2008): the command " +
 		"and arguments are what the operator just typed on this command line, on their way INTO PATCH " +
