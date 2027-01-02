@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 
@@ -43,6 +44,10 @@ type toolEntryOpts struct {
 	// entry is the only title source, nil annotations included, so the
 	// builder never looks a title up for it.
 	direct bool
+
+	// describe adds the listing fields only describe_tool shows (Spec 137
+	// FR-019): defer_loading and task_support.
+	describe bool
 }
 
 // buildToolEntry renders ONE search result as a response entry for the given
@@ -183,16 +188,21 @@ func (p *MCPProxyServer) buildFullToolEntry(result *config.SearchResult, opts to
 	if result.Tool.ServerName != "" {
 		rawName = config.RawToolName(result.Tool)
 	}
+	// title is the emitted top-level title, else the emitted
+	// annotations.title (FR-018).
+	var title string
 	switch {
 	case opts.annotationsOverride != nil:
 		// Direct describe_tool: the catalog entry's rendered title is
 		// re-checked at response time (FR-017a/FR-017b).
-		_, ann := p.emittedToolTitlesLive(serverName, rawName, "", opts.annotationsOverride.Title)
+		top, ann := p.emittedToolTitlesLive(serverName, rawName, renderedTopTitle(result.Tool), opts.annotationsOverride.Title)
+		title = cmp.Or(top, ann)
 		mcpTool["annotations"] = withAnnotationsTitle(opts.annotationsOverride, ann)
 		mcpTool["call_with"] = contracts.DeriveCallWith(opts.annotationsOverride)
 	case opts.direct:
 		// A direct entry without catalog annotations keeps today's hint
-		// lookup for call_with but carries no title.
+		// lookup for call_with; its only title can be the top-level one.
+		title, _ = p.emittedToolTitlesLive(serverName, rawName, renderedTopTitle(result.Tool), "")
 		annotations := p.lookupToolAnnotations(serverName, toolName)
 		if annotations != nil {
 			mcpTool["annotations"] = titleFreeToolAnnotations(annotations)
@@ -202,7 +212,8 @@ func (p *MCPProxyServer) buildFullToolEntry(result *config.SearchResult, opts to
 		annotations := p.lookupToolAnnotations(serverName, toolName)
 		// The emitted title does not depend on the StateView (which may be
 		// empty after a disconnect while the index still answers).
-		_, ann := p.emittedToolTitles(serverName, rawName)
+		top, ann := p.emittedToolTitles(serverName, rawName)
+		title = cmp.Or(top, ann)
 		if emitted := withAnnotationsTitle(annotations, ann); emitted != nil {
 			mcpTool["annotations"] = emitted
 		}
@@ -210,6 +221,22 @@ func (p *MCPProxyServer) buildFullToolEntry(result *config.SearchResult, opts to
 		mcpTool["call_with"] = contracts.DeriveCallWith(annotations)
 	default:
 		mcpTool["call_with"] = contracts.ToolVariantRead // Default to read - safest option
+	}
+
+	if title != "" {
+		mcpTool["title"] = title
+	}
+	if opts.describe {
+		listing := result.Tool.Listing
+		if !opts.direct {
+			listing = p.resolveExactToolIdentity(serverName, rawName).Listing
+		}
+		if listing != nil && listing.DeferLoading {
+			mcpTool["defer_loading"] = true
+		}
+		if listing != nil && listing.TaskSupport != "" {
+			mcpTool["task_support"] = listing.TaskSupport
+		}
 	}
 
 	// Add usage statistics if requested

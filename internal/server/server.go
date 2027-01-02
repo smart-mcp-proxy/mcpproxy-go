@@ -4810,6 +4810,12 @@ func (s *Server) serverToolMapsBound(serverName string, includeOutputSchema, req
 			}
 		}
 
+		// Spec 137 FR-020: the REST fallback carries the captured extras,
+		// scanner input does not.
+		if !includeOutputSchema && tool.Listing != nil {
+			toolMap["listing"] = tool.Listing
+		}
+
 		result[i] = toolMap
 	}
 

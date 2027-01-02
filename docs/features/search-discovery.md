@@ -133,6 +133,52 @@ surface has its own, separate axis, `direct_tool_response_mode` — see
 [Schema-Deferred Direct Mode](schema-deferred-direct-mode.md). Setting one never
 moves the other, and combining them is legal.
 
+### Tool listing fields {#tool-listing-fields}
+
+Newer MCP servers list tools with more than a name, a description and schemas.
+MCPProxy keeps these fields and passes them on:
+
+| Field | Direct surface, `/mcp/s/<server>` | `retrieve_tools` (full), code execution | `describe_tool` | REST |
+|-------|------|------|------|------|
+| `title` | yes | yes | yes | yes |
+| `annotations.title` | yes | yes | yes | yes |
+| `icons` | yes | no | no | yes |
+| `defer_loading` | yes | no | yes | yes |
+| `_meta` | yes | no | no | administrators (`meta`) |
+| `execution.taskSupport` | no | no | `task_support` | `task_support` |
+
+Compact `retrieve_tools` results are unchanged: they carry none of these.
+
+- **Titles are reviewed.** Only an approved title is sent. An unreviewed or
+  changed one is left out and the tool stays callable. See
+  [Tool titles are reviewed](security-quarantine.md#tool-titles). In
+  `retrieve_tools` and `describe_tool`, `title` is the top-level title, or
+  `annotations.title` when the server sets no top-level one.
+- **Icons are not reviewed and never fetched by MCPProxy.** It checks their
+  form and passes the address on. A client that loads an `https` icon contacts
+  that host itself, as it would when connected to the server directly.
+- **`_meta` is not reviewed.** MCP defines it as data for the client, not for
+  the model. MCPProxy removes the keys it writes itself, such as
+  `anthropic/maxResultSizeChars`, and keeps the rest.
+- **`defer_loading` is a hint to the client.** A client that honours it loads
+  those tools only when needed. It changes nothing in MCPProxy: search, ranking,
+  profiles and tool limits treat such a tool like any other. It is separate from
+  the deferral a client does by itself, see
+  [Clients that defer MCP tools](clients-that-defer-tools.md).
+- **`task_support: required`** means the tool must run as an MCP task, which
+  MCPProxy does not support yet. A call is still forwarded as a normal call, and
+  the server's error is returned.
+
+**Limits.** A title has at most 256 characters. A tool keeps up to 8 icons, 32
+KiB for each embedded image and 64 KiB in total, and up to 16 KiB of `_meta`.
+Icons and `_meta` of one server together are limited to 2 MiB. What is over a
+limit is left out, and administrators see the reason in the
+[REST API](../api/rest-api.md).
+
+A change to any of these fields never holds a tool for review. Clients of the
+direct surface are told to list the tools again when something in their list
+changed.
+
 ### Index Location
 
 The search index is stored at:

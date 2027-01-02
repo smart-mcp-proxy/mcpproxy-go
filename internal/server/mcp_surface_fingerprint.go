@@ -119,6 +119,18 @@ func (c *directCatalog) routingFingerprint() string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
+// describeOnlyFingerprint hashes the catalog fields that direct describe_tool
+// shows and tools/list does not (Spec 137 FR-019).
+func (c *directCatalog) describeOnlyFingerprint() string {
+	sum := sha256.New()
+	for _, name := range c.DisplayNames() {
+		if e, ok := c.Lookup(name); ok && e.Listing != nil && e.Listing.TaskSupport != "" {
+			fmt.Fprintf(sum, "%q=%q\n", name, e.Listing.TaskSupport)
+		}
+	}
+	return hex.EncodeToString(sum.Sum(nil))
+}
+
 // directSurfaceUnchanged reports whether a rebuild would be a no-op.
 //
 // It is a named predicate rather than an inline `&&` because BOTH halves are

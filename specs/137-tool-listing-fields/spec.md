@@ -261,7 +261,7 @@ Small PRs, each shippable on its own, in this order:
 
 1. **PR-1 Capture and store**: FR-001-FR-007, FR-020 (administrator fields only; agent tokens get no titles yet), FR-024 key list. No agent-facing change.
 2. **PR-2 Title review and withholding everywhere**: FR-008-FR-016 and the withholding half of FR-017/FR-017a/FR-019/FR-020a/FR-013a-c on **every** agent-facing surface that already emits `annotations.title` today (direct endpoint, `/mcp/s/<server>`, `retrieve_tools`, `describe_tool`, code execution, scoped REST, review, activity, tool-call history, `read_cache`), scanner title view, `rv3`, review queue items, activity rows, upgrade tests, quarantine docs. After PR-2 no surface can serve a withheld title, even before any new field is emitted.
-3. **PR-3 Re-emission of the new fields**: the emitting half of FR-017-FR-019, FR-023-FR-029, FR-031 (top-level `title`, icons, `_meta`, `defer_loading`, `task_support`), discovery docs.
+3. **PR-3 Re-emission of the new fields**: the emitting half of FR-017-FR-019, FR-023-FR-029, FR-031 (top-level `title`, icons, `_meta`, `defer_loading`, `task_support`), discovery docs. Agent tokens get `title`, `icons`, `defer_loading` and `task_support` on REST from here on (FR-020, confirmed by the maintainer 2027-01-02). The index-stored half (FR-015a documents with `ListingDigest`, index-backed search and fallback rows) follows as PR-3b.
 4. **PR-4 Web UI**: FR-021, title review view, Playwright sweep.
 
 PR-3 depends on PR-2. The PR-2 test suite runs the withheld-`annotations.title` cases against every surface on the PR-2 build itself.

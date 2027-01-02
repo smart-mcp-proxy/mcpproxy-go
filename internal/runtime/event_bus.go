@@ -262,7 +262,7 @@ func eventWithoutDetectorPayload(evt Event) Event {
 // synchronously to preserve the prior semantics.
 func (r *Runtime) emitServersChanged(reason string, extra map[string]any) {
 	// Before the event: events can be dropped, this call cannot.
-	if reason == reasonToolTitlesChanged {
+	if reason == reasonToolTitlesChanged || reason == reasonToolListingChanged {
 		server, _ := extra["server"].(string)
 		r.reportTitles(server, true)
 	}

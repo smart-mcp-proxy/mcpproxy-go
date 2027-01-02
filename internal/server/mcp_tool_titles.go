@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
@@ -179,26 +180,33 @@ func (p *MCPProxyServer) listingPageWithLiveTitles(ctx context.Context, records 
 		if !ok || page.Type != toollisting.PageRetrieveToolsFull {
 			continue
 		}
-		top, _ := entry["title"].(string)
+		title, _ := entry["title"].(string)
 		annotations, _ := entry["annotations"].(map[string]interface{})
 		ann, _ := annotations["title"].(string)
-		if top == "" && ann == "" {
+		if title == "" && ann == "" {
 			continue
 		}
 		server, tool, ok := p.listedToolIdentity(entry, page)
 		if !ok {
 			continue
 		}
-		top, ann = p.emittedToolTitlesLive(server, tool, top, ann)
-		if top == "" && ann == "" {
+		// The entry's title is the top-level one, else annotations.title.
+		emittedTop, emittedAnn := p.emittedToolTitles(server, tool)
+		if title != cmp.Or(emittedTop, emittedAnn) {
+			title = ""
+		}
+		if ann != emittedAnn {
+			ann = ""
+		}
+		if title == "" && ann == "" {
 			continue
 		}
 		if visible, _ := p.toolVisibleToSession(ctx, server, tool); !visible {
 			continue
 		}
 		kept := out[i].(map[string]interface{})
-		if top != "" {
-			kept["title"] = top
+		if title != "" {
+			kept["title"] = title
 		}
 		if ann != "" {
 			kept["annotations"].(map[string]interface{})["title"] = ann
