@@ -337,12 +337,13 @@ func (c *Client) ensureIssuerBound(source *issuerSource, handler *transport.OAut
 // rec's access token to its requests. While the authorization server is not
 // known (its metadata was unavailable), nothing speaks against the token.
 func (c *Client) checkAccessToken(source *issuerSource, rec *storage.OAuthTokenRecord) error {
-	snap := oauth.ConfigSnapshot(source.config)
-	if c.storage == nil || snap == nil {
+	if c.storage == nil {
 		return nil
 	}
 	check := c.issuerCheck()
-	check.Current, check.Provisional = snap.Binding(), snap.Provisional()
+	if snap := oauth.ConfigSnapshot(source.config); snap != nil {
+		check.Current, check.Provisional = snap.Binding(), snap.Provisional()
+	}
 	err := oauth.AccessTokenAllowed(c.storage, oauth.GenerateServerKey(c.config.Name, c.config.URL), c.config.Name, c.CredentialBinding(), rec, check)
 	c.noteSignInRefused(err)
 	return err

@@ -371,32 +371,6 @@ func TestSwap_AccessTokenNotServed(t *testing.T) {
 	}
 }
 
-// A refresh failure that is remembered sends nothing, so the refresh path's own
-// check does not run; the token is checked all the same.
-func TestSwap_RememberedRefreshFailureDoesNotServe(t *testing.T) {
-	r := newIssuerRig(t, false, "", storage.OAuthIssuerBinding{})
-	r.update(t, bindRow(r.here()))
-	r.update(t, func(rec *storage.OAuthTokenRecord) {
-		expiresIn(time.Minute)(rec)
-		rec.Created = time.Now().Add(-time.Hour)
-		rec.Updated = rec.Created
-	})
-	r.as.mu.Lock()
-	r.as.revoked = true
-	r.as.mu.Unlock()
-	require.Error(t, r.c.RefreshOAuthTokenDirect(context.Background()))
-	sent := r.as.tokenRequests.Load()
-	tok, err := r.store.GetToken(context.Background())
-	require.NoError(t, err, "a valid token of the same server is still used")
-	assert.Equal(t, "at-0", tok.AccessToken)
-
-	r.update(t, bindRow(elsewhere))
-	_, err = r.store.GetToken(context.Background())
-	var changed *oauth.IssuerChangedError
-	require.ErrorAs(t, err, &changed)
-	assert.Equal(t, sent, r.as.tokenRequests.Load())
-}
-
 // A row whose server is recorded incompletely cannot be attributed to one. The
 // user is told, instead of a retry that would be refused again.
 func TestAccessToken_IncompleteBindingNotServed(t *testing.T) {
@@ -447,6 +421,12 @@ func TestAccessToken_MetadataOutage(t *testing.T) {
 	tok, err := cfg.TokenStore.GetToken(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, "at-0", tok.AccessToken)
+
+	// That a row is incomplete shows without the metadata.
+	r.update(t, func(rec *storage.OAuthTokenRecord) { rec.DiscoveryTarget = "" })
+	_, err = cfg.TokenStore.GetToken(context.Background())
+	require.ErrorIs(t, err, uptransport.ErrOAuthAuthorizationRequired)
+	r.update(t, bindRow(elsewhere))
 
 	r.as.metadataDown.Store(false)
 	oauth.InvalidateDiscovery(r.c.config.URL)

@@ -157,7 +157,7 @@ func EnsureBound(db *storage.BoltDB, serverKey, server string, cb commitview.Cre
 	for range 3 {
 		stored, err := rec.IssuerBinding()
 		if err != nil {
-			return unusableSignIn("its authorization server is recorded incompletely")
+			return errIncompleteBinding()
 		}
 		if !stored.IsZero() {
 			switch {
@@ -174,7 +174,7 @@ func EnsureBound(db *storage.BoltDB, serverKey, server string, cb commitview.Cre
 		case errors.Is(err, tokenseal.ErrPlaintextTooLarge):
 			return unusableSignIn("it is too large to be stored with its authorization server")
 		case errors.Is(err, storage.ErrOAuthIssuerBindingPartial):
-			return unusableSignIn("its authorization server is recorded incompletely")
+			return errIncompleteBinding()
 		case err != nil:
 			return MarkRefreshNotSent(storedRowError(server, err))
 		}
@@ -206,14 +206,15 @@ func SignInRefused(err error) error {
 
 // AccessTokenAllowed is EnsureBound for handing out rec's access token, which
 // goes to the MCP server and not to the authorization server. Metadata that is
-// not fully available is therefore no reason to stop a working token, and not
+// unavailable (zero c.Current) or only partly available is therefore no reason to stop a working token, and not
 // good enough to bind an unbound row to for the long run.
 func AccessTokenAllowed(db *storage.BoltDB, serverKey, server string, cb commitview.CredentialBinding, rec *storage.OAuthTokenRecord, c IssuerCheck) error {
-	if c.Provisional {
-		stored, err := rec.IssuerBinding()
-		if err == nil && (stored.IsZero() || !BindingMatches(stored, c.Current, c.Skip)) {
-			return nil
-		}
+	stored, err := rec.IssuerBinding()
+	if err != nil {
+		return errIncompleteBinding()
+	}
+	if c.Current.IsZero() || (c.Provisional && (stored.IsZero() || !BindingMatches(stored, c.Current, c.Skip))) {
+		return nil
 	}
 	return EnsureBound(db, serverKey, server, cb, rec, c)
 }
@@ -228,6 +229,10 @@ func storedRowError(server string, err error) error {
 func unusableSignIn(reason string) error {
 	return MarkRefreshNotSent(&RefreshFailure{Class: RefreshClassTerminalOther,
 		Message: "the stored sign-in cannot be used: " + reason + "; re-authentication required"})
+}
+
+func errIncompleteBinding() error {
+	return unusableSignIn("its authorization server is recorded incompletely")
 }
 
 type loginIssuer struct {

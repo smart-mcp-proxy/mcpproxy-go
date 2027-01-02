@@ -540,6 +540,16 @@ func (b *RefreshBinding) allowed(rec *storage.OAuthTokenRecord, load func() (*st
 	return nil
 }
 
+// stillAllowed is allowed for a token handed out after a refresh flight: it
+// must be the stored one, and pass the check as the row is now.
+func (b *RefreshBinding) stillAllowed(load func() (*storage.OAuthTokenRecord, error), accessToken string) error {
+	cur, err := load()
+	if err != nil || cur == nil || accessToken == "" || cur.AccessToken != accessToken {
+		return fmt.Errorf("%w: OAuth token changed during refresh", ErrTokenRefreshTransient)
+	}
+	return b.allowed(cur, load)
+}
+
 type refreshBindable interface {
 	bindRefresher(b *RefreshBinding)
 }
@@ -594,6 +604,10 @@ func accessTokenStillStored(load func() (*storage.OAuthTokenRecord, error), rec 
 	return err == nil && cur != nil && cur.AccessToken != "" && cur.AccessToken == rec.AccessToken
 }
 
+// afterRefreshFlightHook, when set (tests only), runs when a reactive refresh
+// flight has returned, before its token is checked.
+var afterRefreshFlightHook func()
+
 type reactiveTarget struct {
 	key, name string
 	logger    *zap.Logger
@@ -639,6 +653,9 @@ func reactiveTokenOutcome(ctx context.Context, clock func() time.Time, t reactiv
 				Trigger: RefreshTriggerReactive, Load: t.load, Refresh: b.Refresh,
 				StaticClient: b.StaticClient, ClearClientAt: t.clearAt, Logger: b.Logger,
 			})
+			if afterRefreshFlightHook != nil {
+				afterRefreshFlightHook()
+			}
 			if err != nil {
 				// The flight may have taken a while: judge "still valid" by
 				// the time it returned, not when this caller arrived.
@@ -647,8 +664,8 @@ func reactiveTokenOutcome(ctx context.Context, clock func() time.Time, t reactiv
 			switch {
 			case err == nil:
 				// It can be the token of a row someone else stored meanwhile.
-				if cur, loadErr := t.load(); loadErr == nil && cur != nil && cur.AccessToken == newTok.AccessToken {
-					if err := b.allowed(cur, t.load); err != nil {
+				if b.Check != nil {
+					if err := b.stillAllowed(t.load, newTok.AccessToken); err != nil {
 						return nil, 0, false, err
 					}
 				}
@@ -661,11 +678,13 @@ func reactiveTokenOutcome(ctx context.Context, clock func() time.Time, t reactiv
 				// The access token belongs to the replaced authorization
 				// server too, so it is not served even while still valid.
 				return nil, 0, false, fmt.Errorf("%w: %w", transport.ErrOAuthAuthorizationRequired, err)
-			case !expired && !accessTokenStillStored(t.load, rec):
-				// A logout (or a login) replaced the record while the flight
-				// ran: the pre-flight access token is no longer ours to serve.
-				return nil, 0, false, fmt.Errorf("%w: OAuth token changed during refresh: %w", ErrTokenRefreshTransient, err)
 			case !expired:
+				// A logout (or a login) may have replaced the record while the
+				// flight ran, or the flight learned which authorization server
+				// this is: the pre-flight check does not count any more.
+				if allowedErr := b.stillAllowed(t.load, rec.AccessToken); allowedErr != nil {
+					return nil, 0, false, fmt.Errorf("%w (after a failed refresh: %w)", allowedErr, err)
+				}
 				// The current access token still works; keep serving it and
 				// let the next request (or the proactive schedule) retry.
 				if t.logger != nil {

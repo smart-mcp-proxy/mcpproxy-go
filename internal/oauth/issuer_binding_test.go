@@ -495,27 +495,69 @@ func TestGetToken_CheckOutcomes(t *testing.T) {
 		_, err := store.GetToken(context.Background())
 		assert.ErrorIs(t, err, ErrTokenRefreshTransient)
 	})
-	t.Run("the token a refresh found stored is checked too", func(t *testing.T) {
-		store, db, key := setup(t, -time.Minute)
-		BindRefresher(store, RefreshBinding{
-			Check: func(rec *storage.OAuthTokenRecord) error {
-				if rec.AccessToken == "at-b" {
-					return newIssuerChangedError(bindB, bindA, false)
-				}
-				return nil
-			},
-			Refresh: func(context.Context, *storage.OAuthTokenRecord) (*client.Token, error) {
-				// A sign-in with another server lands while this one runs.
-				require.NoError(t, db.UpdateOAuthToken(key, func(rec *storage.OAuthTokenRecord) error {
-					rec.AccessToken, rec.RefreshToken, rec.ExpiresAt = "at-b", "rt-b", time.Now().Add(time.Hour)
+	// Each case: a refresh runs, and the row changes before its token is used.
+	const invalidGrant = "invalid_grant"
+	for name, tc := range map[string]struct {
+		left     time.Duration
+		fails    string                                     // the refresh's own outcome, "" for success
+		during   func(rec *storage.OAuthTokenRecord)        // someone else's write while it runs
+		after    func(db *storage.BoltDB, key string) error // and after it returned
+		refuseAt string                                     // the access token the check refuses
+		from     int                                        // from this check on
+		want     error
+		token    string
+	}{
+		"the token found stored is checked": {left: -time.Minute, refuseAt: "at-b",
+			during: signedInElsewhere, want: transport.ErrOAuthAuthorizationRequired},
+		"the token found stored, then signed out": {left: -time.Minute, refuseAt: "at-b",
+			during: signedInElsewhere, after: func(db *storage.BoltDB, key string) error { return db.DeleteOAuthToken(key) }, want: ErrTokenRefreshTransient},
+		"refresh failed, token still good": {left: time.Minute, fails: invalidGrant, token: "at"},
+		"refresh failed, sign-in refused meanwhile": {left: time.Minute, fails: invalidGrant, refuseAt: "at", from: 2,
+			want: transport.ErrOAuthAuthorizationRequired},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, db, key := setup(t, time.Hour)
+			rec, err := db.GetOAuthToken(key)
+			require.NoError(t, err)
+			clock := rec.ExpiresAt.Add(-tc.left)
+			store.now = func() time.Time { return clock }
+			checks := 0
+			require.True(t, BindRefresher(store, RefreshBinding{
+				Check: func(rec *storage.OAuthTokenRecord) error {
+					checks++
+					if rec.AccessToken == tc.refuseAt && checks >= tc.from {
+						return newIssuerChangedError(bindB, bindA, false)
+					}
 					return nil
-				}))
-				return &client.Token{AccessToken: "at-2", RefreshToken: "rt-2", ExpiresAt: time.Now().Add(time.Hour)}, nil
-			},
+				},
+				Refresh: func(context.Context, *storage.OAuthTokenRecord) (*client.Token, error) {
+					if tc.during != nil {
+						assert.NoError(t, db.UpdateOAuthToken(key, func(rec *storage.OAuthTokenRecord) error { tc.during(rec); return nil }))
+					}
+					if tc.fails != "" {
+						return nil, &RefreshFailure{Class: RefreshClassInvalidGrant, Message: tc.fails}
+					}
+					return &client.Token{AccessToken: "at-2", RefreshToken: "rt-2", ExpiresAt: time.Now().Add(time.Hour)}, nil
+				},
+			}))
+			if tc.after != nil {
+				loads := store.storage
+				afterRefreshFlightHook = func() { assert.NoError(t, tc.after(loads, key)) }
+				t.Cleanup(func() { afterRefreshFlightHook = nil })
+			}
+			for range 2 { // the second time the failure is remembered
+				tok, err := store.GetToken(context.Background())
+				if tc.want != nil {
+					require.ErrorIs(t, err, tc.want)
+					break
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tc.token, tok.AccessToken)
+			}
 		})
-		_, err := store.GetToken(context.Background())
-		var changed *IssuerChangedError
-		require.ErrorAs(t, err, &changed)
-		assert.ErrorIs(t, err, transport.ErrOAuthAuthorizationRequired)
-	})
+	}
+}
+
+func signedInElsewhere(rec *storage.OAuthTokenRecord) {
+	rec.AccessToken, rec.RefreshToken, rec.ExpiresAt = "at-b", "rt-b", time.Now().Add(time.Hour)
 }
