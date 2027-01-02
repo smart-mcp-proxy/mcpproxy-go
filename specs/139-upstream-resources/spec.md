@@ -2,7 +2,7 @@
 
 **Feature Branch**: `139-upstream-resources`
 **Created**: 2026-11-28
-**Status**: Draft
+**Status**: Implemented, except for the points under "Not built" in [tasks.md](tasks.md)
 **Input**: Issue #1969 "Expose upstream resources to the client". mcpproxy offers clients only `tools` and `prompts`. Upstream resources and resource templates are not listed or readable, and `notifications/resources/*` from upstream servers are dropped. Aggregate upstream resources and templates (namespaced by server, as tools are), proxy `resources/read`, and forward list changes, subscriptions and `resources/updated`.
 
 **Related**: Spec 100 (aggregated upstream prompts and their baseline, the closest precedent), Spec 125 (Skills over MCP; it already answers `resources/read` for skill addresses on `/mcp/s/<server>`), Spec 104/105/118 (agent-token reach, pin boundary), Spec 108 (profiles), Spec 058 (upstream protocol pin and list-must-not-vary-per-connection), Spec 124 (activity attempts and work sessions), tracker #532 (MCP 2026-07-28 upgrade: `resources/subscribe` becomes `subscriptions/listen`; missing-resource code `-32002` becomes `-32602`).

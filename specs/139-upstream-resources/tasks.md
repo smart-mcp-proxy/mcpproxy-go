@@ -17,6 +17,7 @@
 | T030 (PR-3, upstream half) | #2542 | not released yet |
 | T031 (PR-3, client half) | #2557 | not released yet |
 | T032, T034 (leftovers) | #2607 | not released yet |
+| T033 (leftover) | #2610 | not released yet |
 
 "Not released yet" means merged after v0.79.2.
 
