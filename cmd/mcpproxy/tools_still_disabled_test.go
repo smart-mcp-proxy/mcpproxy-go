@@ -166,7 +166,8 @@ func TestApproveDoesNotDependOnStillDisabledLookup(t *testing.T) {
 	}, "table", "approve", "srv", "--from-review", saved)
 	require.NoError(t, err)
 	require.True(t, prompted)
-	require.Contains(t, stdout, "read_a (read, pending)", "a tool enabled since the review was saved becomes callable")
+	require.Contains(t, stdout, "makes up to 1 tool(s)")
+	require.Contains(t, stdout, "read_a (read, pending) [disabled when the review was saved: callable only if enabled since]")
 	require.NotContains(t, stderr, "still disabled")
 }
 

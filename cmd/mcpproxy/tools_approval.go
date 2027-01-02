@@ -188,9 +188,6 @@ func runToolsApproval(args []string, block bool) error {
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
 	verb := "approve"
 	pastTense := "approved"
 	if block {
@@ -226,13 +223,17 @@ func runToolsApproval(args []string, block bool) error {
 		var count int
 		var callErr error
 		if block {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			count, callErr = client.BlockTools(ctx, srv, tools, allMode)
+			cancel()
 		} else {
 			named := tools
 			if allMode {
 				named = heldToolNames(client, srv)
 			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			count, callErr = client.ApproveTools(ctx, srv, tools, allMode)
+			cancel()
 			if callErr == nil && count > 0 {
 				disabled[srv] = stillDisabledTools(client, srv, named)
 			}

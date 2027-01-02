@@ -787,11 +787,22 @@ func printReviewReachable(server string, tools []reviewToolState) {
 		fmt.Fprintf(w, "This approval makes no tool of server '%s' callable.\n", server)
 		return
 	}
-	fmt.Fprintf(w, "This approval makes %d tool(s) of server '%s' callable:\n", len(tools), server)
+	// Only a saved review still lists switched-off tools here (see
+	// reviewEnabledTools): say which ones may stay off.
+	count := fmt.Sprintf("%d", len(tools))
+	if len(reviewEnabledTools(tools)) < len(tools) {
+		count = "up to " + count
+	}
+	fmt.Fprintf(w, "This approval makes %s tool(s) of server '%s' callable:\n", count, server)
 	for _, t := range tools {
 		marker := ""
 		if t.ApprovalStatus == "changed" || (len(t.Previous) > 0 && string(t.Previous) != "null") {
 			marker = " [changed since approval]"
+		}
+		if t.ConfigDenied {
+			marker += " [denied by the server config when the review was saved: callable only if that changed]"
+		} else if t.Disabled {
+			marker += " [disabled when the review was saved: callable only if enabled since]"
 		}
 		desc := strings.TrimSpace(strings.SplitN(t.Description, "\n", 2)[0])
 		// Upstream-controlled text is escaped: a control character in a
