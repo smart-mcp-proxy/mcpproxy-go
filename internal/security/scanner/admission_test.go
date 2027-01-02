@@ -159,6 +159,22 @@ func TestAdmissionBundleAndPolicyHold(t *testing.T) {
 	svc.admissionPolicyMu.Unlock()
 	require.ErrorIs(t, err, ErrAdmissionOutdated)
 
+	// A scan that started or ended since the verdict was read stops the
+	// release, and the refusal leaves nothing held.
+	a.scanGen = svc.scanStateGen("srv")
+	svc.invalidateScanSummaryCache("srv")
+	_, err = svc.holdAdmission(a)
+	require.ErrorIs(t, err, errScanStateMoved)
+	require.NotErrorIs(t, err, ErrAdmissionOutdated)
+	require.True(t, bundlePublicationMu.TryLock())
+	bundlePublicationMu.Unlock()
+	require.True(t, svc.admissionPolicyMu.TryLock())
+	svc.admissionPolicyMu.Unlock()
+	a.scanGen = svc.scanStateGen("srv")
+
+	// A scan engine busy with Docker holds its lock; the commit never waits.
+	svc.engine.mu.Lock()
+	defer svc.engine.mu.Unlock()
 	release, err := svc.holdAdmission(a)
 	require.NoError(t, err)
 	bundleWritable := bundlePublicationMu.TryLock()
