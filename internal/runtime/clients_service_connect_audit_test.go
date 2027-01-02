@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -85,6 +86,27 @@ func TestConnectMinter_AuditsEachPersistedStep(t *testing.T) {
 		h.svc.store = failFinalizeStore{h.svc.store}
 		require.Error(t, m.Commit("cursor", full, issued))
 		require.Equal(t, []string{audit.ActionClientRotateStage, audit.ActionClientBind, audit.ActionClientBind}, takeActions(rec))
+	})
+
+	t.Run("finalize fails after the caller hung up", func(t *testing.T) {
+		h := newSvcHarness(t)
+		h.mint("cursor", "ro", nil)
+		rec := auditedClients(h.svc)
+		m := h.svc.ConnectMinter()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		gone := full
+		gone.Context = ctx
+		issued, err := m.Issue("cursor", gone)
+		require.NoError(t, err)
+		before := len(h.changes())
+		h.svc.store = failFinalizeStore{h.svc.store}
+		require.ErrorContains(t, m.Commit("cursor", gone, issued), "disk full")
+		require.Equal(t, []string{audit.ActionClientRotateStage, audit.ActionClientBind, audit.ActionClientBind}, takeActions(rec))
+		require.Len(t, h.changes(), before+2, "the move and the restore")
+		view, err := h.svc.Get("cursor")
+		require.NoError(t, err)
+		require.Equal(t, "ro", view.Profile, "the earlier binding is back")
 	})
 
 	t.Run("finalize fails and so does the restore", func(t *testing.T) {

@@ -6,6 +6,7 @@ package server
 // writes its own admin_action line with the request's caller and id.
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/connect"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
 // actionsOf returns the lines' actions and checks that each came from the REST
@@ -185,4 +188,114 @@ func TestAdminActionDoors_ConnectKeyless(t *testing.T) {
 	code, raw := e.rest(http.MethodPost, "/api/v1/connect/cursor", "", map[string]any{"keyless": true})
 	require.Less(t, code, 300, string(raw))
 	require.Empty(t, e.adminLines(&seen))
+}
+
+// afterIssueMinter runs afterIssue between the mint and the config write.
+type afterIssueMinter struct {
+	connect.CredentialMinter
+	afterIssue func()
+}
+
+func (m afterIssueMinter) Issue(clientID string, intent connect.CredentialIntent) (*connect.IssuedCredential, error) {
+	issued, err := m.CredentialMinter.Issue(clientID, intent)
+	if err == nil {
+		m.afterIssue()
+	}
+	return issued, err
+}
+
+// The caller hanging up mid-connect cancels the request context. Every step and
+// every cleanup still runs, and is stored and recorded exactly as for a caller
+// that stays.
+func TestAdminActionDoors_ConnectWithCancelledRequest(t *testing.T) {
+	type step struct {
+		Actions  []string
+		Activity []string
+		Pin      string
+		Mode     string
+		Revoked  bool
+		Staged   bool
+	}
+	run := func(t *testing.T, cancelled bool) []step {
+		home := useTempHome(t)
+		e := newAdminE2E(t)
+		seen := 0
+		minter := e.env.proxyServer.runtime.ClientsService().ConnectMinter()
+		svc := connect.NewServiceWithHome("127.0.0.1:8080", "admin-key", home).WithRequireMCPAuth(true).WithCredentialMinter(minter)
+		sm := e.env.proxyServer.runtime.StorageManager()
+		intent := func(rid, profile string) connect.CredentialIntent {
+			ctx := reqcontext.WithRequestID(adminTestContext(), rid)
+			if cancelled {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			return connect.CredentialIntent{Profile: &profile, ActorKind: "api_key", Surface: "api", Context: ctx}
+		}
+		after := func(rid string) step {
+			out := step{Actions: []string{}, Activity: []string{}}
+			for _, l := range e.adminLines(&seen) {
+				require.Equal(t, rid, l["request_id"])
+				require.Equal(t, map[string]interface{}{"kind": "api_key"}, l["caller"])
+				out.Actions = append(out.Actions, l["action"].(string))
+			}
+			rows, _, err := sm.ListActivities(storage.ActivityFilter{RequestID: rid, Limit: 100})
+			require.NoError(t, err)
+			for _, r := range rows {
+				out.Activity = append(out.Activity, r.Metadata["change"].(string))
+			}
+			tok, err := sm.GetAgentTokenByName("client-cursor")
+			require.NoError(t, err)
+			out.Pin, out.Mode, out.Revoked, out.Staged = tok.ProfilePin, tok.ProfileMode, tok.Revoked, tok.PendingHash != ""
+			return out
+		}
+		cfgPath := connect.ConfigPath("cursor", home)
+		// A directory where the config file belongs makes the write fail.
+		blocked := afterIssueMinter{CredentialMinter: minter, afterIssue: func() {
+			require.NoError(t, os.RemoveAll(cfgPath))
+			require.NoError(t, os.MkdirAll(cfgPath, 0o755))
+		}}
+		var steps []step
+
+		_, err := svc.ConnectWithOptions("cursor", "", connect.ConnectOptions{Intent: intent("first", "ro")})
+		require.NoError(t, err)
+		steps = append(steps, after("first"))
+
+		res, err := svc.ConnectWithOptions("cursor", "", connect.ConnectOptions{Force: true, Intent: intent("again", "")})
+		require.NoError(t, err)
+		steps = append(steps, after("again"))
+
+		saved, err := os.ReadFile(cfgPath)
+		require.NoError(t, err)
+		_, err = svc.WithCredentialMinter(blocked).ConnectWithOptions("cursor", "", connect.ConnectOptions{Force: true, Intent: intent("staged-fails", "ro")})
+		require.Error(t, err)
+		steps = append(steps, after("staged-fails"))
+
+		require.NoError(t, os.RemoveAll(cfgPath))
+		require.NoError(t, os.WriteFile(cfgPath, saved, 0o600))
+		_, err = svc.WithCredentialMinter(minter).UndoWithIntent("cursor", "", filepath.Base(res.BackupPath), intent("undo", ""))
+		require.NoError(t, err)
+		steps = append(steps, after("undo"))
+
+		_, err = svc.WithCredentialMinter(blocked).ConnectWithOptions("cursor", "", connect.ConnectOptions{Force: true, Intent: intent("fresh-fails", "ro")})
+		require.Error(t, err)
+		return append(steps, after("fresh-fails"))
+	}
+
+	var live, gone []step
+	t.Run("caller stays", func(t *testing.T) { live = run(t, false) })
+	t.Run("caller gone", func(t *testing.T) { gone = run(t, true) })
+	require.Equal(t, live, gone)
+	var actions [][]string
+	for _, s := range gone {
+		actions = append(actions, s.Actions)
+		require.False(t, s.Staged, "no staged key is left behind")
+	}
+	require.Equal(t, [][]string{
+		{"client.create"},
+		{"client.rotate_stage", "client.bind", "client.rotate_finalize"},
+		{"client.rotate_stage", "client.rotate_rollback"},
+		{"client.key_revoke"},
+		{"client.create", "client.key_revoke"},
+	}, actions)
 }
