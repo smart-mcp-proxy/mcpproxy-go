@@ -148,7 +148,9 @@ func TestResources_AnonymousProfileConfines(t *testing.T) {
 func TestResources_PinnedTokenConfines(t *testing.T) {
 	env := newResourceTestEnv(t, func(c *config.Config) {
 		c.Profiles = enforcementMatrixProfiles()
+		c.RoutingMode = config.RoutingModeAuto // so auto's surfaces exist too
 	}, "github", "filesystem", "notion")
+	require.NotEmpty(t, env.proxy.autoSurfaces())
 	pinned := func(pin string, grant ...string) context.Context {
 		ctx := resAgentCtx(grant...)
 		auth.AuthContextFromContext(ctx).ProfilePin = pin
@@ -195,13 +197,16 @@ func TestResources_PinnedTokenConfines(t *testing.T) {
 				srv := env.proxy.SingleServerMCP(s)
 				resInitialize(t, srv, ctx)
 				uris := listedURIs(t, resRPC(t, srv, ctx, "resources/list", `{}`))
+				templates := listedTemplates(t, resRPC(t, srv, ctx, "resources/templates/list", `{}`))
 				read := resRPC(t, srv, ctx, "resources/read", readParams("file:///"+s+".md"))
 				if tc.visible[s] {
-					assert.NotEmpty(t, uris, s)
+					assert.Contains(t, uris, "file:///"+s+".md")
+					assert.Equal(t, []string{"file:///{+path}"}, templates, s)
 					assert.Nil(t, read["error"], s)
 					continue
 				}
 				assert.Empty(t, uris, s)
+				assert.Empty(t, templates, s)
 				require.NotNil(t, read["error"], s)
 				assert.Equal(t, before[s], env.upstreams[s].reads.Load(), "a refused read sends nothing upstream: %s", s)
 			}
@@ -214,8 +219,12 @@ func TestResources_PinnedTokenConfines(t *testing.T) {
 // add a cursor to a list that is already complete, and name in it an entry the
 // caller may not see.
 func TestResources_ListsAreNotPaged(t *testing.T) {
-	env := newResourceTestEnv(t, nil, "alpha", "beta")
-	const resources, templates = 400, 80 // per server, below the listing caps
+	// Together just under the caps on the whole set (2,000 and 500), so any page
+	// limit that could ever take effect does here.
+	names := []string{"s1", "s2", "s3", "s4", "s5"}
+	const resources, templates = 390, 97 // added to the few each server has
+	env := newResourceTestEnv(t, func(c *config.Config) { c.RoutingMode = config.RoutingModeAuto }, names...)
+	require.NotEmpty(t, env.proxy.autoSurfaces())
 	for name, f := range env.upstreams {
 		for i := 0; i < resources; i++ {
 			addFixtureResource(env, name, fmt.Sprintf("file:///page/%03d", i))
@@ -237,7 +246,7 @@ func TestResources_ListsAreNotPaged(t *testing.T) {
 		assert.NotContains(t, tmpl["result"], "nextCursor")
 	}
 	for _, srv := range env.proxy.routingModeServers() {
-		check(srv, 2)
+		check(srv, len(names))
 	}
-	check(env.proxy.SingleServerMCP("alpha"), 1)
+	check(env.proxy.SingleServerMCP("s1"), 1)
 }

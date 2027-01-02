@@ -28,7 +28,7 @@ import (
 func TestClient_ReadResource_TenTimesOverTheCapStaysBounded(t *testing.T) {
 	disableOAuthForTest(t)
 	const body = 10 * MaxResourceResponseBytes
-	var sent, peak atomic.Int64
+	var sent, peak, base atomic.Int64
 	liveHeap := func() int64 {
 		var m runtime.MemStats
 		runtime.GC()
@@ -54,7 +54,6 @@ func TestClient_ReadResource_TenTimesOverTheCapStaysBounded(t *testing.T) {
 			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"resources":{}},"serverInfo":{"name":"big","version":"1"}}}`, req.ID)
 		case req.Method == "resources/read":
 			defer close(ended)
-			base := liveHeap()
 			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"big://x","text":"`, req.ID)
 			chunk := make([]byte, 256<<10)
 			for i := range chunk {
@@ -65,7 +64,7 @@ func TestClient_ReadResource_TenTimesOverTheCapStaysBounded(t *testing.T) {
 					return
 				}
 				sent.Add(int64(len(chunk)))
-				if used := liveHeap() - base; used > peak.Load() {
+				if used := liveHeap() - base.Load(); used > peak.Load() {
 					peak.Store(used)
 				}
 			}
@@ -84,6 +83,7 @@ func TestClient_ReadResource_TenTimesOverTheCapStaysBounded(t *testing.T) {
 	require.NoError(t, c.Connect(ctx))
 	t.Cleanup(func() { _ = c.Disconnect() })
 
+	base.Store(liveHeap()) // before the read starts, so everything held for it counts
 	_, err = c.ReadResource(ctx, "big://x")
 	var tooLarge *ResourceTooLargeError
 	require.True(t, errors.As(err, &tooLarge), "got %v", err)

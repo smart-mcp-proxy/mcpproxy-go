@@ -24,8 +24,10 @@ func TestResources_FeatureOffGolden(t *testing.T) {
 	env := newResourceTestEnv(t, func(c *config.Config) {
 		c.AggregateUpstreamResources = false
 		c.EnableSkills = false
+		c.RoutingMode = config.RoutingModeAuto // so auto's surfaces exist too
 	}, "alpha")
 	p := env.proxy
+	require.NotEmpty(t, p.autoSurfaces())
 	type endpoint struct {
 		name string
 		srv  *mcpserver.MCPServer

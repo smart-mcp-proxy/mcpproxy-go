@@ -202,9 +202,11 @@ func TestActivityScopeFlags_HelpJSONListsTheFlags(t *testing.T) {
 		}
 		assert.NotContains(t, usage, "--agent", "the deprecated alias is hidden from help (%s)", cmd.Name())
 	}
-	// The type help of every command that filters by type names every type the
-	// filter accepts (resource_read was missing, Spec 139 FR-024).
-	for _, cmd := range []*cobra.Command{activityListCmd, activityWatchCmd, activityExportCmd} {
+	// The type help of list and export names every type their filter accepts;
+	// watch sees only what the event stream carries, so it has its own list.
+	// resource_read was missing from all three (Spec 139 FR-024).
+	assert.Contains(t, activityWatchCmd.Flags().Lookup("type").Usage, "resource_read")
+	for _, cmd := range []*cobra.Command{activityListCmd, activityExportCmd} {
 		usage := cmd.Flags().Lookup("type").Usage
 		_, list, ok := strings.Cut(usage, ": ")
 		require.True(t, ok, cmd.Name())
