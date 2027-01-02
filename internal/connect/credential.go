@@ -1,6 +1,7 @@
 package connect
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"strings"
@@ -50,6 +51,11 @@ type CredentialIntent struct {
 	ActorKind string
 	ActorName string
 	Surface   string
+
+	// Context is the request that asked for the connect, or nil outside one.
+	// The minter records each persisted step with its request id and caller;
+	// it does not stop a step when the context is cancelled.
+	Context context.Context
 }
 
 // IssuedCredential is a credential a minter has produced for one connect

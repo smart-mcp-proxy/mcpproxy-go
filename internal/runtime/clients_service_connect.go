@@ -59,6 +59,14 @@ func actorOf(intent connect.CredentialIntent) Actor {
 	return Actor{Kind: intent.ActorKind, Name: intent.ActorName, Surface: surface}
 }
 
+// contextOf is the request behind intent, for the records a step writes.
+func contextOf(intent connect.CredentialIntent) context.Context {
+	if intent.Context == nil {
+		return context.Background()
+	}
+	return intent.Context
+}
+
 func deref(p *string) string {
 	if p == nil {
 		return ""
@@ -162,17 +170,11 @@ func (s *ClientsService) resolveBindingLocked(clientID string, rec *auth.AgentTo
 	return pin, mode, nil
 }
 
-// issueLocked is Issue's body (s.mu held): resolve the binding, run the guard
-// over the candidate state, then mint a fresh credential or stage a rotation.
-// allowRotate=false (client add) refuses an already-active credential.
-func (s *ClientsService) issueLocked(clientID string, profilePtr, modePtr *string, allowRotate bool, opts issueOptions) (*connect.IssuedCredential, error) {
-	issued, _, err := s.issueLockedRecord(clientID, profilePtr, modePtr, allowRotate, opts)
-	return issued, err
-}
-
-// issueLockedRecord is issueLocked that also returns the COMMITTED record of a
-// fresh mint (nil for a staged rotation), so the issue path projects its view
-// from it with no further store read (Spec 115 FR-007, research D6).
+// issueLockedRecord is Issue's body (s.mu held): resolve the binding, run the
+// guard over the candidate state, then mint a fresh credential or stage a
+// rotation. allowRotate=false (client add) refuses an already-active
+// credential. It returns the COMMITTED record (fresh or staged), so callers
+// need no further store read (Spec 115 FR-007, research D6).
 func (s *ClientsService) issueLockedRecord(clientID string, profilePtr, modePtr *string, allowRotate bool, opts issueOptions) (*connect.IssuedCredential, *auth.AgentToken, error) {
 	all, err := s.records()
 	if err != nil {
@@ -218,13 +220,14 @@ func (s *ClientsService) issueLockedRecord(clientID string, profilePtr, modePtr 
 		return nil, nil, err
 	}
 	if active {
-		if _, err := s.store.StageClientCredentialRotation(clientID, raw, key); err != nil {
+		staged, err := s.store.StageClientCredentialRotation(clientID, raw, key)
+		if err != nil {
 			return nil, nil, err
 		}
 		return &connect.IssuedCredential{
 			Secret: raw, TokenName: rec.Name, Profile: pin, Mode: mode, Rotating: true,
 			Pending: pendingBinding{pin: pin, mode: mode},
-		}, nil, nil
+		}, staged, nil
 	}
 	tok, err := s.store.MintClientCredentialWith(clientID, raw, key, storage.ClientMintOptions{
 		Mode: mode, Pin: pin, ExpiresAt: expiresAt, DisplayName: opts.displayName,
@@ -241,17 +244,25 @@ func (m connectMinter) Issue(clientID string, intent connect.CredentialIntent) (
 	if !auth.ValidClientID(clientID) {
 		return nil, &ValidationError{Field: "id", Message: fmt.Sprintf("invalid client id %q", clientID)}
 	}
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(contextOf(intent), m.s.adminAudit)
 	m.s.mu.Lock()
 	defer m.s.mu.Unlock()
 	if m.s.connectInFlight(clientID) {
 		return nil, &ConnectInProgressError{ClientID: clientID}
 	}
-	issued, err := m.s.issueLocked(clientID, intent.Profile, intent.Mode, true, issueOptions{
+	issued, rec, err := m.s.issueLockedRecord(clientID, intent.Profile, intent.Mode, true, issueOptions{
 		// A registry id is a fixed constant, not text a caller supplied.
 		idTyped: connect.FindClient(clientID) != nil,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if issued.Rotating {
+		m.s.recordClientRotateStage(&out, rec)
+	} else {
+		m.s.recordClientCreate(&out, rec)
 	}
 	issued.ClaimToken = m.s.claimConnect(clientID)
 	return issued, nil
@@ -333,10 +344,13 @@ func (s *ClientsService) verifyIssuedLocked(clientID string, issued *connect.Iss
 // previous binding is restored.
 func (m connectMinter) Commit(clientID string, intent connect.CredentialIntent, issued *connect.IssuedCredential) error {
 	s := m.s
+	ctx := contextOf(intent)
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.releaseConnect(clientID, issued.ClaimToken)
-	ctx := context.Background()
 	a := actorOf(intent)
 	alreadyFinal, err := s.verifyIssuedLocked(clientID, issued)
 	if err != nil {
@@ -355,15 +369,15 @@ func (m connectMinter) Commit(clientID string, intent connect.CredentialIntent, 
 			}
 		}
 		mode := pb.mode
-		if _, err := s.setBindingLocked(ctx, a, clientID, pb.pin, &mode, nil); err != nil {
+		if _, err := s.setBindingLocked(ctx, a, clientID, pb.pin, &mode, &out); err != nil {
 			return err
 		}
 		restore = !alreadyFinal && (prevPin != pb.pin || prevMode != pb.mode)
 	}
 	if !alreadyFinal {
-		if _, err := s.finalizeLocked(ctx, a, clientID, nil); err != nil {
+		if _, err := s.finalizeLocked(ctx, a, clientID, &out); err != nil {
 			if restore {
-				s.restoreBindingLocked(ctx, a, clientID, prevPin, prevMode)
+				s.restoreBindingLocked(ctx, a, clientID, prevPin, prevMode, &out)
 			}
 			return err
 		}
@@ -380,7 +394,7 @@ func (m connectMinter) Commit(clientID string, intent connect.CredentialIntent, 
 // then writes a compensating profile_change record and announces the change,
 // so the audit trail and the live sessions do not keep showing the new binding.
 // A restore failure is logged, not returned: Commit reports the finalize error.
-func (s *ClientsService) restoreBindingLocked(ctx context.Context, a Actor, clientID, prevPin, prevMode string) {
+func (s *ClientsService) restoreBindingLocked(ctx context.Context, a Actor, clientID, prevPin, prevMode string, out *adminOutbox) {
 	before, after, err := s.store.UpdateClientCredentialBinding(clientID, prevPin, prevMode)
 	if err != nil {
 		if s.logger != nil {
@@ -389,6 +403,7 @@ func (s *ClientsService) restoreBindingLocked(ctx context.Context, a Actor, clie
 		}
 		return
 	}
+	s.recordClientBind(out, after)
 	change, diff := bindingChange(before, after)
 	if diff == nil {
 		diff = map[string]interface{}{}
@@ -408,6 +423,10 @@ func (s *ClientsService) restoreBindingLocked(ctx context.Context, a Actor, clie
 // and its credential must survive (CredentialSupersededError).
 func (m connectMinter) Abort(clientID string, intent connect.CredentialIntent, issued *connect.IssuedCredential) error {
 	s := m.s
+	ctx := contextOf(intent)
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.ownsClaim(clientID, issued.ClaimToken) {
@@ -420,24 +439,31 @@ func (m connectMinter) Abort(clientID string, intent connect.CredentialIntent, i
 		return &CredentialSupersededError{ClientID: clientID}
 	}
 	if issued.Rotating {
-		return s.rollbackLocked(context.Background(), actorOf(intent), clientID, nil)
+		return s.rollbackLocked(ctx, actorOf(intent), clientID, &out)
 	}
-	// A fresh mint whose config write failed: revoke it and write no record
-	// (from the operator's view nothing happened, plan D13).
+	// A fresh mint whose config write failed: revoke it and write no activity
+	// record (from the operator's view nothing happened, plan D13). The audit
+	// stream has the mint, so it also gets the revoke.
 	if reason := s.restoreSkipReason(clientID); reason != "" {
 		revoked, rerr := s.revokeKeyKeepingBinding(clientID)
 		if rerr != nil {
 			return rerr
 		}
-		s.writeChange(context.Background(), actorOf(intent), changeRecord{
+		s.recordClientKeyRevoke(&out, revoked)
+		s.writeChange(ctx, actorOf(intent), changeRecord{
 			change: profile.ChangeForget, profile: revoked.ProfilePin, previousProfile: revoked.ProfilePin,
 			clientID: clientID, tokenName: revoked.Name,
 			diff: map[string]interface{}{"reason": "rollback", "restore_skipped": reason},
 		})
 		return nil
 	}
-	_, err := s.store.ForgetClientCredentialRestoringPrior(clientID)
-	return err
+	revoked, err := s.store.ForgetClientCredentialRestoringPrior(clientID)
+	if err != nil {
+		return err
+	}
+	s.recordClientKeyRevoke(&out, revoked)
+	s.recordClientBind(&out, revoked)
+	return nil
 }
 
 // hashMatches reports whether secret is the primary or pending secret of rec.
@@ -486,6 +512,10 @@ func (m connectMinter) HeldByRecord(clientID, secret string) bool {
 // ForgetUnheld implements connect.CredentialMinter (plan D16).
 func (m connectMinter) ForgetUnheld(clientID, restoredSecret string, intent connect.CredentialIntent) (string, error) {
 	s := m.s
+	ctx := contextOf(intent)
+	// Spec 133: collected under the lock, written after it is released.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all, err := s.records()
@@ -499,7 +529,7 @@ func (m connectMinter) ForgetUnheld(clientID, restoredSecret string, intent conn
 	if restoredSecret != "" && s.hashMatches(restoredSecret, rec) {
 		return "", nil
 	}
-	view, err := s.forgetLockedOpt(context.Background(), actorOf(intent), clientID, map[string]interface{}{"reason": "undo"}, true)
+	view, err := s.forgetLockedChange(ctx, actorOf(intent), clientID, map[string]interface{}{"reason": "undo"}, true, profile.ChangeForget, &out)
 	if err != nil {
 		return "", err
 	}

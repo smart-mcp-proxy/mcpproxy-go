@@ -1112,7 +1112,7 @@ func (s *CredentialsService) mintClientLocked(ctx context.Context, a Actor, req 
 
 // Revoke marks one credential revoked (FR-006). An already-revoked credential
 // answers Changed=false and writes nothing; an expired one is revoked
-// (Changed=true). A client revoke goes through ClientsService.forgetLockedOpt
+// (Changed=true). A client revoke goes through ClientsService.forgetLockedChange
 // (record kind `revoke`) and never waits for or is refused by an in-flight
 // connect (A19). allowClientRecordByToken lets REST DELETE /tokens/{name}
 // keep revoking a client record by its token name, as it always has.

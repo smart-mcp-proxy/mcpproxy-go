@@ -314,7 +314,7 @@ func (s *Server) handleRotateClient(w http.ResponseWriter, r *http.Request) {
 		s.reconcileClient(r, clientID)
 		result, err := connectSvc.ConnectWithOptions(clientID, "", connect.ConnectOptions{
 			Force: true, PreconditionToken: req.PreconditionToken,
-			Intent: connect.CredentialIntent{ActorKind: actor.Kind, ActorName: actor.Name, Surface: string(actor.Surface)},
+			Intent: connect.CredentialIntent{ActorKind: actor.Kind, ActorName: actor.Name, Surface: string(actor.Surface), Context: r.Context()},
 		})
 		if err != nil {
 			if s.writeIfAccessDenied(w, r, err) || s.writeCredentialFailure(w, r, clientID, err) {

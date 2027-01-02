@@ -1744,7 +1744,7 @@ PR: #2128 #2135 #2141
 | MCP protocol upgrade to 2026-07-28 revision | In progress | P1 | 44/81 (54%) | [058-mcp-2026-upgrade](./specs/058-mcp-2026-upgrade/) |  |
 | Spec 108 profiles v3: scoped profiles, client binding, scope-aware observability | In progress | P1 | 194/195 (99%) | [108-profiles-v3](./specs/108-profiles-v3/) |  |
 | Spec 109 navigation, scope filters and cross-surface UX consistency | In progress | P1 | 257/258 (100%) | [109-ux-navigation-consistency](./specs/109-ux-navigation-consistency/) |  |
-| Spec 133 admin_action audit events: who changed the rules, on the JSONL audit line | In progress | P1 | 29/67 (43%) | [133-admin-action-audit](./specs/133-admin-action-audit/) |  |
+| Spec 133 admin_action audit events: who changed the rules, on the JSONL audit line | In progress | P1 | 31/67 (46%) | [133-admin-action-audit](./specs/133-admin-action-audit/) |  |
 | Spec 135 OAuth client hardening: issuer checks on upstream sign-in (mix-up defence) | In progress | P1 | 25/39 (64%) | [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) |  |
 | Planning/docs truth automation | In progress | P2 | — |  |  |
 | Spec 137 preserve the new tool listing fields (titles, icons, output schema) with review and withholding | In progress | P2 | — | [137-tool-listing-fields](./specs/137-tool-listing-fields/) |  |
@@ -1958,7 +1958,7 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [130-skills-review-ux](./specs/130-skills-review-ux/) | `shipped` | 9/9 (100%) |
 | [131-skills-card-ux](./specs/131-skills-card-ux/) | `shipped` | 7/7 (100%) |
 | [132-client-oauth-login](./specs/132-client-oauth-login/) | `in-flight` | 65/72 (90%) |
-| [133-admin-action-audit](./specs/133-admin-action-audit/) | `in-flight` | 29/67 (43%) |
+| [133-admin-action-audit](./specs/133-admin-action-audit/) | `in-flight` | 31/67 (46%) |
 | [134-webui-simplify](./specs/134-webui-simplify/) | — | — |
 | [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) | `in-flight` | 25/39 (64%) |
 | [136-tool-labels](./specs/136-tool-labels/) | — | — |
