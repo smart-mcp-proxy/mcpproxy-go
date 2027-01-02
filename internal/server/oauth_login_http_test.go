@@ -284,7 +284,11 @@ func TestOAuthLoginHTTP_Token_RefreshRules(t *testing.T) {
 	regID, tok := f.login("cursor")
 
 	// malformed, bad MAC, unknown, wrong client: one indistinguishable answer
-	forged := tok.refresh[:len(tok.refresh)-4] + "AAAA"
+	mac, swap := len(tok.refresh)-4, "A"
+	if tok.refresh[mac] == 'A' {
+		swap = "B" // never the authentic token
+	}
+	forged := tok.refresh[:mac] + swap + tok.refresh[mac+1:]
 	for name, r := range map[string]string{"malformed": "nonsense", "bad mac": forged, "empty": ""} {
 		rec := f.refreshWith(regID, r)
 		assert.Equal(t, 400, rec.Code, name)
