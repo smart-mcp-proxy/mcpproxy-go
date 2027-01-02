@@ -390,6 +390,8 @@ func (p *PersistentTokenStore) SaveToken(ctx context.Context, token *client.Toke
 		rec.ExpiresAt = token.ExpiresAt
 		rec.Scopes = scopes
 		if isLogin {
+			// Spec 135: the old grant's issuer does not describe the new one.
+			rec.ClearIssuerBinding()
 			rec.ClientID = login.ClientID
 			rec.ClientSecret = login.ClientSecret
 			if login.CallbackPort > 0 {
