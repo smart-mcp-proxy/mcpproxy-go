@@ -124,7 +124,7 @@ func (fx *oauthFx) mintClient(id, pin, mode string) {
 
 func (fx *oauthFx) register() string {
 	fx.t.Helper()
-	resp, rerr, err := fx.svc.Register(mcplogin.RegistrationRequest{
+	resp, rerr, err := fx.svc.Register(context.Background(), mcplogin.RegistrationRequest{
 		RedirectURIs: []string{oauthTestRedirect}, ClientName: "Cursor IDE",
 	})
 	require.NoError(fx.t, err)

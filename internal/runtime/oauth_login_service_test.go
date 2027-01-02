@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"net/url"
 	"testing"
 
@@ -147,7 +148,7 @@ func TestDescribe_GenericAddressListsClientsNothingPreselected(t *testing.T) {
 
 func TestDescribe_SuggestedIDIsUniqueAndNeverARegistryID(t *testing.T) {
 	fx := newOAuthFx(t)
-	resp, _, err := fx.svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: "Cursor"})
+	resp, _, err := fx.svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: "Cursor"})
 	require.NoError(t, err)
 	id := fx.authorize(resp["client_id"].(string), "")
 	v, err := fx.svc.Describe(fx.ctx(), id)

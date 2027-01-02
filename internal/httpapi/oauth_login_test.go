@@ -67,7 +67,7 @@ func (h *oauthHarness) call(method, path, body, key string) *httptest.ResponseRe
 // what the token exchange needs.
 func (h *oauthHarness) pending(client string) (id, regID, verifier, resource string) {
 	h.t.Helper()
-	reg, rerr, err := h.svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: "Cursor IDE"})
+	reg, rerr, err := h.svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: "Cursor IDE"})
 	require.NoError(h.t, err)
 	require.Nil(h.t, rerr)
 	regID, _ = reg["client_id"].(string)
@@ -262,7 +262,7 @@ func TestOAuthLoginREST_SuggestedClient(t *testing.T) {
 	h.mint("cursor", "ro")
 	h.mint("codex", "ro")
 	begin := func(name, client string) string {
-		reg, rerr, err := h.svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: name})
+		reg, rerr, err := h.svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: name})
 		require.NoError(t, err)
 		require.Nil(t, rerr)
 		regID, _ := reg["client_id"].(string)
