@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/connect"
@@ -140,7 +141,7 @@ func TestBeginAuthorization_RequestAdmittedBeforeSwitchOffIsCancelledByIt(t *tes
 	fx.svc.testHookBeginAfterEnabled = func() {
 		once.Do(func() {
 			go func() {
-				release := fx.svc.beginDisable("test") // blocks until Begin leaves the lifecycle section
+				release := fx.svc.beginDisable("test", nil) // blocks until Begin leaves the lifecycle section
 				fx.cfg.MCPOAuthEnabled = false
 				release()
 				close(done)
@@ -435,4 +436,24 @@ func TestSecretShaped_RecognisesBrowserLoginTokens(t *testing.T) {
 	assert.True(t, c.SecretShaped("here: mcp_oat_abcdef"))
 	assert.True(t, c.SecretShaped("MCP_ORT_whatever"))
 	assert.False(t, c.SecretShaped("an ordinary sentence"))
+}
+
+// Spec 133 (D-E): an approval a switch-off cancels before its final check is
+// two effects, each with its own line.
+func TestApprove_LosingToASwitchOffRecordsBoth(t *testing.T) {
+	fx := newOAuthFx(t)
+	rec := &adminRecorder{}
+	fx.svc.adminAudit = &adminAuditHolder{}
+	fx.svc.adminAudit.set(rec)
+	id := fx.authorize(fx.register(), "cursor")
+	rec.recs = nil
+	cancelled := adminOutbox{}
+	fx.svc.testHookApproveAfterStore = func() { fx.svc.beginDisable("test", &cancelled)() }
+	_, err := fx.svc.Approve(fx.ctx(), id, ApprovalChoice{Profile: oauthStrp("ro")})
+	require.ErrorIs(t, err, ErrOAuthRequestNotFound)
+	require.Len(t, rec.recs, 1)
+	assert.Equal(t, audit.ActionLoginApprove, rec.recs[0].Action)
+	require.Len(t, cancelled.recs, 1)
+	assert.Equal(t, audit.ActionLoginCancel, cancelled.recs[0].Action)
+	assert.Equal(t, rec.recs[0].Target, cancelled.recs[0].Target)
 }

@@ -103,23 +103,45 @@ func (s *RemoteOAuthService) cancelForClient(clientID string, n *remoteAuditName
 	if reqs == nil {
 		return
 	}
-	type cancelled struct {
-		handle string
-		at     time.Time
-	}
-	var approved []cancelled
+	var approved cancelledRemote
 	reqs.CancelWhere(func(r mcplogin.RemoteRequest) bool {
 		if r.ClientID != clientID {
 			return false
 		}
-		if r.Status == mcplogin.StatusApproved {
-			approved = append(approved, cancelled{r.Handle, s.now()})
-		}
+		approved.note(r, s.now())
 		return true
 	})
-	sort.Slice(approved, func(i, j int) bool { return approved[i].handle < approved[j].handle })
-	for _, c := range approved {
-		n.decision(out, audit.ActionLoginCancel, c.handle, c.at)
+	approved.record(out, func(string) *remoteAuditName { return n })
+}
+
+// cancelledRemote collects the approved requests of one cancellation, inside
+// the request store's critical section.
+type cancelledRemote []mcplogin.CancelledApproval
+
+func (c *cancelledRemote) note(r mcplogin.RemoteRequest, at time.Time) {
+	if r.Status == mcplogin.StatusApproved {
+		*c = append(*c, mcplogin.CancelledApproval{RequestID: r.Handle, ClientID: r.ClientID, At: at})
+	}
+}
+
+// record adds one login.cancel per request; name finds a request's client.
+func (c cancelledRemote) record(out *adminOutbox, name func(clientID string) *remoteAuditName) {
+	sort.Slice(c, func(i, j int) bool { return c[i].RequestID < c[j].RequestID })
+	for _, a := range c {
+		name(a.ClientID).decision(out, audit.ActionLoginCancel, a.RequestID, a.At)
+	}
+}
+
+// auditNames is auditName that reads each client once.
+func (s *RemoteOAuthService) auditNames() func(clientID string) *remoteAuditName {
+	seen := map[string]*remoteAuditName{}
+	return func(clientID string) *remoteAuditName {
+		n, ok := seen[clientID]
+		if !ok {
+			n = s.auditName(clientID)
+			seen[clientID] = n
+		}
+		return n
 	}
 }
 

@@ -355,10 +355,24 @@ nothing. The `origin` of these lines is `local`, as for every request that arriv
 through the tunnel.
 
 Not recorded yet: that `mcpproxy oauth remote reset` removed the remote-mode marker (a
-reset with no remote client writes no line); a binding that renaming or deleting a
-profile rewrites; and an approval cancelled, or a remote login revoked, by a
-configuration change (browser login or remote mode switched off, another public
-origin).
+reset with no remote client writes no line); and a binding that renaming or deleting a
+profile rewrites.
+
+A configuration change can end sign-ins too:
+
+| Configuration change | Lines |
+|---|---|
+| browser login switched off | one `login.cancel` per sign-in that was approved but not completed, local and remote |
+| remote mode switched off | one `login.cancel` per approved remote sign-in |
+| another `remote_oauth.public_origin` | the same, and one `login.revoke` per remote login of the previous origin |
+| a redirect URI removed from `remote_oauth.redirect_uris` | one `login.cancel` per approved remote sign-in that used it |
+
+After `PATCH /api/v1/config` or `POST /api/v1/config/apply` (and the Web UI and apps that
+use them) the line carries the caller and `request_id` of that request. After an edit of
+the config file it carries `caller: {kind: internal}` and `trigger: config_file`, without
+a `request_id`. A sign-in that was still waiting for a decision writes nothing. Stored
+logins stop working while browser login or remote mode is off, but they are kept, so that
+writes nothing either. The configuration change itself has no line yet.
 
 A policy write that changes a binding, an approved proposal included, is recorded in
 the activity log as `policy_change`, not here.

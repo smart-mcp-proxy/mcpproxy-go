@@ -180,3 +180,33 @@ func TestRemoteOAuthAudit_ExchangeFailure(t *testing.T) {
 	require.Equal(t, audit.ActionLoginCancel, rec.recs[0].Action)
 	require.Equal(t, loginPolicy(audit.PolicyLoginExchange), rec.recs[0].Decider)
 }
+
+// Removing a redirect URI from the configuration cancels only the sign-ins
+// that use it, and only an approved one is a login.cancel.
+func TestRemoteOAuthAudit_RedirectURIRemoved(t *testing.T) {
+	h := newRemoteHarness(t)
+	_, err := h.svc.CreateClient(context.Background(), h.admin(), "dot", "", "dot-readonly")
+	require.NoError(t, err)
+	h.approvedCode("dot")
+	_, aerr := h.authorize(h.register(), "dot")
+	require.Nil(t, aerr)
+	h.audited()
+	change := func(keep []string) []AdminRecord {
+		prev := h.config()
+		next := *prev
+		ro := *prev.RemoteOAuth
+		ro.RedirectURIs = keep
+		next.RemoteOAuth = &ro
+		out := adminOutbox{}
+		release, published := h.svc.beginConfigChange(prev, &next, &out)
+		h.cfg = &next
+		published()
+		release()
+		return out.recs
+	}
+	require.Empty(t, change([]string{remoteRedirectT, "https://other.example.com/cb"}))
+	require.Empty(t, change([]string{remoteRedirectT}), "no sign-in used the removed one")
+	recs := change([]string{"https://other.example.com/cb"})
+	require.Len(t, recs, 1)
+	require.Equal(t, audit.ActionLoginCancel, recs[0].Action)
+}

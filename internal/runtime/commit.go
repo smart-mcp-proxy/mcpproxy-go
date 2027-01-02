@@ -18,6 +18,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
@@ -178,6 +179,10 @@ type CommitTx struct {
 	onPublish     []func(oldCfg, newCfg *config.Config)
 	after         []func(*CommitResult)
 	eventExtra    map[string]any
+	// audit collects the admin_action records of the sign-ins this commit ends
+	// (Spec 133). Commit writes them after its lock; a funnel that knows the
+	// request replaces it with its own (auditTo) and writes them itself.
+	audit *adminOutbox
 
 	storedLoaded bool
 	stored       map[string]*storage.StoredServer
@@ -467,6 +472,13 @@ func (tx *CommitTx) publishHook(fn func(oldCfg, newCfg *config.Config)) {
 }
 
 // afterCommit runs after the commit lock is released, only on success.
+// auditTo sends the commit's audit records to out; nil keeps Commit's own.
+func (tx *CommitTx) auditTo(out *adminOutbox) {
+	if out != nil {
+		tx.audit = out
+	}
+}
+
 func (tx *CommitTx) afterCommit(fn func(*CommitResult)) { tx.after = append(tx.after, fn) }
 
 // EventExtra adds caller fields (for example {"server", "quarantined"}) to the
@@ -516,9 +528,15 @@ func (r *Runtime) Commit(reason string, fn func(tx *CommitTx) error) (*CommitRes
 	}
 	r.lockConfigCommit()
 	r.commitOwner.Store(gid)
-	res, after, err := r.commitLocked(reason, fn)
+	out := adminOutbox{}
+	if reason == commitReasonFileReload {
+		out.decider = &Decider{Kind: DeciderInternal, Trigger: audit.TriggerConfigFile}
+	}
+	res, after, err := r.commitLocked(reason, fn, &out)
 	r.commitOwner.Store(0)
 	r.configCommitMu.Unlock()
+	// Also after an error: a failed publish keeps the cancellations.
+	out.flush(context.Background(), r.adminAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -652,7 +670,7 @@ func readDiskState(path string) (diskState, error) {
 	return diskState{exists: true, data: data, mode: info.Mode().Perm()}, nil
 }
 
-func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*CommitResult, func(), error) {
+func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error, out *adminOutbox) (*CommitResult, func(), error) {
 	hooks := r.testHooks
 	base := r.configSvc.Current()
 	tx := &CommitTx{
@@ -664,6 +682,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		created:   map[string]bool{},
 		removed:   map[string]bool{},
 		replaced:  map[string]bool{},
+		audit:     out,
 	}
 
 	// Step 1: build.
@@ -1057,7 +1076,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	// switch off. See the lock-order note on OAuthLoginService.
 	disablePublished := func() {}
 	if base.Config != nil && base.Config.MCPOAuthEnabled && !tx.next.MCPOAuthEnabled && r.oauthLoginService != nil {
-		defer r.oauthLoginService.beginDisable("feature_disabled")()
+		defer r.oauthLoginService.beginDisable("feature_disabled", tx.audit)()
 		// The disable epoch counts the switch-off only after a successful
 		// publish (below); the lock above is released either way.
 		disablePublished = r.oauthLoginService.disablePublished
@@ -1068,7 +1087,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	// the new configuration is visible (same boundary as above).
 	remotePublished := func() {}
 	if r.remoteOAuthService != nil && base.Config != nil {
-		release, published := r.remoteOAuthService.beginConfigChange(base.Config, tx.next)
+		release, published := r.remoteOAuthService.beginConfigChange(base.Config, tx.next, tx.audit)
 		defer release()
 		remotePublished = published
 	}

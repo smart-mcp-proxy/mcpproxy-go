@@ -29,7 +29,7 @@ func TestDisableEpoch_CountsOnlyPublishedSwitchOffs(t *testing.T) {
 	fx := newOAuthFx(t)
 	svc := NewOAuthLoginService(OAuthLoginDeps{Store: fx.sm})
 	assert.Zero(t, svc.DisableEpoch())
-	release := svc.beginDisable("test")
+	release := svc.beginDisable("test", nil)
 	assert.Zero(t, svc.DisableEpoch(), "not counted before the disabled config is published")
 	svc.disablePublished()
 	release()

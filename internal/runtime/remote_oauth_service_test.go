@@ -63,7 +63,7 @@ func (h *remoteHarness) setConfig(mut func(c *config.Config)) {
 	}
 	h.mu.Unlock()
 	mut(&cp)
-	release, published := h.svc.beginConfigChange(prev, &cp)
+	release, published := h.svc.beginConfigChange(prev, &cp, &adminOutbox{})
 	h.mu.Lock()
 	h.cfg = &cp
 	h.mu.Unlock()

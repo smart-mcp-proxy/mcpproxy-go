@@ -69,7 +69,7 @@ func TestSwitchOffDoesNotWaitOnLazyKeyInitialisation(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		svc.CancelAll("switch_off")
-		unlock := svc.beginDisable("switch_off")
+		unlock := svc.beginDisable("switch_off", nil)
 		unlock()
 		close(done)
 	}()
