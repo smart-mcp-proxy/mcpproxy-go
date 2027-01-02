@@ -43,6 +43,8 @@ type resourceUpstream struct {
 	body   string       // override the text of file:///same.md
 	many   int          // extra resources, listed one per page
 	onRead func(uri string)
+	// answer, when set and not nil for the URI, replaces the fixture's content.
+	answer func(uri string) []mcp.ResourceContents
 	srv    *mcpserver.MCPServer // the built fixture, to change its list at runtime
 	// completions, when set, is announced and answers completion/complete.
 	completions mcpserver.ResourceCompletionProvider
@@ -114,6 +116,11 @@ func (f *resourceUpstream) server() *mcpserver.MCPServer {
 		f.reads.Add(1)
 		if f.onRead != nil {
 			f.onRead(req.Params.URI)
+		}
+		if f.answer != nil {
+			if c := f.answer(req.Params.URI); c != nil {
+				return c, nil
+			}
 		}
 		switch req.Params.URI {
 		case "file:///error.md":
