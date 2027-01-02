@@ -544,7 +544,10 @@
                   />
                 </td>
                 <td>
+                  <ToolIcon :icons="tool.icons" :name="tool.name" class="mb-1" />
+                  <span v-if="toolTitle(tool)" class="block text-sm font-medium break-words" data-test="tool-title">{{ toolTitle(tool) }}</span>
                   <code class="text-xs bg-base-200 px-1.5 py-0.5 rounded">{{ tool.name }}</code>
+                  <span class="flex flex-wrap gap-1 mt-1 empty:hidden"><ToolListingBadges :tool="tool" /></span>
                 </td>
                 <td>
                   <router-link
@@ -669,7 +672,7 @@
     <!-- Tool Detail dialog: opened by a flat row or by the Details button of a
          grouped row. A native <dialog> (BaseDialog): the browser traps focus,
          Escape closes it and focus returns to what opened it. -->
-    <BaseDialog :open="selectedTool !== null" :title="selectedTool?.name ?? ''" wide test-id="tool-details-dialog" @close="closeDetail">
+    <BaseDialog :open="selectedTool !== null" :title="selectedTool ? toolDisplayName(selectedTool) : ''" wide test-id="tool-details-dialog" @close="closeDetail">
       <template v-if="selectedTool">
         <router-link :to="serverDetailPath(selectedTool.server_name)" class="link link-primary text-sm" data-test="tool-details-server-link">
           {{ selectedTool.server_name }}
@@ -678,6 +681,7 @@
           :tool="selectedTool"
           :view-as-admin="viewAsAdmin"
           :calls-link="toolCallsLink(selectedTool)"
+          :remote-icons="!isTenant"
           @why="openWhy(selectedTool)"
         />
       </template>
@@ -703,12 +707,15 @@
 import UiIcon from '@/components/UiIcon.vue'
 import BaseDialog from '@/components/BaseDialog.vue'
 import ToolDetails from '@/components/tools/ToolDetails.vue'
+import ToolIcon from '@/components/tools/ToolIcon.vue'
+import ToolListingBadges from '@/components/tools/ToolListingBadges.vue'
+import { toolDisplayName, toolTitle } from '@/utils/toolListing'
 import ToolGroupSection from '@/components/tools/ToolGroupSection.vue'
 import ToolHoldEvidence from '@/components/tools/ToolHoldEvidence.vue'
 import { serverDetailPath, reviewPath } from '@/utils/serverRoute'
 import { tierLabel, toolApprovalLabel } from '@/utils/toolQuarantine'
 import { formatRelativeTime, groupToolsByServer, hasToolException, type SectionServerInfo } from '@/utils/toolsGrouping'
-import { ref, computed, nextTick, onMounted, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { isScopeParamAvailable, useScopeQuery } from '@/composables/useScopeQuery'
 import CollapsibleHintsPanel from '@/components/CollapsibleHintsPanel.vue'
@@ -1292,7 +1299,7 @@ const filteredTools = computed(() => {
 
   const terms = searchQuery.value.toLowerCase().split(/\s+/).filter(Boolean)
   return searchScope.value.filter(t => {
-    const name = t.name.toLowerCase()
+    const name = `${t.name} ${toolTitle(t)}`.toLowerCase()
     const description = (t.description || '').toLowerCase()
     const server = t.server_name.toLowerCase()
     return terms.every(term =>
@@ -1457,8 +1464,11 @@ const hiddenSelectedCount = computed(() => {
 // previous subject land afterwards (R1).
 let loadSeq = 0
 
-async function loadTools() {
+// A background load (`quiet`) shows no spinner and keeps the rows on screen when
+// it fails; it replaces a load in flight only as an ordinary one.
+async function loadTools(background: unknown = false) {
   if (!scopeReady) await scopeReadyPromise
+  const quiet = background === true && !loading.value
   const seq = ++loadSeq
   // Rule 8 (J18): two subjects means no request at all.
   if (scopeConflict.value) {
@@ -1471,9 +1481,11 @@ async function loadTools() {
     return
   }
 
-  loading.value = true
-  error.value = null
-  scopeError.value = null
+  if (!quiet) {
+    loading.value = true
+    error.value = null
+    scopeError.value = null
+  }
   const scope = requestScope.value
   const scoped = Boolean(scope.client || scope.profile)
 
@@ -1482,16 +1494,20 @@ async function loadTools() {
     if (seq !== loadSeq) return
     if (resp.success && resp.data) {
       allTools.value = resp.data.tools || []
-      pruneSelection()
+      // A partial background answer must not untick the rows of a server that did not answer.
+      if (!quiet || !resp.data.partial) pruneSelection()
       stats.value = resp.data.stats
       partial.value = resp.data.partial || false
       failedServers.value = resp.data.failed_servers || []
       viewAsCounts.value = resp.data.counts ?? null
-    } else {
+      if (quiet) error.value = null
+      const open = selectedTool.value
+      if (open) selectedTool.value = allTools.value.find(t => toolKey(t) === toolKey(open)) ?? open
+    } else if (!quiet) {
       error.value = resp.error || 'Failed to load tools'
     }
   } catch (err) {
-    if (seq !== loadSeq) return
+    if (seq !== loadSeq || quiet) return
     const status = (err as { status?: number } | null)?.status
     if (scoped && (status === 404 || status === 403)) {
       // J19: a refused view-as is an inline message with a way out, never a
@@ -1670,6 +1686,19 @@ watch(requestKey, () => {
   failedServers.value = []
   void loadTools()
 })
+
+// Spec 137 FR-021: a title approval or another listing change moves a server's
+// listing revision and nothing else. Only a server already in the list counts:
+// the first server list to arrive is not a change.
+const listingRevisions = computed(() => new Map(serversStore.servers.map(s => [s.name, s.listing_revision ?? 0])))
+watch(listingRevisions, (now, before) => {
+  if (!scopeWatchArmed) return
+  if ([...now].some(([name, rev]) => before.has(name) && before.get(name) !== rev)) void loadTools(true)
+})
+// A title that starts to wait for review changes nothing agents see, so it moves no revision.
+function reloadAfterReviewChange() { if (scopeWatchArmed) void loadTools(true) }
+onMounted(() => window.addEventListener('mcpproxy:review-changed', reloadAfterReviewChange))
+onUnmounted(() => window.removeEventListener('mcpproxy:review-changed', reloadAfterReviewChange))
 
 // A second search/filter from elsewhere while Tools is already open is a
 // route query change, not a remount — without this watch the controls would

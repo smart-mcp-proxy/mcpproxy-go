@@ -4098,6 +4098,13 @@ components:
           type: string
         last_retry_time:
           type: string
+        listing_revision:
+          description: |-
+            ListingRevision moves when the server's served tool listing changes (a
+            tool definition, a title or another listing field), also when no count or
+            state does (Spec 137 FR-021). Opaque: a client compares it with the value
+            it loaded the tools under. Absent until the first change after a start.
+          type: integer
         max_concurrent_requests:
           description: |-
             Spec 093 (GH #955) — per-server concurrency overrides, scope (c) of

@@ -98,6 +98,11 @@ type Server struct {
 	// (Spec 116 FR-017). Approval endpoints accept it back as
 	// expected_incarnation and answer 409 server_replaced on a mismatch.
 	Incarnation int64 `json:"incarnation,omitempty"`
+	// ListingRevision moves when the server's served tool listing changes (a
+	// tool definition, a title or another listing field), also when no count or
+	// state does (Spec 137 FR-021). Opaque: a client compares it with the value
+	// it loaded the tools under. Absent until the first change after a start.
+	ListingRevision int64 `json:"listing_revision,omitempty"`
 	// TrustMode mirrors config.ServerConfig.TrustMode (spec 086): the per-server
 	// trust tier ("auto"/"scan"/"manual"). Surfaced on the GET path so clients can
 	// read back the persisted mode; PATCH/POST accept it via AddServerRequest.

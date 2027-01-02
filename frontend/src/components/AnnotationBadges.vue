@@ -2,7 +2,7 @@
   <div v-if="hasAnnotations" class="flex flex-wrap gap-1 items-center" :class="compact ? 'gap-0.5' : 'gap-1'">
     <!-- Title -->
     <div
-      v-if="annotations?.title"
+      v-if="annotations?.title && annotations.title !== shownTitle"
       class="text-sm font-medium text-base-content/80"
       :class="compact ? 'text-xs' : ''"
     >
@@ -60,6 +60,8 @@ import type { ToolAnnotation } from '@/types/api'
 const props = withDefaults(defineProps<{
   annotations?: ToolAnnotation
   compact?: boolean
+  /** The title already shown beside the badges; it is not repeated. */
+  shownTitle?: string
 }>(), {
   compact: false
 })
@@ -67,7 +69,7 @@ const props = withDefaults(defineProps<{
 const hasAnnotations = computed(() => {
   if (!props.annotations) return false
   return (
-    props.annotations.title ||
+    (props.annotations.title && props.annotations.title !== props.shownTitle) ||
     props.annotations.readOnlyHint ||
     props.annotations.destructiveHint ||
     props.annotations.idempotentHint ||

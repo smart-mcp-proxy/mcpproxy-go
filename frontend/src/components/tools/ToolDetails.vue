@@ -1,5 +1,11 @@
 <template>
   <div class="space-y-4" data-test="tool-details">
+    <div class="flex flex-wrap items-center gap-2 empty:hidden">
+      <ToolIcon :icons="tool.icons" :name="tool.name" :remote-allowed="remoteIcons" />
+      <code v-if="toolTitle(tool)" class="text-xs bg-base-200 px-1.5 py-0.5 rounded break-all" data-test="tool-details-name">{{ tool.name }}</code>
+      <ToolListingBadges :tool="tool" />
+      <router-link v-if="tool.title_pending && remoteIcons" :to="reviewPath(tool.server_name)" class="link link-primary text-xs" data-test="tool-title-review-link">Review title</router-link>
+    </div>
     <div v-if="tool.description">
       <h4 class="text-sm font-semibold mb-1 text-base-content/70">Description</h4>
       <p class="text-sm whitespace-pre-line break-words" data-test="tool-details-description">{{ tool.description }}</p>
@@ -100,6 +106,9 @@ import { computed } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import StateTag from '@/components/StateTag.vue'
 import type { StatusTone } from '@/utils/healthTone'
+import ToolIcon from '@/components/tools/ToolIcon.vue'
+import ToolListingBadges from '@/components/tools/ToolListingBadges.vue'
+import { toolTitle } from '@/utils/toolListing'
 import ToolHoldEvidence from '@/components/tools/ToolHoldEvidence.vue'
 import type { GlobalTool } from '@/types/api'
 import { accessReasonLabel, accessStateLabel } from '@/utils/accessReason'
@@ -113,6 +122,8 @@ const props = defineProps<{
   tool: GlobalTool
   viewAsAdmin: boolean
   callsLink: RouteLocationRaw | null
+  /** An administrator may load an https icon (Spec 137 FR-021). */
+  remoteIcons?: boolean
 }>()
 const emit = defineEmits<{ (e: 'why'): void }>()
 

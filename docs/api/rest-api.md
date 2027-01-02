@@ -637,6 +637,11 @@ review payload) carries two committed identifiers:
 - `incarnation` (int64) changes only when the name is removed and created
   again; ordinary edits keep it.
 
+A server row also carries `listing_revision` (int64). It changes when the
+server's served tool listing changes, including a title approval that changes no
+count or state. Compare it only for equality, to decide whether to reload the
+tools; its value is not kept across a restart.
+
 The displayed configuration and these identifiers always come from the same
 committed state, so a payload never shows one server's command or URL with
 another server's `incarnation`. The tool listings carry the identity of the

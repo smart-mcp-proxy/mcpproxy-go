@@ -955,8 +955,8 @@ settings.
 **Approving a title.** Only a review-bound approval that names the tool's
 title approves it: `POST /api/v1/servers/{id}/tools/approve` with
 `expected_hashes` and `approve_titles`, the same two fields on a server
-approval (`POST /api/v1/servers/{id}/security/approve`), or `mcpproxy review approve <server>
---approve-titles`, which prints every title it will approve (approved and
+approval (`POST /api/v1/servers/{id}/security/approve`), the Web review screen
+(below), or `mcpproxy review approve <server> --approve-titles`, which prints every title it will approve (approved and
 pending value, scan findings) before the confirmation, also under `--yes`.
 Approvals without it (`mcpproxy tools approve`, the MCP `quarantine_security`
 tool, the macOS app, `--yes` alone, a bound request without `approve_titles`)
@@ -964,6 +964,16 @@ approve contracts only. The review fingerprint (`current_hash`, now `rv3-…`)
 covers the live titles, so a title that changes after you opened the review
 makes the approval fail as out of date. An `rv2-` fingerprint from a review
 opened before the upgrade is refused the same way; reload the review.
+
+**In the Web UI.** The review screen shows the approved and the waiting value of
+each title side by side, with the scan findings. For a tool that is already
+approved, **Approve title** approves the title alone. For a tool that is not
+approved yet, or a quarantined server, tick the title and approve the tool or the
+server; a title you did not tick is not approved. A tick is dropped when the
+title, the tool or the server changes. A ticked title on another page or hidden
+by a filter is not approved with the tools; the screen says how many there are. With more than one waiting title, a button
+covers the titles on the current page. The Review queue names servers that
+only have titles waiting.
 
 A server approval writes the titles it names in the storage transaction that
 clears the quarantine: if the approval fails, no title is approved. A tool

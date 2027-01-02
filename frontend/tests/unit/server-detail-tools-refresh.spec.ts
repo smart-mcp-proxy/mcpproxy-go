@@ -178,6 +178,36 @@ describe('ServerDetail — tool list on servers.changed', () => {
     expect(api.getServerTools.mock.calls.length).toBe(toolsBefore)
   })
 
+  it('refetches when only the listing revision moved (Spec 137 FR-021: a title approval)', async () => {
+    serverPayload = { ...serverPayload, quarantined: false, tool_count: 1, listing_revision: 1 }
+    inventoryTools = [{ name: 'echo', description: 'd' }]
+    const { wrapper, api } = await mountDetail()
+    const card = () => wrapper.findAll('.card').find((c) => c.find('h4').exists() && c.text().includes('echo'))!
+    expect(card().get('h4').text()).toBe('echo')
+    const before = api.getServerTools.mock.calls.length
+    serverPayload = { ...serverPayload, listing_revision: 2 }
+    inventoryTools = [{ name: 'echo', description: 'd', title: 'Echo it', annotations: { title: 'Echo it' }, task_support: 'required', icons: [{ src: 'https://icons.example.com/a.png' }] }]
+    await emitServersChanged({ payload: { servers: [{ ...serverPayload }] } })
+    expect(api.getServerTools.mock.calls.length).toBe(before + 1)
+    expect(card().get('h4').text()).toBe('Echo it')
+    expect(card().get('[data-test="server-tool-name"]').text()).toBe('echo')
+    expect(card().text().match(/Echo it/g)).toHaveLength(1)
+    expect(card().text()).toContain('Not callable yet')
+    expect(card().find('img').exists()).toBe(false)
+  })
+
+  it('refetches when a title starts to wait for review on this server only', async () => {
+    serverPayload = { ...serverPayload, quarantined: false, tool_count: 1 }
+    inventoryTools = [{ name: 'echo', description: 'd' }]
+    const { wrapper } = await mountDetail()
+    inventoryTools = [{ name: 'echo', description: 'd', title_pending: true }]
+    const send = async (server: string) => { window.dispatchEvent(new CustomEvent('mcpproxy:review-changed', { detail: { payload: { server } } })); await flushPromises() }
+    await send('other')
+    expect(wrapper.text()).not.toContain('Title waiting for review')
+    await send(serverPayload.name as string)
+    expect(wrapper.text()).toContain('Title waiting for review')
+  })
+
   it('does not flash the loading spinner during a background refetch', async () => {
     const { wrapper, api } = await mountDetail()
     serverPayload = { ...serverPayload, quarantined: false, tool_count: 2 }

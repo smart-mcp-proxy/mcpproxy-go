@@ -129,6 +129,9 @@ page disagree):
   scratch core with remote mode on): the profile editor's "Allow remote connection through
   the tunnel" checkbox and its payload, Clients -> Remote (status, add, blocked state, revoke,
   forget) and approval by typed code with client strings rendered as text.
+- `tool-listing-fields.spec.ts` (Spec 137, run by `scripts/run-tool-listing-sweep.sh` against
+  a scratch core with two stdio fixtures): tool titles, icons and badges in the tool lists,
+  no request to an icon host before the click, and title approval on the review screen.
 - `visual-a11y-sweep.spec.ts`: WCAG contrast, layouts, accessible names, themes.
 - `navigation-consistency.spec.ts`: Spec 109 sidebar, header, command palette,
   `+ Add` menu, redirects and filtered deep links.

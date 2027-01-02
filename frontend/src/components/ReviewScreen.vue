@@ -22,6 +22,11 @@
         <p class="min-w-0 flex-1 basis-60 text-sm" data-test="review-held-hint">{{ HELD_CHANGE_HINT }} <a :href="HELD_CHANGE_DOCS" target="_blank" rel="noopener" class="link">Learn more</a></p>
         <button type="button" class="btn btn-primary btn-sm" :disabled="approving || refreshing" data-test="review-approve-update" @click="approveUpdate">{{ approveUpdateLabel(changedNames.length) }}</button>
       </div>
+      <div v-if="waitingTitles.length > 0" class="soft-banner-wrap tone-review flex flex-wrap items-center gap-2 rounded px-4 py-3 text-sm" data-test="review-titles-banner">
+        <p class="min-w-0 flex-1 basis-60">{{ titlesWaitingText(waitingTitles.length) }} {{ waitingTitles.length === 1 ? 'waits' : 'wait' }} for review. The tools keep their own state; agents do not see a waiting title.<template v-if="offscreenTicks > 0"> {{ offscreenTicks }} ticked {{ offscreenTicks === 1 ? 'title is' : 'titles are' }} not on screen (another page or a filter) and will not be approved with the tools.</template></p>
+        <button v-if="pageTitlesToSelect.length > 0" type="button" class="btn btn-sm" :disabled="approving || refreshing" data-test="review-titles-select-page" @click="pageTitlesToSelect.forEach(t => selectTitle(t, true))">Tick the titles on this page ({{ pageTitlesToSelect.length }})</button>
+        <button v-if="pageTitlesToApprove.length > 1" type="button" class="btn btn-sm" :disabled="approving || refreshing" data-test="review-titles-approve-page" @click="approveTitles(pageTitlesToApprove)">Approve the titles on this page ({{ pageTitlesToApprove.length }})</button>
+      </div>
       <div class="rounded border border-base-300 p-3 text-sm space-y-1 min-w-0" data-test="review-server-identity">
         <div><span class="font-medium">Transport:</span> {{ review.server.transport }}</div>
         <template v-if="review.server.command">
@@ -66,6 +71,7 @@
             <option value="pending">Pending</option>
             <option value="changed">Changed</option>
             <option value="approved">Approved</option>
+            <option v-if="waitingTitles.length > 0 || stateFilter === 'title'" value="title">Title waiting</option>
           </select>
           <select v-if="review.server.quarantined" v-model="selectionFilter" class="select select-bordered select-sm" aria-label="Filter by decision" data-test="review-filter-selection">
             <option value="all">Allowed and blocked</option>
@@ -94,12 +100,13 @@
       <article v-for="tool in pagedTools" :key="tool.name" tabindex="-1" class="card bg-base-100 border border-base-300" :data-test="`review-tool-${tool.name}`">
         <div class="card-body gap-3 p-4">
           <div class="flex flex-wrap justify-between gap-2">
-            <div class="min-w-0"><h3 class="font-mono font-semibold break-all">{{ tool.name }}</h3><span class="badge badge-outline mt-1">{{ tool.tier }}</span> <span class="badge badge-ghost mt-1">{{ tool.scan_verdict }}</span></div>
+            <div class="min-w-0"><h3 class="font-mono font-semibold break-all">{{ tool.name }}</h3><div v-if="toolTitle(tool)" class="text-sm break-words" data-test="review-tool-title" v-text="toolTitle(tool)"></div><span class="badge badge-outline mt-1">{{ tool.tier }}</span> <span class="badge badge-ghost mt-1">{{ tool.scan_verdict }}</span></div>
             <label v-if="toolState(tool, review.server.quarantined) === 'allow-toggle'" class="label cursor-pointer gap-2"><span class="label-text">Allow this tool</span><input v-model="allowedTools" class="checkbox checkbox-primary" type="checkbox" :value="tool.name" :disabled="approving" :data-test="`review-allow-${tool.name}`" @change="recordChoice(tool, ($event.target as HTMLInputElement).checked)"></label>
             <div v-else-if="toolState(tool, review.server.quarantined) === 'approve-reject'" class="join"><button class="btn btn-sm" @click="approveTool(tool.name)">Approve</button><button class="btn btn-sm btn-outline btn-error" @click="blockTool(tool.name)">Reject</button></div>
             <span v-else class="badge" :class="toolState(tool, review.server.quarantined) === 'blocked' ? 'badge-error badge-outline' : 'badge-success badge-outline'" :data-test="`review-tool-state-${tool.name}`">{{ toolState(tool, review.server.quarantined) === 'blocked' ? 'Blocked' : 'Approved' }}</span>
           </div>
           <ToolDefinitionText :text="tool.description" />
+          <ToolTitleReview :tool="tool" :quarantined="review.server.quarantined" :selected="titleSelected(tool)" :disabled="approving || refreshing" @select="selectTitle(tool, $event)" @approve="approveTitles([tool])" />
           <details v-if="tool.annotations || tool.input_schema || tool.output_schema"><summary class="cursor-pointer text-sm">Definition</summary><pre class="mt-2 text-xs whitespace-pre-wrap break-words" v-text="definitionText(tool)"></pre></details>
           <div v-if="summarizeToolChange(tool).length > 0" class="space-y-2 rounded border border-warning/50 bg-warning/10 p-3 text-sm" data-test="review-change-summary">
             <div v-for="sec in summarizeToolChange(tool)" :key="sec.section" :data-test="`review-change-${sec.section}`">
@@ -186,6 +193,8 @@ import { incarnationArgs } from '@/utils/incarnation'
 import type { ReviewTool, ServerReviewResponse } from '@/types'
 import ToolDefinitionText from '@/components/ToolDefinitionText.vue'
 import StateTag from '@/components/StateTag.vue'
+import ToolTitleReview from '@/components/tools/ToolTitleReview.vue'
+import { titleApprovable, titleReviewKey, titlesWaitingText, toolTitle } from '@/utils/toolListing'
 import InstructionsText from '@/components/server/InstructionsText.vue'
 import InstructionsDiffView from '@/components/server/InstructionsDiffView.vue'
 import InstructionsScan from '@/components/server/InstructionsScan.vue'
@@ -260,6 +269,23 @@ const allowedTools = ref<string[]>([]); const choices = new Map<string, Selectio
 // The review binding (Spec 117 PR-2) of the attempt the force retry belongs to: the retry re-sends it with lastBlock.
 let lastExpected: Record<string, string> | undefined
 let lastInstructionsHash: string | undefined
+let lastTitles: string[] = []
+// Spec 137 FR-012: a title is approved only when the operator ticked it (or pressed Approve title) on this screen.
+// A tick is bound to the titles it was given for, so a title that changed since is not ticked any more.
+const titleTicks = ref(new Map<string, string>())
+const titleSelected = (tool: ReviewTool) => titleApprovable(tool, review.value?.server.quarantined === true) && titleTicks.value.get(tool.name) === titleReviewKey(tool)
+function selectTitle(tool: ReviewTool, on: boolean) { if (on) titleTicks.value.set(tool.name, titleReviewKey(tool)); else titleTicks.value.delete(tool.name) }
+/**
+ * After a (re)load: a tick is kept only for the same server and the same titles, so a value that
+ * changed and came back is not ticked either.
+ */
+function pruneTitleTicks(data: ServerReviewResponse, sameServer: boolean) {
+  const keys = new Map(data.tools.map(t => [t.name, titleReviewKey(t)]))
+  for (const [name, key] of [...titleTicks.value]) if (!sameServer || keys.get(name) !== key) titleTicks.value.delete(name)
+}
+/** The ticked titles on screen among the tools an approval covers (FR-012: never one on another page or hidden by a filter), as trailing arguments ([] sends no title intent). */
+const tickedTitles = (names: string[]) => pagedTools.value.filter(t => names.includes(t.name) && titleSelected(t)).map(t => t.name)
+const titleArgs = (titles: string[]): [] | [string[]] => (titles.length > 0 ? [titles] : [])
 // The blind confirmation is bound to the (empty) review that opened it and to the choice made at click time.
 let blindReview: ServerReviewResponse | null = null; let blindEverything = false; let blindInstructionsHash = ''
 const tiers = ['read', 'write', 'destructive', 'unannotated', 'unknown']
@@ -288,6 +314,12 @@ const filteredTools = computed(() => sortReviewTools(filterReviewTools(review.va
 const totalPages = computed(() => Math.max(1, Math.ceil(filteredTools.value.length / pageSize.value)))
 const currentPage = computed(() => clampPage(page.value, filteredTools.value.length, pageSize.value))
 const pagedTools = computed(() => filteredTools.value.slice((currentPage.value - 1) * pageSize.value, currentPage.value * pageSize.value))
+const waitingTitles = computed(() => (review.value?.tools ?? []).filter(t => t.title_pending))
+// The page actions name only titles that are on screen: an approval covers what the operator was shown.
+const pageTitles = computed(() => pagedTools.value.filter(t => titleApprovable(t, review.value?.server.quarantined === true)))
+const offscreenTicks = computed(() => waitingTitles.value.filter(t => titleSelected(t) && !pagedTools.value.includes(t)).length)
+const pageTitlesToApprove = computed(() => (review.value?.server.quarantined ? [] : pageTitles.value.filter(t => t.approval_status === 'approved')))
+const pageTitlesToSelect = computed(() => pageTitles.value.filter(t => !titleSelected(t) && !pageTitlesToApprove.value.includes(t)))
 const blockedCount = computed(() => (review.value?.tools.length ?? 0) - allowedTools.value.length)
 const rangeText = computed(() => {
   const n = filteredTools.value.length; const total = review.value?.tools.length ?? 0
@@ -386,7 +418,7 @@ async function refreshReadiness() {
 }
 // Each visit (a serverName change) takes a generation too: a response that started in an earlier visit is dropped even when the screen is back on the same server name (A -> B -> A).
 let visitGeneration = 0
-async function load() { if (typeof api.getServerReview !== 'function') return; readinessChecks = 0; readinessRequestGeneration++; const server = props.serverName; const generation = ++loadGeneration; if (!review.value) loading.value = true; refreshing.value = true; invalidateForceRetry(); if (confirmOpen.value) { closeConfirm(); notice.value = STALE_FORCE_NOTICE }; error.value = ''; void loadInstructions(); const res = await api.getServerReview(server); if (server !== props.serverName || generation !== loadGeneration) return; loading.value = false; refreshing.value = false; if (!res.success || !res.data) { error.value = res.error || 'Failed to load review'; return }; if (review.value && review.value.server.incarnation !== res.data.server.incarnation) { choices.clear(); fetchAttempt.value = null; fetchSeq++; noScanRefused.value = false }; review.value = res.data; allowedTools.value = mergeSelection(res.data.tools, choices); invalidateForceRetry(); if (confirmOpen.value && blindReview !== res.data) { closeConfirm(); notice.value = STALE_FORCE_NOTICE }; scheduleReadinessRefresh(); emit('refreshed') }
+async function load() { if (typeof api.getServerReview !== 'function') return; readinessChecks = 0; readinessRequestGeneration++; const server = props.serverName; const generation = ++loadGeneration; if (!review.value) loading.value = true; refreshing.value = true; invalidateForceRetry(); if (confirmOpen.value) { closeConfirm(); notice.value = STALE_FORCE_NOTICE }; error.value = ''; void loadInstructions(); const res = await api.getServerReview(server); if (server !== props.serverName || generation !== loadGeneration) return; loading.value = false; refreshing.value = false; if (!res.success || !res.data) { error.value = res.error || 'Failed to load review'; return }; if (review.value && review.value.server.incarnation !== res.data.server.incarnation) { choices.clear(); fetchAttempt.value = null; fetchSeq++; noScanRefused.value = false }; pruneTitleTicks(res.data, review.value?.server.incarnation === res.data.server.incarnation); review.value = res.data; allowedTools.value = mergeSelection(res.data.tools, choices); invalidateForceRetry(); if (confirmOpen.value && blindReview !== res.data) { closeConfirm(); notice.value = STALE_FORCE_NOTICE }; scheduleReadinessRefresh(); emit('refreshed') }
 async function rescan() {
   const server = props.serverName
   const visit = visitGeneration
@@ -461,8 +493,11 @@ async function approve(force: boolean, block?: string[]) {
   // A force retry re-sends the instructions binding of the attempt that triggered it, like the tool binding.
   const instructionsHash = retry ? lastInstructionsHash : (instructionsBoundHash.value || undefined)
   lastInstructionsHash = instructionsHash
+  // A blocked tool's title cannot be approved; naming it would refuse the whole request.
+  const titles = retry ? lastTitles : expected ? tickedTitles(all.filter(name => !blocked.includes(name))) : []
+  lastTitles = titles
   const res = expected
-    ? await (instructionsHash ? api.securityApprove(server, force, blocked, inc, expected, instructionsHash) : api.securityApprove(server, force, blocked, inc, expected))
+    ? await (instructionsHash ? api.securityApprove(server, force, blocked, inc, expected, instructionsHash, ...titleArgs(titles)) : titles.length > 0 ? api.securityApprove(server, force, blocked, inc, expected, undefined, titles) : api.securityApprove(server, force, blocked, inc, expected))
     : await (instructionsHash ? api.securityApprove(server, force, blocked, inc, undefined, instructionsHash) : api.securityApprove(server, force, blocked, ...incarnationArgs(inc)))
   if (!isCurrent(server, visit)) return // the watcher on serverName already reset approving and the force state
   approving.value = false
@@ -486,7 +521,7 @@ async function approve(force: boolean, block?: string[]) {
     if (!force && /dangerous/i.test(message)) forceDialog.value?.showModal?.()
     return
   }
-  choices.clear(); emit('approved'); await load()
+  choices.clear(); titleTicks.value.clear(); emit('approved'); await load()
 }
 async function rejectServer() {
   const server = props.serverName; const visit = visitGeneration
@@ -505,7 +540,7 @@ async function approveTool(name: string) {
   const inc = review.value?.server.incarnation
   // A per-tool approve sends that tool's fingerprint ({} when it has none in a fingerprinted review).
   const expected = expectedHashes(tools.filter(t => t.name === name), tools)
-  const res = expected ? await api.approveTools(server, [name], inc, expected) : await api.approveTools(server, [name], ...incarnationArgs(inc))
+  const res = expected ? await api.approveTools(server, [name], inc, expected, ...titleArgs(tickedTitles([name]))) : await api.approveTools(server, [name], ...incarnationArgs(inc))
   if (!isCurrent(server, visit)) return
   if (res && !res.success && isStaleReviewError(res.error)) { await reloadAfterStaleReview(server, visit, res.error as string); return }
   await load()
@@ -523,7 +558,22 @@ async function approveUpdate() {
   const inc = review.value?.server.incarnation
   const expected = expectedHashes(tools.filter(t => names.includes(t.name)), tools)
   approving.value = true
-  const res = expected ? await api.approveTools(server, names, inc, expected) : await api.approveTools(server, names, ...incarnationArgs(inc))
+  const res = expected ? await api.approveTools(server, names, inc, expected, ...titleArgs(tickedTitles(names))) : await api.approveTools(server, names, ...incarnationArgs(inc))
+  if (!isCurrent(server, visit)) return
+  approving.value = false
+  if (res && !res.success && isStaleReviewError(res.error)) { await reloadAfterStaleReview(server, visit, res.error as string); return }
+  await load()
+  if (res && !res.success && isCurrent(server, visit)) toolNotice.value = res.error || 'Approval failed'
+}
+// The titles of tools that are already approved: a bound approval that names both writes the titles alone.
+async function approveTitles(tools: ReviewTool[]) {
+  if (refreshing.value || approving.value) return
+  const server = props.serverName; const visit = visitGeneration; toolNotice.value = ''; notice.value = ''
+  const names = tools.map(t => t.name)
+  const expected = expectedHashes(tools, review.value?.tools ?? [])
+  if (names.length === 0 || !expected) return
+  approving.value = true
+  const res = await api.approveTools(server, names, review.value?.server.incarnation, expected, names)
   if (!isCurrent(server, visit)) return
   approving.value = false
   if (res && !res.success && isStaleReviewError(res.error)) { await reloadAfterStaleReview(server, visit, res.error as string); return }
@@ -563,7 +613,7 @@ async function refreshAfterScanSettled(event: Event) {
   void load()
 }
 // Component reuse across /review/A -> /review/B: scan state and any pending force retry belong to the old server.
-watch(() => props.serverName, () => { visitGeneration++; instructions.value = null; instructionsLoadError.value = ''; readinessChecks = 0; if (readinessTimer) clearTimeout(readinessTimer); readinessTimer = null; choices.clear(); review.value = null; allowedTools.value = []; clearFilters(); stateFilter.value = initialStateFilter(props.change); lastBlock.value = null; notice.value = ''; toolNotice.value = ''; approving.value = false; requarantining.value = false; refreshing.value = false; forceDialog.value?.close?.(); closeConfirm(); scanning.value = false; rescanning.value = false; fetchAttempt.value = null; noScanRefused.value = false; error.value = ''; void load() })
+watch(() => props.serverName, () => { visitGeneration++; instructions.value = null; instructionsLoadError.value = ''; readinessChecks = 0; if (readinessTimer) clearTimeout(readinessTimer); readinessTimer = null; choices.clear(); titleTicks.value.clear(); review.value = null; allowedTools.value = []; clearFilters(); stateFilter.value = initialStateFilter(props.change); lastBlock.value = null; notice.value = ''; toolNotice.value = ''; approving.value = false; requarantining.value = false; refreshing.value = false; forceDialog.value?.close?.(); closeConfirm(); scanning.value = false; rescanning.value = false; fetchAttempt.value = null; noScanRefused.value = false; error.value = ''; void load() })
 onMounted(() => {
   void load()
   window.addEventListener('mcpproxy:review-changed', refreshAfterReviewChange)

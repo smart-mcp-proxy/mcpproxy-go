@@ -2245,7 +2245,7 @@ func (r *Runtime) applyInventoryGuarded(ctx context.Context, serverName string, 
 		// freshly indexed definitions with a warm cache. It is guarded by
 		// `changed`, so an idle discovery sweep that found nothing new still
 		// emits nothing.
-		r.emitServersChanged("tools_changed", map[string]any{
+		r.emitServersChanged(reasonToolsChanged, map[string]any{
 			"server":   serverName,
 			"added":    len(addedTools),
 			"modified": len(modifiedTools),

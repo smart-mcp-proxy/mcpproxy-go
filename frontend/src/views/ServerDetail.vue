@@ -628,7 +628,10 @@
                       class="flex items-center gap-2 flex-wrap min-w-0 transition-opacity"
                       :class="isToolEnabled(tool.name) ? '' : 'opacity-60'"
                     >
-                      <h4 class="card-title text-lg break-all">{{ tool.name }}</h4>
+                      <ToolIcon :icons="tool.icons" :name="tool.name" :remote-allowed="!isTenant" />
+                      <h4 class="card-title text-lg break-all">{{ toolDisplayName(tool) }}</h4>
+                      <code v-if="toolTitle(tool)" class="text-xs bg-base-200 px-1.5 py-0.5 rounded break-all" data-test="server-tool-name">{{ tool.name }}</code>
+                      <ToolListingBadges :tool="tool" />
                       <span
                         v-if="getToolApprovalStatus(tool.name) === 'pending'"
                         class="badge badge-info badge-sm"
@@ -700,6 +703,7 @@
                     <AnnotationBadges
                       v-if="tool.annotations"
                       :annotations="tool.annotations"
+                      :shown-title="toolDisplayName(tool)"
                       class="mt-2"
                     />
                     <div v-if="tool.input_schema" class="card-actions justify-end mt-4">
@@ -1695,6 +1699,9 @@ import { useServicesStore } from '@/stores/services'
 import { useSystemStore } from '@/stores/system'
 import CollapsibleHintsPanel from '@/components/CollapsibleHintsPanel.vue'
 import AnnotationBadges from '@/components/AnnotationBadges.vue'
+import ToolIcon from '@/components/tools/ToolIcon.vue'
+import ToolListingBadges from '@/components/tools/ToolListingBadges.vue'
+import { toolDisplayName, toolTitle } from '@/utils/toolListing'
 import ErrorPanel from '@/components/diagnostics/ErrorPanel.vue'
 import { formatDateTime } from '@/utils/datetime'
 import SignInPanel from '@/components/diagnostics/SignInPanel.vue'
@@ -2634,6 +2641,7 @@ const filteredTools = computed(() => {
   const query = toolSearch.value.toLowerCase()
   return serverTools.value.filter(tool =>
     tool.name.toLowerCase().includes(query) ||
+    toolTitle(tool).toLowerCase().includes(query) ||
     tool.description?.toLowerCase().includes(query)
   )
 })
@@ -2944,10 +2952,11 @@ function refreshToolsSilently() {
 // and `tool_count` but neither of the flags the connected/enabled watch keys on.
 // The incarnation is part of the key (Spec 116 FR-017): a same-name replacement
 // can carry identical state fields, and the old list must not stay on screen.
-type ToolsStateFields = Pick<Server, 'quarantined' | 'connected' | 'enabled' | 'tool_count' | 'incarnation'>
+// So is the listing revision (Spec 137 FR-021): a title approval moves nothing else.
+type ToolsStateFields = Pick<Server, 'quarantined' | 'connected' | 'enabled' | 'tool_count' | 'incarnation' | 'listing_revision'>
 function toolsStateKey(s: Partial<ToolsStateFields> | null | undefined): string {
   if (!s) return ''
-  return [s.quarantined, s.connected, s.enabled, s.tool_count, s.incarnation ?? ''].join('|')
+  return [s.quarantined, s.connected, s.enabled, s.tool_count, s.incarnation ?? '', s.listing_revision ?? ''].join('|')
 }
 // Key of the server state the displayed tool list was requested under. It only
 // advances when a response is committed, so a failed refetch leaves it behind
@@ -4681,6 +4690,14 @@ function handleScanSettledEvent(event: Event) {
   void refreshAfterScanSettled()
 }
 
+// A title that starts to wait for review changes nothing agents see, so it
+// moves no listing revision (Spec 137): the review event is the only signal.
+function handleReviewChangedEvent(event: Event) {
+  const payload = ((event as CustomEvent).detail as { payload?: { server?: string; servers?: string[]; skills?: boolean } } | null)?.payload
+  if (payload?.skills || (payload?.server && payload.server !== props.serverName) || (payload?.servers && !payload.servers.includes(props.serverName))) return
+  void refreshToolsSilently()
+}
+
 function handleServersChangedEvent(event: Event) {
   void refreshAfterServersChanged((event as CustomEvent).detail)
 }
@@ -4798,6 +4815,7 @@ onMounted(() => {
   // Spec 088 US5: live refresh listeners, scoped to this mounted view.
   window.addEventListener('mcpproxy:scan-settled', handleScanSettledEvent)
   window.addEventListener('mcpproxy:servers-changed', handleServersChangedEvent)
+  window.addEventListener('mcpproxy:review-changed', handleReviewChangedEvent)
   window.addEventListener('mcpproxy:skills-changed', handleSkillsChangedEvent)
   window.addEventListener('mcpproxy:instructions-changed', handleInstructionsChangedEvent)
 })
@@ -4809,6 +4827,7 @@ onUnmounted(() => {
   stopScanPolling()
   window.removeEventListener('mcpproxy:scan-settled', handleScanSettledEvent)
   window.removeEventListener('mcpproxy:servers-changed', handleServersChangedEvent)
+  window.removeEventListener('mcpproxy:review-changed', handleReviewChangedEvent)
   window.removeEventListener('mcpproxy:skills-changed', handleSkillsChangedEvent)
   window.removeEventListener('mcpproxy:instructions-changed', handleInstructionsChangedEvent)
 })

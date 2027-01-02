@@ -17,8 +17,24 @@ The page has these tabs: **Tools**, **Review**, **Skills** (only when
 [skills over MCP](../features/skills.md) is on and the server supports it),
 **Logs**, **Configuration**, and **Security**. The active tab is kept in
 `?tab=` (for example `?tab=skills`), so a reload or a shared link lands on the
-same tab. This page covers the Skills and Configuration tabs — for the others,
+same tab. This page covers the Tools, Skills and Configuration tabs — for the others,
 see the [Dashboard](dashboard.md) and [Activity Log](activity-log.md) pages.
+
+## Tools tab
+
+Each card is headed by the tool's approved title, with the raw tool name beside
+it; a tool without an approved title is headed by its raw name. The same names
+and badges appear on the **Tools** page. The list reloads by itself when the
+server's tools change, also when only a title was approved.
+
+- **Not callable yet: needs tasks.** The tool runs only as an MCP task, which
+  mcpproxy does not support yet. **Tasks optional** tools work as usual.
+- **Loads on demand.** The server set `defer_loading` on the tool.
+- **Title waiting for review.** Agents do not see the new title until it is
+  [approved](../features/security-quarantine.md#tool-titles). The tool works.
+- **Icons.** An icon embedded in the tool listing is shown. An icon on another
+  website is not requested until you press **Load icon from** *host*, because
+  the request tells that website your address. The choice lasts while the card is open.
 
 ## Skills tab
 

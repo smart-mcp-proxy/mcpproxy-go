@@ -316,6 +316,8 @@ export interface Server {
    */
   generation?: number
   incarnation?: number
+  /** Spec 137 FR-021: moves when the served tool listing changes; part of the tool views' reload key. */
+  listing_revision?: number
   /** Catalog provenance, used only to resolve an already-added catalog card. */
   source_registry_id?: string
   // Human-friendly display label from the source registry (MCP-1112). When
@@ -410,7 +412,20 @@ export interface DiagnosticFixResponse {
 }
 
 // Global Tools response types (Spec 050)
-export interface GlobalTool {
+/** Spec 137 FR-003: a validated tool icon (https or an embedded image). */
+export interface ToolIconData { src: string; mime_type?: string; sizes?: string[]; theme?: string }
+
+/** Spec 137: listing fields of a tool row. Titles are the emitted (approved) ones. */
+export interface ToolListingFields {
+  title?: string
+  title_pending?: boolean
+  icons?: ToolIconData[]
+  defer_loading?: boolean
+  /** forbidden | optional | required | unknown */
+  task_support?: string
+}
+
+export interface GlobalTool extends ToolListingFields {
   name: string
   server_name: string
   description: string
@@ -513,7 +528,7 @@ export interface MCPSession {
 }
 
 // Tool types
-export interface Tool {
+export interface Tool extends ToolListingFields {
   name: string
   description: string
   server: string
@@ -1830,6 +1845,8 @@ export interface ReviewQueueRow {
   /** Held skills (Spec 125). Administrator-only: absent for a scoped caller. */
   skills_pending?: number
   skills_changed?: number
+  /** Tools whose title waits for review (Spec 137). */
+  titles_pending?: number
   /** Spec 146: set by the Web UI (never sent by the core) when the server has an instructions_review attention item. */
   instructions_review?: boolean
   scan?: ReviewScan
@@ -1852,6 +1869,9 @@ export interface ReviewToolDiff {
   annotations?: string
 }
 
+export interface ReviewTitleInvalid { reason: string; preview: string }
+export interface ReviewTitleEvidence { reason: string; verdict?: string; signals?: string[] }
+
 export interface ReviewTool {
   name: string
   description: string
@@ -1870,6 +1890,19 @@ export interface ReviewTool {
   diff?: ReviewToolDiff | null
   /** Review fingerprint (Spec 117 PR-2): sent back in expected_hashes to bind an approval to this review. Absent on an older core. */
   current_hash?: string
+  /** Spec 137: emitted title, and the administrator-only review state of both titles. */
+  title?: string
+  title_pending?: boolean
+  title_approvable?: boolean
+  title_approvable_with_server?: boolean
+  approved_title?: string
+  pending_title?: string
+  title_invalid?: ReviewTitleInvalid
+  title_evidence?: ReviewTitleEvidence
+  approved_annotations_title?: string
+  pending_annotations_title?: string
+  annotations_title_invalid?: ReviewTitleInvalid
+  annotations_title_evidence?: ReviewTitleEvidence
 }
 
 export interface ServerReviewResponse {

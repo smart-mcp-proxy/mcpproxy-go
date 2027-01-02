@@ -735,11 +735,13 @@ class APIService {
   // approval to the reviewed definitions; the core answers 409 review_out_of_date ("out of date")
   // and approves nothing when one changed. The two bindings are independent and may be sent
   // together. Undefined sends an unbound (legacy) request.
-  async approveTools(serverName: string, tools?: string[], expectedIncarnation?: number, expectedHashes?: Record<string, string>): Promise<APIResponse<{ approved: number }>> {
+  async approveTools(serverName: string, tools?: string[], expectedIncarnation?: number, expectedHashes?: Record<string, string>, approveTitles?: string[]): Promise<APIResponse<{ approved: number }>> {
     const body: Record<string, unknown> = tools && tools.length > 0
       ? { tools }
       : { approve_all: true }
     if (expectedHashes) body.expected_hashes = expectedHashes
+    // Spec 137 FR-012: the tools whose waiting titles the reviewer saw and chose.
+    if (approveTitles?.length) body.approve_titles = approveTitles
     return this.request<{ approved: number }>(`/api/v1/servers/${encodeURIComponent(serverName)}/tools/approve`, {
       method: 'POST',
       body: JSON.stringify(withExpectedIncarnation(body, expectedIncarnation)),
@@ -1963,10 +1965,11 @@ class APIService {
   // Spec 146 FR-009: expectedInstructionsHash binds the server approval to the upstream instructions
   // text the reviewer saw; it is approved with the server, and a text that changed since answers 409
   // review_out_of_date. Undefined leaves the instructions as they are (pending).
-  async securityApprove(serverName: string, force = false, block: string[] = [], expectedIncarnation?: number, expectedHashes?: Record<string, string>, expectedInstructionsHash?: string): Promise<APIResponse<void>> {
+  async securityApprove(serverName: string, force = false, block: string[] = [], expectedIncarnation?: number, expectedHashes?: Record<string, string>, expectedInstructionsHash?: string, approveTitles?: string[]): Promise<APIResponse<void>> {
     const body: Record<string, unknown> = { force, block }
     if (expectedHashes) body.expected_hashes = expectedHashes
     if (expectedInstructionsHash) body.expected_instructions_hash = expectedInstructionsHash
+    if (approveTitles?.length) body.approve_titles = approveTitles
     return this.request<void>(`/api/v1/servers/${encodeURIComponent(serverName)}/security/approve`, {
       method: 'POST',
       body: JSON.stringify(withExpectedIncarnation(body, expectedIncarnation)),
