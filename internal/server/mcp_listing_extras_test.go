@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 )
 
@@ -288,4 +290,53 @@ func TestReadCache_TopLevelTitleIsCheckedAgain(t *testing.T) {
 	got = page()
 	assert.NotContains(t, got, "Top title", "withheld since")
 	assert.Contains(t, got, "Hint title")
+}
+
+// SC-003: a top-level title that is no longer approved leaves the wire of both
+// direct mounts without a rebuild.
+func TestListingExtras_WithdrawnTopTitleLeavesTheWire(t *testing.T) {
+	top := "Approved top"
+	p := newSkewFixture(t, nil).proxy
+	p.titleSource = func(string, string) (string, string) { return top, "" }
+	require.NoError(t, p.storage.SaveUpstreamServer(&config.ServerConfig{Name: "gh", Enabled: true}))
+	require.NoError(t, p.storage.SaveToolApproval(&storage.ToolApprovalRecord{ServerName: "gh", ToolName: "create", Status: storage.ToolApprovalStatusApproved}))
+	p.directDiscovery = func(context.Context) ([]*config.ToolMetadata, []string, error) {
+		return []*config.ToolMetadata{extrasTool(&config.ToolListingExtras{Title: "Approved top"})}, nil, nil
+	}
+	p.RefreshDirectModeTools()
+	single := newSingleServerSurfaceForTest(t, p, "gh")
+	list := func(srv *mcpserver.MCPServer) string {
+		raw, err := json.Marshal(srv.HandleMessage(withDirectRequestKindBox(adminCtx()), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)))
+		require.NoError(t, err)
+		return string(raw)
+	}
+	for mount, srv := range map[string]*mcpserver.MCPServer{"/mcp/all": p.directServer, "/mcp/s/gh": single.server} {
+		top = "Approved top"
+		assert.Contains(t, list(srv), `"title":"Approved top"`, mount)
+		top = ""
+		got := list(srv)
+		assert.Contains(t, got, "Create an issue", mount)
+		assert.NotContains(t, got, "Approved top", mount)
+	}
+}
+
+// FR-020: the REST fallback rows carry the extras, scanner input never does.
+func TestListingExtras_NotInScannerInput(t *testing.T) {
+	s := newAdmissionTestServer(t, newFakeSecurityScanner(), &config.ServerConfig{Name: "srv", Enabled: true})
+	s.runtime.Supervisor().StateView().UpdateServer("srv", func(st *stateview.ServerStatus) {
+		st.Connected = true
+		st.Tools = []stateview.ToolInfo{{Name: "rich", Listing: &config.ToolListingExtras{DeferLoading: true}}}
+	})
+	rows, err := s.serverToolMaps("srv", false)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.NotNil(t, rows[0]["listing"])
+	rows, err = s.serverToolMaps("srv", true)
+	require.NoError(t, err)
+	assert.NotContains(t, rows[0], "listing")
+
+	peers, err := (&configServerInfoProvider{server: s, cfg: s.runtime.Config()}).GetAllServerTools()
+	require.NoError(t, err)
+	require.Len(t, peers["srv"], 1)
+	assert.NotContains(t, peers["srv"][0], "listing")
 }

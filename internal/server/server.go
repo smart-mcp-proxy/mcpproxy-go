@@ -6476,6 +6476,9 @@ func (p *configServerInfoProvider) GetAllServerTools() (map[string][]map[string]
 		if err != nil || len(tools) == 0 {
 			continue
 		}
+		for _, tool := range tools {
+			delete(tool, "listing") // REST only; scans read the contract
+		}
 		all[sc.Name] = tools
 	}
 	return all, nil

@@ -1022,7 +1022,9 @@ with fields beyond `annotations`: a top-level `title`, `icons`, `_meta`,
 discovery, validates and caps them, and returns them on both tool listings.
 Every caller gets `title`, `icons`, `defer_loading`, `task_support` and the
 `title_pending` flag; `title` and `annotations.title` are the approved values.
-The other fields in the table are for administrators only. Each field is omitted when the upstream does not set it.
+The other fields in the table are for administrators only. Each field is
+omitted when the upstream does not set it. The rows of a server that is not
+connected can come from the search index, which does not hold these fields yet.
 
 | Field | Meaning |
 |-------|---------|

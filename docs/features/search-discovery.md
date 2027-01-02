@@ -153,7 +153,7 @@ Compact `retrieve_tools` results are unchanged: they carry none of these.
   changed one is left out and the tool stays callable. See
   [Tool titles are reviewed](security-quarantine.md#tool-titles). In
   `retrieve_tools` and `describe_tool`, `title` is the top-level title, or
-  `annotations.title` when the server sets no top-level one.
+  `annotations.title` when no approved top-level one exists.
 - **Icons are not reviewed and never fetched by MCPProxy.** It checks their
   form and passes the address on. A client that loads an `https` icon contacts
   that host itself, as it would when connected to the server directly.
