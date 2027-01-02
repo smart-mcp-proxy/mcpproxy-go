@@ -1390,8 +1390,10 @@ actor APIClient {
         // requests to the macOS tray for the surface_requests counter.
         let trayVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         request.setValue("tray/\(trayVersion)", forHTTPHeaderField: "X-MCPProxy-Client")
-        let actions = TrayActions.shared.take()
-        request.setValue(actions.header, forHTTPHeaderField: "X-MCPProxy-Tray-Actions")
+        let actions = TrayActions.isCounted(path: path) ? TrayActions.shared.take() : nil
+        if let actions {
+            request.setValue(actions.header, forHTTPHeaderField: "X-MCPProxy-Tray-Actions")
+        }
         // Issue #2140: mark requests made while a window is open, so window
         // use can be told apart from menu-only use.
         if WindowPresence.isOpen {
@@ -1412,7 +1414,7 @@ actor APIClient {
         do {
             (data, urlResponse) = try await session.data(for: request)
         } catch {
-            TrayActions.shared.restoreIfUnsent(actions, error: error)
+            if let actions { TrayActions.shared.restoreIfUnsent(actions, error: error) }
             throw error
         }
 

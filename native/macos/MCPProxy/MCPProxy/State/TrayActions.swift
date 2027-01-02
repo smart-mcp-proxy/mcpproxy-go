@@ -50,3 +50,10 @@ final class TrayActions: @unchecked Sendable {
         pending.settings = UInt16(clamping: Int(pending.settings) + Int(batch.settings))
     }
 }
+
+extension TrayActions {
+    /// The core reads the batch only inside its `/api/v1` router. A request
+    /// to any other path (the `/ready` probe before each refresh) would be
+    /// answered 200 with the batch unread, so it must not take one.
+    static func isCounted(path: String) -> Bool { path.hasPrefix("/api/v1/") }
+}

@@ -71,7 +71,8 @@ They are independent of request volume and window visibility.
 | `settings_window_opened` | Asking to show or focus Settings through the tray, app menu, keyboard shortcut or in-app navigation. |
 
 The app sends three unsigned counts in that order in `X-MCPProxy-Tray-Actions` on
-the next ordinary tray API request. No extra request is made. Counts stay in memory
+the next tray request under `/api/v1`. Readiness probes carry no counts, because
+the core reads them only on `/api/v1`. No extra request is made. Counts stay in memory
 and are restored after a refused connection or missing socket. Exiting before
 delivery or an ambiguous failure such as a timeout can lose counts. The header carries no window titles,
 timestamps or identifiers.

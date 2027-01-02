@@ -392,6 +392,32 @@ final class APIClientProfilesTests: XCTestCase {
         XCTAssertEqual(last?.headers["X-MCPProxy-Tray-Actions"], "0,0,0")
     }
 
+    /// The core reads the batch only on `/api/v1` requests. The readiness
+    /// probe runs before every periodic refresh, so a batch attached to
+    /// `/ready` would be acknowledged by a 200 and never counted.
+    func testTrayActionsSurviveAReadinessProbe() async throws {
+        let actions = TrayActions.shared
+        _ = actions.take()
+        actions.record(.menu)
+        actions.record(.main)
+        ConnectStubURLProtocol.responseBody = Data("{}".utf8)
+        _ = try await client.ready()
+        XCTAssertTrue(last?.url.hasSuffix("/ready") ?? false)
+        XCTAssertNil(last?.headers["X-MCPProxy-Tray-Actions"],
+                     "a request the core does not classify must not carry the batch")
+        ConnectStubURLProtocol.responseBody = ConnectStubURLProtocol.envelope(#"{"profiles":[]}"#)
+        _ = try await client.profilesV3()
+        XCTAssertEqual(last?.headers["X-MCPProxy-Tray-Actions"], "1,1,0")
+    }
+
+    func testTrayActionsCarriedOnlyByAPIPaths() {
+        XCTAssertTrue(TrayActions.isCounted(path: "/api/v1/servers"))
+        XCTAssertTrue(TrayActions.isCounted(path: "/api/v1/status?x=1"))
+        for path in ["/ready", "/readyz", "/healthz", "/events", "/api/v10/x", "/mcp", ""] {
+            XCTAssertFalse(TrayActions.isCounted(path: path), path)
+        }
+    }
+
     func testWindowHeaderIsSentOnlyWhileAWindowIsOpen() async throws {
         ConnectStubURLProtocol.responseBody = ConnectStubURLProtocol.envelope(#"{"profiles":[]}"#)
         defer { WindowPresence.set(false) }
