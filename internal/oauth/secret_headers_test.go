@@ -166,6 +166,16 @@ func TestSecretHeaders_CutScanBoundIgnoresTheValueLength(t *testing.T) {
 	assert.True(t, strings.HasSuffix(out, "[REDACTED]"))
 }
 
+func BenchmarkSecretHeaders_CutScanOverlappingValues(b *testing.B) {
+	// Every step back splits another AAAA; the long value never matches. The
+	// scan must not search the long value's whole reach again at each step.
+	s := NewSecretHeaders(map[string][]string{"X-A": {"AAAA", "AAB" + strings.Repeat("Z", 32765)}})
+	body := strings.Repeat("A", secretHeaderCutAt)
+	for b.Loop() {
+		s.Scrub(body)
+	}
+}
+
 func TestSecretHeaders_CutScanIsBounded(t *testing.T) {
 	// An upstream controls the body. One made only of a value's first bytes
 	// must not be consumed whole.

@@ -197,23 +197,26 @@ func (s *SecretHeaders) cutEnd(text string) int {
 		}
 		end -= cut
 	}
+	if end == len(text) {
+		return end
+	}
 	// A removed prefix may start inside a whole value. The replacer would no
 	// longer find that value, so remove the rest of it too, and then the rest of
-	// a value this splits in turn.
-	for {
-		start := end
+	// a value this splits in turn. Going back one byte at a time looks at each
+	// position once, however many values overlap.
+	longest := 0
+	for _, form := range s.forms {
+		longest = max(longest, len(form))
+	}
+	for i := end - 1; i >= 0 && i+longest > end; i-- {
 		for _, form := range s.forms {
-			from := max(0, end-len(form)+1)
-			to := min(len(text), end+len(form)-1)
-			if i := strings.Index(text[from:to], form); i >= 0 {
-				start = min(start, from+i)
+			if i+len(form) > end && strings.HasPrefix(text[i:], form) {
+				end = i
+				break
 			}
 		}
-		if start == end || end == len(text) {
-			return end
-		}
-		end = start
 	}
+	return end
 }
 
 // Scrub removes the secret values from text, as sent and in their JSON- and
