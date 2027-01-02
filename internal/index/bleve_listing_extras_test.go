@@ -3,6 +3,7 @@ package index
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/blevesearch/bleve/v2"
@@ -157,6 +158,40 @@ func TestListingExtras_MappingIsStoredOnly(t *testing.T) {
 	require.NoError(t, err)
 	defer idx.Close()
 	id, doc := toolDocument(listingTool())
+	// The stored text itself holds no title, not only what is read back.
+	for _, text := range []string{"Title ", "Preview ", `"title`, `"annotations_title`} {
+		assert.NotContains(t, doc.ListingJSON, text)
+	}
 	require.NoError(t, idx.Index(id, doc))
 	assert.Zero(t, fieldlessMatchTotal(t, idx, listingOnlyToken))
+}
+
+// An index of the version before the extras is rebuilt on open and keeps its
+// documents; the next write then stores the extras.
+func TestListingExtras_PreviousMappingIsMigrated(t *testing.T) {
+	indexPath := filepath.Join(t.TempDir(), "index.bleve")
+	previous := currentIndexMapping()
+	delete(previous.DefaultMapping.Properties, "listing_json")
+	delete(previous.DefaultMapping.Properties, "listing_digest")
+	old, err := bleve.New(indexPath, previous)
+	require.NoError(t, err)
+	require.NoError(t, old.SetInternal(indexSchemaVersionKey, []byte(indexSchemaVersion)))
+	plain := listingTool()
+	plain.Listing = nil
+	id, doc := toolDocument(plain)
+	require.NoError(t, old.Index(id, doc))
+	require.NoError(t, old.Close())
+
+	bi, err := newBleveIndexAt(indexPath, zap.NewNop())
+	require.NoError(t, err)
+	defer bi.Close()
+	tools, err := bi.GetToolsByServer("github")
+	require.NoError(t, err)
+	require.Len(t, tools, 1)
+	assert.Empty(t, tools[0].ListingDigest)
+	require.NoError(t, bi.IndexTool(listingTool()))
+	tools, err = bi.GetToolsByServer("github")
+	require.NoError(t, err)
+	require.NoError(t, bi.LoadListings(tools))
+	assert.Equal(t, storedListing(), tools[0].Listing)
 }
