@@ -1283,7 +1283,9 @@ func (c *Client) refreshTokenWithStoredCredentials(ctx context.Context, tokenEnd
 		data.Set("client_secret", record.ClientSecret)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(data.Encode()))
+	sendCtx := oauth.WithTokenSend(ctx, oauth.SendRefresh, tokenEndpoint, record.ClientID, record.ClientSecret,
+		oauth.SentCredential{Name: "refresh_token", Value: record.RefreshToken})
+	req, err := http.NewRequestWithContext(sendCtx, http.MethodPost, tokenEndpoint, strings.NewReader(data.Encode()))
 	if err != nil {
 		// Nothing was sent (a malformed token endpoint, for example).
 		return nil, oauth.MarkRefreshNotSent(fmt.Errorf("failed to create refresh request: %w", err))
@@ -1295,7 +1297,7 @@ func (c *Client) refreshTokenWithStoredCredentials(ctx context.Context, tokenEnd
 	// The instance's gated transport (FR-024): a retired instance sends no
 	// refresh token and no client secret.
 	httpClient := &http.Client{
-		Transport:     c.Gate().HTTPTransport(),
+		Transport:     oauth.GuardedTransport(c.Gate().HTTPTransport()),
 		Timeout:       30 * time.Second,
 		CheckRedirect: oauth.CredentialCheckRedirect,
 	}
@@ -1312,7 +1314,7 @@ func (c *Client) refreshTokenWithStoredCredentials(ctx context.Context, tokenEnd
 		oauth.LogTokenRequest(ctx, c.oauthLogger(), "refresh_token", status, logErr, time.Since(sentAt))
 	}()
 	if err != nil {
-		return nil, fmt.Errorf("failed to send refresh request: %w", err)
+		return nil, markIfRefused(fmt.Errorf("failed to send refresh request: %w", err))
 	}
 	defer resp.Body.Close()
 

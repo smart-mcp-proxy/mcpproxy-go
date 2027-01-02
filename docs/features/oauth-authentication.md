@@ -49,7 +49,7 @@ OAuth authentication is used when connecting to MCP servers that require authori
 | `redirect_uri` | string | Pins the loopback callback URL. Must be `http`, a loopback host and an explicit port (e.g. `http://127.0.0.1:54108/oauth/callback`), without a user name or password; the path can be anything the provider requires — a pin with no path at all binds `/`, not `/oauth/callback` (that remains the default only when `redirect_uri` is omitted entirely). Register the identical URL with the provider. Omit it to let mcpproxy allocate a port and persist it. See [Pinning the callback port](../configuration/upstream-servers.md#pinning-the-callback-port-with-redirect_uri). |
 | `scopes` | array | Requested OAuth scopes |
 | `pkce_enabled` | boolean | PKCE is always enabled for security; this flag is currently ignored |
-| `extra_params` | object | Additional authorization parameters (e.g., RFC 8707 resource) |
+| `extra_params` | object | Additional OAuth parameters (e.g., RFC 8707 resource). Credentials among them go only to the token endpoint, not into the browser URL. See [OAuth extra parameters](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/main/docs/oauth-extra-params.md) |
 | `skip_issuer_validation` | boolean | Default `false`. Accepts a sign-in response whose RFC 9207 `iss` is wrong or missing, and authorization server metadata that names another issuer, for a provider known to misreport it; such sign-ins are not protected against mix-up. See [Which authorization server answered](#which-authorization-server-answered-rfc-9207-iss) |
 
 **Note:** OAuth authorization and token endpoints are discovered by default from the server's OAuth metadata (RFC 8414 `.well-known/oauth-authorization-server`). They can be overridden explicitly with `authorization_endpoint` and `token_endpoint` (and `registration_endpoint`); if metadata discovery fails and both authorization and token overrides are set, MCPProxy builds the metadata from them.
@@ -319,6 +319,18 @@ case. A static `oauth.client_id`, a client registered during the same sign-in,
 and a `client_id` set through `oauth.extra_params` are never checked or
 cleared. If the check itself fails (network error, timeout, 5xx, a redirect, a
 login page or an unrecognised error), sign-in continues as before.
+
+### What MCPProxy checks before it sends credentials
+
+Just before a token or client registration request leaves, MCPProxy checks that
+it goes to exactly the endpoint this sign-in uses and carries only this client's
+credentials. The browser URL must be at this sign-in's authorization endpoint,
+with its `client_id` and no secret. Otherwise nothing is sent, and the error
+says `not sent` or `the authorization URL was not used`, with the reason.
+
+A provider whose published token or authorization endpoint has a credential or
+`client_id` in its own query string is refused. Set `oauth.token_endpoint` or
+`oauth.authorization_endpoint` to the address without it.
 
 ### Token Refresh
 

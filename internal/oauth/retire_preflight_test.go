@@ -153,10 +153,25 @@ func TestRetireOAuthConfig_TokenRequestsRefused(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, oc.HTTPClient)
 
-	gate.Retire()
+	post := func(ctx context.Context) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, up.srv.URL+"/token",
+			strings.NewReader("grant_type=refresh_token&refresh_token=rt&client_secret=static-secret"))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return oc.HTTPClient.Do(req)
+	}
 	hitsBefore := up.hits.Load()
-	resp, err := oc.HTTPClient.Post(up.srv.URL+"/token", "application/x-www-form-urlencoded",
-		strings.NewReader("grant_type=refresh_token&refresh_token=rt&client_secret=static-secret"))
+	// Spec 135 plan D0: the config's client sends no unmarked POST at all.
+	resp, err := post(context.Background())
+	if resp != nil {
+		resp.Body.Close()
+	}
+	var refused *SendRefusedError
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, hitsBefore, up.hits.Load())
+
+	gate.Retire()
+	resp, err = post(WithTokenSend(context.Background(), SendRefresh, up.srv.URL+"/token", "static-client", "static-secret", SentCredential{"refresh_token", "rt"}))
 	if resp != nil {
 		resp.Body.Close()
 	}
@@ -274,7 +289,7 @@ func TestRetireOAuthConfig_CodeExchangeParkedRefused(t *testing.T) {
 	h.SetBaseURL(up.srv.URL)
 	// Metadata is discovered on the open gate; the exchange then needs only
 	// the token POST, on a fresh connection.
-	_, err = h.GetServerMetadata(context.Background())
+	md, err := h.GetServerMetadata(context.Background())
 	require.NoError(t, err)
 	gate.HTTPTransport().CloseIdleConnections()
 	hitsBefore := up.hits.Load()
@@ -290,7 +305,9 @@ func TestRetireOAuthConfig_CodeExchangeParkedRefused(t *testing.T) {
 	}})
 	h.SetExpectedState("st-1")
 	done := make(chan error, 1)
-	go func() { done <- h.ProcessAuthorizationResponse(context.Background(), "code-1", "st-1", "verifier-1") }()
+	go func() {
+		done <- h.ProcessAuthorizationResponse(WithTokenSend(context.Background(), SendExchange, md.TokenEndpoint, "static-client", "static-secret", SentCredential{"code", "code-1"}, SentCredential{"code_verifier", "verifier-1"}), "code-1", "st-1", "verifier-1")
+	}()
 	select {
 	case <-parked:
 	case <-time.After(5 * time.Second):

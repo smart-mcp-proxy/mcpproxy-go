@@ -253,7 +253,8 @@ func exchangeForTest(ctx context.Context, t *testing.T, c *Client, h *uptranspor
 	meta, err := h.GetServerMetadata(ctx)
 	require.NoError(t, err)
 	exp := oauth.IssuerExpectation{Expected: oauth.ExpectedIssuerFromMetadata(oauth.IssuerSourceDiscovered,
-		meta.Issuer, meta.AuthorizationResponseIssParameterSupported, "", meta.AuthorizationEndpoint, meta.TokenEndpoint)}
+		meta.Issuer, meta.AuthorizationResponseIssParameterSupported, "", meta.AuthorizationEndpoint, meta.TokenEndpoint),
+		AuthorizationEndpoint: meta.AuthorizationEndpoint, TokenEndpoint: meta.TokenEndpoint}
 	return c.exchangeAuthorizationCode(ctx, h, cb, url.Values{"code": {code}, "state": {state}}, exp, verifier)
 }
 

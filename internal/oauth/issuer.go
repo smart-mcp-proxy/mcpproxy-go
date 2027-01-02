@@ -48,6 +48,10 @@ type ExpectedIssuer struct {
 type IssuerExpectation struct {
 	Expected ExpectedIssuer
 	Skip     bool
+	// The endpoints of the metadata the authorization URL was built from. The
+	// URL and the code exchange are held to them (plan D0).
+	AuthorizationEndpoint string
+	TokenEndpoint         string
 }
 
 // Armed reports whether the expectation was recorded (a zero value was not).
