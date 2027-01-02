@@ -73,16 +73,18 @@ func renameServerTx(tx *bbolt.Tx, k *tokenseal.Key, oldName, newName string, sc 
 		}
 		note(bucket, n)
 	}
-	n, err := moveKeysTx(tx, ToolHashBucket, func(key, _ []byte) ([]byte, bool) {
-		rest, ok := bytes.CutPrefix(key, oldPrefix)
-		return append([]byte(newName+":"), rest...), ok
-	}, nil)
-	if err != nil {
-		return PurgeReport{}, fmt.Errorf("%s: %w", ToolHashBucket, err)
+	for _, bucket := range []string{ToolHashBucket, OAuthStaticClientBindingsBucket} {
+		n, err := moveKeysTx(tx, bucket, func(key, _ []byte) ([]byte, bool) {
+			rest, ok := bytes.CutPrefix(key, oldPrefix)
+			return append([]byte(newName+":"), rest...), ok
+		}, nil)
+		if err != nil {
+			return PurgeReport{}, fmt.Errorf("%s: %w", bucket, err)
+		}
+		note(bucket, n)
 	}
-	note(ToolHashBucket, n)
 
-	n, err = moveKeysTx(tx, SkillApprovalBucket, func(key, v []byte) ([]byte, bool) {
+	n, err := moveKeysTx(tx, SkillApprovalBucket, func(key, v []byte) ([]byte, bool) {
 		if !skillRecordBelongsTo(key, v, oldName) {
 			return nil, false
 		}

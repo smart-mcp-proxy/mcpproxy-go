@@ -47,9 +47,14 @@ until the new one completes.
 
 ### If you configured client credentials
 
-`oauth.client_secret`, or a secret in `oauth.extra_params`, belongs to the old
-server too. Get credentials from the new one and update the configuration, then
-sign in.
+`oauth.client_secret`, or a secret in `oauth.extra_params`, belongs to the
+server it was first used with. Signing in again does not send it to another one,
+and logging out does not change that. Get credentials from the new server and
+update the configuration, then sign in.
+
+If you changed the address yourself and the same secret is right for the new
+server, remove the server from mcpproxy and add it again. That also resets its
+tool approvals.
 
 ### If the old server comes back
 

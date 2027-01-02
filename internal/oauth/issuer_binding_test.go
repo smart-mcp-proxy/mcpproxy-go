@@ -201,7 +201,7 @@ func TestEnsureBound_OtherServerRefused(t *testing.T) {
 	got, _ := f.load(t).IssuerBinding()
 	assert.Equal(t, bindA, got, "the stored binding is kept")
 
-	err = f.ensure(rec, IssuerCheck{Current: bindB, ConfiguredSecret: true})
+	err = f.ensure(rec, IssuerCheck{Current: bindB, Secrets: storage.OAuthStaticSecrets{Values: []string{"s"}}})
 	require.ErrorAs(t, err, &changed)
 	assert.NotContains(t, err.Error(), "Sign in again")
 	assert.Contains(t, err.Error(), "client credentials")

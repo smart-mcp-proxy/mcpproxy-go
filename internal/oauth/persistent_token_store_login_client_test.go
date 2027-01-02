@@ -92,7 +92,7 @@ func TestPersistentTokenStore_LoginDropsTheOldIssuerBinding(t *testing.T) {
 	login := WithLoginClient(context.Background(), LoginClient{ClientID: "c"})
 	rec := save(login, "rt-1")
 	want := storage.OAuthIssuerBinding{Issuer: "https://as.example", Target: "https://as.example", Source: string(IssuerSourceDiscovered)}
-	if ok, err := db.BindOAuthIssuer(key, name, commitview.CredentialBinding{}, rec.Revision, want); err != nil || !ok {
+	if ok, err := db.BindOAuthIssuer(key, name, commitview.CredentialBinding{}, rec.Revision, want, storage.OAuthStaticSecrets{}); err != nil || !ok {
 		t.Fatalf("bind: %v %v", ok, err)
 	}
 	if err := db.UpdateOAuthToken(key, func(rec *storage.OAuthTokenRecord) error { rec.MixUpProtected = true; return nil }); err != nil {

@@ -80,7 +80,7 @@ func TestBindOAuthIssuer_BindsALegacyRow(t *testing.T) {
 			db := newSealTestDB(t, k)
 			before := seedLegacyOAuthRow(t, db)
 
-			bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, before.Revision, issuerA)
+			bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, before.Revision, issuerA, OAuthStaticSecrets{})
 			require.NoError(t, err)
 			require.True(t, bound)
 
@@ -107,7 +107,7 @@ func TestBindOAuthIssuer_BindsALegacyRow(t *testing.T) {
 func TestBindOAuthIssuer_RowWithoutRevision(t *testing.T) {
 	db := newSealTestDB(t, nil)
 	putRawOAuthValue(t, db.db, sealKey, []byte(`{"server_name":"`+sealKey+`","access_token":"at","mix_up_protected":true}`))
-	bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, 0, issuerA)
+	bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, 0, issuerA, OAuthStaticSecrets{})
 	require.NoError(t, err)
 	require.True(t, bound)
 	rec, err := db.GetOAuthToken(sealKey)
@@ -123,7 +123,7 @@ func TestBindOAuthIssuer_RevisionRace(t *testing.T) {
 	refuses := func(t *testing.T, db *BoltDB, rev uint64, b OAuthIssuerBinding) {
 		t.Helper()
 		before := rawOAuthValue(t, db.db, sealKey)
-		bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, rev, b)
+		bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, rev, b, OAuthStaticSecrets{})
 		require.NoError(t, err)
 		assert.False(t, bound)
 		assert.Equal(t, before, rawOAuthValue(t, db.db, sealKey), "nothing is written")
@@ -144,7 +144,7 @@ func TestBindOAuthIssuer_RevisionRace(t *testing.T) {
 	t.Run("bound meanwhile", func(t *testing.T) {
 		db := newSealTestDB(t, nil)
 		rev := seedLegacyOAuthRow(t, db).Revision
-		bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, rev, issuerA)
+		bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, rev, issuerA, OAuthStaticSecrets{})
 		require.NoError(t, err)
 		require.True(t, bound)
 		refuses(t, db, rev, issuerB)
@@ -159,7 +159,7 @@ func TestBindOAuthIssuer_RevisionRace(t *testing.T) {
 		rec, err := db.GetOAuthToken(sealKey)
 		require.NoError(t, err)
 		before := rawOAuthValue(t, db.db, sealKey)
-		bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, rec.Revision, issuerB)
+		bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, rec.Revision, issuerB, OAuthStaticSecrets{})
 		assert.ErrorIs(t, err, ErrOAuthIssuerBindingPartial)
 		assert.False(t, bound)
 		assert.Equal(t, before, rawOAuthValue(t, db.db, sealKey))
@@ -179,11 +179,11 @@ func TestBindOAuthIssuer_NeedsTheCredentialBinding(t *testing.T) {
 		"other incarnation": {Incarnation: 6, OAuthEpoch: 1},
 		"other epoch":       {Incarnation: 7, OAuthEpoch: 2},
 	} {
-		bound, err := m.db.BindOAuthIssuer(bindKey, "acme", stale, rec.Revision, issuerA)
+		bound, err := m.db.BindOAuthIssuer(bindKey, "acme", stale, rec.Revision, issuerA, OAuthStaticSecrets{})
 		require.NoError(t, err, name)
 		assert.False(t, bound, name)
 	}
-	bound, err := m.db.BindOAuthIssuer(bindKey, "acme", cur, rec.Revision, issuerA)
+	bound, err := m.db.BindOAuthIssuer(bindKey, "acme", cur, rec.Revision, issuerA, OAuthStaticSecrets{})
 	require.NoError(t, err)
 	assert.True(t, bound)
 }
@@ -193,7 +193,7 @@ func TestBindOAuthIssuer_Refusals(t *testing.T) {
 		db := newSealTestDB(t, nil)
 		rev := seedLegacyOAuthRow(t, db).Revision
 		for _, b := range []OAuthIssuerBinding{{}, {Issuer: "i", Target: "t"}, {Issuer: "i", Source: "s"}, {Target: "t", Source: "s"}} {
-			bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, rev, b)
+			bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, rev, b, OAuthStaticSecrets{})
 			assert.ErrorIs(t, err, ErrOAuthIssuerBindingPartial)
 			assert.False(t, bound)
 		}
@@ -205,7 +205,7 @@ func TestBindOAuthIssuer_Refusals(t *testing.T) {
 		require.NoError(t, db.Close())
 		db = openSealTestDB(t, dir, sealTestKey(t, 2))
 		before := rawOAuthValue(t, db.db, sealKey)
-		bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, rev, issuerA)
+		bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, rev, issuerA, OAuthStaticSecrets{})
 		assert.ErrorIs(t, err, ErrOAuthTokenUndecryptableSentinel)
 		assert.False(t, bound)
 		assert.Equal(t, before, rawOAuthValue(t, db.db, sealKey))
@@ -219,7 +219,7 @@ func TestBindOAuthIssuer_Refusals(t *testing.T) {
 		rec.AccessToken += strings.Repeat("x", tokenseal.MaxPlaintextLen-len(size)-80)
 		require.NoError(t, db.SaveOAuthToken(rec))
 		before := rawOAuthValue(t, db.db, sealKey)
-		bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, rec.Revision, issuerA)
+		bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, rec.Revision, issuerA, OAuthStaticSecrets{})
 		assert.True(t, errors.Is(err, tokenseal.ErrPlaintextTooLarge), "got %v", err)
 		assert.False(t, bound)
 		assert.Equal(t, before, rawOAuthValue(t, db.db, sealKey))

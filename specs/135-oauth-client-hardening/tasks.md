@@ -125,6 +125,30 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 > a change is noticed at the next connect), and the binding precondition in the
 > refresh save. A configured secret is still sent at a sign-in to the new server
 > until T028.
+>
+> PR-2i ships the provenance part of T028 (FR-012): bucket
+> `oauth_static_client_bindings` (`internal/storage/oauth_static_secret.go`),
+> `oauth.EnsureSecretsBound`, checked before the browser opens, before the code
+> exchange and before a refresh that carries the secret. Decisions: (1) the key
+> is the server name plus the fingerprint; the incarnation is not in it, because
+> writes need the current credential binding, a delete or replacement purges the
+> entries in its own transaction, and a rename moves them; (2) an entry whose
+> secret is no longer configured is removed when the next secret is recorded,
+> not at the config commit, which does not know the resolved values; until then
+> the old value stays refused, which is the safe side; (3) the value is not
+> sealed: it names a server and holds no credential; (4) a row bound by PR-2g or
+> PR-2h before the bucket existed supplies the binding while nothing is recorded
+> for the server, and its first use records it. Known gap, accepted: a logout
+> or OAuth edit between the upgrade and the first use loses it, as it does for
+> a row that was never bound; (5) the way out when the same secret is right for the new
+> server is to remove and re-add the server; (6) an entry also keeps the origin
+> of the token endpoint, compared when `oauth.token_endpoint` is configured,
+> because the issuer does not say where the secret goes then; (7) a configured
+> metadata address is compared exactly, without D3's trailing slash. Still open in T028: refusing two
+> spellings of one credential in `oauth.extra_params`, and full redaction of
+> them in the debug logs. Token revocation at logout (`internal/oauth/revoke.go`)
+> does not check any issuer binding yet. Without a database nothing is checked
+> (the in-memory store follows).
 
 ## Phase 4: Enforcement core (PR-2, plan D0)
 

@@ -98,6 +98,13 @@ func (c *Client) oauthPendingMessage() string {
 	if refused := c.signInRefused.Load(); refused != nil {
 		return (*refused).Error() + " (" + base + ")"
 	}
+	if source := c.issuerSource.Load(); source != nil {
+		// Without a stored sign-in nothing was checked yet, but the sign-in
+		// this prompt asks for would be refused.
+		if refused := oauth.SignInRefused(c.secretsRefused(oauth.ConfigSnapshot(source.config))); refused != nil {
+			return refused.Error() + " (" + base + ")"
+		}
+	}
 	if c.oauthRequiredByConfig() {
 		return base + " (the server's oauth block declares OAuth, so the anonymous probe was skipped; remove the block if this server needs no sign-in)"
 	}
@@ -1784,6 +1791,13 @@ func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.O
 		}
 		ctx = oauth.WithLoginClient(ctx, login)
 	}
+	check := c.issuerCheck()
+	check.Current = exp.Binding
+	check.Secrets.TokenOrigin = oauth.EndpointOrigin(exp.TokenEndpoint)
+	if err := c.ensureSecretsBound(check, true); err != nil {
+		c.noteSignInRefused(err)
+		return false, err
+	}
 	ctx = oauth.WithLoginIssuer(ctx, exp.Binding, decision.Protected)
 	ctx = c.markSend(ctx, h, oauth.SendExchange, exp.TokenEndpoint,
 		oauth.SentCredential{Name: "code", Value: code}, oauth.SentCredential{Name: "code_verifier", Value: codeVerifier})
@@ -1829,6 +1843,12 @@ func (c *Client) armIssuerCheck(ctx context.Context, h *uptransport.OAuthHandler
 	if snap := oauth.ConfigSnapshot(oauthConfig); snap != nil {
 		source, waived = snap.Expected.Source, snap.Expected.MetadataWaived
 		binding = snap.Binding()
+	}
+	// Signing in would take the configured secret to another server than it was
+	// given for (FR-012). Said before the browser opens.
+	if err := c.secretsRefused(oauth.ConfigSnapshot(oauthConfig)); err != nil {
+		c.noteSignInRefused(err)
+		return oauth.IssuerExpectation{}, nil, err
 	}
 	// The stored registration was loaded while the metadata was unavailable,
 	// and belongs to another server. The next sign-in leaves it out.

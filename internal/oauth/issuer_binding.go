@@ -10,6 +10,7 @@ import (
 	"github.com/mark3labs/mcp-go/client"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/diagnostics"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/tokenseal"
@@ -62,9 +63,13 @@ func BindingEqual(a, b storage.OAuthIssuerBinding) bool { return BindingMatches(
 // oauth.skip_issuer_validation is on.
 func BindingMatches(stored, cur storage.OAuthIssuerBinding, skip bool) bool {
 	same := func(x, y string) bool { return strings.TrimSuffix(x, "/") == strings.TrimSuffix(y, "/") }
+	sameTarget := same
+	if configured := string(IssuerSourceConfigured); stored.Source == configured || cur.Source == configured {
+		sameTarget = func(x, y string) bool { return x == y } // an address the operator typed
+	}
 	fallback := string(IssuerSourceFallback)
 	return (stored.Source == fallback) == (cur.Source == fallback) &&
-		same(stored.Target, cur.Target) &&
+		sameTarget(stored.Target, cur.Target) &&
 		(skip || same(stored.Issuer, cur.Issuer))
 }
 
@@ -117,7 +122,7 @@ func (e *IssuerChangedError) Error() string {
 	}
 	msg := fmt.Sprintf("%s (%s). ", diagnostics.OAuthIssuerChangedText, where)
 	if e.ConfiguredSecret {
-		return msg + "The configured client credentials belong to the old one. Update them for the new server, or revert the upstream."
+		return msg + "The configured client credentials belong to the old one. Update them for the new server, or revert the upstream. If they are right for the new one, remove the server and add it again."
 	}
 	return msg + "Sign in again to use it."
 }
@@ -135,10 +140,16 @@ func asIssuerChanged(err error) *IssuerChangedError {
 
 // IssuerCheck is what a stored row is checked against before use.
 type IssuerCheck struct {
-	Current          storage.OAuthIssuerBinding
-	Provisional      bool // see Snapshot.Provisional
-	Skip             bool // oauth.skip_issuer_validation
-	ConfiguredSecret bool // see IssuerChangedError
+	Current     storage.OAuthIssuerBinding
+	Provisional bool // see Snapshot.Provisional
+	Skip        bool // oauth.skip_issuer_validation
+	// Secrets are the configured client credentials (ConfiguredClientSecrets).
+	// A refusal then asks for other ones, and the first use of an unbound row
+	// records them too.
+	Secrets storage.OAuthStaticSecrets
+	// TokenEndpointConfigured: oauth.token_endpoint is set, so where the
+	// secrets go does not follow from the issuer.
+	TokenEndpointConfigured bool
 }
 
 // EnsureBound decides whether the credentials in rec may be sent to
@@ -164,12 +175,12 @@ func EnsureBound(db *storage.BoltDB, serverKey, server string, cb commitview.Cre
 			case BindingMatches(stored, c.Current, c.Skip):
 				return nil
 			case c.Provisional:
-				return MarkRefreshNotSent(fmt.Errorf("the OAuth metadata of %s is not fully available, so its authorization server could not be confirmed", server))
+				return MarkRefreshNotSent(unconfirmedError(server))
 			default:
-				return MarkRefreshNotSent(newIssuerChangedError(stored, c.Current, c.ConfiguredSecret))
+				return MarkRefreshNotSent(newIssuerChangedError(stored, c.Current, len(c.Secrets.Values) > 0))
 			}
 		}
-		_, err = db.BindOAuthIssuer(serverKey, server, cb, rec.Revision, c.Current)
+		_, err = db.BindOAuthIssuer(serverKey, server, cb, rec.Revision, c.Current, c.Secrets)
 		switch {
 		case errors.Is(err, tokenseal.ErrPlaintextTooLarge):
 			return unusableSignIn("it is too large to be stored with its authorization server")
@@ -188,6 +199,78 @@ func EnsureBound(db *storage.BoltDB, serverKey, server string, cb commitview.Cre
 		*rec = *now
 	}
 	return MarkRefreshNotSent(fmt.Errorf("the stored sign-in of %s keeps changing", server))
+}
+
+// EnsureSecretsBound decides whether the configured client secrets in c may be
+// sent to c.Current (FR-012). They belong to the server they were first used
+// with, whatever happened to the sign-in since, and a new sign-in does not
+// change that. record is for the caller that is about to send them: a secret
+// with no server yet is then bound to c.Current, before this returns. Every
+// error means that nothing was sent.
+func EnsureSecretsBound(db *storage.BoltDB, serverKey, server string, cb commitview.CredentialBinding, c IssuerCheck, record bool) error {
+	if len(c.Secrets.Values) == 0 {
+		return nil
+	}
+	if c.Current.Issuer == "" || c.Current.Target == "" || c.Current.Source == "" {
+		return MarkRefreshNotSent(fmt.Errorf("the authorization server of %s is not known", server))
+	}
+	check := func(bound []storage.OAuthSecretIssuer, err error) error {
+		if err != nil {
+			return MarkRefreshNotSent(storedRowError(server, err))
+		}
+		for _, b := range bound {
+			switch {
+			case b.IsZero():
+			case !BindingMatches(b.OAuthIssuerBinding, c.Current, c.Skip):
+				if c.Provisional {
+					return MarkRefreshNotSent(unconfirmedError(server))
+				}
+				return MarkRefreshNotSent(newIssuerChangedError(b.OAuthIssuerBinding, c.Current, true))
+			case c.TokenEndpointConfigured && b.TokenOrigin != c.Secrets.TokenOrigin:
+				return MarkRefreshNotSent(newIssuerChangedError(
+					storage.OAuthIssuerBinding{Issuer: b.TokenOrigin}, storage.OAuthIssuerBinding{Issuer: c.Secrets.TokenOrigin}, true))
+			}
+		}
+		return nil
+	}
+	bound, recorded, err := db.OAuthStaticSecretIssuers(serverKey, server, cb, c.Secrets)
+	if err = check(bound, err); err != nil || recorded || !record {
+		return err
+	}
+	return check(db.BindOAuthStaticSecrets(serverKey, server, cb, c.Secrets, c.Current))
+}
+
+// EndpointOrigin is the scheme and host of an endpoint URL, "" when it has none.
+func EndpointOrigin(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
+}
+
+func unconfirmedError(server string) error {
+	return fmt.Errorf("the OAuth metadata of %s is not fully available, so its authorization server could not be confirmed", server)
+}
+
+// ConfiguredClientSecrets lists the configured credentials that a token request
+// of this server carries: oauth.client_secret when the configured client is in
+// use, and the credentials in oauth.extra_params, one of which may replace it.
+func ConfiguredClientSecrets(o *config.OAuthConfig) []string {
+	if o == nil {
+		return nil
+	}
+	var out []string
+	_, replaced := o.ExtraParams["client_secret"] // set in the form by name
+	if o.ClientID != "" && o.ClientSecret != "" && !replaced {
+		out = append(out, o.ClientSecret)
+	}
+	for k, v := range o.ExtraParams {
+		if v != "" && ClassifyParam(k) == ParamCredential {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // SignInRefused returns what is wrong with the stored sign-in when err, from
