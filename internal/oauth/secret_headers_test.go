@@ -110,6 +110,18 @@ func TestSecretHeaders_ScrubsAValueSplitByALongerCutOne(t *testing.T) {
 	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"QQQQQ"+"AAAAAAA"))
 }
 
+func TestSecretHeaders_ScrubsAdjacentPrefixesAtTheBodyLimit(t *testing.T) {
+	// Review of #2513: prefixes of the same secrets sit next to each other
+	// at the cut. One prefix per pass, stopped after len(forms)+1 passes,
+	// left the leading "12345".
+	s := NewSecretHeaders(map[string][]string{"X-A": {"ABCDEFGX"}, "X-B": {"12345ABCD"}})
+	filler := strings.Repeat("x", secretHeaderCutAt)
+	got := s.Scrub(filler + "12345ABCDEFGABCDEABCD")
+	assert.Equal(t, filler+"[REDACTED]", got)
+	assert.NotContains(t, got, "12345")
+	assert.NotContains(t, got, "ABCD")
+}
+
 func TestSecretHeaders_CutScanIsBounded(t *testing.T) {
 	// An upstream controls the body. One made only of a value's first bytes
 	// must not be consumed whole.
