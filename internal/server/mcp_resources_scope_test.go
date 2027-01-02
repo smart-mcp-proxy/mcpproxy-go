@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -219,8 +220,7 @@ func TestResources_PinnedTokenConfines(t *testing.T) {
 // add a cursor to a list that is already complete, and name in it an entry the
 // caller may not see.
 func TestResources_ListsAreNotPaged(t *testing.T) {
-	// Together just under the caps on the whole set (2,000 and 500), so any page
-	// limit that could ever take effect does here.
+	// Together just under the caps on the whole set (2,000 and 500).
 	names := []string{"s1", "s2", "s3", "s4", "s5"}
 	const resources, templates = 390, 97 // added to the few each server has
 	env := newResourceTestEnv(t, func(c *config.Config) { c.RoutingMode = config.RoutingModeAuto }, names...)
@@ -236,6 +236,11 @@ func TestResources_ListsAreNotPaged(t *testing.T) {
 	}
 	env.proxy.RefreshResources()
 	check := func(srv *mcpserver.MCPServer, servers int) {
+		// The SDK has no getter; this also catches a limit too high to show in
+		// the lists below.
+		limit := reflect.ValueOf(srv).Elem().FieldByName("paginationLimit")
+		require.True(t, limit.IsValid(), "mcp-go renamed its page limit field: look it up again")
+		assert.True(t, limit.IsNil(), "a page limit is set")
 		ctx := adminCtx()
 		resInitialize(t, srv, ctx)
 		list := resRPC(t, srv, ctx, "resources/list", `{}`)
