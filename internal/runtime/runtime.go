@@ -905,6 +905,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Logger:           logger,
 		ConfigCommitLock: &rt.configCommitMu,
 	})
+	rt.remoteOAuthService.adminAudit = rt.adminAudit
 	rt.clientsService.SetLoginCanceler(rt.oauthLoginService.CancelForClient)
 	rt.credentialsService.SetOAuthLogin(rt.oauthLoginService)
 	rt.repairOAuthBindings()

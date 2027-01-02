@@ -266,6 +266,8 @@ var literalFields = map[string]literalKind{
 	"logins":              kindCount,
 	"guard_bound":         kindBool,
 	"revoked":             kindBool,
+	// A remote client whose sign-in may return to a loopback address.
+	"native": kindBool,
 	// Bounded integers, keyed by their full path (segments joined by '/').
 	"rate_limit/per_minute": kindRateLimit,
 	"rate_limit/burst":      kindRateLimit,

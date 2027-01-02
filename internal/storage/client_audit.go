@@ -118,6 +118,25 @@ func (m *Manager) ClientAuditName(clientID string) (ref string, idExplicit bool,
 	return ref, idExplicit, err
 }
 
+// RemoteClientAuditName is ClientAuditName for a stored remote client (Spec
+// 145). Only an administrator creates one, so its id is a typed one unless the
+// id was already named with another origin.
+func (m *Manager) RemoteClientAuditName(clientID string) (ref string, idExplicit bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	err = m.db.db.Update(func(tx *bbolt.Tx) error {
+		stored, terr := remoteClientExistsTx(tx, clientID)
+		if terr != nil {
+			return terr
+		}
+		tok := &auth.AgentToken{Kind: auth.KindClient, ClientID: clientID}
+		idExplicit, terr = stampClientAuditTx(tx, clientID, tok, stored)
+		ref = tok.AuditRef
+		return terr
+	})
+	return ref, idExplicit, err
+}
+
 // noteClientChangeTx records on tok what the transaction read, with the
 // client's stable ref. Call it before changing tok.
 func noteClientChangeTx(tx *bbolt.Tx, clientID string, tok *auth.AgentToken) error {

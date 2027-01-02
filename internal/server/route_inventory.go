@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"sync"
@@ -87,7 +88,7 @@ func (s *Server) installRemoteMode() {
 // marker so the install behaves as if remote mode was never used. Every
 // remote client, registration and login is removed first; it returns the
 // number of logins revoked.
-func (s *Server) ResetRemoteOAuth() (int, error) {
+func (s *Server) ResetRemoteOAuth(ctx context.Context) (int, error) {
 	if s.remote == nil {
 		return 0, nil
 	}
@@ -95,7 +96,7 @@ func (s *Server) ResetRemoteOAuth() (int, error) {
 	if svc == nil {
 		return s.remote.resetWith(s.remoteConfig, nil)
 	}
-	return svc.ResetGuarded(func(purge func() (int, error)) (int, error) {
+	return svc.ResetGuarded(ctx, func(purge func() (int, error)) (int, error) {
 		return s.remote.resetWith(s.remoteConfig, purge)
 	})
 }

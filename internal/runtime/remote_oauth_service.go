@@ -14,6 +14,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
@@ -82,6 +83,9 @@ type RemoteOAuthService struct {
 	// set by the server at start (SetIngressProbe).
 	probe atomic.Pointer[func() RemoteIngressProbe]
 
+	// adminAudit writes the Spec 133 admin_action lines; set by the runtime.
+	adminAudit *adminAuditHolder
+
 	// testHookBeforeCommit runs inside the exchange's commit callback.
 	testHookBeforeCommit func()
 }
@@ -108,6 +112,7 @@ type RemoteOAuthStore interface {
 	RevokeRemoteOAuthGrantsWhere(match func(storage.RemoteOAuthGrant) bool, reason string, now time.Time) ([]storage.RemoteOAuthGrant, error)
 	TouchRemoteOAuthGrant(id string, at time.Time) error
 	ResetRemoteOAuthState() ([]storage.RemoteOAuthGrant, error)
+	RemoteClientAuditName(clientID string) (ref string, idExplicit bool, err error)
 }
 
 // RemoteOAuthAbsoluteLifetime is the absolute lifetime of a remote grant
@@ -436,6 +441,8 @@ func (s *RemoteOAuthService) CreateClientWith(ctx context.Context, a Actor, clie
 	if len(displayName) > 80 {
 		return nil, &ValidationError{Field: "display_name", Message: "display name must be at most 80 characters"}
 	}
+	out := adminOutbox{}
+	defer s.flushAudit(ctx, &out)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cfg := s.cfg()
@@ -454,6 +461,7 @@ func (s *RemoteOAuthService) CreateClientWith(ctx context.Context, a Actor, clie
 		}
 		return nil, err
 	}
+	s.auditName(clientID).created(&out, &c)
 	meta := map[string]interface{}{"remote_client": "created"}
 	if opts.Native {
 		meta["native"] = true
@@ -494,6 +502,8 @@ func (s *RemoteOAuthService) ClientView(clientID string) (*RemoteClientView, err
 // connections; pending requests of the client are cancelled (the decision
 // would be made about another profile).
 func (s *RemoteOAuthService) RebindClient(ctx context.Context, a Actor, clientID, profileName string) (*RemoteClientView, error) {
+	out := adminOutbox{}
+	defer s.flushAudit(ctx, &out)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cfg := s.cfg()
@@ -507,10 +517,15 @@ func (s *RemoteOAuthService) RebindClient(ctx context.Context, a Actor, clientID
 	if err := checkRemoteProfile(cfg, clientID, profileName); err != nil {
 		return nil, err
 	}
-	if err := s.store.SetRemoteOAuthClientProfile(clientID, profileName, s.now().UTC()); err != nil {
+	now := s.now().UTC()
+	if err := s.store.SetRemoteOAuthClientProfile(clientID, profileName, now); err != nil {
 		return nil, err
 	}
-	s.cancelForClient(clientID)
+	name := s.auditName(clientID)
+	s.cancelForClient(clientID, name, &out)
+	if c.Profile != profileName {
+		name.client(&out, audit.ActionClientBind, now, []audit.Change{audit.Withheld(audit.Path("profile_pin"), audit.WithheldValue)})
+	}
 	// Open requests were authorized under the old profile: end them.
 	s.bumpScope("c:" + clientID)
 	s.writeRow(ctx, a, profile.ChangeAssign, profileName, c.Profile, clientID, map[string]interface{}{"remote_client": "rebound"})
@@ -525,6 +540,8 @@ func (s *RemoteOAuthService) RebindClient(ctx context.Context, a Actor, clientID
 // the flag). Existing logins are kept, as when an https callback leaves the
 // allow-list; `revoke` ends them.
 func (s *RemoteOAuthService) SetClientNative(ctx context.Context, a Actor, clientID string, native bool) (*RemoteClientView, error) {
+	out := adminOutbox{}
+	defer s.flushAudit(ctx, &out)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, err := s.getClient(clientID)
@@ -535,17 +552,20 @@ func (s *RemoteOAuthService) SetClientNative(ctx context.Context, a Actor, clien
 		return nil, err
 	}
 	if c.Native != native {
+		name := s.auditName(clientID)
+		now := s.now().UTC()
 		// Under lifecycleMu, so a request BeginAuthorization is creating
 		// either sees the new flag or is cancelled here.
 		s.lifecycleMu.Lock()
-		err := s.store.SetRemoteOAuthClientNative(clientID, native, s.now().UTC())
+		err := s.store.SetRemoteOAuthClientNative(clientID, native, now)
 		if err == nil && !native {
-			s.cancelForClient(clientID)
+			s.cancelForClient(clientID, name, &out)
 		}
 		s.lifecycleMu.Unlock()
 		if err != nil {
 			return nil, err
 		}
+		name.client(&out, audit.ActionClientBind, now, []audit.Change{audit.Literal(audit.Path("native"), audit.Bool(c.Native), audit.Bool(native))})
 		s.writeRow(ctx, a, profile.ChangeAssign, c.Profile, c.Profile, clientID, map[string]interface{}{"remote_client": "native_changed", "native": native})
 		c.Native = native
 	}
@@ -571,6 +591,8 @@ func (s *RemoteOAuthService) anyNativeClient() bool {
 
 // ForgetClient deletes a remote client and revokes its logins.
 func (s *RemoteOAuthService) ForgetClient(ctx context.Context, a Actor, clientID string) (int, error) {
+	out := adminOutbox{}
+	defer s.flushAudit(ctx, &out)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, err := s.getClient(clientID)
@@ -580,19 +602,23 @@ func (s *RemoteOAuthService) ForgetClient(ctx context.Context, a Actor, clientID
 		}
 		return 0, err
 	}
-	s.cancelForClient(clientID)
+	name := s.auditName(clientID)
+	s.cancelForClient(clientID, name, &out)
 	now := s.now().UTC()
 	revoked, err := s.store.DeleteRemoteOAuthClient(clientID, now)
 	if err != nil {
 		return 0, err
 	}
 	n := unexpiredGrants(revoked, now)
+	name.forgotten(&out, n, now)
 	s.writeRow(ctx, a, profile.ChangeForget, "", c.Profile, clientID, map[string]interface{}{"remote_client": "forgotten", "revoked_logins": n})
 	return n, nil
 }
 
 // RevokeClientLogins revokes every login of the client, keeping the client.
 func (s *RemoteOAuthService) RevokeClientLogins(ctx context.Context, a Actor, clientID string) (int, error) {
+	out := adminOutbox{}
+	defer s.flushAudit(ctx, &out)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, err := s.getClient(clientID)
@@ -602,15 +628,17 @@ func (s *RemoteOAuthService) RevokeClientLogins(ctx context.Context, a Actor, cl
 		}
 		return 0, err
 	}
-	s.cancelForClient(clientID)
+	name := s.auditName(clientID)
+	s.cancelForClient(clientID, name, &out)
 	now := s.now().UTC()
 	revoked, err := s.store.RevokeRemoteOAuthGrantsWhere(func(g storage.RemoteOAuthGrant) bool { return g.Client == clientID },
 		storage.OAuthRevokeAdmin, now)
 	if err != nil {
 		return 0, err
 	}
+	name.revoked(&out, revoked, now)
 	for _, g := range revoked {
-		s.writeGrantRow(profile.ChangeRevoke, a, g, c.Profile, "admin")
+		s.writeGrantRow(ctx, profile.ChangeRevoke, a, g, c.Profile, "admin")
 	}
 	return unexpiredGrants(revoked, now), nil
 }
@@ -628,12 +656,6 @@ func unexpiredGrants(grants []storage.RemoteOAuthGrant, now time.Time) int {
 		}
 	}
 	return n
-}
-
-func (s *RemoteOAuthService) cancelForClient(clientID string) {
-	if reqs := s.existingRequests(); reqs != nil {
-		reqs.CancelWhere(func(r mcplogin.RemoteRequest) bool { return r.ClientID == clientID })
-	}
 }
 
 // ProfileRenamed moves remote bindings with a profile rename (FR-020a: the
@@ -1074,6 +1096,8 @@ func (s *RemoteOAuthService) ApproveByCode(ctx context.Context, a Actor, request
 	if err != nil {
 		return nil, err
 	}
+	out := adminOutbox{}
+	defer s.flushAudit(ctx, &out)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cfg := s.cfg()
@@ -1116,6 +1140,7 @@ func (s *RemoteOAuthService) ApproveByCode(ctx context.Context, a Actor, request
 	if err := reqs.Approve(handle, typed, mcplogin.RemoteDecision{Profile: c.Profile, ActorKind: a.Kind, ActorName: a.Name}); err != nil {
 		return nil, s.mapCodeErr(err)
 	}
+	s.auditName(r.ClientID).decision(&out, audit.ActionLoginApprove, handle, s.now())
 	r, _ = reqs.Get(handle)
 	s.writeRequestRow(ctx, a, profile.ChangeApprove, r, c.Profile, map[string]interface{}{"code_matched": true})
 	s.publishDecided(handle, string(mcplogin.StatusApproved))
@@ -1141,6 +1166,8 @@ func (s *RemoteOAuthService) Deny(ctx context.Context, a Actor, requestID string
 	if reqs == nil {
 		return mcplogin.ErrRequestNotFound
 	}
+	out := adminOutbox{}
+	defer s.flushAudit(ctx, &out)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := reqs.Get(requestID)
@@ -1150,6 +1177,7 @@ func (s *RemoteOAuthService) Deny(ctx context.Context, a Actor, requestID string
 	if err := reqs.Deny(requestID); err != nil {
 		return err
 	}
+	s.auditName(r.ClientID).decision(&out, audit.ActionLoginDeny, requestID, s.now())
 	s.writeRequestRow(ctx, a, profile.ChangeDeny, r, "", nil)
 	s.publishDecided(requestID, string(mcplogin.StatusDenied))
 	return nil
@@ -1303,7 +1331,7 @@ func (s *RemoteOAuthService) Exchange(in RemoteTokenInput) (TokenResult, *TokenE
 		s.logger.Error("remote login: token exchange failed", zap.Error(err))
 		return TokenResult{}, errTokenServer
 	}
-	s.writeGrantRow(profile.ChangeIssue, Actor{Kind: grant.ApprovedBy.Kind, Name: grant.ApprovedBy.Name}, grant, grant.ApprovedProfile, "")
+	s.writeGrantRow(context.Background(), profile.ChangeIssue, Actor{Kind: grant.ApprovedBy.Kind, Name: grant.ApprovedBy.Name}, grant, grant.ApprovedProfile, "")
 	return ts.result(grant.AccessExpiresAt, grant.ApprovedAt), nil
 }
 
@@ -1362,7 +1390,7 @@ func (s *RemoteOAuthService) Refresh(in RemoteTokenInput) (TokenResult, *TokenEr
 	case storage.RefreshRotated:
 		return ts.result(rotated.AccessExpiresAt, now), nil
 	case storage.RefreshReplay:
-		s.writeGrantRow(profile.ChangeReplayRevoke, Actor{Kind: "system", Name: "refresh_replay"}, rotated, rotated.ApprovedProfile, "replay")
+		s.writeGrantRow(context.Background(), profile.ChangeReplayRevoke, Actor{Kind: "system", Name: "refresh_replay"}, rotated, rotated.ApprovedProfile, "replay")
 		return TokenResult{}, errInvalidGrant
 	}
 	return TokenResult{}, errInvalidGrant
@@ -1554,8 +1582,8 @@ func (s *RemoteOAuthService) beginConfigChange(prev, next *config.Config) (relea
 // Reset removes every remote client, registration and grant and cancels every
 // request (FR-025a `mcpproxy oauth remote reset`). The caller has already
 // checked that remote mode is off.
-func (s *RemoteOAuthService) Reset() (int, error) {
-	return s.ResetGuarded(func(purge func() (int, error)) (int, error) { return purge() })
+func (s *RemoteOAuthService) Reset(ctx context.Context) (int, error) {
+	return s.ResetGuarded(ctx, func(purge func() (int, error)) (int, error) { return purge() })
 }
 
 // ResetGuarded runs gate with the binding-write and config-commit locks held,
@@ -1565,20 +1593,22 @@ func (s *RemoteOAuthService) Reset() (int, error) {
 // Lock order: bindingWriteMu → configCommitMu → (gate's own locks) →
 // lifecycleMu, the order of a config commit, whose pre-publish observers
 // take the remote-mode lock.
-func (s *RemoteOAuthService) ResetGuarded(gate func(purge func() (int, error)) (int, error)) (int, error) {
+func (s *RemoteOAuthService) ResetGuarded(ctx context.Context, gate func(purge func() (int, error)) (int, error)) (int, error) {
 	if s == nil || s.store == nil {
 		return gate(func() (int, error) { return 0, nil })
 	}
+	out := adminOutbox{}
+	defer s.flushAudit(ctx, &out)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.commitLock != nil {
 		s.commitLock.Lock()
 		defer s.commitLock.Unlock()
 	}
-	return gate(s.purgeLocked)
+	return gate(func() (int, error) { return s.purgeLocked(&out) })
 }
 
-func (s *RemoteOAuthService) purgeLocked() (int, error) {
+func (s *RemoteOAuthService) purgeLocked(out *adminOutbox) (int, error) {
 	s.lifecycleMu.Lock()
 	if reqs := s.existingRequests(); reqs != nil {
 		reqs.CancelAll()
@@ -1588,9 +1618,23 @@ func (s *RemoteOAuthService) purgeLocked() (int, error) {
 	// The clock is read before the delete, as revoke and forget do: a login
 	// that expires while the delete commits was still one the reset ended.
 	now := s.now().UTC()
+	names := s.resetAuditNames()
 	revoked, err := s.store.ResetRemoteOAuthState()
 	if err != nil {
 		return 0, err
+	}
+	if len(names) > 0 {
+		logins := map[string]int{}
+		for i := range revoked {
+			if !revoked[i].Expired(now) {
+				logins[revoked[i].Client]++
+			}
+		}
+		for _, n := range names {
+			if n != nil {
+				n.forgotten(out, logins[n.id], now)
+			}
+		}
 	}
 	return unexpiredGrants(revoked, now), nil
 }
@@ -1619,7 +1663,7 @@ func (s *RemoteOAuthService) writeRequestRow(ctx context.Context, a Actor, chang
 	s.writeRow(ctx, a, change, prof, prof, r.ClientID, meta)
 }
 
-func (s *RemoteOAuthService) writeGrantRow(change profile.ChangeKind, a Actor, g storage.RemoteOAuthGrant, prof, reason string) {
+func (s *RemoteOAuthService) writeGrantRow(ctx context.Context, change profile.ChangeKind, a Actor, g storage.RemoteOAuthGrant, prof, reason string) {
 	meta := map[string]interface{}{"grant_id": g.GrantID, "trigger": "client", "credential_kind": CredentialKindBrowserLogin,
 		"approved_by": map[string]interface{}{"kind": g.ApprovedBy.Kind, "name": g.ApprovedBy.Name}}
 	if reason != "" {
@@ -1628,7 +1672,7 @@ func (s *RemoteOAuthService) writeGrantRow(change profile.ChangeKind, a Actor, g
 	if a.Surface == "" {
 		a.Surface = profile.SurfaceAPI
 	}
-	s.writeRow(context.Background(), a, change, prof, prof, g.Client, meta)
+	s.writeRow(ctx, a, change, prof, prof, g.Client, meta)
 }
 
 // RemoteOAuthErrorStatus maps a remote sign-in refusal to its wire code and

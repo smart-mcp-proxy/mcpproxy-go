@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
@@ -149,7 +150,7 @@ func TestRemoteOAuthREST_ClientsAndApproval(t *testing.T) {
 func TestRemoteOAuthREST_ResetPurgesRemoteState(t *testing.T) {
 	h := newRemoteAdminHarness(t)
 	purged := 0
-	h.srv.SetRemoteOAuthReset(func() (int, error) { purged++; return 3, nil })
+	h.srv.SetRemoteOAuthReset(func(context.Context) (int, error) { purged++; return 3, nil })
 	w := h.call(http.MethodPost, "/api/v1/oauth/remote/reset", "", bindingAdminKey)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, 1, purged)

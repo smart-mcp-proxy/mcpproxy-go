@@ -479,7 +479,7 @@ func (s *Server) handleRemoteOAuthReset(w http.ResponseWriter, r *http.Request) 
 		s.writeError(w, r, http.StatusServiceUnavailable, "remote mode is not available")
 		return
 	}
-	n, err := s.remoteOAuthReset()
+	n, err := s.remoteOAuthReset(r.Context())
 	if err != nil {
 		if strings.Contains(err.Error(), "remote mode is on") {
 			s.writeError(w, r, http.StatusConflict, err.Error())

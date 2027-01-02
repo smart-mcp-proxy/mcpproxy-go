@@ -325,8 +325,29 @@ relative `audit_log.path`: it is relative to the directory the core runs in, whi
 command cannot know, so set an absolute path. Do not share one audit file between two
 data directories.
 
-Not recorded yet: a binding that renaming or deleting a profile rewrites; and the other browser-login changes: an approval cancelled by turning browser login
-off, and remote sign-in, its client registrations included.
+The administrator's changes to [remote sign-in](remote-oauth.md) write the same
+actions, from the Web UI, the macOS app, `/api/v1/oauth/remote/…` and
+`mcpproxy oauth …`:
+
+| Change | Lines |
+|---|---|
+| add a client | `client.bind` with `/created_at`, `/native`, and `/profile_pin`, `/profile_mode` and, when set, `/display_name` (withheld). It is not `client.create`, because no key is issued |
+| bind it to another profile | `client.bind` with `/profile_pin` (withheld) |
+| mark or unmark it as a desktop app | `client.bind` with `/native` (`true` or `false`) |
+| approve or deny a request | `login.approve` or `login.deny`. A wrong code writes nothing |
+| revoke its logins | one `login.revoke` per login |
+| remove it | `client.forget`, with `/logins` (`n` → `0`) when it had any |
+| `mcpproxy oauth remote reset` | one `client.forget` per client |
+
+Binding, unmarking, revoking and removing also end a sign-in that was approved but not
+completed; each one adds a `login.cancel`.
+
+Not recorded yet: that `mcpproxy oauth remote reset` removed the remote-mode marker (a
+reset with no remote client writes no line); a binding that renaming or deleting a profile rewrites; an approval
+cancelled, or a remote login revoked, by a configuration change (browser login or remote
+mode switched off, another public origin); and what a remote client does itself: its
+registration, the login it stores, and a login revoked because an old refresh token was
+presented again.
 
 A policy write that changes a binding, an approved proposal included, is recorded in
 the activity log as `policy_change`, not here.
