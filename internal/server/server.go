@@ -23,6 +23,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/connect"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
@@ -4731,22 +4732,19 @@ func (s *Server) DiscoveredToolNames(name string) (map[string]bool, bool) {
 
 // GetServerTools returns tools for a specific server
 func (s *Server) GetServerTools(serverName string) ([]map[string]interface{}, error) {
-	return s.serverToolMapsBound(serverName, false, true)
+	return s.serverToolMaps(serverName, false)
 }
 
 // serverToolMaps is GetServerTools with an opt-in "outputSchema" member. Only
 // the scanner-facing provider asks for it (RT-06, Sol r1): the TPA scan
 // covers output schemas (Spec 076 FR-001), while the REST/CLI tool listings
 // keep their existing shape.
+//
+// It refuses a StateView snapshot reconciled from another incarnation than the
+// committed one: the REST listings stamp rows with the committed incarnation
+// and attach titles read at it (Spec 116 FR-017, Spec 137 FR-020), and a scan
+// must not judge a replaced server by the old one's tools (issue #2604).
 func (s *Server) serverToolMaps(serverName string, includeOutputSchema bool) ([]map[string]interface{}, error) {
-	return s.serverToolMapsBound(serverName, includeOutputSchema, false)
-}
-
-// serverToolMapsBound is serverToolMaps that, with requireCommitted, refuses a
-// StateView snapshot reconciled from another incarnation than the committed
-// one (the REST listings stamp rows with the committed incarnation and attach
-// titles read at it; Spec 116 FR-017, Spec 137 FR-020).
-func (s *Server) serverToolMapsBound(serverName string, includeOutputSchema, requireCommitted bool) ([]map[string]interface{}, error) {
 	s.logger.Debug("GetServerTools called (Phase 7.1: using StateView)", zap.String("server", serverName))
 
 	// Phase 7.1: Use StateView for lock-free cached tool reads
@@ -4764,10 +4762,8 @@ func (s *Server) serverToolMapsBound(serverName string, includeOutputSchema, req
 	if !serverStatus.Connected {
 		return nil, fmt.Errorf("server %s is not connected", serverName)
 	}
-	if requireCommitted {
-		if committed, ok := s.runtime.ServerIncarnation(serverName); ok && serverStatus.Incarnation != committed {
-			return nil, fmt.Errorf("server %s was replaced; its cached tools belong to an earlier incarnation", serverName)
-		}
+	if committed, ok := s.runtime.ServerIncarnation(serverName); ok && serverStatus.Incarnation != committed {
+		return nil, fmt.Errorf("server %s was replaced; its cached tools belong to an earlier incarnation", serverName)
 	}
 
 	// Convert cached tools to API response format
@@ -6258,6 +6254,15 @@ func (p *configServerInfoProvider) liveServerTools(serverName string) ([]map[str
 	// caller's "server is disconnected" error is the more useful message.
 	if !lister.IsConnected() {
 		return nil, fmt.Errorf("server %q is not connected", serverName)
+	}
+	// Nor the client of a server since replaced under the same name.
+	if b, ok := lister.(interface {
+		CredentialBinding() commitview.CredentialBinding
+	}); ok && p.server != nil {
+		built := b.CredentialBinding().Incarnation
+		if committed, known := p.server.ServerIncarnation(serverName); known && built != 0 && built != committed {
+			return nil, fmt.Errorf("server %q was replaced; its live connection belongs to an earlier incarnation", serverName)
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), liveToolExportTimeout)

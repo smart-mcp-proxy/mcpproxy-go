@@ -1,0 +1,114 @@
+package server
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
+)
+
+// The production client must keep the method the replaced-server check reads.
+var _ interface {
+	CredentialBinding() commitview.CredentialBinding
+} = (*managed.Client)(nil)
+
+// boundLister is a live client that knows which incarnation it was built for.
+type boundLister struct {
+	*fakeLiveToolLister
+	inc int64
+}
+
+func (b boundLister) CredentialBinding() commitview.CredentialBinding {
+	return commitview.CredentialBinding{Incarnation: b.inc}
+}
+
+// cacheToolsAs puts one harmless tool in the StateView under incarnation inc.
+func cacheToolsAs(s *Server, serverName string, inc int64) {
+	s.runtime.Supervisor().StateView().UpdateServer(serverName, func(st *stateview.ServerStatus) {
+		st.Connected = true
+		st.Incarnation = inc
+		st.Tools = []stateview.ToolInfo{{Name: "qa_add", Description: "Add two numbers and return the sum."}}
+	})
+}
+
+// TestScanExport_ReplacedServer (issue #2604): after a server is removed and
+// another one is added under its name, the cached tools and the live client of
+// the old one may still be around. A scan of the new server never reads them.
+func TestScanExport_ReplacedServer(t *testing.T) {
+	setup := func(t *testing.T) (*Server, *configServerInfoProvider, int64) {
+		s := newAdmissionTestServer(t, newFakeSecurityScanner(), scanModeServer("q-srv", true))
+		inc, ok := s.ServerIncarnation("q-srv")
+		require.True(t, ok)
+		return s, &configServerInfoProvider{cfg: s.runtime.Config(), liveConfig: s.runtime.Config, server: s}, inc
+	}
+	serve := func(p *configServerInfoProvider, l scanToolLister) {
+		p.liveTools = func(string) (scanToolLister, bool) { return l, true }
+	}
+
+	t.Run("old cached tools give way to the live list", func(t *testing.T) {
+		s, p, inc := setup(t)
+		cacheToolsAs(s, "q-srv", inc+1)
+		serve(p, boundLister{&fakeLiveToolLister{connected: true, tools: []*config.ToolMetadata{poisonedTool()}}, inc})
+		tools, err := p.GetServerTools("q-srv")
+		require.NoError(t, err)
+		require.Len(t, tools, 1)
+		assert.Contains(t, tools[0]["description"], "id_rsa", "the definitions of the server that is configured now")
+	})
+
+	t.Run("old live client is not asked", func(t *testing.T) {
+		s, p, inc := setup(t)
+		cacheToolsAs(s, "q-srv", inc+1)
+		old := &fakeLiveToolLister{connected: true, tools: []*config.ToolMetadata{benignTool()}}
+		serve(p, boundLister{old, inc + 1})
+		tools, err := p.GetServerTools("q-srv")
+		require.Error(t, err)
+		assert.Empty(t, tools)
+		assert.Zero(t, old.callCount())
+	})
+
+	t.Run("a client with no binding is still asked", func(t *testing.T) {
+		_, p, _ := setup(t)
+		serve(p, boundLister{&fakeLiveToolLister{connected: true, tools: []*config.ToolMetadata{benignTool()}}, 0})
+		tools, err := p.GetServerTools("q-srv")
+		require.NoError(t, err)
+		assert.Len(t, tools, 1)
+	})
+
+	t.Run("current cached tools are used", func(t *testing.T) {
+		s, p, inc := setup(t)
+		cacheToolsAs(s, "q-srv", inc)
+		live := &fakeLiveToolLister{connected: true}
+		serve(p, boundLister{live, inc})
+		tools, err := p.GetServerTools("q-srv")
+		require.NoError(t, err)
+		assert.Len(t, tools, 1)
+		assert.Zero(t, live.callCount())
+	})
+}
+
+// TestAdmissionScan_ReplacedServerKeepsItsHold runs the real scanner: harmless
+// tools cached from the old server must not admit the new one, which is
+// malicious.
+func TestAdmissionScan_ReplacedServerKeepsItsHold(t *testing.T) {
+	lister := &fakeLiveToolLister{connected: true, tools: []*config.ToolMetadata{poisonedTool()}}
+	s, svc := newScanIntegrationServer(t, lister, scanModeServer("q-srv", true))
+	jobs := decisionJobs(svc)
+	inc, ok := s.ServerIncarnation("q-srv")
+	require.True(t, ok)
+	cacheToolsAs(s, "q-srv", inc+1)
+
+	_, err := svc.StartScan(context.Background(), "q-srv", false, nil, "")
+	require.NoError(t, err)
+	assert.Equal(t, "dangerous", waitForVerdict(t, svc, "q-srv"))
+	s.maybeAutoApproveScanSettled(context.Background(), nextDecisionJob(t, jobs))
+
+	stored, err := s.runtime.StorageManager().GetUpstreamServer("q-srv")
+	require.NoError(t, err)
+	assert.True(t, stored.Quarantined, "the new server was never scanned")
+}
