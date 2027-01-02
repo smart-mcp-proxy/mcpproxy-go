@@ -93,19 +93,23 @@ func (s *RemoteOAuthService) cancelForClient(clientID string, n *remoteAuditName
 	if reqs == nil {
 		return
 	}
-	var approved []string
+	type cancelled struct {
+		handle string
+		at     time.Time
+	}
+	var approved []cancelled
 	reqs.CancelWhere(func(r mcplogin.RemoteRequest) bool {
 		if r.ClientID != clientID {
 			return false
 		}
 		if r.Status == mcplogin.StatusApproved {
-			approved = append(approved, r.Handle)
+			approved = append(approved, cancelled{r.Handle, s.now()})
 		}
 		return true
 	})
-	sort.Strings(approved)
-	for _, h := range approved {
-		n.decision(out, audit.ActionLoginCancel, h, s.now())
+	sort.Slice(approved, func(i, j int) bool { return approved[i].handle < approved[j].handle })
+	for _, c := range approved {
+		n.decision(out, audit.ActionLoginCancel, c.handle, c.at)
 	}
 }
 

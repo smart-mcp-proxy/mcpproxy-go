@@ -164,6 +164,15 @@ func TestAdminActionDoors_RemoteSignIn(t *testing.T) {
 		require.NotEmpty(t, auditChanges(l)["/revoked_at"]["after"])
 	}
 	require.Len(t, grants, 2)
+	status, raw := e.rest(http.MethodGet, "/api/v1/activity?type=profile_change&request_id=req-r", "", nil)
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var rows struct {
+		Data struct {
+			Activities []map[string]interface{} `json:"activities"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &rows))
+	require.Len(t, rows.Data.Activities, 2, "the activity rows join the lines by request id")
 	call(http.MethodPost, clients+"/dot/revoke", "", nil)
 	require.Empty(t, e.adminLines(&seen), "nothing left to revoke")
 

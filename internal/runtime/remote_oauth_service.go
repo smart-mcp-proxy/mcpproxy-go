@@ -638,7 +638,7 @@ func (s *RemoteOAuthService) RevokeClientLogins(ctx context.Context, a Actor, cl
 	}
 	name.revoked(&out, revoked, now)
 	for _, g := range revoked {
-		s.writeGrantRow(profile.ChangeRevoke, a, g, c.Profile, "admin")
+		s.writeGrantRow(ctx, profile.ChangeRevoke, a, g, c.Profile, "admin")
 	}
 	return unexpiredGrants(revoked, now), nil
 }
@@ -1331,7 +1331,7 @@ func (s *RemoteOAuthService) Exchange(in RemoteTokenInput) (TokenResult, *TokenE
 		s.logger.Error("remote login: token exchange failed", zap.Error(err))
 		return TokenResult{}, errTokenServer
 	}
-	s.writeGrantRow(profile.ChangeIssue, Actor{Kind: grant.ApprovedBy.Kind, Name: grant.ApprovedBy.Name}, grant, grant.ApprovedProfile, "")
+	s.writeGrantRow(context.Background(), profile.ChangeIssue, Actor{Kind: grant.ApprovedBy.Kind, Name: grant.ApprovedBy.Name}, grant, grant.ApprovedProfile, "")
 	return ts.result(grant.AccessExpiresAt, grant.ApprovedAt), nil
 }
 
@@ -1390,7 +1390,7 @@ func (s *RemoteOAuthService) Refresh(in RemoteTokenInput) (TokenResult, *TokenEr
 	case storage.RefreshRotated:
 		return ts.result(rotated.AccessExpiresAt, now), nil
 	case storage.RefreshReplay:
-		s.writeGrantRow(profile.ChangeReplayRevoke, Actor{Kind: "system", Name: "refresh_replay"}, rotated, rotated.ApprovedProfile, "replay")
+		s.writeGrantRow(context.Background(), profile.ChangeReplayRevoke, Actor{Kind: "system", Name: "refresh_replay"}, rotated, rotated.ApprovedProfile, "replay")
 		return TokenResult{}, errInvalidGrant
 	}
 	return TokenResult{}, errInvalidGrant
@@ -1623,15 +1623,17 @@ func (s *RemoteOAuthService) purgeLocked(out *adminOutbox) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	for _, n := range names {
-		if n != nil {
-			var own []storage.RemoteOAuthGrant
-			for i := range revoked {
-				if revoked[i].Client == n.id {
-					own = append(own, revoked[i])
-				}
+	if len(names) > 0 {
+		logins := map[string]int{}
+		for i := range revoked {
+			if !revoked[i].Expired(now) {
+				logins[revoked[i].Client]++
 			}
-			n.forgotten(out, unexpiredGrants(own, now), now)
+		}
+		for _, n := range names {
+			if n != nil {
+				n.forgotten(out, logins[n.id], now)
+			}
 		}
 	}
 	return unexpiredGrants(revoked, now), nil
@@ -1661,7 +1663,7 @@ func (s *RemoteOAuthService) writeRequestRow(ctx context.Context, a Actor, chang
 	s.writeRow(ctx, a, change, prof, prof, r.ClientID, meta)
 }
 
-func (s *RemoteOAuthService) writeGrantRow(change profile.ChangeKind, a Actor, g storage.RemoteOAuthGrant, prof, reason string) {
+func (s *RemoteOAuthService) writeGrantRow(ctx context.Context, change profile.ChangeKind, a Actor, g storage.RemoteOAuthGrant, prof, reason string) {
 	meta := map[string]interface{}{"grant_id": g.GrantID, "trigger": "client", "credential_kind": CredentialKindBrowserLogin,
 		"approved_by": map[string]interface{}{"kind": g.ApprovedBy.Kind, "name": g.ApprovedBy.Name}}
 	if reason != "" {
@@ -1670,7 +1672,7 @@ func (s *RemoteOAuthService) writeGrantRow(change profile.ChangeKind, a Actor, g
 	if a.Surface == "" {
 		a.Surface = profile.SurfaceAPI
 	}
-	s.writeRow(context.Background(), a, change, prof, prof, g.Client, meta)
+	s.writeRow(ctx, a, change, prof, prof, g.Client, meta)
 }
 
 // RemoteOAuthErrorStatus maps a remote sign-in refusal to its wire code and

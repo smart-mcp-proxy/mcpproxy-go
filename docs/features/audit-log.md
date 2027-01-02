@@ -342,7 +342,8 @@ actions, from the Web UI, the macOS app, `/api/v1/oauth/remote/…` and
 Binding, unmarking, revoking and removing also end a sign-in that was approved but not
 completed; each one adds a `login.cancel`.
 
-Not recorded yet: a binding that renaming or deleting a profile rewrites; an approval
+Not recorded yet: that `mcpproxy oauth remote reset` removed the remote-mode marker (a
+reset with no remote client writes no line); a binding that renaming or deleting a profile rewrites; an approval
 cancelled, or a remote login revoked, by a configuration change (browser login or remote
 mode switched off, another public origin); and what a remote client does itself: its
 registration, the login it stores, and a login revoked because an old refresh token was
