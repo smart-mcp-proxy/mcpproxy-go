@@ -165,14 +165,14 @@ func (h holderScan) ids() []string {
 	return out
 }
 
-func (s *ClientsService) upgradeIntent(a Actor, req UpgradeRequest) connect.CredentialIntent {
+func (s *ClientsService) upgradeIntent(ctx context.Context, a Actor, req UpgradeRequest) connect.CredentialIntent {
 	return connect.CredentialIntent{
 		Profile: req.Profile, Mode: req.Mode,
-		ActorKind: a.Kind, ActorName: a.Name, Surface: string(a.Surface),
+		ActorKind: a.Kind, ActorName: a.Name, Surface: string(a.Surface), Context: ctx,
 	}
 }
 
-func (s *ClientsService) previewUpgrade(a Actor, req UpgradeRequest) (*UpgradePreview, error) {
+func (s *ClientsService) previewUpgrade(ctx context.Context, a Actor, req UpgradeRequest) (*UpgradePreview, error) {
 	if req.Profile != nil && *req.Profile != "" && !s.profileExists(s.cfg(), *req.Profile) {
 		return nil, &ValidationError{Field: "profile", Message: fmt.Sprintf("unknown profile %q", *req.Profile)}
 	}
@@ -194,7 +194,7 @@ func (s *ClientsService) previewUpgrade(a Actor, req UpgradeRequest) (*UpgradePr
 			})
 			continue
 		}
-		p, err := s.upgrade.PreviewWithIntent(id, "", s.upgradeIntent(a, req))
+		p, err := s.upgrade.PreviewWithIntent(id, "", s.upgradeIntent(ctx, a, req))
 		row := UpgradeRow{ClientID: id, DisplayName: def.Name, Diff: map[string]interface{}{}}
 		if err != nil {
 			row.Error = err.Error()
@@ -284,8 +284,7 @@ func (s *ClientsService) upgradeGuard(rows []UpgradeRow, req UpgradeRequest) err
 // nothing; when a named profile would make the request's bindings bypassable,
 // the refusal the apply would return is reported as `guard`.
 func (s *ClientsService) PreviewAdminKeyUpgrade(ctx context.Context, a Actor, req UpgradeRequest) (*UpgradePreview, error) {
-	_ = ctx
-	out, err := s.previewUpgrade(a, req)
+	out, err := s.previewUpgrade(ctx, a, req)
 	if err != nil {
 		return nil, err
 	}
@@ -304,8 +303,7 @@ func (s *ClientsService) PreviewAdminKeyUpgrade(ctx context.Context, a Actor, re
 // minted, no file written); then each client is connected with force, bound to
 // its own row token, so one client's drift fails that client only.
 func (s *ClientsService) ApplyAdminKeyUpgrade(ctx context.Context, a Actor, req UpgradeRequest) (*UpgradeResult, error) {
-	_ = ctx
-	prev, err := s.previewUpgrade(a, req)
+	prev, err := s.previewUpgrade(ctx, a, req)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +320,7 @@ func (s *ClientsService) ApplyAdminKeyUpgrade(ctx context.Context, a Actor, req 
 			continue
 		}
 		out, err := s.upgrade.ConnectWithOptions(row.ClientID, "", connect.ConnectOptions{
-			Force: true, PreconditionToken: row.PreconditionToken, Intent: s.upgradeIntent(a, req),
+			Force: true, PreconditionToken: row.PreconditionToken, Intent: s.upgradeIntent(ctx, a, req),
 		})
 		switch {
 		case err != nil:

@@ -640,6 +640,15 @@ func (m *Manager) forgetClientCredential(clientID string, restorePrior bool) (*a
 		if restorePrior && priorMode != "" {
 			// Roll back the aborted connect's binding on BOTH records through
 			// the one binding writer; browser-login grants are not touched.
+			ob, err := getOAuthBindingTx(tx, clientID)
+			if err != nil {
+				return err
+			}
+			if ob != nil {
+				// As at the mint: only logins still use the binding.
+				tok.ClientAudit.PinChanged = tok.ProfilePin != priorPin
+				tok.ClientAudit.ModeChanged = tok.ProfileMode != priorMode
+			}
 			if err := writeClientBindingTx(tx, clientID, priorPin, priorMode); err != nil {
 				return err
 			}

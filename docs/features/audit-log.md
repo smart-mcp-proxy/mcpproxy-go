@@ -267,22 +267,22 @@ are not recorded yet; they follow with the server-edition slice:
 | `token.revoke` | `DELETE /api/v1/tokens/{name}`, `mcpproxy token revoke`, MCP `credentials revoke` with `token` | `/token_prefix` (before), `/revoked` (`false` → `true`) and `/revoked_at` (after, the stored revocation time) — only when the token was not already revoked |
 | `token.delete` | `DELETE /api/v1/tokens/{name}/permanent`, `mcpproxy token delete` | `/token_prefix` (before). Its activity row is a `profile_change` with `change: credential_delete` |
 
-The API keys of clients are recorded too, except where Connect changes them (Spec 133 PR-1b, first part). Their
+The API keys of clients are recorded too (Spec 133 PR-1b). Their
 `target` is `{kind: client, name, ref}`:
 
 | `action` | Doors | `changes` |
 |---|---|---|
-| `client.create` | `POST /api/v1/clients`, `mcpproxy client add`, MCP `credentials create_client` | `/token_prefix`, `/created_at`, `/revoked` (`false`) and `/expires_at` (after); `/allowed_servers` (the `*` sentinel); `/permissions` and `/profile_mode` (withheld); and, when set, `/profile_pin`, `/display_name`, `/purpose` and `/issuer` (withheld) |
-| `client.rotate_stage` | `POST /api/v1/clients/{client}/rotate` and `mcpproxy client rotate`, for a custom client | `/pending_token_prefix` (after; also before when an earlier staged key was replaced) and `/rotation_started_at` (after; also before when it replaced an earlier staged rotation). Both keys work from this moment |
-| `client.rotate_finalize` | `POST /api/v1/clients/{client}/rotate/finalize`, `mcpproxy client rotate --finalize` | `/token_prefix` before and after |
-| `client.rotate_rollback` | only the proxy itself (below) | `/pending_token_prefix` and `/rotation_started_at` (before): the staged key was dropped, the active one keeps working |
-| `client.key_revoke` | `DELETE /api/v1/clients/{client}/api-key`, MCP `credentials revoke` with `client`, and `DELETE /api/v1/tokens/client-<id>` | `/token_prefix` (before), `/revoked` (`false` → `true`), `/revoked_at` (after), and `/pending_token_prefix` (before) when a staged key stopped working too |
+| `client.create` | `POST /api/v1/clients`, `mcpproxy client add`, MCP `credentials create_client`, and a connect that gives the client its first key or replaces a dead one (below) | `/token_prefix`, `/created_at`, `/revoked` (`false`) and `/expires_at` (after); `/allowed_servers` (the `*` sentinel); `/permissions` and `/profile_mode` (withheld); and, when set, `/profile_pin`, `/display_name`, `/purpose` and `/issuer` (withheld) |
+| `client.rotate_stage` | `POST /api/v1/clients/{client}/rotate` and `mcpproxy client rotate`, and a connect of a client whose key is active (below) | `/pending_token_prefix` (after; also before when an earlier staged key was replaced) and `/rotation_started_at` (after; also before when it replaced an earlier staged rotation). Both keys work from this moment |
+| `client.rotate_finalize` | `POST /api/v1/clients/{client}/rotate/finalize`, `mcpproxy client rotate --finalize`, and a connect once the client's config file holds the staged key | `/token_prefix` before and after |
+| `client.rotate_rollback` | the proxy itself (below), and a connect whose config write failed | `/pending_token_prefix` and `/rotation_started_at` (before): the staged key was dropped, the active one keeps working |
+| `client.key_revoke` | `DELETE /api/v1/clients/{client}/api-key`, MCP `credentials revoke` with `client`, and `DELETE /api/v1/tokens/client-<id>`; a connect that made a new key and then could not write the config file; and undoing a connect | `/token_prefix` (before), `/revoked` (`false` → `true`), `/revoked_at` (after), and `/pending_token_prefix` (before) when a staged key stopped working too |
 | `login.register` | a client registers itself at `POST /oauth/register`, before anyone has signed in, so `caller.kind` is `anonymous`. A refused registration writes nothing | none. The target is `{kind: login_registration, name}`: `name` is the `client_id` the proxy assigned. The name and return addresses the client sent are not recorded. No activity row exists for it |
 | `login.issue` | a client exchanges an approved sign-in for its login at `POST /oauth/token` (`internal`, `policy: login_exchange`: the administrator's decision is the `login.approve` line). Refreshing a login writes nothing | none. The target carries both `grant_id` and the `authorization_id` of its approval. A login that creates the client adds one `client.bind` line with the same `request_id` |
 | `login.revoke` | `DELETE /api/v1/clients/{client}/logins/{grant_id}`, `mcpproxy client revoke-login`, MCP `credentials revoke` with `client` and `grant`; one line per login that a client-wide revoke cut off, with the same `request_id` as its `client.key_revoke` (a client without an API key gets only the login lines); a login that a new one replaced (`internal`, `policy: login_replaced`); and a login revoked because its code or an old refresh token was presented again (`internal`, `policy: login_replay`) | `/revoked`, `/revoked_at`. The target carries `grant_id`, `client_ref` and `client_id` (or `client_id_withheld`) |
 | `login.approve`, `login.deny` | the decision on a waiting browser sign-in (Web UI, macOS app, `POST /api/v1/oauth/authorizations/{id}/approve\|deny`) | none. The target carries `authorization_id` instead of `grant_id`: no login is stored yet. Approve names its client as `login.revoke` does; deny only when the sign-in came to a client's own address |
-| `login.cancel` | a client-wide revoke, or a forget or disconnect that cuts the client off, made before the approved sign-in was completed; or an exchange that failed, which uses up the approved code (`internal`, `policy: login_exchange`) | none; the same target as its `login.approve`. One line per cancelled approval, also when nothing else changed or the request then failed. A sign-in that was still waiting for a decision gets no line |
-| `client.bind` | `PUT /api/v1/clients/{client}/binding`, `POST /api/v1/clients/bulk-assign` (one line per client that moved), `mcpproxy client set-profile\|lock\|unlock`; and next to `client.create` when a new key changes the binding a client's browser logins already used | `/profile_pin` and `/profile_mode`, each only when it changed (withheld) |
+| `login.cancel` | a client-wide revoke, or a forget, a disconnect or an undone connect that cuts the client off, made before the approved sign-in was completed; or an exchange that failed, which uses up the approved code (`internal`, `policy: login_exchange`) | none; the same target as its `login.approve`. One line per cancelled approval, also when nothing else changed or the request then failed. A sign-in that was still waiting for a decision gets no line |
+| `client.bind` | `PUT /api/v1/clients/{client}/binding`, `POST /api/v1/clients/bulk-assign` (one line per client that moved), `mcpproxy client set-profile\|lock\|unlock`; and next to `client.create` when a new key changes the binding a client's browser logins already used; a reconnect with another profile or mode; and a failed or undone connect that puts the earlier binding back | `/profile_pin` and `/profile_mode`, each only when it changed (withheld) |
 | `client.forget` | `DELETE /api/v1/clients/{client}`, `mcpproxy client forget`, and `DELETE /api/v1/connect/{client}` when it cuts the client off | the same entries as `client.key_revoke` when a live key was revoked, and `/logins` (`n` → `0`) when browser logins were deleted; the deleted logins get no line of their own |
 | `token.delete` | `DELETE /api/v1/tokens/client-<id>/permanent` | `/token_prefix` (before), and `/pending_token_prefix` (before) when a key was staged |
 
@@ -302,16 +302,24 @@ file, so it resolves custom clients only. The line is `client.rotate_finalize` o
 `trigger: policy`, `policy: rotation_reconcile` and the `request_id` of the request
 that led to it; at startup it has `trigger: startup` and no `request_id`.
 
-Not recorded yet: the steps of Connect, including rotations of a supported client;
-a rotation an offline `mcpproxy connect` resolves; a binding that renaming or
-deleting a profile rewrites; an offline `mcpproxy disconnect`; and
-the other browser-login changes: an approval cancelled by turning browser login
+Connect works in steps, and each step that is stored writes its own line, all with the
+`request_id` of the one request: `POST /api/v1/connect/{client}`, its undo,
+`POST /api/v1/clients/{client}/rotate` for a supported client, and
+`POST /api/v1/clients/upgrade-admin-key-holders`. A first connect is one
+`client.create`. A reconnect is `client.rotate_stage`, `client.bind` if the profile or
+mode changed, and `client.rotate_finalize`. When a step fails, the lines of the steps
+that were stored stay, and the cleanup adds its own: a connect that could not write the
+client's config file is `client.create` followed by `client.key_revoke`. Changes to the
+client's own config file, and a connect without a key, write no line.
+
+Not recorded yet: everything `mcpproxy connect` and `mcpproxy disconnect` do while the
+core is stopped; a binding that renaming or deleting a profile rewrites; and the other browser-login changes: an approval cancelled by turning browser login
 off, and remote sign-in, its client registrations included.
 
 A policy write that changes a binding, an approved proposal included, is recorded in
 the activity log as `policy_change`, not here.
 
-The rest of the browser-login changes, keyring secrets and Connect (the rest of the
+The rest of the browser-login changes and keyring secrets (the rest of the
 priority-1 list), approvals (priority 2) and config changes (priority 3) follow
 in later slices; the full action list is already part of the schema's closed
 `action` enum. A stored client-credential record (kind `client`) reached through

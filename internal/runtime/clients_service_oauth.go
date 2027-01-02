@@ -61,15 +61,13 @@ func (s *ClientsService) CancelSignIns(ctx context.Context, clientID string) {
 }
 
 // cancelLoginRequests adds the cancelled approvals to out at once, so they are
-// written even when a later step of the caller fails. Connect passes no outbox.
+// written even when a later step of the caller fails.
 func (s *ClientsService) cancelLoginRequests(clientID string, out *adminOutbox) {
 	if s.cancelLogins == nil {
 		return
 	}
 	for _, rec := range s.cancelLogins(clientID) {
-		if out != nil {
-			out.add(rec)
-		}
+		out.add(rec)
 	}
 }
 

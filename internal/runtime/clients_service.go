@@ -759,16 +759,10 @@ func (s *ClientsService) forget(ctx context.Context, a Actor, clientID string, d
 	return s.forgetLockedChange(ctx, a, clientID, diff, false, profile.ChangeForget, &out)
 }
 
-// forgetLockedOpt is a forget under the caller's lock; restorePrior rolls the
-// tombstone's binding back to the one the revoked record replaced (an undone
-// connect, whose audit lines are not written yet: pending in the registry).
-func (s *ClientsService) forgetLockedOpt(ctx context.Context, a Actor, clientID string, diff map[string]interface{}, restorePrior bool) (*ClientCredentialView, error) {
-	return s.forgetLockedChange(ctx, a, clientID, diff, restorePrior, profile.ChangeForget, nil)
-}
-
-// forgetLockedChange is forgetLockedOpt with the record kind: `forget` for the
-// Clients page and connect undo, `revoke` for the credentials service (Spec
-// 115 D7). Either way it publishes the credentials.changed invalidation
+// forgetLockedChange is a forget under the caller's lock; restorePrior rolls
+// the tombstone's binding back to the one the revoked record replaced (an
+// undone connect). change is the record kind: `forget` for the Clients page
+// and connect undo, `revoke` for the credentials service (Spec 115 D7). Either way it publishes the credentials.changed invalidation
 // (closing G6).
 func (s *ClientsService) forgetLockedChange(ctx context.Context, a Actor, clientID string, diff map[string]interface{}, restorePrior bool, change profile.ChangeKind, out *adminOutbox) (*ClientCredentialView, error) {
 	revoked, err := s.forgetRecordLocked(ctx, a, clientID, diff, restorePrior, change, out)
@@ -836,7 +830,11 @@ func (s *ClientsService) forgetRecordLocked(ctx context.Context, a Actor, client
 		clientID: clientID, tokenName: revoked.Name, diff: diff,
 	})
 	switch {
-	case out == nil:
+	case restorePrior:
+		// An undone connect keeps the client's logins: only its key goes, and
+		// the binding it moved comes back.
+		s.recordClientKeyRevoke(out, revoked)
+		s.recordClientBind(out, revoked)
 	case change == profile.ChangeRevoke:
 		s.recordClientKeyRevoke(out, revoked)
 		for i := range revokedLogins {
@@ -909,8 +907,7 @@ func (s *ClientsService) FinalizeRotation(ctx context.Context, a Actor, clientID
 	return s.finalizeLocked(ctx, a, clientID, &out)
 }
 
-// finalizeLocked promotes the staged secret. out collects its audit record; nil
-// for Connect, whose lines are not written yet (pending in the door registry).
+// finalizeLocked promotes the staged secret. out collects its audit record.
 func (s *ClientsService) finalizeLocked(ctx context.Context, a Actor, clientID string, out *adminOutbox) (*ClientCredentialView, error) {
 	all, err := s.records()
 	if err != nil {
@@ -937,13 +934,11 @@ func (s *ClientsService) finalizeLocked(ctx context.Context, a Actor, clientID s
 			"outcome": profile.RotationFinalized, "old_token_prefix": oldPrefix, "new_token_prefix": final.TokenPrefix,
 		},
 	})
-	if out != nil {
-		s.recordClientRotateFinalize(out, final)
-	}
+	s.recordClientRotateFinalize(out, final)
 	return s.view(final), nil
 }
 
-// rollbackLocked drops the staged secret; out is as for finalizeLocked.
+// rollbackLocked drops the staged secret. out collects its audit record.
 func (s *ClientsService) rollbackLocked(ctx context.Context, a Actor, clientID string, out *adminOutbox) error {
 	all, err := s.records()
 	if err != nil {
@@ -965,9 +960,7 @@ func (s *ClientsService) rollbackLocked(ctx context.Context, a Actor, clientID s
 			"outcome": profile.RotationRolledBack, "old_token_prefix": kept.TokenPrefix, "new_token_prefix": dropped,
 		},
 	})
-	if out != nil {
-		s.recordClientRotateRollback(out, kept)
-	}
+	s.recordClientRotateRollback(out, kept)
 	return nil
 }
 
