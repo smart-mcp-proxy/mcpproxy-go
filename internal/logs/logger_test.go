@@ -113,9 +113,9 @@ func TestRememberDirResolvesSymlink(t *testing.T) {
 
 	rememberDir(link)
 	rememberDir(want)
-	assert.Equal(t, []string{want}, UsedDirs())
+	assert.Equal(t, []string{link, want}, UsedDirs())
 
 	missing := filepath.Join(root, "not-there-yet")
 	rememberDir(missing)
-	assert.Equal(t, []string{want, missing}, UsedDirs())
+	assert.Equal(t, []string{link, want, missing}, UsedDirs())
 }

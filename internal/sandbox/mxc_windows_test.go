@@ -293,6 +293,7 @@ func TestMXCCommandLine(t *testing.T) {
 func TestMXCSkipsRelativePATHEntries(t *testing.T) {
 	root, work, _ := mxcTestFolders(t)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "tool.exe"), nil, 0o600))
+	t.Chdir(filepath.Dir(root))
 	relative := filepath.Base(root)
 
 	assert.Empty(t, findMXCProgram("tool", work, []string{"PATH=" + relative}))

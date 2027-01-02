@@ -190,17 +190,18 @@ var usedDirs struct {
 }
 
 func rememberDir(dir string) {
-	// A junction or symlink is remembered as the folder it opens. Remembering
-	// the spelling instead leaves that target readable after the link is
-	// removed or pointed elsewhere (#2612). A path that cannot be resolved
-	// (it does not exist yet, or the lookup fails) stays as it was spelled.
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != "" {
-		dir = resolved
-	}
+	// Keep both the original spelling and the resolved folder. The rotating
+	// sink keeps opening files through the original path, so if the link is
+	// later pointed elsewhere mxcHiddenPaths needs the original spelling to
+	// find the new target; the resolved path keeps the old target hidden (#2612).
+	resolved := resolveDir(dir)
 	usedDirs.Lock()
 	defer usedDirs.Unlock()
 	if !slices.Contains(usedDirs.paths, dir) {
 		usedDirs.paths = append(usedDirs.paths, dir)
+	}
+	if resolved != "" && !slices.Contains(usedDirs.paths, resolved) {
+		usedDirs.paths = append(usedDirs.paths, resolved)
 	}
 }
 
