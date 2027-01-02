@@ -369,8 +369,9 @@ These follow in later slices. The schema's closed `action` enum already holds th
 action list, so an action in the enum is not proof that it is written.
 
 - Secrets stored in or deleted from the keyring.
-- A sign-in that is cancelled because browser login was switched off, and the
-  [remote sign-in](remote-oauth.md) changes named above.
+- A sign-in that is cancelled because browser login was switched off.
+- The few remote sign-in changes that the paragraph starting "Not recorded yet" above
+  names. Every other remote sign-in change of the administrator is recorded.
 - Approvals: quarantine, tool, prompt and skill reviews, scanners and signature bundles.
 - Config changes: servers, registries, profiles and global settings.
 - The server edition's own changes: tenant-owned tokens (`/api/v1/user/tokens…`), users
