@@ -303,7 +303,7 @@ func TestExchange_NewClientProfileGoneAtExchange(t *testing.T) {
 func TestRegister_DisabledRefusesAndWritesNothing(t *testing.T) {
 	fx := newOAuthFx(t)
 	fx.cfg.MCPOAuthEnabled = false
-	_, rerr, err := fx.svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: "x"})
+	_, rerr, err := fx.svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: "x"})
 	assert.ErrorIs(t, err, ErrOAuthFeatureDisabled)
 	assert.Nil(t, rerr)
 	regs, lerr := fx.sm.ListOAuthRegistrations()

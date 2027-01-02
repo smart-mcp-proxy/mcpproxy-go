@@ -34,7 +34,8 @@ type AdminRecord struct {
 	// Decider, when set, replaces only caller/trigger/policy (contract rule
 	// 3): an effect the proxy decided (policy, admission, startup) or one it
 	// observed (a config file edit). Source, origin, request id and client
-	// still come from the context when there is a request.
+	// still come from the context when there is a request. DeciderAnonymous
+	// names the caller of a public door, which has no auth context.
 	Decider *Decider
 }
 
@@ -43,11 +44,12 @@ const (
 	DeciderInternal   = "internal"
 	DeciderNone       = "none"
 	DeciderCLIOffline = "cli_offline"
+	DeciderAnonymous  = "anonymous"
 )
 
 // Decider is an explicit attribution override.
 type Decider struct {
-	Kind    string // internal|none|cli_offline
+	Kind    string // internal|none|cli_offline|anonymous
 	Trigger string
 	Policy  string
 }

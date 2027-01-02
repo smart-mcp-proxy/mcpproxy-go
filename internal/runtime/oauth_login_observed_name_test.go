@@ -22,7 +22,7 @@ func TestOAuthTouch_ObservedNameLosesFormatCharacters(t *testing.T) {
 
 	fx := newOAuthFx(t)
 	fx.mintClient("acme", "ro", auth.ProfileModeLocked)
-	resp, rerr, err := fx.svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: name})
+	resp, rerr, err := fx.svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: name})
 	require.NoError(t, err)
 	require.Nil(t, rerr)
 	reg := resp["client_id"].(string)

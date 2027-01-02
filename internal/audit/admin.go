@@ -195,12 +195,25 @@ func IssuedLoginTarget(grantID, authorizationID, clientID, clientRef string, idE
 	return t
 }
 
+// LoginRegistrationTarget names a stored client registration by the client_id
+// the proxy assigned to it. What the client reported about itself is not named.
+func LoginRegistrationTarget(clientID string) AdminTarget {
+	return AdminTarget{kind: "login_registration", name: clientID}
+}
+
 // IsZero reports whether no target was set.
 func (t AdminTarget) IsZero() bool { return t.kind == "" }
 
 func (t AdminTarget) build() (map[string]interface{}, error) {
 	switch t.kind {
 	case "agent_token", "client", "login":
+	case "login_registration":
+		// A public id that joins later records: whole or rejected, like a
+		// grant id.
+		if !validGrantID(t.name) {
+			return nil, fmt.Errorf("audit.NewAdminAction: a registration target requires a plain client id")
+		}
+		return map[string]interface{}{"kind": t.kind, "name": t.name}, nil
 	default:
 		return nil, fmt.Errorf("audit.NewAdminAction: unsupported target kind %q", t.kind)
 	}
@@ -373,6 +386,9 @@ func NewAdminAction(in AdminActionInput) (Line, error) {
 	}
 	if strings.HasPrefix(in.Action, "client.") && in.Target.kind != "client" {
 		return Line{}, fmt.Errorf("audit.NewAdminAction: %s requires a client target", in.Action)
+	}
+	if (in.Action == ActionLoginRegister) != (in.Target.kind == "login_registration") {
+		return Line{}, fmt.Errorf("audit.NewAdminAction: %s does not take a %s target", in.Action, in.Target.kind)
 	}
 	issue := in.Action == ActionLoginIssue
 	if (issue || in.Action == ActionLoginRevoke) != (in.Target.grantID != "") {
