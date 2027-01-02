@@ -333,11 +333,89 @@ final class APIClientProfilesTests: XCTestCase {
 
     // MARK: Headers
 
+    func testTrayActionsRestoreUnavailableSocketAlongsideNewClicks() {
+        for code in [ECONNREFUSED, ENOENT] {
+            let actions = TrayActions()
+            actions.record(.main)
+            let batch = actions.take()
+            actions.record(.settings)
+            actions.restoreIfUnsent(batch, error: NSError(domain: NSPOSIXErrorDomain, code: Int(code)))
+            XCTAssertEqual(actions.take().header, "0,1,1")
+            XCTAssertEqual(actions.take().header, "0,0,0")
+        }
+    }
+
+    func testTrayActionsRetryOnlyWhenConnectionFailed() async throws {
+        let actions = TrayActions.shared
+        _ = actions.take()
+        for (error, expected) in [(URLError(.cannotConnectToHost), "0,1,1"),
+                                  (URLError(.timedOut), "0,0,1")] {
+            actions.record(.main)
+            ConnectStubURLProtocol.transportFailure = error
+            do {
+                _ = try await client.profilesV3()
+                XCTFail("expected transport failure")
+            } catch {}
+            ConnectStubURLProtocol.transportFailure = nil
+            ConnectStubURLProtocol.responseBody = ConnectStubURLProtocol.envelope(#"{"profiles":[]}"#)
+            actions.record(.settings)
+            _ = try await client.profilesV3()
+            XCTAssertEqual(last?.headers["X-MCPProxy-Tray-Actions"], expected)
+        }
+    }
+
     func testEveryRequestCarriesTheTrayClientHeader() async throws {
         ConnectStubURLProtocol.responseBody = ConnectStubURLProtocol.envelope(#"{"profiles":[]}"#)
         _ = try await client.profilesV3()
         XCTAssertTrue(last?.headers["X-MCPProxy-Client"]?.hasPrefix("tray/") ?? false,
                       "the core maps this to surface=macos on profile_change records")
+    }
+
+    func testTrayActionsDrainOnceAndIgnoreWindowVisibility() async throws {
+        ConnectStubURLProtocol.responseBody = ConnectStubURLProtocol.envelope(#"{"profiles":[]}"#)
+        let actions = TrayActions.shared
+        _ = actions.take()
+        WindowPresence.set(true) // Sparkle or an automatically presented window
+        defer { WindowPresence.set(false) }
+        _ = try await client.profilesV3()
+        XCTAssertEqual(last?.headers["X-MCPProxy-Tray-Actions"], "0,0,0")
+        actions.record(.menu)
+        actions.record(.settings)
+        _ = try await client.profilesV3()
+        XCTAssertEqual(last?.headers["X-MCPProxy-Tray-Actions"], "1,0,1")
+        actions.record(.menu)
+        actions.record(.menu)
+        actions.record(.main)
+        _ = try await client.profilesV3()
+        XCTAssertEqual(last?.headers["X-MCPProxy-Tray-Actions"], "2,1,0")
+        _ = try await client.profilesV3()
+        XCTAssertEqual(last?.headers["X-MCPProxy-Tray-Actions"], "0,0,0")
+    }
+
+    /// The core reads the batch only on `/api/v1` requests. The readiness
+    /// probe runs before every periodic refresh, so a batch attached to
+    /// `/ready` would be acknowledged by a 200 and never counted.
+    func testTrayActionsSurviveAReadinessProbe() async throws {
+        let actions = TrayActions.shared
+        _ = actions.take()
+        actions.record(.menu)
+        actions.record(.main)
+        ConnectStubURLProtocol.responseBody = Data("{}".utf8)
+        _ = try await client.ready()
+        XCTAssertTrue(last?.url.hasSuffix("/ready") ?? false)
+        XCTAssertNil(last?.headers["X-MCPProxy-Tray-Actions"],
+                     "a request the core does not classify must not carry the batch")
+        ConnectStubURLProtocol.responseBody = ConnectStubURLProtocol.envelope(#"{"profiles":[]}"#)
+        _ = try await client.profilesV3()
+        XCTAssertEqual(last?.headers["X-MCPProxy-Tray-Actions"], "1,1,0")
+    }
+
+    func testTrayActionsCarriedOnlyByAPIPaths() {
+        XCTAssertTrue(TrayActions.isCounted(path: "/api/v1/servers"))
+        XCTAssertTrue(TrayActions.isCounted(path: "/api/v1/status?x=1"))
+        for path in ["/ready", "/readyz", "/healthz", "/events", "/api/v10/x", "/mcp", ""] {
+            XCTAssertFalse(TrayActions.isCounted(path: path), path)
+        }
     }
 
     func testWindowHeaderIsSentOnlyWhileAWindowIsOpen() async throws {

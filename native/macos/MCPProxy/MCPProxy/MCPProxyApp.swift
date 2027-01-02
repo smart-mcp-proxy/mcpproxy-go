@@ -470,6 +470,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // re-arm/disarm the guard under the parent — exactly the
         // restructuring-while-open the design forbids.
         guard menu === menuHost?.menu else { return }
+        TrayActions.shared.record(.menu)
 
         // Spec 048: dropped the per-click `client.servers()` fetch. appState
         // is fed by SSE (spec 047), so it's already current within ~50 ms of
@@ -582,6 +583,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     @objc private func openMainWindow() {
+        // Only the explicit “Open MCPProxy Window” item uses this selector.
+        // Dock reopen, navigation and automatic opens call showMainWindow directly.
+        TrayActions.shared.record(.main)
         showMainWindow()
     }
 
@@ -590,6 +594,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     // menu-item repoint in setupMainMenu) — never the SwiftUI Settings scene,
     // whose programmatic opening proved unreliable from a menu-bar app.
     @objc private func showSettingsWindow() {
+        TrayActions.shared.record(.settings)
         // Reuse the existing window if it's already open.
         if let window = settingsWindow, window.isVisible {
             NSApp.setActivationPolicy(.regular)
