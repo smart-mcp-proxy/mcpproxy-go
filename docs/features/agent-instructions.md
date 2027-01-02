@@ -112,8 +112,8 @@ does not change the listing. Clients that ignore `_meta` do not see the entries.
 `auto` routing reserves room for them instead of counting the list as it is.
 While both switches above are on, each direct surface is judged against
 `context_budget_tokens` minus 40 tokens for every server in the caller's
-reach, up to 20. The reserve depends on how many servers there are, not on how
-many are down, so an outage does not change the surface. The search surface has
+reach, up to 20. The reserve depends on how many servers there are and not on how
+many are down. The search surface has
 no such list, so it keeps the full budget. With either switch off, nothing is
 reserved.
 

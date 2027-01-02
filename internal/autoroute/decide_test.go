@@ -76,6 +76,19 @@ func TestDecide_ReservesRoomForUnavailableServers(t *testing.T) {
 	if gone.Rung != RetrieveCompact || gone.Reason != Fitted {
 		t.Fatalf("reserve uses the budget: got %s/%s", gone.Rung, gone.Reason)
 	}
+	// The 10% band is around the reduced limit: 960 holds up to 1056, and takes
+	// a surface back below 864.
+	fitted := &History{Rung: DirectFull, Eligible: Eligibility{DirectFull: true, DirectDeferred: true, RetrieveCompact: true}}
+	missed := &History{Rung: DirectDeferred, Eligible: Eligibility{DirectDeferred: true, RetrieveCompact: true}}
+	for _, tt := range []struct {
+		tokens  int
+		history *History
+		rung    Rung
+	}{{1056, fitted, DirectFull}, {1057, fitted, DirectDeferred}, {864, missed, DirectDeferred}, {863, missed, DirectFull}} {
+		if got := Decide(measured(tt.tokens, 500, 300), 1000, tt.history, 1); got.Rung != tt.rung {
+			t.Fatalf("band at %d tokens: got %s, want %s", tt.tokens, got.Rung, tt.rung)
+		}
+	}
 	// A negative count is not a reach; it reserves nothing.
 	bad := Decide(measured(970, 500, 300), 1000, nil, -3)
 	if bad.Rung != DirectFull {
