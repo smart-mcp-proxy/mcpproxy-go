@@ -329,7 +329,8 @@ result. Every `list_quarantined`, `inspect_quarantined` and `inspect_tools`
 response also carries a one-line `scan_status`, so a server nobody ever scanned
 reads as `never scanned — run scan_server first` instead of looking clean.
 
-A scan never switches a server on. A scan of a disabled server is refused with
+A scan never switches a server on. When a scan would have to connect a disabled
+server, it is refused with
 `server is disabled; enable it first` (REST: HTTP 409), and a quarantined
 `trust_mode: "scan"` server that is disabled gets its automatic first scan once
 you enable it. A dry run still works, because it reads stored definitions only.
