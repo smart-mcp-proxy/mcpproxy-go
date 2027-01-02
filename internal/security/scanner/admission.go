@@ -152,13 +152,40 @@ func (s *Service) AdmitScannedServer(ctx context.Context, job *ScanJob) error {
 		return fmt.Errorf("%w: the signatures or the scanner policy changed since", ErrAdmissionOutdated)
 	}
 	release()
-	binding := &admissionBinding{job: job, checker: checker}
-	return s.approveServer(ctx, job.ServerName, false, config.ScanAutoApprovedBy, nil, nil, job.Incarnation, binding)
+	// Another scan can start or end between the verdict and the release (issue
+	// #2604). The commit notices, and the verdict is read again.
+	var err error
+	for range maxAdmissionVerdictReads {
+		binding := &admissionBinding{job: job, checker: checker, scanGen: s.scanStateGen(job.ServerName)}
+		status := "not_scanned"
+		if summary := s.scanSummary(job.ServerName); summary != nil {
+			status = summary.Status
+		}
+		if status != "clean" {
+			// A scan still running decides for itself when it completes.
+			return fmt.Errorf("the latest scan of %q is not clean (%s)", job.ServerName, status)
+		}
+		err = s.approveServer(ctx, job.ServerName, false, config.ScanAutoApprovedBy, nil, nil, job.Incarnation, binding)
+		if !errors.Is(err, errScanStateMoved) {
+			return err
+		}
+	}
+	return err
 }
+
+// maxAdmissionVerdictReads bounds the repeats: a clean scan is followed by at
+// most one supply-chain pass, which starts and ends once.
+const maxAdmissionVerdictReads = 4
+
+// errScanStateMoved stops a release whose verdict was read before another scan
+// of the server started or ended.
+var errScanStateMoved = errors.New("another scan of the server started or ended")
 
 type admissionBinding struct {
 	job     *ScanJob
 	checker AdmissionContractChecker
+	// scanGen is the scanStateGen the verdict was read under.
+	scanGen uint64
 }
 
 func checkAdmissionBundle(digest string) error {
@@ -198,22 +225,25 @@ func (s *Service) holdAdmission(a *admissionBinding) (func(), error) {
 		s.admissionPolicyMu.RUnlock()
 		return nil, fmt.Errorf("%w: the signatures or the scanner policy changed since", ErrAdmissionOutdated)
 	}
-	releaseAll := func() {
+	// Asked last: an out-of-date scan is to be repeated, this one is not.
+	if s.scanStateGen(job.ServerName) != a.scanGen {
 		release()
 		s.admissionPolicyMu.RUnlock()
+		return nil, errScanStateMoved
 	}
-	// Another scan may have started or finished since the caller read the
-	// verdict (issue #2604). One that is still running decides for itself. Asked
-	// last: an out-of-date scan is to be repeated, this one is not.
-	status := "not_scanned"
-	if summary := s.scanSummary(job.ServerName); summary != nil {
-		status = summary.Status
-	}
-	if status != "clean" {
-		releaseAll()
-		return nil, fmt.Errorf("the latest scan of %q is not clean (%s)", job.ServerName, status)
-	}
-	return releaseAll, nil
+	return func() {
+		release()
+		s.admissionPolicyMu.RUnlock()
+	}, nil
+}
+
+// scanStateGen counts the scans of a server that started or ended. It takes
+// only the summary cache lock, so the config commit may ask: the summary itself
+// needs the engine lock, which is held across Docker calls.
+func (s *Service) scanStateGen(serverName string) uint64 {
+	s.summaryCacheMu.RLock()
+	defer s.summaryCacheMu.RUnlock()
+	return s.summaryCacheGen[serverName]
 }
 
 // loggedBaselineErrs holds, per server name, the last baseline read error

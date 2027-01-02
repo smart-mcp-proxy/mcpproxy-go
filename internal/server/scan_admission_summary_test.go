@@ -10,15 +10,18 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
-// lateScanAdapter runs beforeCommit once every check ahead of the release has
-// passed, right before the release is committed.
+// lateScanAdapter runs beforeCommit one time, when every check ahead of the release has
+// passed and right before the release is committed.
 type lateScanAdapter struct {
 	*serverUnquarantinerAdapter
 	beforeCommit func()
 }
 
 func (a *lateScanAdapter) CommitScanAdmissionAt(name string, inc int64, hold func() (func(), error), save func() error) error {
-	a.beforeCommit()
+	if f := a.beforeCommit; f != nil {
+		a.beforeCommit = nil
+		f()
+	}
 	return a.serverUnquarantinerAdapter.CommitScanAdmissionAt(name, inc, hold, save)
 }
 

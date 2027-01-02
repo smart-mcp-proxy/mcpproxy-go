@@ -129,7 +129,7 @@ func TestAdmissionBaselineReadErrorIsLoggedOnce(t *testing.T) {
 }
 
 func TestAdmissionBundleAndPolicyHold(t *testing.T) {
-	svc, store, _ := newTestService(t)
+	svc, _, _ := newTestService(t)
 	check, info := activeBundleSnapshot()
 	t.Cleanup(func() { storeBundle(check, info) })
 	a := &admissionBinding{
@@ -159,35 +159,22 @@ func TestAdmissionBundleAndPolicyHold(t *testing.T) {
 	svc.admissionPolicyMu.Unlock()
 	require.ErrorIs(t, err, ErrAdmissionOutdated)
 
-	// The latest scan is asked last, and a refusal leaves nothing held.
-	refused := func(status string) {
-		t.Helper()
-		_, err := svc.holdAdmission(a)
-		require.ErrorContains(t, err, status)
-		require.NotErrorIs(t, err, ErrAdmissionOutdated)
-		require.True(t, bundlePublicationMu.TryLock())
-		bundlePublicationMu.Unlock()
-		require.True(t, svc.admissionPolicyMu.TryLock())
-		svc.admissionPolicyMu.Unlock()
-	}
-	refused("not_scanned")
-	scan := &ScanJob{ID: "s1", ServerName: "srv", Status: ScanJobStatusCompleted, ScanPass: ScanPassSecurityScan, StartedAt: time.Now(), Scanners: []string{inProcessTPAScannerID}}
-	require.NoError(t, store.SaveScanJob(scan))
-	require.NoError(t, store.SaveScanReport(&ScanReport{ID: "r1", JobID: "s1", ServerName: "srv", ScannerID: inProcessTPAScannerID}))
+	// A scan that started or ended since the verdict was read stops the
+	// release, and the refusal leaves nothing held.
+	a.scanGen = svc.scanStateGen("srv")
 	svc.invalidateScanSummaryCache("srv")
-	setActive := func(job *ScanJob) {
-		svc.engine.mu.Lock()
-		defer svc.engine.mu.Unlock()
-		if job == nil {
-			delete(svc.engine.activeScans, "srv")
-			return
-		}
-		svc.engine.activeScans["srv"] = job
-	}
-	setActive(&ScanJob{ID: "s2", ServerName: "srv", Status: ScanJobStatusRunning, ScanPass: ScanPassSecurityScan})
-	refused("scanning")
-	setActive(nil)
+	_, err = svc.holdAdmission(a)
+	require.ErrorIs(t, err, errScanStateMoved)
+	require.NotErrorIs(t, err, ErrAdmissionOutdated)
+	require.True(t, bundlePublicationMu.TryLock())
+	bundlePublicationMu.Unlock()
+	require.True(t, svc.admissionPolicyMu.TryLock())
+	svc.admissionPolicyMu.Unlock()
+	a.scanGen = svc.scanStateGen("srv")
 
+	// A scan engine busy with Docker holds its lock; the commit never waits.
+	svc.engine.mu.Lock()
+	defer svc.engine.mu.Unlock()
 	release, err := svc.holdAdmission(a)
 	require.NoError(t, err)
 	bundleWritable := bundlePublicationMu.TryLock()
