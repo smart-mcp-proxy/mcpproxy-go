@@ -16,17 +16,17 @@ const (
 // Input is one session's measurement. Fallback, when set, says why there is
 // none; Candidates and Revision are then ignored.
 type Input struct {
-	ScopeKey   string // identifies the authorization; never exposed
-	Scope      Scope
-	Revision   string
-	Budget     int
+	ScopeKey string // identifies the authorization; never exposed
+	Scope    Scope
+	Revision string
+	Budget   int
 	// ReachableServers is how many servers this caller can reach. While
 	// unavailable-server outcomes are on, the direct surfaces reserve room
 	// for that many entries. Zero reserves nothing.
 	ReachableServers int
-	Encoding   string
-	Candidates [3]Candidate
-	Fallback   Reason
+	Encoding         string
+	Candidates       [3]Candidate
+	Fallback         Reason
 	// Servers are the servers the measurement covers, or that a fallback was
 	// decided for.
 	Servers []string

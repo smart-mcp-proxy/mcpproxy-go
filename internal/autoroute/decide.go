@@ -116,8 +116,9 @@ type Verdict struct {
 	Eligible Eligibility
 }
 
-// unavailableServerReserve is how many tokens one unavailable-server entry
-// can take in the first tools/list page (Spec 128 SC-003). At most
+// unavailableServerReserve is the room kept for one unavailable-server entry
+// in the first tools/list page: what an entry with a typical server name takes
+// (Spec 128 SC-003). It is an estimate, a long name takes more. At most
 // maxUnavailableServerEntries are listed; the rest is only a count.
 const (
 	unavailableServerReserve    = 40
@@ -128,8 +129,8 @@ const (
 // Those pages carry _meta.app.mcpproxy/unavailable_servers, which is not part
 // of the measured listing and changes when a server goes down. Reserving
 // min(reachable, 20) * 40 tokens keeps a short outage from moving the session
-// to another surface, and keeps the delivered page inside the configured
-// budget. Zero means the outcomes are off, so nothing is reserved. A reserve
+// to another surface, and normally keeps the delivered page inside the
+// configured budget. Zero means the outcomes are off, so nothing is reserved. A reserve
 // at least as large as the budget leaves no room: the surface does not fit.
 func directSurfaceBudget(budget, reachableServers int) int {
 	if reachableServers < 0 {

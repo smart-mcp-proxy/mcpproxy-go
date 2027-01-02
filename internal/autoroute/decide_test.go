@@ -61,14 +61,15 @@ func TestDecide_ReservesRoomForUnavailableServers(t *testing.T) {
 	if none.Rung != DirectFull {
 		t.Fatalf("outcomes off: got %s, want %s", none.Rung, DirectFull)
 	}
-	// Twenty is the cap, so a twenty-first server reserves nothing more.
-	capped := Decide(measured(200, 100, 50), 800, nil, 21)
-	if capped.Rung != RetrieveCompact {
-		t.Fatalf("over the cap: got %s, want %s", capped.Rung, RetrieveCompact)
+	// Twenty is the cap, so a twenty-first server reserves nothing more: the
+	// direct limit stays at 200, and would be 160 without the cap.
+	capped := Decide(measured(200, 100, 50), 1000, nil, 21)
+	if capped.Rung != DirectFull {
+		t.Fatalf("over the cap: got %s, want %s", capped.Rung, DirectFull)
 	}
 	under := Decide(measured(200, 100, 50), 800, nil, 14)
 	if under.Rung != DirectFull {
-		t.Fatalf("under the reserve: got %s, want %s", under.Rung, DirectFull)
+		t.Fatalf("fourteen servers: got %s, want %s", under.Rung, DirectFull)
 	}
 	// The reserve can use the whole budget. The floor still fits.
 	gone := Decide(measured(10, 10, 10), 40, nil, 1)

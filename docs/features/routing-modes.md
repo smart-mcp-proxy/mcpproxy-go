@@ -74,6 +74,13 @@ configured tokenizer. The order is a preference, not a size order: with few tool
 - **Remote connections** through the tunnel always get the fixed surface of
   `/mcp/call`, with the configured `tool_response_mode`.
 
+- **Room for the list of unavailable servers.** The two direct surfaces have to
+  fit the budget minus 40 tokens for each server in the session's reach, 20 at
+  most. So a direct surface just under the budget may not be served. The room is
+  kept only while `agent_server_outcomes` and `advertise_upstream_servers` are
+  both on, as they are by default. See
+  [unavailable servers](agent-instructions.md#which-servers-are-not-usable-now).
+
 The session's instructions end with a line that names the surface and the budget.
 
 ### Worked figures
@@ -114,6 +121,10 @@ that could not be measured, such as `catalog_pending`, do not count:
 | None yet | at most the budget | up to 12,000 |
 | Fitted | at most 110% of the budget | up to 13,200 |
 | Did not fit | less than 90% of the budget | below 10,800 |
+
+For the two direct surfaces, "the budget" here is what is left after the room for
+the [list of unavailable servers](#how-the-surface-is-chosen). The figures above
+and the example below leave that room out.
 
 Example at the default budget, one session after another while the tools change:
 

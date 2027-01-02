@@ -70,7 +70,7 @@ func TestAutoRouting_DocumentedFigures(t *testing.T) {
 				got := float64(*c.Tokens)
 				assert.LessOrEqualf(t, math.Abs(got-float64(docNumber(t, row[3+i]))), got*0.05, "%s measures %d tokens", c.Rung, *c.Tokens)
 			}
-			v := autoroute.Decide(rec.Candidates, docNumber(t, row[2]), nil, 0)
+			v := autoroute.Decide(rec.Candidates, docNumber(t, row[2]), nil, docNumber(t, row[1]))
 			assert.Equal(t, row[6], string(v.Rung))
 			assert.Equal(t, row[7], string(v.Reason))
 		})
@@ -86,6 +86,7 @@ func TestAutoRouting_DocumentedBand(t *testing.T) {
 		for i, rung := range autoroute.Rungs {
 			candidates[i] = autoroute.Candidate{Rung: rung, Tokens: autoroute.Int(docNumber(t, row[1+i]))}
 		}
+		// The page says that this example leaves the reserve out.
 		v := autoroute.Decide(candidates, budget, history, 0)
 		assert.Equalf(t, row[4], string(v.Rung), "session %s", row[0])
 		assert.Equalf(t, row[5], string(v.Reason), "session %s", row[0])
