@@ -326,6 +326,13 @@ func NewFileSink(path string, maxSizeMB, maxBackups, maxAgeDays int, compress bo
 	return s, nil
 }
 
+// NewAppendSink opens path like NewFileSink but never rotates, compresses or
+// deletes: an offline command only appends its lines and leaves the file's
+// rotation to the core, which applies its limits at its next write.
+func NewAppendSink(path string, opts ...Option) (Sink, error) {
+	return NewFileSink(path, openNoRotateMB, 0, 0, false, opts...)
+}
+
 // openNoRotateMB is the size limit NewFileSink sets while the writer opens
 // the file: the largest lumberjack can hold, so no file, however large,
 // rotates during the open (round 30). In MiB: the int MaxSize caps it on a

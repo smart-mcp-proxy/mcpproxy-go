@@ -216,7 +216,10 @@ type ClientsServiceDeps struct {
 	Mu       sync.Locker
 	Logger   *zap.Logger
 
-	adminAudit *adminAuditHolder
+	// AdminAuditor, when set, receives the service's admin_action records
+	// (Spec 133). The runtime passes its own late-bound holder instead.
+	AdminAuditor AdminAuditor
+	adminAudit   *adminAuditHolder
 }
 
 // NewClientsService builds the service from its dependencies.
@@ -225,6 +228,10 @@ func NewClientsService(d ClientsServiceDeps) *ClientsService {
 		store: d.Store, hmacKey: d.HMACKey, cfg: d.Config, guard: d.Guard,
 		activity: d.Activity, publish: d.Publish, now: d.Now, mu: d.Mu, logger: d.Logger,
 		adminAudit: d.adminAudit,
+	}
+	if s.adminAudit == nil && d.AdminAuditor != nil {
+		s.adminAudit = &adminAuditHolder{}
+		s.adminAudit.set(d.AdminAuditor)
 	}
 	if s.now == nil {
 		s.now = time.Now
