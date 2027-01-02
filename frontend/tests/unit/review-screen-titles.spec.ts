@@ -108,6 +108,30 @@ describe('ReviewScreen titles', () => {
     expect((card(w, 'b').get('[data-test="review-title-select"]').element as HTMLInputElement).checked).toBe(true)
   })
 
+  it('does not approve a ticked title that a filter hides, and says so', async () => {
+    const w = await open([titled('a', { approval_status: 'changed' }), titled('b', { approval_status: 'changed', tier: 'write' })])
+    for (const n of ['a', 'b']) await card(w, n).get('[data-test="review-title-select"]').setValue(true)
+    await w.get('[data-test="review-filter-tier"]').setValue('write')
+    expect(w.get('[data-test="review-titles-banner"]').text()).toContain('1 ticked title is not on screen')
+    await w.get('[data-test="review-approve-update"]').trigger('click'); await flushPromises()
+    expect(api.approveTools).toHaveBeenCalledWith('notes', ['a', 'b'], 7, { a: 'rv3-a', b: 'rv3-b' }, ['b'])
+  })
+
+  it('a tick does not survive a same-name replacement, and does not return when a title is reverted', async () => {
+    const pending = { approval_status: 'pending' as const }
+    const reload = async (tools: ReviewTool[], server = {}) => { (api.getServerReview as any).mockResolvedValue(review(tools, server)); window.dispatchEvent(new CustomEvent('mcpproxy:review-changed', { detail: { payload: { server: 'notes' } } })); await flushPromises() }
+    const w = await open([titled('a', pending)])
+    const box = () => card(w, 'a').get('[data-test="review-title-select"]')
+    const checked = () => (box().element as HTMLInputElement).checked
+    await box().setValue(true)
+    await reload([titled('a', pending)], { incarnation: 8 })
+    expect(checked()).toBe(false)
+    await box().setValue(true)
+    await reload([titled('a', { ...pending, pending_title: 'Other', current_hash: 'x' })], { incarnation: 8 })
+    await reload([titled('a', pending)], { incarnation: 8 })
+    expect(checked()).toBe(false)
+  })
+
   it('a title-only review says so, lists those tools first and can filter on them', async () => {
     const w = await open([tool('a'), titled('b')])
     expect(w.get('[data-test="review-titles-banner"]').text()).toContain('1 tool title')

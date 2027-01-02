@@ -970,7 +970,8 @@ each title side by side, with the scan findings. For a tool that is already
 approved, **Approve title** approves the title alone. For a tool that is not
 approved yet, or a quarantined server, tick the title and approve the tool or the
 server; a title you did not tick is not approved. A tick is dropped when the
-title or the tool changes. With more than one waiting title, a button
+title, the tool or the server changes. A ticked title on another page or hidden
+by a filter is not approved with the tools; the screen says how many there are. With more than one waiting title, a button
 covers the titles on the current page. The Review queue names servers that
 only have titles waiting.
 

@@ -4690,6 +4690,14 @@ function handleScanSettledEvent(event: Event) {
   void refreshAfterScanSettled()
 }
 
+// A title that starts to wait for review changes nothing agents see, so it
+// moves no listing revision (Spec 137): the review event is the only signal.
+function handleReviewChangedEvent(event: Event) {
+  const payload = ((event as CustomEvent).detail as { payload?: { server?: string; servers?: string[]; skills?: boolean } } | null)?.payload
+  if (payload?.skills || (payload?.server && payload.server !== props.serverName) || (payload?.servers && !payload.servers.includes(props.serverName))) return
+  void refreshToolsSilently()
+}
+
 function handleServersChangedEvent(event: Event) {
   void refreshAfterServersChanged((event as CustomEvent).detail)
 }
@@ -4807,6 +4815,7 @@ onMounted(() => {
   // Spec 088 US5: live refresh listeners, scoped to this mounted view.
   window.addEventListener('mcpproxy:scan-settled', handleScanSettledEvent)
   window.addEventListener('mcpproxy:servers-changed', handleServersChangedEvent)
+  window.addEventListener('mcpproxy:review-changed', handleReviewChangedEvent)
   window.addEventListener('mcpproxy:skills-changed', handleSkillsChangedEvent)
   window.addEventListener('mcpproxy:instructions-changed', handleInstructionsChangedEvent)
 })
@@ -4818,6 +4827,7 @@ onUnmounted(() => {
   stopScanPolling()
   window.removeEventListener('mcpproxy:scan-settled', handleScanSettledEvent)
   window.removeEventListener('mcpproxy:servers-changed', handleServersChangedEvent)
+  window.removeEventListener('mcpproxy:review-changed', handleReviewChangedEvent)
   window.removeEventListener('mcpproxy:skills-changed', handleSkillsChangedEvent)
   window.removeEventListener('mcpproxy:instructions-changed', handleInstructionsChangedEvent)
 })

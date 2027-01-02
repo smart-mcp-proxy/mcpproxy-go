@@ -42,7 +42,7 @@
         <!-- Phone: name, labels, description, then last used and Details stacked.
              Desktop: one line, the description takes the free width. -->
         <div class="min-w-0 flex-1 flex flex-col gap-1 md:flex-row md:items-center md:gap-3">
-          <span class="min-w-0 md:w-56 md:shrink-0 self-start md:self-center"><span v-if="toolTitle(tool)" class="block text-sm font-medium break-words md:truncate" :title="toolTitle(tool)" data-test="tool-title">{{ toolTitle(tool) }}</span><code class="text-xs bg-base-200 px-1.5 py-0.5 rounded break-all md:break-normal md:inline-block md:max-w-full md:truncate md:align-middle" :title="tool.name" data-test="tool-name">{{ tool.name }}</code></span>
+          <span class="min-w-0 md:w-56 md:shrink-0 self-start md:self-center"><ToolIcon :icons="tool.icons" :name="tool.name" class="float-left mr-2" /><span v-if="toolTitle(tool)" class="block text-sm font-medium break-words md:truncate" :title="toolTitle(tool)" data-test="tool-title">{{ toolTitle(tool) }}</span><code class="text-xs bg-base-200 px-1.5 py-0.5 rounded break-all md:break-normal md:inline-block md:max-w-full md:truncate md:align-middle" :title="tool.name" data-test="tool-name">{{ tool.name }}</code></span>
           <p class="text-sm text-base-content/70 truncate min-w-0 md:flex-1 order-last md:order-none" :title="tool.description || undefined" data-test="tool-description">{{ tool.description || '—' }}</p>
           <div class="flex flex-wrap items-center gap-1 md:justify-end md:shrink-0">
             <ToolExceptionLabels :tool="tool" />
@@ -70,6 +70,7 @@ import { useId } from 'vue'
 import StatusPill from '@/components/StatusPill.vue'
 import UiIcon from '@/components/UiIcon.vue'
 import ToolExceptionLabels from '@/components/tools/ToolExceptionLabels.vue'
+import ToolIcon from '@/components/tools/ToolIcon.vue'
 import ToolListingBadges from '@/components/tools/ToolListingBadges.vue'
 import { toolTitle } from '@/utils/toolListing'
 import type { GlobalTool } from '@/types/api'

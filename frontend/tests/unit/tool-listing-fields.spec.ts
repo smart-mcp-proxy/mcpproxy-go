@@ -129,6 +129,32 @@ describe('Tools page', () => {
     expect(wrapper.get('[data-test="tool-details-dialog"]').text()).toContain('File an issue')
   })
 
+  it('reloads when a title starts to wait for review, which moves no revision', async () => {
+    const { wrapper } = await mountTools({ api, tools: [tool({ name: 'x', server_name: 'github' })], layout: 'flat' })
+    ;(api.getGlobalTools as any).mockResolvedValue({ success: true, data: { tools: [tool({ name: 'x', server_name: 'github', title_pending: true })], stats: {} } })
+    window.dispatchEvent(new CustomEvent('mcpproxy:review-changed', { detail: { payload: { server: 'github' } } })); await flushPromises()
+    expect(wrapper.get('[data-test="tool-row"]').text()).toContain('Title waiting for review')
+    wrapper.unmount()
+    const calls = (api.getGlobalTools as any).mock.calls.length
+    window.dispatchEvent(new CustomEvent('mcpproxy:review-changed', { detail: {} })); await flushPromises()
+    expect((api.getGlobalTools as any).mock.calls.length).toBe(calls)
+  })
+
+  it('a partial background reload keeps the ticks of a server that did not answer', async () => {
+    const a = tool({ name: 'x', server_name: 'github' })
+    const { wrapper } = await mountTools({ api, tools: [a], layout: 'flat' })
+    await wrapper.get('[data-test="tool-row"] input[type="checkbox"]').setValue(true)
+    const answer = async (data: any) => { (api.getGlobalTools as any).mockResolvedValue({ success: true, data: { stats: {}, ...data } }); window.dispatchEvent(new CustomEvent('mcpproxy:review-changed', { detail: {} })); await flushPromises() }
+    await answer({ tools: [], partial: true, failed_servers: ['github'] })
+    await answer({ tools: [a] })
+    expect((wrapper.get('[data-test="tool-row"] input[type="checkbox"]').element as HTMLInputElement).checked).toBe(true)
+  })
+
+  it.each(['grouped', 'flat'] as const)('%s: a row shows an embedded icon', async layout => {
+    const { wrapper } = await mountTools({ api, tools: [{ ...T, icons: [{ src: PNG }] }], layout })
+    expect(wrapper.get('[data-test="tool-row"] img').attributes('src')).toBe(PNG)
+  })
+
   it('a failed background reload keeps the list on screen', async () => {
     const server = { name: 'github', enabled: true, connected: true, listing_revision: 5 }
     const { wrapper } = await mountTools({ api, tools: [T], servers: [server], layout: 'flat' })
