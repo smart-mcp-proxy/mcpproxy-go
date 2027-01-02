@@ -1,0 +1,347 @@
+{
+  "call_tool": {
+    "initialize": {
+      "id": 7,
+      "jsonrpc": "2.0",
+      "result": {
+        "capabilities": {
+          "logging": {},
+          "prompts": {
+            "listChanged": true
+          },
+          "tools": {
+            "listChanged": true
+          }
+        },
+        "protocolVersion": "2025-06-18",
+        "serverInfo": {
+          "name": "mcpproxy-go"
+        }
+      }
+    },
+    "resources/list": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/read": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/read namespaced": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/subscribe": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/templates/list": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/unsubscribe": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    }
+  },
+  "code_execution": {
+    "initialize": {
+      "id": 7,
+      "jsonrpc": "2.0",
+      "result": {
+        "capabilities": {
+          "logging": {},
+          "prompts": {
+            "listChanged": true
+          },
+          "tools": {
+            "listChanged": true
+          }
+        },
+        "protocolVersion": "2025-06-18",
+        "serverInfo": {
+          "name": "mcpproxy-go"
+        }
+      }
+    },
+    "resources/list": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/read": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/read namespaced": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/subscribe": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/templates/list": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/unsubscribe": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    }
+  },
+  "default": {
+    "initialize": {
+      "id": 7,
+      "jsonrpc": "2.0",
+      "result": {
+        "capabilities": {
+          "logging": {},
+          "prompts": {
+            "listChanged": true
+          },
+          "tools": {
+            "listChanged": true
+          }
+        },
+        "protocolVersion": "2025-06-18",
+        "serverInfo": {
+          "name": "mcpproxy-go"
+        }
+      }
+    },
+    "resources/list": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/read": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/read namespaced": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/subscribe": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/templates/list": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/unsubscribe": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    }
+  },
+  "direct": {
+    "initialize": {
+      "id": 7,
+      "jsonrpc": "2.0",
+      "result": {
+        "capabilities": {
+          "logging": {},
+          "prompts": {
+            "listChanged": true
+          },
+          "tools": {
+            "listChanged": true
+          }
+        },
+        "protocolVersion": "2025-06-18",
+        "serverInfo": {
+          "name": "mcpproxy-go"
+        }
+      }
+    },
+    "resources/list": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/read": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/read namespaced": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/subscribe": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/templates/list": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/unsubscribe": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    }
+  },
+  "single_server": {
+    "initialize": {
+      "id": 7,
+      "jsonrpc": "2.0",
+      "result": {
+        "capabilities": {
+          "logging": {},
+          "prompts": {
+            "listChanged": true
+          },
+          "tools": {
+            "listChanged": true
+          }
+        },
+        "protocolVersion": "2025-06-18",
+        "serverInfo": {
+          "name": "mcpproxy-go"
+        }
+      }
+    },
+    "resources/list": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/read": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/read namespaced": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/subscribe": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/templates/list": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    },
+    "resources/unsubscribe": {
+      "error": {
+        "code": -32601,
+        "message": "resources not supported"
+      },
+      "id": 7,
+      "jsonrpc": "2.0"
+    }
+  }
+}

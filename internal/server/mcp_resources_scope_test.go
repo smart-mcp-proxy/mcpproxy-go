@@ -3,9 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -137,4 +140,104 @@ func TestResources_AnonymousProfileConfines(t *testing.T) {
 	assert.Equal(t, "github:file:///github.md", text)
 	require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/filesystem/file:///filesystem.md"))["error"])
 	assert.Zero(t, env.upstreams["filesystem"].reads.Load())
+}
+
+// Spec 139 SC-003: an agent token pinned to a profile lists and reads only the
+// servers both its grant and the pinned profile reach, on every endpoint. A
+// pin to a profile that no longer exists reaches nothing.
+func TestResources_PinnedTokenConfines(t *testing.T) {
+	env := newResourceTestEnv(t, func(c *config.Config) {
+		c.Profiles = enforcementMatrixProfiles()
+	}, "github", "filesystem", "notion")
+	pinned := func(pin string, grant ...string) context.Context {
+		ctx := resAgentCtx(grant...)
+		auth.AuthContextFromContext(ctx).ProfilePin = pin
+		return ctx
+	}
+	all := []string{"github", "filesystem", "notion"}
+	for _, tc := range []struct {
+		name    string
+		pin     string // work-readonly reaches github and notion
+		grant   []string
+		visible map[string]bool
+	}{
+		{"pin narrows the grant", "work-readonly", all, map[string]bool{"github": true, "notion": true}},
+		{"grant narrows the pin", "work-readonly", []string{"github", "filesystem"}, map[string]bool{"github": true}},
+		{"no overlap", "work-readonly", []string{"filesystem"}, nil},
+		{"pinned profile is gone", "deleted", all, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := pinned(tc.pin, tc.grant...)
+			before := map[string]int32{}
+			for _, s := range all {
+				before[s] = env.upstreams[s].reads.Load()
+			}
+			for _, srv := range env.proxy.routingModeServers() {
+				resInitialize(t, srv, ctx)
+				uris := listedURIs(t, resRPC(t, srv, ctx, "resources/list", `{}`))
+				templates := listedTemplates(t, resRPC(t, srv, ctx, "resources/templates/list", `{}`))
+				for _, s := range all {
+					addr := "mcpproxy://upstream/" + s + "/file:///" + s + ".md"
+					tmpl := "mcpproxy://upstream/" + s + "/file:///{+path}"
+					read := resRPC(t, srv, ctx, "resources/read", readParams(addr))
+					if tc.visible[s] {
+						assert.Contains(t, uris, addr)
+						assert.Contains(t, templates, tmpl)
+						_, text := readText(t, read)
+						assert.Equal(t, s+":file:///"+s+".md", text)
+						continue
+					}
+					assert.NotContains(t, strings.Join(append(uris, templates...), " "), "/upstream/"+s+"/")
+					require.NotNil(t, read["error"], s)
+				}
+			}
+			for _, s := range all {
+				srv := env.proxy.SingleServerMCP(s)
+				resInitialize(t, srv, ctx)
+				uris := listedURIs(t, resRPC(t, srv, ctx, "resources/list", `{}`))
+				read := resRPC(t, srv, ctx, "resources/read", readParams("file:///"+s+".md"))
+				if tc.visible[s] {
+					assert.NotEmpty(t, uris, s)
+					assert.Nil(t, read["error"], s)
+					continue
+				}
+				assert.Empty(t, uris, s)
+				require.NotNil(t, read["error"], s)
+				assert.Equal(t, before[s], env.upstreams[s].reads.Load(), "a refused read sends nothing upstream: %s", s)
+			}
+		})
+	}
+}
+
+// Spec 139 T015: no client-facing endpoint pages its lists. The after-list
+// hook answers with the caller's whole view, so with a page limit the SDK would
+// add a cursor to a list that is already complete, and name in it an entry the
+// caller may not see.
+func TestResources_ListsAreNotPaged(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha", "beta")
+	const resources, templates = 400, 80 // per server, below the listing caps
+	for name, f := range env.upstreams {
+		for i := 0; i < resources; i++ {
+			addFixtureResource(env, name, fmt.Sprintf("file:///page/%03d", i))
+		}
+		for i := 0; i < templates; i++ {
+			f.srv.AddResourceTemplate(mcp.NewResourceTemplate(fmt.Sprintf("page%03d:///{name}", i), "t"),
+				func(context.Context, mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) { return nil, nil })
+		}
+	}
+	env.proxy.RefreshResources()
+	check := func(srv *mcpserver.MCPServer, servers int) {
+		ctx := adminCtx()
+		resInitialize(t, srv, ctx)
+		list := resRPC(t, srv, ctx, "resources/list", `{}`)
+		assert.GreaterOrEqual(t, len(listedURIs(t, list)), servers*resources)
+		assert.NotContains(t, list["result"], "nextCursor")
+		tmpl := resRPC(t, srv, ctx, "resources/templates/list", `{}`)
+		assert.GreaterOrEqual(t, len(listedTemplates(t, tmpl)), servers*templates)
+		assert.NotContains(t, tmpl["result"], "nextCursor")
+	}
+	for _, srv := range env.proxy.routingModeServers() {
+		check(srv, 2)
+	}
+	check(env.proxy.SingleServerMCP("alpha"), 1)
 }
