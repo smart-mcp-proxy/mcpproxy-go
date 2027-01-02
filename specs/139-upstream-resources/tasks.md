@@ -102,8 +102,8 @@ What is left: T032–T034, and the points under [Not built](#not-built).
 ## Phase 10: Small leftovers
 
 - [ ] T032 [P] [US3] Name `resource_read` in the `--type` help of `activity list`, `watch` and `export` in `cmd/mcpproxy/activity_cmd.go` (FR-024; `--type resource_read` already works)
-- [ ] T033 [P] In `listResourcePages` (`internal/upstream/core/resources.go`), wait for the legacy SSE lock with the listing's own deadline (`lockSSERequest`, as reads do since #2565), and log a listing that is abandoned at the rebuild deadline in `listEach` (`internal/upstream/manager_resources.go`) (FR-011)
-- [ ] T034 [P] Add the missing tests: a pinned agent token in the list and read matrix (SC-003), no pagination limit on a routing-mode server, a golden handshake with the feature off (SC-002), and memory use of a read 10 times over the cap (SC-006)
+- [ ] T033 [P] In `listResourcePages` (`internal/upstream/core/resources.go`), wait for the legacy SSE lock with the listing's own deadline (`lockSSERequest`, as reads do since #2565), and log listings abandoned at the rebuild deadline, with counts, in `listEach` (`internal/upstream/manager_resources.go`) (FR-011)
+- [ ] T034 [P] Add the missing tests: a pinned agent token in the list and read matrix (SC-003), no pagination limit on a routing-mode server, a golden comparison of the handshake and the `resources/*` answers of every endpoint with the feature off from start (SC-002), and memory use of a read 10 times over the cap (SC-006)
 
 ## Not built
 
@@ -112,7 +112,7 @@ These points are open or differ from the spec on purpose:
 - **FR-027 and FR-030, subscriptions for 2026-07-28 clients** (`subscriptions/listen`). MCPProxy's MCP endpoints do not accept that protocol version yet (`clientFacingProtocolVersions`), so no client can ask for it. It has to be built when that pin is lifted (#532).
 - **Server names with a `/` on `/mcp/s/<server>`.** The route cuts the name at the first slash, so `team/docs` cannot be reached there. This is older than this spec and affects tools too.
 - **FR-013, scan of exact `skill://` entries.** They are skipped. They are never listed or read, and a verdict on an exact entry covers only its own address, so nothing else depends on it.
-- **FR-022 and SC-005, exactly one row per read.** One event is emitted per read, but the activity log drops events of every type when its queue is full.
+- **FR-022 and SC-005, exactly one row per read.** Every read that was sent upstream emits one event, but the activity log drops events of every type when its queue is full, so the row can be missing under load.
 - **SC-007, `list_changed` within one second.** A session whose notification queue is full is tried again one second later.
 - **FR-029, streams opened before the feature was switched on.** A stream that another credential opened on a session before that is not cut (#2557, "Known limits").
 - **Not offered, documented in `docs/features/upstream-resources.md`:** subscriptions on `mcpproxy serve` used directly over stdio and on the remote MCP address; subscriptions and change notifications for server-edition user sessions.
