@@ -173,9 +173,16 @@ func (p *PersistentTokenStore) GetToken(ctx context.Context) (*client.Token, err
 		return nil, transport.ErrNoToken
 	}
 
+	b := p.binding.Load()
+	if b != nil {
+		// May bind the record, which gives it a new revision.
+		if err := b.allowed(record, p.loadRecord); err != nil {
+			return nil, err
+		}
+	}
 	p.servedRev.Store(record.Revision)
 
-	if b := p.binding.Load(); b != nil {
+	if b != nil {
 		tok, servedRev, refreshed, err := reactiveTokenOutcome(ctx, p.now, reactiveTarget{
 			key: p.serverKey, name: p.serverName, logger: p.logger,
 			binding: p.cb,
@@ -500,9 +507,37 @@ type RefreshBinding struct {
 	Refresh RefreshFunc
 	// StaticClient is true when the client id comes from oauth.client_id.
 	StaticClient bool
+	// Check decides whether the record's access token may be handed out
+	// (Spec 135 FR-009): nil, a refusal (SignInRefused), or a passing error.
+	// It may replace *rec with the row it wrote. nil: no check.
+	Check func(rec *storage.OAuthTokenRecord) error
 	// Logger receives the reactive flight's start and finish lines (GH
 	// #1827); nil uses the coordinator's logger.
 	Logger *zap.Logger
+}
+
+// allowed runs Check on rec before its access token is handed out. A passing
+// error (the row could not be written) does not stop a token that is still the
+// stored one: nothing is sent to an authorization server here.
+func (b *RefreshBinding) allowed(rec *storage.OAuthTokenRecord, load func() (*storage.OAuthTokenRecord, error)) error {
+	if b.Check == nil {
+		return nil
+	}
+	err := b.Check(rec)
+	switch {
+	case err == nil:
+		return nil
+	case SignInRefused(err) != nil:
+		return fmt.Errorf("%w: %w", transport.ErrOAuthAuthorizationRequired, err)
+	case IsTokenUndecryptable(err):
+		return err
+	case !accessTokenStillStored(load, rec):
+		return fmt.Errorf("%w: %w", ErrTokenRefreshTransient, err)
+	}
+	if b.Logger != nil {
+		b.Logger.Warn("Could not record the authorization server of the stored sign-in; continuing to use its access token", logSafeErrorField(err))
+	}
+	return nil
 }
 
 type refreshBindable interface {
@@ -554,8 +589,8 @@ func needsReactiveRefresh(rec *storage.OAuthTokenRecord, now time.Time) bool {
 
 // accessTokenStillStored reports whether the store still holds rec's access
 // token (it was not cleared or replaced while a refresh flight ran).
-func accessTokenStillStored(t reactiveTarget, rec *storage.OAuthTokenRecord) bool {
-	cur, err := t.load()
+func accessTokenStillStored(load func() (*storage.OAuthTokenRecord, error), rec *storage.OAuthTokenRecord) bool {
+	cur, err := load()
 	return err == nil && cur != nil && cur.AccessToken != "" && cur.AccessToken == rec.AccessToken
 }
 
@@ -611,6 +646,12 @@ func reactiveTokenOutcome(ctx context.Context, clock func() time.Time, t reactiv
 			}
 			switch {
 			case err == nil:
+				// It can be the token of a row someone else stored meanwhile.
+				if cur, loadErr := t.load(); loadErr == nil && cur != nil && cur.AccessToken == newTok.AccessToken {
+					if err := b.allowed(cur, t.load); err != nil {
+						return nil, 0, false, err
+					}
+				}
 				tok = newTok
 				servedRev = newRev
 				refreshed = true
@@ -620,7 +661,7 @@ func reactiveTokenOutcome(ctx context.Context, clock func() time.Time, t reactiv
 				// The access token belongs to the replaced authorization
 				// server too, so it is not served even while still valid.
 				return nil, 0, false, fmt.Errorf("%w: %w", transport.ErrOAuthAuthorizationRequired, err)
-			case !expired && !accessTokenStillStored(t, rec):
+			case !expired && !accessTokenStillStored(t.load, rec):
 				// A logout (or a login) replaced the record while the flight
 				// ran: the pre-flight access token is no longer ours to serve.
 				return nil, 0, false, fmt.Errorf("%w: OAuth token changed during refresh: %w", ErrTokenRefreshTransient, err)

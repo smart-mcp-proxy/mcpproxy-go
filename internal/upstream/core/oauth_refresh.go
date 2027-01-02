@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -290,11 +289,13 @@ func (c *Client) bindOAuthRefresher(oauthConfig *client.OAuthConfig) {
 	if handler == nil {
 		return
 	}
-	c.issuerSource.Store(&issuerSource{handler: handler, config: oauthConfig})
-	c.issuerChanged.Store(nil) // a new connection attempt checks again
+	source := &issuerSource{handler: handler, config: oauthConfig}
+	c.issuerSource.Store(source)
+	c.signInRefused.Store(nil) // a new connection attempt checks again
 	oauth.BindRefresher(oauthConfig.TokenStore, oauth.RefreshBinding{
 		Refresh:      c.oauthRefreshFunc(handler),
 		StaticClient: c.isStaticOAuthClient(),
+		Check:        func(rec *storage.OAuthTokenRecord) error { return c.checkAccessToken(source, rec) },
 		Logger:       c.oauthLogger(),
 	})
 }
@@ -313,10 +314,7 @@ func (c *Client) ensureIssuerBound(source *issuerSource, handler *transport.OAut
 	if c.storage == nil {
 		return nil
 	}
-	check := oauth.IssuerCheck{
-		Skip:             c.config.OAuth != nil && c.config.OAuth.SkipIssuerValidation != nil && *c.config.OAuth.SkipIssuerValidation,
-		ConfiguredSecret: c.staticClientSecret() != "" || len(c.extraParamCredentials()) > 0,
-	}
+	check := c.issuerCheck()
 	var snap *oauth.Snapshot
 	if source != nil {
 		if source.handler != handler {
@@ -331,10 +329,41 @@ func (c *Client) ensureIssuerBound(source *issuerSource, handler *transport.OAut
 		check.Current = storage.OAuthIssuerBinding{Issuer: metadata.Issuer, Target: metadata.Issuer, Source: string(oauth.IssuerSourceDiscovered)}
 	}
 	err := oauth.EnsureBound(c.storage, oauth.GenerateServerKey(c.config.Name, c.config.URL), c.config.Name, c.CredentialBinding(), rec, check)
-	var changed *oauth.IssuerChangedError
-	errors.As(err, &changed)
-	c.issuerChanged.Store(changed)
+	c.noteSignInRefused(err)
 	return err
+}
+
+// checkAccessToken decides whether the connection built from source may attach
+// rec's access token to its requests. While the authorization server is not
+// known (its metadata was unavailable), nothing speaks against the token.
+func (c *Client) checkAccessToken(source *issuerSource, rec *storage.OAuthTokenRecord) error {
+	snap := oauth.ConfigSnapshot(source.config)
+	if c.storage == nil || snap == nil {
+		return nil
+	}
+	check := c.issuerCheck()
+	check.Current, check.Provisional = snap.Binding(), snap.Provisional()
+	err := oauth.AccessTokenAllowed(c.storage, oauth.GenerateServerKey(c.config.Name, c.config.URL), c.config.Name, c.CredentialBinding(), rec, check)
+	c.noteSignInRefused(err)
+	return err
+}
+
+// issuerCheck is the part of the check that comes from the configuration.
+func (c *Client) issuerCheck() oauth.IssuerCheck {
+	return oauth.IssuerCheck{
+		Skip:             c.config.OAuth != nil && c.config.OAuth.SkipIssuerValidation != nil && *c.config.OAuth.SkipIssuerValidation,
+		ConfiguredSecret: c.staticClientSecret() != "" || len(c.extraParamCredentials()) > 0,
+	}
+}
+
+// noteSignInRefused keeps the reason of a refusal for the sign-in prompt, and
+// forgets it once the stored sign-in passes again.
+func (c *Client) noteSignInRefused(err error) {
+	if refused := oauth.SignInRefused(err); refused != nil {
+		c.signInRefused.Store(&refused)
+		return
+	}
+	c.signInRefused.Store(nil)
 }
 
 // annotateCodeExchangeError applies the FR-009 one-re-registration rule to an

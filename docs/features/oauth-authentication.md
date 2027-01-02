@@ -222,10 +222,11 @@ applied. Changing the setting does not sign the server out.
 
 MCPProxy stores a sign-in together with the authorization server that issued
 it. A sign-in from before this was recorded is attributed to the server found
-at its first token refresh; you do not have to sign in again for that.
+on its first use; you do not have to sign in again for that.
 
 If the MCP server later names another authorization server, MCPProxy does not
-send it the stored refresh token or client registration. The server shows
+send it the stored refresh token or client registration, and stops using the
+stored access token. The server shows
 **Authorization server changed** with
 [`MCPX_OAUTH_ISSUER_CHANGED`](../errors/MCPX_OAUTH_ISSUER_CHANGED.md). If you
 expected the change, sign in again; MCPProxy then registers a new client with
@@ -240,9 +241,11 @@ ignores a different issuer at the same address, but nothing else. If a metadata
 address is failing and the authorization server cannot be confirmed, the
 refresh is postponed rather than reported as a change.
 
-The check runs before a refresh is sent. An access token that is still valid
-and not being refreshed is still used, and a configured `oauth.client_secret` is still sent
-when you sign in to the new server; both follow in a later change
+The check runs each time the stored sign-in is used, for a request or for a
+refresh. A connection keeps the metadata it started with, so a change is
+noticed at the next connect. An access token that is still valid keeps working
+while the metadata is unavailable. A configured `oauth.client_secret` is still
+sent when you sign in to the new server; that follows in a later change
 ([#2044](https://github.com/smart-mcp-proxy/mcpproxy-go/issues/2044)).
 
 #### Whose metadata it is (metadata `issuer`)

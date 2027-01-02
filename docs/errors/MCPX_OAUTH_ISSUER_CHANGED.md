@@ -13,9 +13,10 @@ description: The server names another authorization server than the one the stor
 ## What happened
 
 mcpproxy stores each sign-in with the authorization server that issued it. When
-it was about to refresh the token, the MCP server named another authorization
-server. mcpproxy sent nothing to it: a refresh token or client secret of one
-server must not reach another.
+it was about to use the stored sign-in, the MCP server named another
+authorization server. mcpproxy sent nothing to it: a refresh token or client
+secret of one server must not reach another. The stored access token is not used
+either, even if it has not expired.
 
 The message shows both servers as origins, old first. If both are on the same
 host, it says that the issuer or its metadata address changed there.
@@ -52,7 +53,7 @@ sign in.
 
 ### If the old server comes back
 
-Nothing to do. The stored sign-in is checked again at the next refresh and works
+Nothing to do. The stored sign-in is checked again at the next connect and works
 when the server is the same one.
 
 ## Related

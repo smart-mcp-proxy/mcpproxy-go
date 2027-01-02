@@ -190,6 +190,34 @@ func EnsureBound(db *storage.BoltDB, serverKey, server string, cb commitview.Cre
 	return MarkRefreshNotSent(fmt.Errorf("the stored sign-in of %s keeps changing", server))
 }
 
+// SignInRefused returns what is wrong with the stored sign-in when err, from
+// EnsureBound or AccessTokenAllowed, is a refusal that only a new sign-in, a
+// configuration change or the return of the old server ends. nil otherwise.
+func SignInRefused(err error) error {
+	if changed := asIssuerChanged(err); changed != nil {
+		return changed
+	}
+	var failed *RefreshFailure
+	if errors.As(err, &failed) && failed.Class.IsTerminal() {
+		return failed
+	}
+	return nil
+}
+
+// AccessTokenAllowed is EnsureBound for handing out rec's access token, which
+// goes to the MCP server and not to the authorization server. Metadata that is
+// not fully available is therefore no reason to stop a working token, and not
+// good enough to bind an unbound row to for the long run.
+func AccessTokenAllowed(db *storage.BoltDB, serverKey, server string, cb commitview.CredentialBinding, rec *storage.OAuthTokenRecord, c IssuerCheck) error {
+	if c.Provisional {
+		stored, err := rec.IssuerBinding()
+		if err == nil && (stored.IsZero() || !BindingMatches(stored, c.Current, c.Skip)) {
+			return nil
+		}
+	}
+	return EnsureBound(db, serverKey, server, cb, rec, c)
+}
+
 func storedRowError(server string, err error) error {
 	if IsTokenUndecryptable(err) {
 		return TokenUndecryptableError(server, err)

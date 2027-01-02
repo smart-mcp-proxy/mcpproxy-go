@@ -431,3 +431,91 @@ func TestCreateOAuthConfig_ForeignRegistrationNotLoaded(t *testing.T) {
 		})
 	}
 }
+
+// The access token goes to the MCP server, so metadata that is only partly
+// available neither stops it nor decides where an unbound row belongs.
+func TestAccessTokenAllowed_ProvisionalMetadata(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stored, cur storage.OAuthIssuerBinding
+		provisional bool
+		ok          bool
+		after       storage.OAuthIssuerBinding
+	}{
+		"unbound, provisional":   {storage.OAuthIssuerBinding{}, bindA, true, true, storage.OAuthIssuerBinding{}},
+		"elsewhere, provisional": {bindB, bindA, true, true, bindB},
+		"unbound":                {storage.OAuthIssuerBinding{}, bindA, false, true, bindA},
+		"elsewhere":              {bindB, bindA, false, false, bindB},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := newTestBolt(t)
+			require.NoError(t, db.SaveOAuthToken(&storage.OAuthTokenRecord{ServerName: "k", DisplayName: "s", AccessToken: "at",
+				Issuer: tc.stored.Issuer, DiscoveryTarget: tc.stored.Target, IssuerSource: tc.stored.Source}))
+			rec, err := db.GetOAuthToken("k")
+			require.NoError(t, err)
+			err = AccessTokenAllowed(db, "k", "s", commitview.CredentialBinding{}, rec, IssuerCheck{Current: tc.cur, Provisional: tc.provisional})
+			assert.Equal(t, tc.ok, err == nil)
+			assert.Equal(t, !tc.ok, SignInRefused(err) != nil)
+			now, err := db.GetOAuthToken("k")
+			require.NoError(t, err)
+			got, err := now.IssuerBinding()
+			require.NoError(t, err)
+			assert.Equal(t, tc.after, got)
+		})
+	}
+}
+
+// What GetToken does with each answer of the check.
+func TestGetToken_CheckOutcomes(t *testing.T) {
+	const url = "https://check-outcomes.example/mcp"
+	setup := func(t *testing.T, left time.Duration) (*PersistentTokenStore, *storage.BoltDB, string) {
+		name := strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-")
+		db, key := newTestBolt(t), GenerateServerKey(name, url)
+		require.NoError(t, db.SaveOAuthToken(&storage.OAuthTokenRecord{ServerName: key, DisplayName: name,
+			AccessToken: "at", RefreshToken: "rt", ClientID: "cid", ExpiresAt: time.Now().Add(left)}))
+		return NewPersistentTokenStore(name, url, db).(*PersistentTokenStore), db, key
+	}
+	noRefresh := func(context.Context, *storage.OAuthTokenRecord) (*client.Token, error) {
+		return nil, errors.New("no refresh is due")
+	}
+	t.Run("a passing error keeps the stored token", func(t *testing.T) {
+		store, _, _ := setup(t, time.Hour)
+		checked := false
+		require.True(t, BindRefresher(store, RefreshBinding{Refresh: noRefresh, Check: func(*storage.OAuthTokenRecord) error { checked = true; return errors.New("disk full") }}))
+		tok, err := store.GetToken(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, "at", tok.AccessToken)
+		assert.True(t, checked)
+	})
+	t.Run("a token that was replaced meanwhile is not served", func(t *testing.T) {
+		store, db, key := setup(t, time.Hour)
+		require.True(t, BindRefresher(store, RefreshBinding{Refresh: noRefresh, Check: func(*storage.OAuthTokenRecord) error {
+			require.NoError(t, db.UpdateOAuthToken(key, func(rec *storage.OAuthTokenRecord) error { rec.AccessToken = "at-2"; return nil }))
+			return errors.New("replaced")
+		}}))
+		_, err := store.GetToken(context.Background())
+		assert.ErrorIs(t, err, ErrTokenRefreshTransient)
+	})
+	t.Run("the token a refresh found stored is checked too", func(t *testing.T) {
+		store, db, key := setup(t, -time.Minute)
+		BindRefresher(store, RefreshBinding{
+			Check: func(rec *storage.OAuthTokenRecord) error {
+				if rec.AccessToken == "at-b" {
+					return newIssuerChangedError(bindB, bindA, false)
+				}
+				return nil
+			},
+			Refresh: func(context.Context, *storage.OAuthTokenRecord) (*client.Token, error) {
+				// A sign-in with another server lands while this one runs.
+				require.NoError(t, db.UpdateOAuthToken(key, func(rec *storage.OAuthTokenRecord) error {
+					rec.AccessToken, rec.RefreshToken, rec.ExpiresAt = "at-b", "rt-b", time.Now().Add(time.Hour)
+					return nil
+				}))
+				return &client.Token{AccessToken: "at-2", RefreshToken: "rt-2", ExpiresAt: time.Now().Add(time.Hour)}, nil
+			},
+		})
+		_, err := store.GetToken(context.Background())
+		var changed *IssuerChangedError
+		require.ErrorAs(t, err, &changed)
+		assert.ErrorIs(t, err, transport.ErrOAuthAuthorizationRequired)
+	})
+}
