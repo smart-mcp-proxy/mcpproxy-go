@@ -245,6 +245,27 @@ func TestArmIssuerCheck_RefusesAForeignRegistration(t *testing.T) {
 	}
 }
 
+// The config was built from a legacy row during an outage; another handler's
+// refresh then bound that same registration.
+func TestArmIssuerCheck_SeesABindingCommittedLater(t *testing.T) {
+	r := newIssuerRig(t, false, "", storage.OAuthIssuerBinding{})
+	r.as.metadataDown.Store(true)
+	oauth.InvalidateDiscovery(r.c.config.URL)
+	cfg, _, err := oauth.CreateOAuthConfigWithEnv(oauth.Env{}, r.c.config, r.db, zap.NewNop())
+	require.NoError(t, err)
+	require.Equal(t, "dcr-client", cfg.ClientID)
+	require.NoError(t, r.db.UpdateOAuthToken(r.key, func(rec *storage.OAuthTokenRecord) error {
+		rec.Issuer, rec.DiscoveryTarget, rec.IssuerSource = elsewhere.Issuer, elsewhere.Target, elsewhere.Source
+		return nil
+	}))
+	r.as.metadataDown.Store(false)
+	oauth.InvalidateDiscovery(r.c.config.URL)
+	hc, err := transport.CreateHTTPClient(r.c.httpTransportConfig(r.c.config, cfg))
+	require.NoError(t, err)
+	_, _, err = r.c.armIssuerCheck(context.Background(), extractOAuthHandler(hc), cfg, nil, "st")
+	require.Error(t, err)
+}
+
 // Both servers may assign the same client id, so the id alone does not say
 // whose row it is.
 func TestPersistDCR_SameIDOfAnotherServer_RowKept(t *testing.T) {

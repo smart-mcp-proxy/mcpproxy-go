@@ -1832,7 +1832,13 @@ func (c *Client) armIssuerCheck(ctx context.Context, h *uptransport.OAuthHandler
 	}
 	// The stored registration was loaded while the metadata was unavailable,
 	// and belongs to another server. The next sign-in leaves it out.
-	if oauth.ConfigRegistrationElsewhere(oauthConfig, binding) {
+	var stored *storage.OAuthTokenRecord
+	if c.storage != nil {
+		if rec, recErr := c.storage.GetOAuthTokenBound(oauth.GenerateServerKey(c.config.Name, c.config.URL), c.CredentialBinding()); recErr == nil {
+			stored = rec
+		}
+	}
+	if oauth.ConfigRegistrationElsewhere(oauthConfig, stored, binding) {
 		return oauth.IssuerExpectation{}, nil, c.signInAgainFlowError("", fmt.Sprintf("Server '%s' now uses a different authorization server than the stored OAuth client registration", c.config.Name))
 	}
 	exp := oauth.IssuerExpectation{

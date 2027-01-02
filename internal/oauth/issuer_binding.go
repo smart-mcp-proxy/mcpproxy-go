@@ -81,13 +81,19 @@ func BoundElsewhere(rec *storage.OAuthTokenRecord, cur storage.OAuthIssuerBindin
 
 // ConfigRegistrationElsewhere reports whether the client registration cfg was
 // built with was stored for another authorization server than cur. That is
-// known only now when the metadata was unavailable at the time.
-func ConfigRegistrationElsewhere(cfg *client.OAuthConfig, cur storage.OAuthIssuerBinding) bool {
+// known only now when the metadata was unavailable at the time. now is the
+// stored row as it is at present, nil when it cannot be read: a registration
+// that was unbound when cfg was built may have been bound since.
+func ConfigRegistrationElsewhere(cfg *client.OAuthConfig, now *storage.OAuthTokenRecord, cur storage.OAuthIssuerBinding) bool {
 	if cfg == nil || cfg.HTTPClient == nil {
 		return false
 	}
 	w, ok := cfg.HTTPClient.Transport.(*OAuthTransportWrapper)
-	return ok && BoundElsewhere(w.registration, cur)
+	if !ok || w.registration == nil {
+		return false
+	}
+	same := now != nil && now.ClientID == w.registration.ClientID && now.ClientSecret == w.registration.ClientSecret
+	return BoundElsewhere(w.registration, cur) || (same && BoundElsewhere(now, cur))
 }
 
 // IssuerChangedError refuses to send a credential to an authorization server
