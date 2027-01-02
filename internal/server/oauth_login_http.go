@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"html"
@@ -167,6 +168,15 @@ func oauthCrossSite(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
+// withOAuthRequestID gives a public OAuth request its id: outside the REST
+// chain nothing did yet. Its activity rows and audit lines share it (Spec 133).
+func withOAuthRequestID(ctx context.Context, door string) context.Context {
+	if reqcontext.GetRequestID(ctx) != "" {
+		return ctx
+	}
+	return reqcontext.WithRequestID(ctx, mintCorrelationID(door))
+}
+
 // --- metadata --------------------------------------------------------------------
 
 func (s *Server) oauthASMetadata(w http.ResponseWriter, r *http.Request) {
@@ -232,7 +242,7 @@ func (s *Server) oauthRegister(w http.ResponseWriter, r *http.Request, svc *runt
 		oauthJSONError(w, http.StatusBadRequest, mcplogin.ErrCodeInvalidClientMetadata, "the body must be a JSON object")
 		return
 	}
-	resp, regErr, err := svc.Register(req)
+	resp, regErr, err := svc.Register(withOAuthRequestID(r.Context(), "oauth-register"), req)
 	switch {
 	case errors.Is(err, runtime.ErrOAuthFeatureDisabled):
 		http.NotFound(w, r)
@@ -319,12 +329,7 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request, svc *runtime
 		Origin: mcplogin.Origin(r), Code: f.Get("code"), RedirectURI: f.Get("redirect_uri"), ClientID: f.Get("client_id"),
 		CodeVerifier: f.Get("code_verifier"), RefreshToken: f.Get("refresh_token"), Resource: f.Get("resource"),
 	}
-	// Outside the REST chain nothing gave the request an id yet; its activity
-	// rows and audit lines share this one (Spec 133).
-	ctx := r.Context()
-	if reqcontext.GetRequestID(ctx) == "" {
-		ctx = reqcontext.WithRequestID(ctx, mintCorrelationID("oauth-token"))
-	}
+	ctx := withOAuthRequestID(r.Context(), "oauth-token")
 	var (
 		res  runtime.TokenResult
 		terr *runtime.TokenError

@@ -641,12 +641,13 @@ new-server admission and tool-change approval (superseding the binary
 | `scan` (default) | Quarantined. Set **explicitly**, a fail-closed automatic TPA scan admits it on a clean verdict. Left unset (the default tier), the server stays quarantined until a person approves it: server release stays human unless you opt in | New tools and **changed** tool contracts are auto-approved when the offline scan verdict is clean with full coverage (spec 119) **and** the structural gate finds nothing (spec 120): any safety-hint change in either direction, a new required parameter, a type change, an enum member added or an enum dropped, a loosened or removed constraint, a default or const added or changed, a new parameter that carries a default, const or enum, an output-schema change, or a dispatch-tier change with an equal hash is held whatever the verdict ([details](#structural-gate)). A finding or an uncovered tool is held for review with the evidence attached. A paraphrased rug pull that scans clean and changes nothing structural is admitted: that is the accepted residual risk of the default tier — use `manual` on servers where it is not acceptable |
 | `manual` | Quarantined for human review | Every change held for review, including input-schema-only changes, an added output schema, an added description and annotation-hint flips (see [What quarantine does and does not cover](#what-quarantine-does-and-does-not-cover)); a clean scan verdict is recorded as evidence and approves nothing |
 
-**What admits a new server under `trust_mode: scan`.** The automatic release rests on one completed scan, and on nothing else:
+**What admits a new server under `trust_mode: scan`.** Only a completed live scan can supply the evidence for first admission.
 
 - The built-in tool scanner of that scan must have read every tool definition, with full signature coverage, and found nothing. A scan run only with external scanners never admits a server.
 - When the server is released, every tool that would become callable must match a definition that scan read: name, description, both schemas and the safety hints. Titles are reviewed separately and do not count.
-- If a tool was added or changed since, or another signature bundle became active, the server stays quarantined and is scanned again. After three such scans in a row it waits for a person.
-- Dry runs and re-protection scans never admit a server.
+- If a contract changes or a different signature bundle becomes active, the server stays quarantined. MCPProxy can retry up to three times on the original server. A busy scanner or a lost inspection connection can stop retries earlier. Run a fresh scan or review the server manually in that case.
+- MCPProxy verifies the contracts and prior approval state under the server approval lock. It keeps the checked signatures stable through the storage update. A previous approval or an unreadable approval history prevents automatic release.
+- Dry runs and re-protection scans never admit a server. A later clean signature re-check can coexist with a valid live scan. A non-clean current summary still blocks admission, and the approval records the live scan's report IDs.
 
 Config field: per-server `trust_mode`; REST: `trust_mode` on
 `POST/PATCH/GET /api/v1/servers`; CLI: `mcpproxy upstream add --trust-mode`.

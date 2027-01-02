@@ -490,7 +490,7 @@ func (b *BoltDB) GetIntegrityBaseline(serverName string) (*scanner.IntegrityBase
 		bucket := tx.Bucket([]byte(IntegrityBaselinesBucket))
 		data := bucket.Get([]byte(serverName))
 		if data == nil {
-			return fmt.Errorf("integrity baseline not found: %s", serverName)
+			return fmt.Errorf("%w: %s", scanner.ErrIntegrityBaselineNotFound, serverName)
 		}
 
 		record = &scanner.IntegrityBaseline{}

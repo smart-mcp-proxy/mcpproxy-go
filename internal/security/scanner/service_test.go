@@ -229,7 +229,7 @@ func (m *mockStorage) GetIntegrityBaseline(serverName string) (*IntegrityBaselin
 	defer m.mu.Unlock()
 	b, ok := m.baselines[serverName]
 	if !ok {
-		return nil, fmt.Errorf("integrity baseline not found: %s", serverName)
+		return nil, fmt.Errorf("%w: %s", ErrIntegrityBaselineNotFound, serverName)
 	}
 	return b, nil
 }
