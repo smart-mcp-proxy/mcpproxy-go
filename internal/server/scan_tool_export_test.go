@@ -216,7 +216,7 @@ func TestAdmissionScanRealExportPath(t *testing.T) {
 		assert.Equal(t, "clean", waitForVerdict(t, svc, "q-srv"))
 
 		// Drive the decision directly, on the job the scanner hands to its hook.
-		s.maybeAutoApproveScanSettled(context.Background(), <-jobs)
+		s.maybeAutoApproveScanSettled(context.Background(), nextDecisionJob(t, jobs))
 
 		stored, err := s.runtime.StorageManager().GetUpstreamServer("q-srv")
 		require.NoError(t, err)
@@ -236,7 +236,7 @@ func TestAdmissionScanRealExportPath(t *testing.T) {
 
 		assert.Equal(t, "dangerous", waitForVerdict(t, svc, "q-poison"))
 
-		s.maybeAutoApproveScanSettled(context.Background(), <-jobs)
+		s.maybeAutoApproveScanSettled(context.Background(), nextDecisionJob(t, jobs))
 
 		stored, err := s.runtime.StorageManager().GetUpstreamServer("q-poison")
 		require.NoError(t, err)

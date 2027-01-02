@@ -2,11 +2,14 @@ package scanner
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/hash"
 )
@@ -84,12 +87,45 @@ func (s admissionBaselineStore) GetIntegrityBaseline(string) (*IntegrityBaseline
 }
 
 func TestAdmissionBaselineReadErrorFailsClosed(t *testing.T) {
-	s := &Service{}
+	s := &Service{logger: zap.NewNop()}
 	require.True(t, s.HasApprovalBaseline("srv"))
 	for _, err := range []error{nil, context.Canceled, ErrIntegrityBaselineNotFound} {
 		s.storage = admissionBaselineStore{err: err}
 		require.Equal(t, err != ErrIntegrityBaselineNotFound, s.HasApprovalBaseline("srv"))
 	}
+}
+
+// An unreadable baseline switches the automatic scan and release off, so the
+// log must say so: once per server and cause, since every servers.changed asks.
+func TestAdmissionBaselineReadErrorIsLoggedOnce(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	s, store, _ := newTestService(t)
+	s.logger = zap.New(core)
+	t.Cleanup(func() {
+		loggedBaselineErrs.Delete("unreadable")
+		loggedBaselineErrs.Delete("unreadable-2")
+	})
+	broken := admissionBaselineStore{err: errors.New("bad record")}
+
+	s.storage = broken
+	for range 3 {
+		require.True(t, s.HasApprovalBaseline("unreadable"))
+	}
+	require.Equal(t, 1, logs.Len())
+	require.Equal(t, "unreadable", logs.All()[0].ContextMap()["server"])
+	require.Contains(t, logs.All()[0].ContextMap()["error"], "bad record")
+	s.HasApprovalBaseline("unreadable-2")
+	require.Equal(t, 2, logs.Len(), "each server is named")
+
+	s.storage = store
+	require.False(t, s.HasApprovalBaseline("unreadable"))
+	require.NoError(t, store.SaveIntegrityBaseline(&IntegrityBaseline{ServerName: "unreadable"}))
+	require.True(t, s.HasApprovalBaseline("unreadable"))
+	require.Equal(t, 2, logs.Len(), "no baseline and a prior approval are both normal")
+
+	s.storage = broken
+	s.HasApprovalBaseline("unreadable")
+	require.Equal(t, 3, logs.Len(), "a failure after a good read is logged again")
 }
 
 func TestAdmissionBundleAndPolicyHold(t *testing.T) {
