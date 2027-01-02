@@ -1509,6 +1509,11 @@ func (s *Server) maybeStartAdmissionScan(ctx context.Context, sc *config.ServerC
 	if !sc.AdmitsOnCleanScan() || !sc.Quarantined {
 		return
 	}
+	// A disabled server cannot be connected for a scan. Enabling it emits
+	// servers.changed, which brings it back here.
+	if !sc.Enabled {
+		return
+	}
 	// Already scanned (scanning/clean/failed/…): the admission scan already ran
 	// or a manual scan is in flight. GetScanSummary returns nil only when no
 	// scan job exists yet — the sole "never scanned" signal.
@@ -6472,10 +6477,15 @@ func (p *configServerInfoProvider) GetAllServerTools() (map[string][]map[string]
 
 // EnsureConnected attempts to connect a disconnected server so tool definitions
 // can be retrieved for security scanning. For quarantined servers, grants a
-// temporary inspection exemption so the supervisor allows the connection.
+// temporary inspection exemption so the supervisor allows the connection. A
+// disabled server is refused with scanner.ErrServerDisabled, never enabled.
 func (p *configServerInfoProvider) EnsureConnected(ctx context.Context, serverName string) error {
 	if p.server == nil {
 		return fmt.Errorf("server instance not available")
+	}
+	// A scan never switches a server on (issue #2604).
+	if sc := p.server.findServerConfig(serverName); sc != nil && !sc.Enabled {
+		return scanner.ErrServerDisabled
 	}
 
 	// For quarantined servers, grant inspection exemption before restart.
@@ -6491,7 +6501,11 @@ func (p *configServerInfoProvider) EnsureConnected(ctx context.Context, serverNa
 		}
 	}
 
-	return p.server.runtime.RestartServerCtx(ctx, serverName)
+	err := p.server.runtime.ReconnectServerCtx(ctx, serverName)
+	if errors.Is(err, runtime.ErrServerDisabled) {
+		return scanner.ErrServerDisabled // disabled since the check above
+	}
+	return err
 }
 
 // AwaitingOAuthLogin implements the scanner's optional oauthLoginAwareProvider

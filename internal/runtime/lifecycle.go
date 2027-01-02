@@ -2856,6 +2856,22 @@ func (r *Runtime) RestartServer(serverName string) error {
 // of a disabled server enables it, and that config_change row names the
 // caller (issue #1698).
 func (r *Runtime) RestartServerCtx(ctx context.Context, serverName string) error {
+	return r.restartServer(serverName, func() error { return r.EnableServerCtx(ctx, serverName, true) })
+}
+
+// ErrServerDisabled is returned by ReconnectServerCtx for a disabled server.
+var ErrServerDisabled = errors.New("server is disabled; enable it first")
+
+// ReconnectServerCtx restarts an enabled server and never enables a disabled
+// one (issue #2604): for callers that only need a connection, such as a scan.
+// The restart is bound to the generation it read as enabled, so a server
+// disabled meanwhile stays off.
+func (r *Runtime) ReconnectServerCtx(_ context.Context, serverName string) error {
+	return r.restartServer(serverName, func() error { return ErrServerDisabled })
+}
+
+// restartServer is the body of both; onDisabled answers for a disabled server.
+func (r *Runtime) restartServer(serverName string, onDisabled func() error) error {
 	r.logger.Info("Request to restart server", zap.String("server", serverName))
 
 	// Issue #467: pull the latest server config from disk before falling
@@ -2874,11 +2890,10 @@ func (r *Runtime) RestartServerCtx(ctx context.Context, serverName string) error
 		return fmt.Errorf("server '%s' not found in configuration", serverName)
 	}
 
-	// If server is not enabled, enable it first (EnableServer is already async-safe)
 	if !serverConfig.Enabled {
-		r.logger.Info("Server is disabled, enabling it",
+		r.logger.Info("Server to restart is disabled",
 			zap.String("server", serverName))
-		return r.EnableServerCtx(ctx, serverName, true)
+		return onDisabled()
 	}
 
 	// Spec 116 PR3 (#1563, review R5.4): the restart is bound to the
@@ -2896,7 +2911,7 @@ func (r *Runtime) RestartServerCtx(ctx context.Context, serverName string) error
 			return fmt.Errorf("server '%s' not found in configuration", serverName)
 		}
 		if !cfg.Enabled {
-			return r.EnableServerCtx(ctx, serverName, true)
+			return onDisabled()
 		}
 		client, exists := r.upstreamManager.GetClient(serverName)
 		if !exists {

@@ -314,7 +314,7 @@ func newAdmissionTestServer(t *testing.T, fake securityScannerService, servers .
 }
 
 func scanModeServer(name string, quarantined bool) *config.ServerConfig {
-	return &config.ServerConfig{Name: name, TrustMode: string(config.TrustModeScan), Quarantined: quarantined}
+	return &config.ServerConfig{Name: name, TrustMode: string(config.TrustModeScan), Quarantined: quarantined, Enabled: true}
 }
 
 // TestMaybeAutoApproveScanSettled drives the REAL settle handler (not just the

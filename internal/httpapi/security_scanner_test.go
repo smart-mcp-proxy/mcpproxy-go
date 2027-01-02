@@ -543,6 +543,19 @@ func TestSecurityHandlerStartScanError(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
 
+func TestSecurityHandlerStartScanDisabledServer(t *testing.T) {
+	srv := newTestServerWithSecurity(t, &mockSecurityController{
+		startScanErr: fmt.Errorf("cannot scan server my-server: %w", scanner.ErrServerDisabled),
+	})
+	req := httptest.NewRequest("POST", "/api/v1/servers/my-server/scan", nil)
+	req.Header.Set("X-API-Key", mockControllerAPIKey)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusConflict, w.Code)
+	assert.Contains(t, w.Body.String(), "enable it first")
+}
+
 func TestSecurityHandlerGetScanStatus(t *testing.T) {
 	secCtrl := &mockSecurityController{
 		scanJob: &scanner.ScanJob{
