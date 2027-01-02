@@ -276,7 +276,7 @@ func (s *Server) handleStartScan(w http.ResponseWriter, r *http.Request) {
 
 	job, err := s.securityController.StartScan(r.Context(), name, req.DryRun, req.ScannerIDs, req.SourceDir)
 	if err != nil {
-		if strings.Contains(err.Error(), "already in progress") {
+		if strings.Contains(err.Error(), "already in progress") || errors.Is(err, scanner.ErrServerDisabled) {
 			s.writeError(w, r, http.StatusConflict, err.Error())
 		} else if strings.Contains(err.Error(), "server is not configured") {
 			// Spec 116 FR-014a: the committed view does not know the server.

@@ -279,6 +279,8 @@ mcpproxy security scan --all [flags]
 | `--dry-run` | Print a plan (source resolution + scanner list) without running any containers | `false` |
 | `--scanners <list>` | Comma-separated subset of scanner IDs (default: all installed) | all |
 
+A disabled server is not scanned: the command fails with `server is disabled; enable it first`, and `--all` skips it. Only `--dry-run` works on it.
+
 The blocking mode has a hard timeout computed as `scan_timeout_default * number_of_scanners + 30s`, clamped to a minimum of 15 minutes and a maximum of 30 minutes. When the scan runs longer than this bound the CLI bails out with an error (the server-side job continues and can be inspected with `security status`).
 
 ### Live progress (blocking mode)

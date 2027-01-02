@@ -105,11 +105,16 @@ type ServerInfoProvider interface {
 	GetServerTools(serverName string) ([]map[string]interface{}, error)
 	// EnsureConnected attempts to connect a disconnected/quarantined server
 	// so that tool definitions can be retrieved for scanning.
-	// Returns nil if already connected or successfully connected.
+	// Returns nil if already connected or successfully connected, and
+	// ErrServerDisabled for a disabled server, which it must not enable.
 	EnsureConnected(ctx context.Context, serverName string) error
 	// IsConnected returns whether the server has an active MCP connection.
 	IsConnected(serverName string) bool
 }
+
+// ErrServerDisabled refuses a scan that would have to connect a disabled
+// server (issue #2604).
+var ErrServerDisabled = errors.New("server is disabled; enable it first")
 
 // oauthLoginAwareProvider is an OPTIONAL capability a ServerInfoProvider may
 // implement (GH #1722): report that a server cannot connect until a person
@@ -1731,6 +1736,12 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 			// exportInto applies a usable export to the scan context, or
 			// reports why nothing may be scanned.
 			var liveErr error
+			refuseDisabled := func() error {
+				if resolvedCleanup != nil {
+					resolvedCleanup()
+				}
+				return fmt.Errorf("cannot scan server %s: %w", serverName, ErrServerDisabled)
+			}
 			exportInto := func(sc *ScanContext) error {
 				if retry && (!s.incarnationIsCurrent(serverName, inc) || !s.serverInfo.IsConnected(serverName)) {
 					return fmt.Errorf("original inspection connection unavailable for %q", serverName)
@@ -1755,7 +1766,9 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 			} else if !retry && !s.serverInfo.IsConnected(serverName) {
 				s.logger.Info("Server is disconnected, attempting to connect for scan",
 					zap.String("server", serverName))
-				if err := s.serverInfo.EnsureConnected(ctx, serverName); err != nil {
+				if err := s.serverInfo.EnsureConnected(ctx, serverName); errors.Is(err, ErrServerDisabled) {
+					return nil, refuseDisabled()
+				} else if err != nil {
 					s.logger.Warn("Failed to connect server for tool export (scan will continue without tool definitions)",
 						zap.String("server", serverName), zap.Error(err))
 				} else {
@@ -1783,7 +1796,9 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 				} else {
 					s.logger.Info("Tool export returned 0, retrying after EnsureConnected",
 						zap.String("server", serverName))
-					if err := s.serverInfo.EnsureConnected(ctx, serverName); err != nil {
+					if err := s.serverInfo.EnsureConnected(ctx, serverName); errors.Is(err, ErrServerDisabled) {
+						return nil, refuseDisabled()
+					} else if err != nil {
 						s.logger.Warn("Retry EnsureConnected failed",
 							zap.String("server", serverName), zap.Error(err))
 					} else {
