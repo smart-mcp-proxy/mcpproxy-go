@@ -24,7 +24,7 @@ func requireLinearInspect(t *testing.T, name string, n int, text func(n int) str
 	run(n / 10) // warm up
 	var small, large time.Duration
 	for range 3 {
-		small, large = run(n), run(8*n)
+		small, large = min(run(n), run(n)), run(8*n)
 		t.Logf("%s: n=%d %v, n=%d %v", name, n, small, 8*n, large)
 		if large <= 25*small+100*time.Millisecond {
 			return
