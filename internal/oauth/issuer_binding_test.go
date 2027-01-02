@@ -502,6 +502,8 @@ func TestGetToken_CheckOutcomes(t *testing.T) {
 		fails    string                                     // the refresh's own outcome, "" for success
 		during   func(rec *storage.OAuthTokenRecord)        // someone else's write while it runs
 		after    func(db *storage.BoltDB, key string) error // and after it returned
+		failErr  error                                      // what the refresh fails with instead
+		reload   bool                                       // the check finds a newer row
 		refuseAt string                                     // the access token the check refuses
 		from     int                                        // from this check on
 		want     error
@@ -511,6 +513,9 @@ func TestGetToken_CheckOutcomes(t *testing.T) {
 			during: signedInElsewhere, want: transport.ErrOAuthAuthorizationRequired},
 		"the token found stored, then signed out": {left: -time.Minute, refuseAt: "at-b",
 			during: signedInElsewhere, after: func(db *storage.BoltDB, key string) error { return db.DeleteOAuthToken(key) }, want: ErrTokenRefreshTransient},
+		"the check reloaded another token": {left: -time.Minute, reload: true, want: ErrTokenRefreshTransient},
+		"refresh found the sign-in unusable": {left: time.Minute, failErr: errIncompleteBinding(),
+			want: transport.ErrOAuthAuthorizationRequired},
 		"refresh failed, token still good": {left: time.Minute, fails: invalidGrant, token: "at"},
 		"refresh failed, sign-in refused meanwhile": {left: time.Minute, fails: invalidGrant, refuseAt: "at", from: 2,
 			want: transport.ErrOAuthAuthorizationRequired},
@@ -525,6 +530,9 @@ func TestGetToken_CheckOutcomes(t *testing.T) {
 			require.True(t, BindRefresher(store, RefreshBinding{
 				Check: func(rec *storage.OAuthTokenRecord) error {
 					checks++
+					if tc.reload && rec.AccessToken == "at-2" {
+						rec.AccessToken = "at-3"
+					}
 					if rec.AccessToken == tc.refuseAt && checks >= tc.from {
 						return newIssuerChangedError(bindB, bindA, false)
 					}
@@ -534,10 +542,17 @@ func TestGetToken_CheckOutcomes(t *testing.T) {
 					if tc.during != nil {
 						assert.NoError(t, db.UpdateOAuthToken(key, func(rec *storage.OAuthTokenRecord) error { tc.during(rec); return nil }))
 					}
+					if tc.failErr != nil {
+						return nil, tc.failErr
+					}
 					if tc.fails != "" {
 						return nil, &RefreshFailure{Class: RefreshClassInvalidGrant, Message: tc.fails}
 					}
-					return &client.Token{AccessToken: "at-2", RefreshToken: "rt-2", ExpiresAt: time.Now().Add(time.Hour)}, nil
+					tok := &client.Token{AccessToken: "at-2", RefreshToken: "rt-2", ExpiresAt: time.Now().Add(time.Hour)}
+					if tc.during != nil {
+						return tok, nil
+					}
+					return tok, store.SaveToken(context.Background(), tok)
 				},
 			}))
 			if tc.after != nil {
@@ -549,6 +564,9 @@ func TestGetToken_CheckOutcomes(t *testing.T) {
 				tok, err := store.GetToken(context.Background())
 				if tc.want != nil {
 					require.ErrorIs(t, err, tc.want)
+					if tc.failErr != nil {
+						continue
+					}
 					break
 				}
 				require.NoError(t, err)

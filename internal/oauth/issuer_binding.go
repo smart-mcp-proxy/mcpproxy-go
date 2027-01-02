@@ -226,9 +226,21 @@ func storedRowError(server string, err error) error {
 	return fmt.Errorf("failed to record the authorization server of %s: %w", server, err)
 }
 
+// unusableSignInError: the stored sign-in cannot be tied to an authorization
+// server, so none of it is used.
+type unusableSignInError struct{ reason string }
+
+func (e *unusableSignInError) Error() string {
+	return "the stored sign-in cannot be used: " + e.reason + "; re-authentication required"
+}
+
+func isUnusableSignIn(err error) bool {
+	var unusable *unusableSignInError
+	return errors.As(err, &unusable)
+}
+
 func unusableSignIn(reason string) error {
-	return MarkRefreshNotSent(&RefreshFailure{Class: RefreshClassTerminalOther,
-		Message: "the stored sign-in cannot be used: " + reason + "; re-authentication required"})
+	return MarkRefreshNotSent(&RefreshFailure{Class: RefreshClassTerminalOther, Err: &unusableSignInError{reason: reason}})
 }
 
 func errIncompleteBinding() error {

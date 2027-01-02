@@ -547,7 +547,13 @@ func (b *RefreshBinding) stillAllowed(load func() (*storage.OAuthTokenRecord, er
 	if err != nil || cur == nil || accessToken == "" || cur.AccessToken != accessToken {
 		return fmt.Errorf("%w: OAuth token changed during refresh", ErrTokenRefreshTransient)
 	}
-	return b.allowed(cur, load)
+	if err := b.allowed(cur, load); err != nil {
+		return err
+	}
+	if cur.AccessToken != accessToken { // the check reloaded the row
+		return fmt.Errorf("%w: OAuth token changed during refresh", ErrTokenRefreshTransient)
+	}
+	return nil
 }
 
 type refreshBindable interface {
@@ -674,9 +680,10 @@ func reactiveTokenOutcome(ctx context.Context, clock func() time.Time, t reactiv
 				refreshed = true
 			case ctx.Err() != nil:
 				return nil, 0, false, ctx.Err()
-			case asIssuerChanged(err) != nil:
+			case asIssuerChanged(err) != nil || isUnusableSignIn(err):
 				// The access token belongs to the replaced authorization
-				// server too, so it is not served even while still valid.
+				// server too, or to an unknown one, so it is not served even
+				// while still valid.
 				return nil, 0, false, fmt.Errorf("%w: %w", transport.ErrOAuthAuthorizationRequired, err)
 			case !expired:
 				// A logout (or a login) may have replaced the record while the
