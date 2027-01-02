@@ -431,3 +431,151 @@ func TestCreateOAuthConfig_ForeignRegistrationNotLoaded(t *testing.T) {
 		})
 	}
 }
+
+// The access token goes to the MCP server, so metadata that is only partly
+// available neither stops it nor decides where an unbound row belongs.
+func TestAccessTokenAllowed_ProvisionalMetadata(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stored, cur storage.OAuthIssuerBinding
+		provisional bool
+		ok          bool
+		after       storage.OAuthIssuerBinding
+	}{
+		"unbound, provisional":   {storage.OAuthIssuerBinding{}, bindA, true, true, storage.OAuthIssuerBinding{}},
+		"elsewhere, provisional": {bindB, bindA, true, true, bindB},
+		"unbound":                {storage.OAuthIssuerBinding{}, bindA, false, true, bindA},
+		"elsewhere":              {bindB, bindA, false, false, bindB},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := newTestBolt(t)
+			require.NoError(t, db.SaveOAuthToken(&storage.OAuthTokenRecord{ServerName: "k", DisplayName: "s", AccessToken: "at",
+				Issuer: tc.stored.Issuer, DiscoveryTarget: tc.stored.Target, IssuerSource: tc.stored.Source}))
+			rec, err := db.GetOAuthToken("k")
+			require.NoError(t, err)
+			err = AccessTokenAllowed(db, "k", "s", commitview.CredentialBinding{}, rec, IssuerCheck{Current: tc.cur, Provisional: tc.provisional})
+			assert.Equal(t, tc.ok, err == nil)
+			assert.Equal(t, !tc.ok, SignInRefused(err) != nil)
+			now, err := db.GetOAuthToken("k")
+			require.NoError(t, err)
+			got, err := now.IssuerBinding()
+			require.NoError(t, err)
+			assert.Equal(t, tc.after, got)
+		})
+	}
+}
+
+// What GetToken does with each answer of the check.
+func TestGetToken_CheckOutcomes(t *testing.T) {
+	const url = "https://check-outcomes.example/mcp"
+	setup := func(t *testing.T, left time.Duration) (*PersistentTokenStore, *storage.BoltDB, string) {
+		name := strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-")
+		db, key := newTestBolt(t), GenerateServerKey(name, url)
+		require.NoError(t, db.SaveOAuthToken(&storage.OAuthTokenRecord{ServerName: key, DisplayName: name,
+			AccessToken: "at", RefreshToken: "rt", ClientID: "cid", ExpiresAt: time.Now().Add(left)}))
+		return NewPersistentTokenStore(name, url, db).(*PersistentTokenStore), db, key
+	}
+	noRefresh := func(context.Context, *storage.OAuthTokenRecord) (*client.Token, error) {
+		return nil, errors.New("no refresh is due")
+	}
+	t.Run("a passing error keeps the stored token", func(t *testing.T) {
+		store, _, _ := setup(t, time.Hour)
+		checked := false
+		require.True(t, BindRefresher(store, RefreshBinding{Refresh: noRefresh, Check: func(*storage.OAuthTokenRecord) error { checked = true; return errors.New("disk full") }}))
+		tok, err := store.GetToken(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, "at", tok.AccessToken)
+		assert.True(t, checked)
+	})
+	t.Run("a token that was replaced meanwhile is not served", func(t *testing.T) {
+		store, db, key := setup(t, time.Hour)
+		require.True(t, BindRefresher(store, RefreshBinding{Refresh: noRefresh, Check: func(*storage.OAuthTokenRecord) error {
+			require.NoError(t, db.UpdateOAuthToken(key, func(rec *storage.OAuthTokenRecord) error { rec.AccessToken = "at-2"; return nil }))
+			return errors.New("replaced")
+		}}))
+		_, err := store.GetToken(context.Background())
+		assert.ErrorIs(t, err, ErrTokenRefreshTransient)
+	})
+	// Each case: a refresh runs, and the row changes before its token is used.
+	const invalidGrant = "invalid_grant"
+	for name, tc := range map[string]struct {
+		left     time.Duration
+		fails    string                                     // the refresh's own outcome, "" for success
+		during   func(rec *storage.OAuthTokenRecord)        // someone else's write while it runs
+		after    func(db *storage.BoltDB, key string) error // and after it returned
+		failErr  error                                      // what the refresh fails with instead
+		reload   bool                                       // the check finds a newer row
+		refuseAt string                                     // the access token the check refuses
+		from     int                                        // from this check on
+		want     error
+		token    string
+	}{
+		"the token found stored is checked": {left: -time.Minute, refuseAt: "at-b",
+			during: signedInElsewhere, want: transport.ErrOAuthAuthorizationRequired},
+		"the token found stored, then signed out": {left: -time.Minute, refuseAt: "at-b",
+			during: signedInElsewhere, after: func(db *storage.BoltDB, key string) error { return db.DeleteOAuthToken(key) }, want: ErrTokenRefreshTransient},
+		"the check reloaded another token": {left: -time.Minute, reload: true, want: ErrTokenRefreshTransient},
+		"refresh found the sign-in unusable": {left: time.Minute, failErr: errIncompleteBinding(),
+			want: transport.ErrOAuthAuthorizationRequired},
+		"refresh failed, token still good": {left: time.Minute, fails: invalidGrant, token: "at"},
+		"refresh failed, sign-in refused meanwhile": {left: time.Minute, fails: invalidGrant, refuseAt: "at", from: 2,
+			want: transport.ErrOAuthAuthorizationRequired},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, db, key := setup(t, time.Hour)
+			rec, err := db.GetOAuthToken(key)
+			require.NoError(t, err)
+			clock := rec.ExpiresAt.Add(-tc.left)
+			store.now = func() time.Time { return clock }
+			checks := 0
+			require.True(t, BindRefresher(store, RefreshBinding{
+				Check: func(rec *storage.OAuthTokenRecord) error {
+					checks++
+					if tc.reload && rec.AccessToken == "at-2" {
+						rec.AccessToken = "at-3"
+					}
+					if rec.AccessToken == tc.refuseAt && checks >= tc.from {
+						return newIssuerChangedError(bindB, bindA, false)
+					}
+					return nil
+				},
+				Refresh: func(context.Context, *storage.OAuthTokenRecord) (*client.Token, error) {
+					if tc.during != nil {
+						assert.NoError(t, db.UpdateOAuthToken(key, func(rec *storage.OAuthTokenRecord) error { tc.during(rec); return nil }))
+					}
+					if tc.failErr != nil {
+						return nil, tc.failErr
+					}
+					if tc.fails != "" {
+						return nil, &RefreshFailure{Class: RefreshClassInvalidGrant, Message: tc.fails}
+					}
+					tok := &client.Token{AccessToken: "at-2", RefreshToken: "rt-2", ExpiresAt: time.Now().Add(time.Hour)}
+					if tc.during != nil {
+						return tok, nil
+					}
+					return tok, store.SaveToken(context.Background(), tok)
+				},
+			}))
+			if tc.after != nil {
+				loads := store.storage
+				afterRefreshFlightHook = func() { assert.NoError(t, tc.after(loads, key)) }
+				t.Cleanup(func() { afterRefreshFlightHook = nil })
+			}
+			for range 2 { // the second time the failure is remembered
+				tok, err := store.GetToken(context.Background())
+				if tc.want != nil {
+					require.ErrorIs(t, err, tc.want)
+					if tc.failErr != nil {
+						continue
+					}
+					break
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tc.token, tok.AccessToken)
+			}
+		})
+	}
+}
+
+func signedInElsewhere(rec *storage.OAuthTokenRecord) {
+	rec.AccessToken, rec.RefreshToken, rec.ExpiresAt = "at-b", "rt-b", time.Now().Add(time.Hour)
+}

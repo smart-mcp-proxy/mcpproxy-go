@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mark3labs/mcp-go/client"
+	uptransport "github.com/mark3labs/mcp-go/client/transport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -301,7 +302,7 @@ func TestRefresh_ReconnectKeepsItsOwnSnapshot(t *testing.T) {
 // the connect attempt has to bring the reason back.
 func TestSwap_ConnectReportsTheChange(t *testing.T) {
 	for _, protocol := range []string{"http", "sse"} {
-		for name, left := range map[string]time.Duration{"expired": -time.Hour, "still valid": 6 * time.Second} {
+		for name, left := range map[string]time.Duration{"expired": -time.Hour, "due": 6 * time.Second, "not due": time.Hour} {
 			t.Run(protocol+"/"+name, func(t *testing.T) { connectReportsTheChange(t, protocol, left) })
 		}
 	}
@@ -314,7 +315,7 @@ func connectReportsTheChange(t *testing.T, protocol string, left time.Duration) 
 		Issuer: elsewhere.Issuer, DiscoveryTarget: elsewhere.Target, IssuerSource: elsewhere.Source}))
 	c := f.client(t, &config.OAuthConfig{Scopes: []string{"read"}})
 	c.config.Protocol = protocol
-	if left > 0 {
+	if left > 0 && left < time.Minute {
 		time.Sleep(left/2 + 200*time.Millisecond) // a short token is due for a refresh at half its life
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -324,4 +325,114 @@ func connectReportsTheChange(t *testing.T, protocol string, left time.Duration) 
 	assert.True(t, IsOAuthPending(err), err.Error())
 	assert.Equal(t, diagnostics.OAuthIssuerChanged, diagnostics.Classify(err, diagnostics.ClassifierHints{}), err.Error())
 	assert.EqualValues(t, 0, f.srv.Server.TokenRequestCount())
+}
+
+// update changes the stored row.
+func (r *issuerRig) update(t *testing.T, change func(rec *storage.OAuthTokenRecord)) {
+	t.Helper()
+	require.NoError(t, r.db.UpdateOAuthToken(r.key, func(rec *storage.OAuthTokenRecord) error { change(rec); return nil }))
+}
+
+func bindRow(b storage.OAuthIssuerBinding) func(rec *storage.OAuthTokenRecord) {
+	return func(rec *storage.OAuthTokenRecord) {
+		rec.Issuer, rec.DiscoveryTarget, rec.IssuerSource = b.Issuer, b.Target, b.Source
+	}
+}
+
+func expiresIn(d time.Duration) func(rec *storage.OAuthTokenRecord) {
+	return func(rec *storage.OAuthTokenRecord) { rec.ExpiresAt = time.Now().Add(d) }
+}
+
+// FR-009: once the authorization server changed, the access token of the old
+// one is not attached either, whether or not a refresh is due.
+func TestSwap_AccessTokenNotServed(t *testing.T) {
+	for name, change := range map[string]func(rec *storage.OAuthTokenRecord){
+		"not due":          expiresIn(time.Hour),
+		"no expiry":        func(rec *storage.OAuthTokenRecord) { rec.ExpiresAt = time.Time{} },
+		"no refresh token": func(rec *storage.OAuthTokenRecord) { expiresIn(time.Hour)(rec); rec.RefreshToken = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newIssuerRig(t, false, "", elsewhere)
+			r.update(t, change)
+			_, err := r.store.GetToken(context.Background())
+			var changed *oauth.IssuerChangedError
+			require.ErrorAs(t, err, &changed)
+			assert.ErrorIs(t, err, uptransport.ErrOAuthAuthorizationRequired)
+			assert.Zero(t, r.as.tokenRequests.Load())
+			assert.Contains(t, r.c.oauthPendingMessage(), "https://as-a.example → "+r.as.srv.URL)
+
+			// The old server is back: nothing was lost.
+			r.update(t, bindRow(r.here()))
+			tok, err := r.store.GetToken(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, "at-0", tok.AccessToken)
+			assert.NotContains(t, r.c.oauthPendingMessage(), "as-a.example")
+		})
+	}
+}
+
+// A row whose server is recorded incompletely cannot be attributed to one. The
+// user is told, instead of a retry that would be refused again.
+func TestAccessToken_IncompleteBindingNotServed(t *testing.T) {
+	r := newIssuerRig(t, false, "", storage.OAuthIssuerBinding{Issuer: "https://as-a.example"})
+	r.update(t, expiresIn(time.Hour))
+	_, err := r.store.GetToken(context.Background())
+	require.ErrorIs(t, err, uptransport.ErrOAuthAuthorizationRequired)
+	assert.Contains(t, r.c.oauthPendingMessage(), "recorded incompletely")
+}
+
+// FR-011, US3: the first use binds a row of an older version and keeps the user
+// signed in. The store's 5xx clear still finds the row it served.
+func TestUpgrade_LegacyRowsBindOnFirstUse_AccessToken(t *testing.T) {
+	r := newIssuerRig(t, false, "", storage.OAuthIssuerBinding{})
+	r.update(t, expiresIn(time.Hour))
+	before := r.record(t)
+	tok, err := r.store.GetToken(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "at-0", tok.AccessToken)
+	assert.Zero(t, r.as.tokenRequests.Load())
+	rec := r.record(t)
+	got, err := rec.IssuerBinding()
+	require.NoError(t, err)
+	assert.Equal(t, r.here(), got)
+	assert.Equal(t, before.Updated, rec.Updated, "a token's age does not change")
+
+	_, err = r.store.GetToken(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, rec.Revision, r.record(t).Revision, "bound once")
+	require.NoError(t, r.store.(interface{ ClearToken() error }).ClearToken())
+	_, err = r.db.GetOAuthToken(r.key)
+	assert.Error(t, err)
+}
+
+// An outage of the metadata is not a change: a valid token keeps working, and
+// is checked as soon as the authorization server is known.
+func TestAccessToken_MetadataOutage(t *testing.T) {
+	r := newIssuerRig(t, false, "", elsewhere)
+	r.update(t, expiresIn(time.Hour))
+	r.as.metadataDown.Store(true)
+	oauth.InvalidateDiscovery(r.c.config.URL)
+	cfg, _, err := oauth.CreateOAuthConfigWithEnv(oauth.Env{}, r.c.config, r.db, zap.NewNop())
+	require.NoError(t, err)
+	hc, err := transport.CreateHTTPClient(r.c.httpTransportConfig(r.c.config, cfg))
+	require.NoError(t, err)
+	r.c.client = hc
+	r.c.bindOAuthRefresher(cfg)
+	tok, err := cfg.TokenStore.GetToken(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "at-0", tok.AccessToken)
+
+	// That a row is incomplete shows without the metadata.
+	r.update(t, func(rec *storage.OAuthTokenRecord) { rec.DiscoveryTarget = "" })
+	_, err = cfg.TokenStore.GetToken(context.Background())
+	require.ErrorIs(t, err, uptransport.ErrOAuthAuthorizationRequired)
+	r.update(t, bindRow(elsewhere))
+
+	r.as.metadataDown.Store(false)
+	oauth.InvalidateDiscovery(r.c.config.URL)
+	_, err = extractOAuthHandler(hc).GetServerMetadata(context.Background())
+	require.NoError(t, err)
+	_, err = cfg.TokenStore.GetToken(context.Background())
+	var changed *oauth.IssuerChangedError
+	require.ErrorAs(t, err, &changed)
 }

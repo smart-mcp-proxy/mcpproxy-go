@@ -107,11 +107,24 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 > write stays with T030; (5) the login stores its binding and `MixUpProtected`;
 > (6) `CredentialsIssuer` is not set: the library compares the issuer only and
 > knows neither the target nor the overrides, so the row is checked first and
-> the library gets the issuer of the checked metadata. Still open in T026/T027:
-> binding and refusal when `GetToken` serves an access token without sending a
-> refresh (not due, or an earlier terminal failure is remembered), the in-memory store, freshness (FR-009b), and the binding
-> precondition in the refresh save. A configured secret is still sent at a
-> sign-in to the new server until T028.
+> the library gets the issuer of the checked metadata.
+>
+> PR-2h ships the access-token part of T026/T027: `RefreshBinding.Check` runs in
+> `PersistentTokenStore.GetToken` before a token is handed out, and again on the
+> token a refresh found stored. Decisions: (1) the access token goes to the MCP
+> server, not to the authorization server, so a connection without a snapshot,
+> or with provisional metadata, keeps serving a valid one, and provisional
+> metadata never binds an unbound row; (2) a failed binding write (disk full)
+> does not stop a token that is still the stored one, while FR-011 stays strict
+> for everything sent to an authorization server; (3) an incomplete or too large
+> row is refused, and the sign-in prompt says why. Known gap, accepted under (1):
+> a too large unbound row whose proactive refresh was refused under provisional
+> metadata is still served until the reactive refresh window or the next full
+> discovery. Still open in T026/T027: the
+> in-memory store, freshness (FR-009b: a live connection keeps its snapshot, so
+> a change is noticed at the next connect), and the binding precondition in the
+> refresh save. A configured secret is still sent at a sign-in to the new server
+> until T028.
 
 ## Phase 4: Enforcement core (PR-2, plan D0)
 

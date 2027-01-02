@@ -95,8 +95,8 @@ func errOAuthFlowCompletedElsewhere(server string) error {
 // and removing the block is the remedy for a server that needs no sign-in.
 func (c *Client) oauthPendingMessage() string {
 	const base = "login available via Web UI, system tray menu, or 'mcpproxy auth login' CLI command"
-	if changed := c.issuerChanged.Load(); changed != nil {
-		return changed.Error() + " (" + base + ")"
+	if refused := c.signInRefused.Load(); refused != nil {
+		return (*refused).Error() + " (" + base + ")"
 	}
 	if c.oauthRequiredByConfig() {
 		return base + " (the server's oauth block declares OAuth, so the anonymous probe was skipped; remove the block if this server needs no sign-in)"
@@ -575,7 +575,7 @@ func (c *Client) tryOAuthAuth(ctx context.Context) (oauthErr error) {
 			}
 
 			// CRITICAL FIX: If we have a valid persisted token, skip browser flow
-			if skipBrowserFlow && c.issuerChanged.Load() == nil {
+			if skipBrowserFlow && c.signInRefused.Load() == nil {
 				c.logger.Info("🔄 OAuth authorization error during MCP init but valid token exists - skipping browser flow",
 					zap.String("server", c.config.Name),
 					zap.String("tip", "Token should be used on next connection attempt"))
@@ -925,7 +925,7 @@ func (c *Client) trySSEOAuthAuth(ctx context.Context) (oauthErr error) {
 			// the mcp-go client needs to pick it up on retry.
 			// The stored token is not for this server any more (Spec 135): a
 			// retry would be refused again, without the reason.
-			if skipBrowserFlow && c.issuerChanged.Load() == nil {
+			if skipBrowserFlow && c.signInRefused.Load() == nil {
 				c.logger.Info("🔄 SSE OAuth authorization error but valid token exists - skipping browser flow",
 					zap.String("server", c.config.Name),
 					zap.String("tip", "Token should be used on next connection attempt"))
@@ -1803,7 +1803,7 @@ func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.O
 	if err := oauth.RedactSubmittedValues(c.annotateCodeExchangeError(h, exchangeErr), c.sentClientSecrets(h, code, codeVerifier)...); err != nil {
 		return false, err
 	}
-	c.issuerChanged.Store(nil)
+	c.signInRefused.Store(nil)
 	return login.ClientID != "", nil
 }
 
