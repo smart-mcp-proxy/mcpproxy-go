@@ -40,6 +40,9 @@ type AdmissionEvidence struct {
 // ErrIntegrityBaselineNotFound is the only storage error that permits first admission.
 var ErrIntegrityBaselineNotFound = errors.New("integrity baseline not found")
 
+// errPriorApproval reports a baseline that was read: not a first admission.
+var errPriorApproval = errors.New("the server was approved before")
+
 // ScanAdmissionCommitter validates under the server approval lock before
 // writing the tool marker. The returned release runs after the quarantine
 // flip or on any error, before the approval lock is dropped.
@@ -212,5 +215,5 @@ func (s *Service) requireFirstAdmission(name string) error {
 	if err != nil {
 		return fmt.Errorf("read integrity baseline for %s: %w", name, err)
 	}
-	return fmt.Errorf("cannot establish first admission for %s", name)
+	return fmt.Errorf("cannot establish first admission for %s: %w", name, errPriorApproval)
 }

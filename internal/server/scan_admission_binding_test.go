@@ -24,6 +24,18 @@ func decisionJobs(svc *scanner.Service) <-chan *scanner.ScanJob {
 	return jobs
 }
 
+// nextDecisionJob fails the test, not the whole package, when no scan settles.
+func nextDecisionJob(t *testing.T, jobs <-chan *scanner.ScanJob) *scanner.ScanJob {
+	t.Helper()
+	select {
+	case job := <-jobs:
+		return job
+	case <-time.After(60 * time.Second):
+		t.Fatal("no scan reached its admission decision within 60s")
+		return nil
+	}
+}
+
 func pendingRecord(server string, tool *config.ToolMetadata) *storage.ToolApprovalRecord {
 	return &storage.ToolApprovalRecord{
 		ServerName: server, ToolName: tool.Name, Status: storage.ToolApprovalStatusPending, CurrentHash: "h-" + tool.Name,
@@ -60,7 +72,7 @@ func TestAdmission_OnlyForTheContractsTheScanAnalysed(t *testing.T) {
 			jobs := decisionJobs(svc)
 			_, err := svc.StartScan(context.Background(), "srv", false, nil, "")
 			require.NoError(t, err)
-			job := <-jobs
+			job := nextDecisionJob(t, jobs)
 
 			if tc.late != nil {
 				rec := pendingRecord("srv", tool)
@@ -100,7 +112,7 @@ func TestAdmission_RechecksUnderTheApprovalLock(t *testing.T) {
 	_, err := svc.StartScan(context.Background(), "srv", false, nil, "")
 	require.NoError(t, err)
 
-	err = svc.AdmitScannedServer(context.Background(), <-jobs)
+	err = svc.AdmitScannedServer(context.Background(), nextDecisionJob(t, jobs))
 	require.ErrorIs(t, err, scanner.ErrAdmissionOutdated)
 	stored, err := s.runtime.StorageManager().GetUpstreamServer("srv")
 	require.NoError(t, err)
@@ -179,7 +191,7 @@ func TestAdmission_BoundToTheScannerPolicy(t *testing.T) {
 			jobs := decisionJobs(svc)
 			_, err := svc.StartScan(context.Background(), "srv", false, nil, "")
 			require.NoError(t, err)
-			job := <-jobs
+			job := nextDecisionJob(t, jobs)
 
 			tc.change()
 			err = svc.AdmitScannedServer(context.Background(), job)
@@ -255,7 +267,7 @@ func TestAdmissionOperatorRequarantineWins(t *testing.T) {
 	jobs := decisionJobs(svc)
 	_, err := svc.StartScan(context.Background(), "srv", false, nil, "")
 	require.NoError(t, err)
-	job := <-jobs
+	job := nextDecisionJob(t, jobs)
 	// Model the durable state left by an approval followed by re-quarantine
 	// after the outer gate read "no baseline".
 	svc.SetServerUnquarantiner(&racingAdapter{
@@ -306,7 +318,7 @@ func TestAdmissionBaselineUsesLiveReportIDs(t *testing.T) {
 	jobs := decisionJobs(svc)
 	_, err := svc.StartScan(context.Background(), "srv", false, nil, "")
 	require.NoError(t, err)
-	live := <-jobs
+	live := nextDecisionJob(t, jobs)
 	require.NotNil(t, live.Admission)
 	reports, err := sm.ListScanReportsByJob(live.ID)
 	require.NoError(t, err)
@@ -370,7 +382,7 @@ func TestAdmissionRejectsMissingLiveReport(t *testing.T) {
 	jobs := decisionJobs(svc)
 	_, err := svc.StartScan(context.Background(), "srv", false, nil, "")
 	require.NoError(t, err)
-	job := <-jobs
+	job := nextDecisionJob(t, jobs)
 	reports, err := sm.ListScanReportsByJob(job.ID)
 	require.NoError(t, err)
 	require.NotEmpty(t, reports)
@@ -423,7 +435,7 @@ func TestAdmissionRetryLeavesADisabledServerOff(t *testing.T) {
 	jobs := decisionJobs(svc)
 	_, err := svc.StartScan(context.Background(), "srv", false, nil, "")
 	require.NoError(t, err)
-	job := <-jobs
+	job := nextDecisionJob(t, jobs)
 
 	_, err = s.runtime.Commit("test", func(tx *runtime.CommitTx) error { return tx.SetEnabled("srv", false) })
 	require.NoError(t, err)
