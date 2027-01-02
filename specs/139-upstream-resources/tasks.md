@@ -16,10 +16,11 @@
 | T028, T029 (PR-2) | #2124 | v0.77.0 |
 | T030 (PR-3, upstream half) | #2542 | not released yet |
 | T031 (PR-3, client half) | #2557 | not released yet |
+| T032, T034 (leftovers) | #2607 | not released yet |
 
 "Not released yet" means merged after v0.79.2.
 
-What is left: T032–T034, and the points under [Not built](#not-built).
+All tasks are done. What is left are the points under [Not built](#not-built).
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -48,7 +49,7 @@ What is left: T032–T034, and the points under [Not built](#not-built).
 **Goal**: `/mcp` (every routing mode) lists namespaced resources and templates and reads them.
 **Independent Test**: two fixture servers with an identical URI → four distinct addresses, two templates, each read returns its own server's content; feature off → no capability, `resources/*` refused as today.
 
-- [x] T011 [P] [US1] Write end-to-end tests over the MCP client (in-process `MCPProxyServer` with two fixture upstreams): list, templates list, read of listed and template-produced addresses, identical URI on two servers, content-item URI rewrite (FR-009), feature off golden handshake (SC-002), runtime on→off clears lists in `internal/server/mcp_resources_test.go` (the feature-off test checks the capability and the error code, not a golden handshake: T034)
+- [x] T011 [P] [US1] Write end-to-end tests over the MCP client (in-process `MCPProxyServer` with two fixture upstreams): list, templates list, read of listed and template-produced addresses, identical URI on two servers, content-item URI rewrite (FR-009), feature off golden handshake (SC-002), runtime on→off clears lists in `internal/server/mcp_resources_test.go` (the feature-off test checks the capability and the error code, not a golden handshake; T034 added it)
 - [x] T012 [US1] Implement `RefreshResources` (live config, snapshot publish, `SetResources`/`SetResourceTemplates` on all four routing-mode servers, no registration when off and never on) and the read handlers for resources and templates in `internal/server/mcp_resources.go`
 - [x] T013 [US1] Add `WithResourceCapabilities(false, false)` when the feature is on at construction in `internal/server/mcp.go` and `internal/server/mcp_routing.go` (routing-mode server options) (built as empty `SetResources`/`SetResourceTemplates` calls that register the capability, in `internal/server/mcp_resources.go`)
 - [x] T014 [US1] Call `RefreshResources` next to each `RefreshPrompts` call in `internal/server/server.go` (servers changed, config reload) and on start
@@ -58,7 +59,7 @@ What is left: T032–T034, and the points under [Not built](#not-built).
 **Goal**: callers see and read exactly the servers they may reach.
 **Independent Test**: admin / scoped token / pinned token / profile-bound client × healthy / quarantined / disabled / out-of-scope server matrix; refusals byte-identical to an unknown address and nothing sent upstream (counting fixture).
 
-- [x] T015 [P] [US2] Write the reach matrix tests, the "refusal equals unknown address" byte comparison for both protocol eras, the read-time re-check after a quarantine flip, and a test that no routing-mode server sets a pagination limit in `internal/server/mcp_resources_scope_test.go` (built for scoped tokens, an anonymous profile, quarantine and refusal parity; the pinned-token case and the pagination check are missing: T034)
+- [x] T015 [P] [US2] Write the reach matrix tests, the "refusal equals unknown address" byte comparison for both protocol eras, the read-time re-check after a quarantine flip, and a test that no routing-mode server sets a pagination limit in `internal/server/mcp_resources_scope_test.go` (built for scoped tokens, an anonymous profile, quarantine and refusal parity; T034 added the pinned-token case and the pagination check)
 - [x] T016 [US2] Implement after-list hooks for resources and templates (owner from snapshot, `promptServerAllowed` + `resolveActiveProfileForList`, fail closed on missing owner) and `authorizeResourceServer` + `resourceNotFound(ctx, uri)` in `internal/server/mcp_resources_scope.go`; register the hooks once on `p.hooks` in `internal/server/mcp.go`
 
 ## Phase 5: User Story 3 - Content checks and activity (P1)
@@ -71,7 +72,7 @@ What is left: T032–T034, and the points under [Not built](#not-built).
 - [x] T019 [P] [US3] Write activity tests (one row per handled read: success, upstream error, too large, blocked, refused-by-gate; fields; scoped SSE visibility) in `internal/server/mcp_resources_activity_test.go` and `internal/httpapi/activity_resource_read_test.go` (built in `internal/server/mcp_resources_test.go`, `internal/runtime/activity_resource_read_test.go` and `internal/httpapi/sse_scope_reveal_test.go`)
 - [x] T020 [US3] Implement `Runtime.EmitActivityResourceReadAttributed` in `internal/runtime/event_bus_resources.go` (built in `internal/runtime/activity_resource_read.go`) and the emit in the read handler; accept the type in `internal/httpapi/activity.go` filters and `internal/httpapi/sse_scope.go` (as `prompt_get`)
 - [x] T021 [US3] Implement the metadata scan (name + title + description through `scanner.ScanToolMetadataVerdict`, drop "dangerous", keep withheld set, template reads of withheld URIs refused) in `internal/server/mcp_resources.go`, tests in `internal/server/mcp_resources_test.go`
-- [x] T022 [P] [US3] Add the type to CLI help in `cmd/mcpproxy/activity_cmd.go`, Web UI label/filter in `frontend/src/utils/activity.ts` and `frontend/src/types/api.ts`, OpenAPI enum in `oas/swagger.yaml` (`make swagger`) (the CLI accepts the type, but its help text does not name it: T032)
+- [x] T022 [P] [US3] Add the type to CLI help in `cmd/mcpproxy/activity_cmd.go`, Web UI label/filter in `frontend/src/utils/activity.ts` and `frontend/src/types/api.ts`, OpenAPI enum in `oas/swagger.yaml` (`make swagger`) (the CLI accepts the type, and T032 added it to the help text)
 
 ## Phase 6: User Story 4 - Skills stay behind their gate (P1)
 
@@ -101,9 +102,9 @@ What is left: T032–T034, and the points under [Not built](#not-built).
 
 ## Phase 10: Small leftovers
 
-- [ ] T032 [P] [US3] Name `resource_read` in the `--type` help of `activity list`, `watch` and `export` in `cmd/mcpproxy/activity_cmd.go` (FR-024; `--type resource_read` already works)
-- [ ] T033 [P] In `listResourcePages` (`internal/upstream/core/resources.go`), wait for the legacy SSE lock with the listing's own deadline (`lockSSERequest`, as reads do since #2565), and log listings abandoned at the rebuild deadline, with counts, in `listEach` (`internal/upstream/manager_resources.go`) (FR-011)
-- [ ] T034 [P] Add the missing tests: a pinned agent token in the list and read matrix (SC-003), no pagination limit on a routing-mode server, a golden comparison of the handshake and the `resources/*` answers of every endpoint with the feature off from start (SC-002), and memory use of a read 10 times over the cap (SC-006)
+- [x] T032 [P] [US3] Name `resource_read` in the `--type` help of `activity list`, `watch` and `export` in `cmd/mcpproxy/activity_cmd.go` (FR-024; `--type resource_read` already works)
+- [x] T033 [P] In `listResourcePages` (`internal/upstream/core/resources.go`), wait for the legacy SSE lock with the listing's own deadline (`acquireResourceSend`, as reads do since #2565), and log listings abandoned at the rebuild deadline, with counts, in `listEach` (`internal/upstream/manager_resources.go`) (FR-011)
+- [x] T034 [P] Add the missing tests: a pinned agent token in the list and read matrix (SC-003), no pagination limit on a routing-mode server, a golden comparison of the handshake and the `resources/*` answers of every endpoint with the feature off from start (SC-002), and memory use of a read 10 times over the cap (SC-006)
 
 ## Not built
 

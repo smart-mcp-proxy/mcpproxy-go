@@ -645,7 +645,7 @@ graph LR
 <details>
 <summary>🔵 Spec 139 upstream resources on /mcp — In progress</summary>
 
-> Issue #1969. PR-1 released in v0.76.0, PR-2 in v0.77.0; PR-3 merged after v0.79.2. Left: small items T032-T034. Subscriptions for 2026-07-28 clients wait for #532.
+> Issue #1969. PR-1 released in v0.76.0, PR-2 in v0.77.0; PR-3 and the small leftovers T032-T034 merged after v0.79.2. Subscriptions for 2026-07-28 clients wait for #532.
 
 Spec: [139-upstream-resources](./specs/139-upstream-resources/)
 
@@ -1749,7 +1749,7 @@ PR: #2128 #2135 #2141
 | Planning/docs truth automation | In progress | P2 | — |  |  |
 | Spec 137 preserve the new tool listing fields (titles, icons, output schema) with review and withholding | In progress | P2 | — | [137-tool-listing-fields](./specs/137-tool-listing-fields/) |  |
 | Discovery-quality eval harness (Spec 065 second half) | In progress | P3 | — | [065-evaluation-foundation](./specs/065-evaluation-foundation/) |  |
-| Spec 139 upstream resources on /mcp | In progress |  | 31/34 (91%) | [139-upstream-resources](./specs/139-upstream-resources/) |  |
+| Spec 139 upstream resources on /mcp | In progress |  | 34/34 (100%) | [139-upstream-resources](./specs/139-upstream-resources/) |  |
 | Spec 138 long-running tool calls through MCP tasks | In progress |  | 9/32 (28%) | [138-tasks-extension](./specs/138-tasks-extension/) |  |
 | Spec 126 day-two activation (E3) | In progress |  | — |  | #1712 |
 | Spec 114 typed pending-call outcome + call correlation for long-running stdio tool calls | In review | P2 | — |  | #1536 |
@@ -1964,7 +1964,7 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [136-tool-labels](./specs/136-tool-labels/) | — | — |
 | [137-tool-listing-fields](./specs/137-tool-listing-fields/) | — | — |
 | [138-tasks-extension](./specs/138-tasks-extension/) | `in-flight` | 9/32 (28%) |
-| [139-upstream-resources](./specs/139-upstream-resources/) | `in-flight` | 31/34 (91%) |
+| [139-upstream-resources](./specs/139-upstream-resources/) | `shipped` | 34/34 (100%) |
 | [140-delegated-review](./specs/140-delegated-review/) | — | — |
 | [141-stdio-command](./specs/141-stdio-command/) | `in-flight` | 4/56 (7%) |
 | [145-remote-oauth-tunnel](./specs/145-remote-oauth-tunnel/) | — | — |
