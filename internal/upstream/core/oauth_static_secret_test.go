@@ -96,6 +96,7 @@ func TestStaticProvenance_SurvivesLogout_SignInRefused(t *testing.T) {
 			_, _, _, err = r.startSignIn(t)
 			requireSecretRefused(t, err)
 			assert.Zero(t, second.tokenRequests.Load())
+			r.c.signInRefused.Store(nil) // as after the next connect
 			msg := r.c.oauthPendingMessage()
 			assert.Contains(t, msg, "configured client credentials", "the next prompt says what to do")
 
@@ -173,7 +174,7 @@ func TestStaticProvenance_PublicClientNotAffected(t *testing.T) {
 func TestStaticProvenance_StartedSignInReportsIt(t *testing.T) {
 	f := newStaleDCRFixture(t, oauthserver.ErrorMode{}, "static-secret-login")
 	c := f.client(t, &config.OAuthConfig{ClientID: "cid", ClientSecret: configuredSecret, Scopes: []string{"read"}})
-	_, err := f.db.BindOAuthStaticSecrets(f.key, f.name, c.CredentialBinding(), []string{configuredSecret}, elsewhere)
+	_, err := f.db.BindOAuthStaticSecrets(f.key, f.name, c.CredentialBinding(), storage.OAuthStaticSecrets{Values: []string{configuredSecret}}, elsewhere)
 	require.NoError(t, err)
 	result, err := quickLogin(t, c)
 	requireSecretRefused(t, err)
@@ -181,4 +182,62 @@ func TestStaticProvenance_StartedSignInReportsIt(t *testing.T) {
 		assert.Empty(t, result.AuthURL)
 	}
 	assert.EqualValues(t, 0, f.srv.Server.TokenRequestCount())
+}
+
+// A sign-in bound before secrets were recorded: using it records the secret,
+// so that a logout afterwards does not lose where it belongs.
+func TestStaticProvenance_BoundSignInRecordsItOnUse(t *testing.T) {
+	for name, use := range map[string]func(t *testing.T, r *issuerRig){
+		"refresh": func(t *testing.T, r *issuerRig) {
+			require.NoError(t, r.c.RefreshOAuthTokenDirect(context.Background()))
+		},
+		"access token": func(t *testing.T, r *issuerRig) {
+			r.update(t, expiresIn(time.Hour))
+			_, err := r.store.GetToken(context.Background())
+			require.NoError(t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newIssuerRig(t, true, configuredSecret, storage.OAuthIssuerBinding{})
+			r.update(t, bindRow(r.here()))
+			use(t, r)
+			require.NoError(t, r.db.DeleteOAuthToken(r.key))
+			r.pointAt(t, newRotatingAuthServer(t), nil)
+			_, _, _, err := r.startSignIn(t)
+			requireSecretRefused(t, err)
+		})
+	}
+}
+
+// oauth.token_endpoint decides where the secret goes, whatever the issuer is.
+func TestStaticProvenance_TokenEndpointOverride(t *testing.T) {
+	for name, pinAuthorize := range map[string]bool{"both endpoints": true, "token endpoint only": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newIssuerRig(t, true, configuredSecret, storage.OAuthIssuerBinding{})
+			first, second := r.as, newRotatingAuthServer(t)
+			tokenAt := func(as *rotatingAuthServer) func(o *config.OAuthConfig) {
+				return func(o *config.OAuthConfig) {
+					o.TokenEndpoint = as.srv.URL + "/token"
+					if pinAuthorize {
+						o.AuthorizationEndpoint = first.srv.URL + "/authorize"
+					}
+				}
+			}
+			r.pointAt(t, first, tokenAt(first))
+			_, _, _, err := r.startSignIn(t)
+			require.NoError(t, err)
+			require.NoError(t, r.c.RefreshOAuthTokenDirect(context.Background()))
+			require.NoError(t, r.db.DeleteOAuthToken(r.key))
+
+			r.pointAt(t, first, tokenAt(second))
+			_, _, _, err = r.startSignIn(t)
+			requireSecretRefused(t, err)
+			assert.Contains(t, err.Error(), second.srv.URL)
+			assert.Zero(t, second.tokenRequests.Load())
+
+			r.pointAt(t, first, tokenAt(first))
+			_, _, _, err = r.startSignIn(t)
+			require.NoError(t, err)
+		})
+	}
 }

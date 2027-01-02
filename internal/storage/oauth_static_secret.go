@@ -26,10 +26,27 @@ const OAuthStaticClientBindingsBucket = "oauth_static_client_bindings"
 // replaced, or whose OAuth configuration changed, since it started.
 var ErrOAuthBindingSuperseded = stderrors.New("the server's configuration changed meanwhile")
 
+// OAuthStaticSecrets are the configured client credentials of a server's token
+// requests, and the origin (scheme and host) those requests go to.
+type OAuthStaticSecrets struct {
+	Values      []string
+	TokenOrigin string
+}
+
+// OAuthSecretIssuer is the authorization server a configured credential
+// belongs to, and the origin of the token endpoint it was first used with. The
+// latter matters when oauth.token_endpoint is configured: it then does not
+// follow from the issuer.
+type OAuthSecretIssuer struct {
+	OAuthIssuerBinding
+	TokenOrigin string
+}
+
 type staticSecretEntry struct {
-	Issuer string `json:"issuer"`
-	Target string `json:"target"`
-	Source string `json:"source"`
+	Issuer      string `json:"issuer"`
+	Target      string `json:"target"`
+	Source      string `json:"source"`
+	TokenOrigin string `json:"token_origin,omitempty"`
 }
 
 func staticSecretKey(server, secret string) []byte {
@@ -37,26 +54,26 @@ func staticSecretKey(server, secret string) []byte {
 	return []byte(server + ":" + hex.EncodeToString(sum[:]))
 }
 
-// OAuthStaticSecretIssuers returns, for each secret, the authorization server
-// it belongs to, zero when none is known yet. It writes nothing.
-func (b *BoltDB) OAuthStaticSecretIssuers(serverKey, server string, binding commitview.CredentialBinding, secrets []string) ([]OAuthIssuerBinding, error) {
-	var out []OAuthIssuerBinding
-	err := b.db.View(func(tx *bbolt.Tx) error {
-		var err error
-		out, err = staticSecretIssuersTx(tx, b.oauthKey, serverKey, server, binding, secrets)
+// OAuthStaticSecretIssuers returns the authorization server of each secret,
+// zero when none is known yet. recorded reports that every one was read from
+// its own entry, and not inferred from the stored sign-in, which a logout
+// deletes. It writes nothing.
+func (b *BoltDB) OAuthStaticSecretIssuers(serverKey, server string, binding commitview.CredentialBinding, secrets OAuthStaticSecrets) (issuers []OAuthSecretIssuer, recorded bool, err error) {
+	err = b.db.View(func(tx *bbolt.Tx) error {
+		issuers, recorded, err = staticSecretIssuersTx(tx, b.oauthKey, serverKey, server, binding, secrets)
 		return err
 	})
-	return out, err
+	return issuers, recorded, err
 }
 
 // BindOAuthStaticSecrets records issuer for every secret that has no
 // authorization server yet and returns the one of each, which the caller must
 // compare with its own. It writes only while server's row carries binding.
-func (b *BoltDB) BindOAuthStaticSecrets(serverKey, server string, binding commitview.CredentialBinding, secrets []string, issuer OAuthIssuerBinding) ([]OAuthIssuerBinding, error) {
+func (b *BoltDB) BindOAuthStaticSecrets(serverKey, server string, binding commitview.CredentialBinding, secrets OAuthStaticSecrets, issuer OAuthIssuerBinding) ([]OAuthSecretIssuer, error) {
 	if !issuer.complete() {
 		return nil, ErrOAuthIssuerBindingPartial
 	}
-	var out []OAuthIssuerBinding
+	var out []OAuthSecretIssuer
 	err := b.db.Update(func(tx *bbolt.Tx) error {
 		allowed, _, err := oauthWriteAllowedTx(tx, server, binding)
 		if err != nil {
@@ -73,15 +90,18 @@ func (b *BoltDB) BindOAuthStaticSecrets(serverKey, server string, binding commit
 
 // bindStaticSecretsTx is BindOAuthStaticSecrets for a caller that has checked
 // the credential binding.
-func bindStaticSecretsTx(tx *bbolt.Tx, k *tokenseal.Key, serverKey, server string, binding commitview.CredentialBinding, secrets []string, issuer OAuthIssuerBinding) ([]OAuthIssuerBinding, error) {
-	out, err := staticSecretIssuersTx(tx, k, serverKey, server, binding, secrets)
-	if err != nil || len(secrets) == 0 {
+func bindStaticSecretsTx(tx *bbolt.Tx, k *tokenseal.Key, serverKey, server string, binding commitview.CredentialBinding, secrets OAuthStaticSecrets, issuer OAuthIssuerBinding) ([]OAuthSecretIssuer, error) {
+	if len(secrets.Values) == 0 {
+		return nil, nil
+	}
+	out, _, err := staticSecretIssuersTx(tx, k, serverKey, server, binding, secrets)
+	if err != nil {
 		return nil, err
 	}
 	configured := map[string]bool{}
-	for i, s := range secrets {
+	for i, s := range secrets.Values {
 		if out[i].IsZero() {
-			out[i] = issuer
+			out[i] = OAuthSecretIssuer{OAuthIssuerBinding: issuer, TokenOrigin: secrets.TokenOrigin}
 		}
 		configured[string(staticSecretKey(server, s))] = true
 	}
@@ -92,8 +112,8 @@ func bindStaticSecretsTx(tx *bbolt.Tx, k *tokenseal.Key, serverKey, server strin
 		return nil, err
 	}
 	bucket := tx.Bucket([]byte(OAuthStaticClientBindingsBucket))
-	for i, s := range secrets {
-		data, err := json.Marshal(staticSecretEntry(out[i]))
+	for i, s := range secrets.Values {
+		data, err := json.Marshal(staticSecretEntry{Issuer: out[i].Issuer, Target: out[i].Target, Source: out[i].Source, TokenOrigin: out[i].TokenOrigin})
 		if err != nil {
 			return nil, err
 		}
@@ -104,38 +124,42 @@ func bindStaticSecretsTx(tx *bbolt.Tx, k *tokenseal.Key, serverKey, server strin
 	return out, nil
 }
 
-func staticSecretIssuersTx(tx *bbolt.Tx, k *tokenseal.Key, serverKey, server string, binding commitview.CredentialBinding, secrets []string) ([]OAuthIssuerBinding, error) {
+func staticSecretIssuersTx(tx *bbolt.Tx, k *tokenseal.Key, serverKey, server string, binding commitview.CredentialBinding, secrets OAuthStaticSecrets) (out []OAuthSecretIssuer, recorded bool, err error) {
 	bucket := tx.Bucket([]byte(OAuthStaticClientBindingsBucket))
-	out := make([]OAuthIssuerBinding, len(secrets))
-	for i, s := range secrets {
+	out = make([]OAuthSecretIssuer, len(secrets.Values))
+	recorded = true
+	for i, s := range secrets.Values {
 		data := bucket.Get(staticSecretKey(server, s))
 		if data == nil {
+			recorded = false
 			continue
 		}
 		var e staticSecretEntry
 		if err := json.Unmarshal(data, &e); err != nil {
-			return nil, fmt.Errorf("decode the authorization server of a client secret: %w", err)
+			return nil, false, fmt.Errorf("decode the authorization server of a client secret: %w", err)
 		}
-		if out[i] = OAuthIssuerBinding(e); !out[i].complete() {
-			return nil, ErrOAuthIssuerBindingPartial
+		out[i] = OAuthSecretIssuer{OAuthIssuerBinding: OAuthIssuerBinding{Issuer: e.Issuer, Target: e.Target, Source: e.Source}, TokenOrigin: e.TokenOrigin}
+		if !out[i].complete() {
+			return nil, false, ErrOAuthIssuerBindingPartial
 		}
 	}
 	prefix := []byte(server + ":")
 	if key, _ := bucket.Cursor().Seek(prefix); bytes.HasPrefix(key, prefix) {
-		return out, nil
+		return out, recorded, nil
 	}
 	// Nothing recorded for this server yet. A sign-in that is bound already
-	// used these secrets with its server: changing them clears it.
+	// used these secrets with its server: changing them, or the configured
+	// token endpoint, clears it.
 	rec, err := getOAuthRecordTx(tx.Bucket([]byte(OAuthTokenBucket)), k, serverKey)
 	if err != nil || rec == nil || !OAuthRecordVisible(rec, binding) {
-		return out, err
+		return out, recorded, err
 	}
 	stored, err := rec.IssuerBinding()
-	if err != nil {
-		return out, nil // refused, and replaced by a new sign-in, as a row
+	if err != nil || stored.IsZero() {
+		return out, recorded, nil // an incomplete row is refused as a row
 	}
 	for i := range out {
-		out[i] = stored
+		out[i] = OAuthSecretIssuer{OAuthIssuerBinding: stored, TokenOrigin: secrets.TokenOrigin}
 	}
-	return out, nil
+	return out, recorded, nil
 }

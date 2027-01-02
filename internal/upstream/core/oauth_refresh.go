@@ -316,6 +316,7 @@ func (c *Client) ensureIssuerBound(source *issuerSource, handler *transport.OAut
 		return nil
 	}
 	check := c.issuerCheck()
+	check.Secrets.TokenOrigin = oauth.EndpointOrigin(metadata.TokenEndpoint)
 	var snap *oauth.Snapshot
 	if source != nil {
 		if source.handler != handler {
@@ -361,6 +362,7 @@ func (c *Client) secretsRefused(snap *oauth.Snapshot) error {
 	}
 	check := c.issuerCheck()
 	check.Current, check.Provisional = snap.Binding(), snap.Provisional()
+	check.Secrets.TokenOrigin = oauth.EndpointOrigin(snap.TokenEndpoint)
 	return c.ensureSecretsBound(check, false)
 }
 
@@ -374,9 +376,16 @@ func (c *Client) checkAccessToken(source *issuerSource, rec *storage.OAuthTokenR
 	check := c.issuerCheck()
 	if snap := oauth.ConfigSnapshot(source.config); snap != nil {
 		check.Current, check.Provisional = snap.Binding(), snap.Provisional()
+		check.Secrets.TokenOrigin = oauth.EndpointOrigin(snap.TokenEndpoint)
 	}
 	err := oauth.AccessTokenAllowed(c.storage, oauth.GenerateServerKey(c.config.Name, c.config.URL), c.config.Name, c.CredentialBinding(), rec, check)
 	c.noteSignInRefused(err)
+	if err == nil && !check.Current.IsZero() && !check.Provisional {
+		// A sign-in bound before secrets were recorded: record them while it is
+		// still there to say where they belong. The request carries no secret,
+		// so the outcome does not matter to it.
+		_ = c.ensureSecretsBound(check, true)
+	}
 	return err
 }
 
@@ -384,7 +393,9 @@ func (c *Client) checkAccessToken(source *issuerSource, rec *storage.OAuthTokenR
 func (c *Client) issuerCheck() oauth.IssuerCheck {
 	return oauth.IssuerCheck{
 		Skip:    c.config.OAuth != nil && c.config.OAuth.SkipIssuerValidation != nil && *c.config.OAuth.SkipIssuerValidation,
-		Secrets: oauth.ConfiguredClientSecrets(c.config.OAuth),
+		Secrets: storage.OAuthStaticSecrets{Values: oauth.ConfiguredClientSecrets(c.config.OAuth)},
+
+		TokenEndpointConfigured: c.config.OAuth != nil && c.config.OAuth.TokenEndpoint != "",
 	}
 }
 

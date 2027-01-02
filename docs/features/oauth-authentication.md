@@ -249,10 +249,11 @@ while the metadata is unavailable.
 A client secret you configured (`oauth.client_secret`, or a credential in
 `oauth.extra_params`) belongs to the authorization server it was first used
 with. MCPProxy remembers that server apart from the sign-in, as a fingerprint of
-the secret, so logging out does not reset it. A sign-in or refresh that would
-send the secret to another server is refused before the browser opens. This also
-applies when you edit `url` or `oauth.auth_server_metadata_url` yourself so that
-another server is found. Configure a new secret, or, if the same secret is right
+the secret, so logging out does not reset it. A sign-in that would send the
+secret to another server is refused before the browser opens, and a refresh
+before its request. This also applies when you edit `url`,
+`oauth.auth_server_metadata_url` or the host of `oauth.token_endpoint` yourself
+so that the secret would go to another server. Configure a new secret, or, if the same secret is right
 for the new server, remove the server from MCPProxy and add it again. Changing
 only `client_id` or the scopes does not reset it, and renaming the server keeps
 it.

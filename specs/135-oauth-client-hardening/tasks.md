@@ -139,7 +139,10 @@ Format: `- [ ] T### [P?] [US?] description (file)`. `[P]` = can run in parallel 
 > sealed: it names a server and holds no credential; (4) a row bound by PR-2g or
 > PR-2h before the bucket existed supplies the binding while nothing is recorded
 > for the server; (5) the way out when the same secret is right for the new
-> server is to remove and re-add the server. Still open in T028: refusing two
+> server is to remove and re-add the server; (6) an entry also keeps the origin
+> of the token endpoint, compared when `oauth.token_endpoint` is configured,
+> because the issuer does not say where the secret goes then; (7) a configured
+> metadata address is compared exactly, without D3's trailing slash. Still open in T028: refusing two
 > spellings of one credential in `oauth.extra_params`, and full redaction of
 > them in the debug logs. Token revocation at logout (`internal/oauth/revoke.go`)
 > does not check any issuer binding yet. Without a database nothing is checked

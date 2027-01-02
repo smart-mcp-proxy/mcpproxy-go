@@ -140,6 +140,8 @@ var notMaskRenderings = map[string]string{
 		"No read door publishes it and no write door consumes it, so there is nothing for the " +
 		"fail-closed net to recognise — binding it would put a per-value hash into MaskMarkers, which " +
 		"is meaningless. (Issue #1158, review round 2.)",
+	"EndpointOrigin": "the scheme and host of a token endpoint, compared with the stored one before a client secret is " +
+		"sent; it adds no mask marker and no read door publishes it as a config value",
 	"LogSafeRedirectURI": "log lines and the re-registration reason only: it drops userinfo, query and fragment from a " +
 		"stored callback URI and adds no mask marker. No read door publishes its output, and the write doors refuse a " +
 		"redirect_uri that has any of the dropped parts",

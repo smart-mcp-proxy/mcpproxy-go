@@ -63,9 +63,13 @@ func BindingEqual(a, b storage.OAuthIssuerBinding) bool { return BindingMatches(
 // oauth.skip_issuer_validation is on.
 func BindingMatches(stored, cur storage.OAuthIssuerBinding, skip bool) bool {
 	same := func(x, y string) bool { return strings.TrimSuffix(x, "/") == strings.TrimSuffix(y, "/") }
+	sameTarget := same
+	if configured := string(IssuerSourceConfigured); stored.Source == configured || cur.Source == configured {
+		sameTarget = func(x, y string) bool { return x == y } // an address the operator typed
+	}
 	fallback := string(IssuerSourceFallback)
 	return (stored.Source == fallback) == (cur.Source == fallback) &&
-		same(stored.Target, cur.Target) &&
+		sameTarget(stored.Target, cur.Target) &&
 		(skip || same(stored.Issuer, cur.Issuer))
 }
 
@@ -142,7 +146,10 @@ type IssuerCheck struct {
 	// Secrets are the configured client credentials (ConfiguredClientSecrets).
 	// A refusal then asks for other ones, and the first use of an unbound row
 	// records them too.
-	Secrets []string
+	Secrets storage.OAuthStaticSecrets
+	// TokenEndpointConfigured: oauth.token_endpoint is set, so where the
+	// secrets go does not follow from the issuer.
+	TokenEndpointConfigured bool
 }
 
 // EnsureBound decides whether the credentials in rec may be sent to
@@ -170,10 +177,10 @@ func EnsureBound(db *storage.BoltDB, serverKey, server string, cb commitview.Cre
 			case c.Provisional:
 				return MarkRefreshNotSent(unconfirmedError(server))
 			default:
-				return MarkRefreshNotSent(newIssuerChangedError(stored, c.Current, len(c.Secrets) > 0))
+				return MarkRefreshNotSent(newIssuerChangedError(stored, c.Current, len(c.Secrets.Values) > 0))
 			}
 		}
-		_, err = db.BindOAuthIssuer(serverKey, server, cb, rec.Revision, c.Current, c.Secrets...)
+		_, err = db.BindOAuthIssuer(serverKey, server, cb, rec.Revision, c.Current, c.Secrets)
 		switch {
 		case errors.Is(err, tokenseal.ErrPlaintextTooLarge):
 			return unusableSignIn("it is too large to be stored with its authorization server")
@@ -201,36 +208,45 @@ func EnsureBound(db *storage.BoltDB, serverKey, server string, cb commitview.Cre
 // with no server yet is then bound to c.Current, before this returns. Every
 // error means that nothing was sent.
 func EnsureSecretsBound(db *storage.BoltDB, serverKey, server string, cb commitview.CredentialBinding, c IssuerCheck, record bool) error {
-	if len(c.Secrets) == 0 {
+	if len(c.Secrets.Values) == 0 {
 		return nil
 	}
 	if c.Current.Issuer == "" || c.Current.Target == "" || c.Current.Source == "" {
 		return MarkRefreshNotSent(fmt.Errorf("the authorization server of %s is not known", server))
 	}
-	check := func(bound []storage.OAuthIssuerBinding, err error) (known bool, _ error) {
+	check := func(bound []storage.OAuthSecretIssuer, err error) error {
 		if err != nil {
-			return false, MarkRefreshNotSent(storedRowError(server, err))
+			return MarkRefreshNotSent(storedRowError(server, err))
 		}
-		known = true
 		for _, b := range bound {
 			switch {
 			case b.IsZero():
-				known = false
-			case BindingMatches(b, c.Current, c.Skip):
-			case c.Provisional:
-				return false, MarkRefreshNotSent(unconfirmedError(server))
-			default:
-				return false, MarkRefreshNotSent(newIssuerChangedError(b, c.Current, true))
+			case !BindingMatches(b.OAuthIssuerBinding, c.Current, c.Skip):
+				if c.Provisional {
+					return MarkRefreshNotSent(unconfirmedError(server))
+				}
+				return MarkRefreshNotSent(newIssuerChangedError(b.OAuthIssuerBinding, c.Current, true))
+			case c.TokenEndpointConfigured && b.TokenOrigin != c.Secrets.TokenOrigin:
+				return MarkRefreshNotSent(newIssuerChangedError(
+					storage.OAuthIssuerBinding{Issuer: b.TokenOrigin}, storage.OAuthIssuerBinding{Issuer: c.Secrets.TokenOrigin}, true))
 			}
 		}
-		return known, nil
+		return nil
 	}
-	known, err := check(db.OAuthStaticSecretIssuers(serverKey, server, cb, c.Secrets))
-	if err != nil || known || !record {
+	bound, recorded, err := db.OAuthStaticSecretIssuers(serverKey, server, cb, c.Secrets)
+	if err = check(bound, err); err != nil || recorded || !record {
 		return err
 	}
-	_, err = check(db.BindOAuthStaticSecrets(serverKey, server, cb, c.Secrets, c.Current))
-	return err
+	return check(db.BindOAuthStaticSecrets(serverKey, server, cb, c.Secrets, c.Current))
+}
+
+// EndpointOrigin is the scheme and host of an endpoint URL, "" when it has none.
+func EndpointOrigin(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
 }
 
 func unconfirmedError(server string) error {

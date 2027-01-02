@@ -93,7 +93,7 @@ func Seed(t *testing.T, mgr *storage.Manager, name string) {
 		RefreshToken: "rt-" + name, TokenType: "Bearer", ClientID: "cid-" + name,
 		ClientSecret: "secret-" + name, Created: now, Updated: now,
 	}), "oauth token")
-	_, err := db.BindOAuthStaticSecrets(OAuthKey(name), name, commitview.CredentialBinding{}, []string{"static-" + name},
+	_, err := db.BindOAuthStaticSecrets(OAuthKey(name), name, commitview.CredentialBinding{}, storage.OAuthStaticSecrets{Values: []string{"static-" + name}},
 		storage.OAuthIssuerBinding{Issuer: "https://as.example", Target: "https://as.example", Source: "discovered"})
 	must(err, "oauth static client binding")
 	must(db.SaveOAuthCompletionEvent(&storage.OAuthCompletionEvent{ServerName: name, CompletedAt: now}), "oauth completion")

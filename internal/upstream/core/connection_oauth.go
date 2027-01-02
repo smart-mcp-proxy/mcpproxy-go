@@ -1793,6 +1793,7 @@ func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.O
 	}
 	check := c.issuerCheck()
 	check.Current = exp.Binding
+	check.Secrets.TokenOrigin = oauth.EndpointOrigin(exp.TokenEndpoint)
 	if err := c.ensureSecretsBound(check, true); err != nil {
 		c.noteSignInRefused(err)
 		return false, err

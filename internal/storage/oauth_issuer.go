@@ -60,7 +60,7 @@ func (o *OAuthTokenRecord) ClearIssuerBinding() {
 //
 // A record over the seal limit (tokenseal.ErrPlaintextTooLarge, FR-011a) or
 // one the key cannot open stays as it is, and the error is returned.
-func (b *BoltDB) BindOAuthIssuer(serverKey, server string, binding commitview.CredentialBinding, observedRev uint64, issuer OAuthIssuerBinding, staticSecrets ...string) (bool, error) {
+func (b *BoltDB) BindOAuthIssuer(serverKey, server string, binding commitview.CredentialBinding, observedRev uint64, issuer OAuthIssuerBinding, staticSecrets OAuthStaticSecrets) (bool, error) {
 	if !issuer.complete() {
 		return false, ErrOAuthIssuerBindingPartial
 	}
