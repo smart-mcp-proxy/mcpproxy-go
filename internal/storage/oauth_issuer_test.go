@@ -102,6 +102,21 @@ func TestBindOAuthIssuer_BindsALegacyRow(t *testing.T) {
 	}
 }
 
+// A row written before records had a revision, and one whose stray flag claims
+// a callback check nobody made.
+func TestBindOAuthIssuer_RowWithoutRevision(t *testing.T) {
+	db := newSealTestDB(t, nil)
+	putRawOAuthValue(t, db.db, sealKey, []byte(`{"server_name":"`+sealKey+`","access_token":"at","mix_up_protected":true}`))
+	bound, err := db.BindOAuthIssuer(sealKey, sealSrv, noCred, 0, issuerA)
+	require.NoError(t, err)
+	require.True(t, bound)
+	rec, err := db.GetOAuthToken(sealKey)
+	require.NoError(t, err)
+	assert.Equal(t, "at", rec.AccessToken)
+	assert.Equal(t, issuerA.Issuer, rec.Issuer)
+	assert.False(t, rec.MixUpProtected)
+}
+
 // Whatever happened to the row since the caller read it, the loser writes
 // nothing and has to reload.
 func TestBindOAuthIssuer_RevisionRace(t *testing.T) {

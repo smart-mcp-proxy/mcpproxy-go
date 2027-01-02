@@ -73,6 +73,7 @@ func (b *BoltDB) BindOAuthIssuer(serverKey, server string, binding commitview.Cr
 			return err
 		}
 		rec.Issuer, rec.DiscoveryTarget, rec.IssuerSource = issuer.Issuer, issuer.Target, issuer.Source
+		rec.MixUpProtected = false // no login under this binding checked a callback
 		bound = true
 		return putOAuthRecord(tx.Bucket([]byte(OAuthTokenBucket)), b.oauthKey, serverKey, rec)
 	})

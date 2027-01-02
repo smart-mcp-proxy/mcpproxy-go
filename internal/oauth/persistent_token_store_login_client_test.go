@@ -95,10 +95,15 @@ func TestPersistentTokenStore_LoginDropsTheOldIssuerBinding(t *testing.T) {
 	if ok, err := db.BindOAuthIssuer(key, name, commitview.CredentialBinding{}, rec.Revision, want); err != nil || !ok {
 		t.Fatalf("bind: %v %v", ok, err)
 	}
-	if got, err := save(context.Background(), "rt-2").IssuerBinding(); err != nil || got != want {
-		t.Fatalf("after a refresh: %+v, %v; want the binding kept", got, err)
+	if err := db.UpdateOAuthToken(key, func(rec *storage.OAuthTokenRecord) error { rec.MixUpProtected = true; return nil }); err != nil {
+		t.Fatal(err)
 	}
-	if got, err := save(login, "rt-3").IssuerBinding(); err != nil || !got.IsZero() {
-		t.Fatalf("after a login: %+v, %v; want unbound", got, err)
+	rec = save(context.Background(), "rt-2")
+	if got, err := rec.IssuerBinding(); err != nil || got != want || !rec.MixUpProtected {
+		t.Fatalf("after a refresh: %+v, %v, protected=%v; want the binding kept", got, err, rec.MixUpProtected)
+	}
+	rec = save(login, "rt-3")
+	if got, err := rec.IssuerBinding(); err != nil || !got.IsZero() || rec.MixUpProtected {
+		t.Fatalf("after a login: %+v, %v, protected=%v; want unbound", got, err, rec.MixUpProtected)
 	}
 }
