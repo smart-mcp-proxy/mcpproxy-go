@@ -24,6 +24,10 @@ const minSecretHeaderScrubLen = 4
 // such text is checked for the leading part of a value at its end.
 const secretHeaderCutAt = 64 << 10
 
+// secretHeaderExtraCutPasses is how many prefixes cutEnd removes beyond one per
+// form.
+const secretHeaderExtraCutPasses = 16
+
 const secretHeaderMask = "[REDACTED]"
 
 // SecretHeaders masks the headers of one upstream whose value came from a
@@ -168,6 +172,53 @@ func isAuthScheme(v string) bool {
 	return false
 }
 
+// cutEnd returns where the text to keep ends once the secret prefixes at the
+// end of text are removed.
+//
+// It works inward: removing one prefix can leave another at the end (#2497).
+// The passes are bounded by the number of forms plus a fixed number, whatever
+// the values' lengths: the upstream writes this text, and an unbounded loop
+// would let it both spend CPU on a body made of repeated prefixes and erase the
+// whole diagnostic.
+func (s *SecretHeaders) cutEnd(text string) int {
+	end := len(text)
+	for pass := 0; pass < len(s.forms)+secretHeaderExtraCutPasses; pass++ {
+		cut := 0
+		for _, form := range s.forms {
+			for n := min(len(form), end); n >= minSecretHeaderScrubLen && n > cut; n-- {
+				if strings.HasSuffix(text[:end], form[:n]) {
+					cut = n
+					break
+				}
+			}
+		}
+		if cut == 0 {
+			break
+		}
+		end -= cut
+	}
+	if end == len(text) {
+		return end
+	}
+	// A removed prefix may start inside a whole value. The replacer would no
+	// longer find that value, so remove the rest of it too, and then the rest of
+	// a value this splits in turn. Going back one byte at a time looks at each
+	// position once, however many values overlap.
+	longest := 0
+	for _, form := range s.forms {
+		longest = max(longest, len(form))
+	}
+	for i := end - 1; i >= 0 && i+longest > end; i-- {
+		for _, form := range s.forms {
+			if i+len(form) > end && strings.HasPrefix(text[i:], form) {
+				end = i
+				break
+			}
+		}
+	}
+	return end
+}
+
 // Scrub removes the secret values from text, as sent and in their JSON- and
 // URL-escaped spellings, and a value cut off at the end of text.
 func (s *SecretHeaders) Scrub(text string) string {
@@ -176,28 +227,8 @@ func (s *SecretHeaders) Scrub(text string) string {
 	}
 	tail := ""
 	if len(text) >= secretHeaderCutAt {
-		// Strip the secret prefixes the text ends with, working inward. One
-		// pass removes only the longest cut value; where that value overlapped
-		// a second one, the start of the second is now what the text ends
-		// with, and the replacer below no longer finds it whole. The passes
-		// are bounded by the number of forms, plus one for a value that overlaps
-		// itself: the upstream writes this text, and an unbounded loop would
-		// let it both spend CPU on a body made of repeated prefixes and erase
-		// the whole diagnostic.
-		for pass := 0; pass <= len(s.forms); pass++ {
-			cut := 0
-			for _, form := range s.forms {
-				for n := min(len(form), len(text)); n >= minSecretHeaderScrubLen && n > cut; n-- {
-					if strings.HasSuffix(text, form[:n]) {
-						cut = n
-						break
-					}
-				}
-			}
-			if cut == 0 {
-				break
-			}
-			text, tail = text[:len(text)-cut], secretHeaderMask
+		if end := s.cutEnd(text); end < len(text) {
+			text, tail = text[:end], secretHeaderMask
 		}
 	}
 	return s.scrubFieldNames(s.replacer.Replace(text)) + tail

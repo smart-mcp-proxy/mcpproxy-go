@@ -110,6 +110,72 @@ func TestSecretHeaders_ScrubsAValueSplitByALongerCutOne(t *testing.T) {
 	assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+"QQQQQ"+"AAAAAAA"))
 }
 
+func TestSecretHeaders_ScrubsAdjacentPrefixesAtTheBodyLimit(t *testing.T) {
+	// Review of #2513: prefixes of the same secrets sit next to each other
+	// at the cut. One prefix per pass, stopped after len(forms)+1 passes,
+	// left the leading "12345".
+	s := NewSecretHeaders(map[string][]string{"X-A": {"ABCDEFGX"}, "X-B": {"12345ABCD"}})
+	const end = "12345ABCDEFGABCDEABCD"
+	filler := strings.Repeat("x", secretHeaderCutAt-len(end))
+	got := s.Scrub(filler + end)
+	assert.Equal(t, filler+"[REDACTED]", got)
+	assert.NotContains(t, got, "12345")
+	assert.NotContains(t, got, "ABCD")
+}
+
+func TestSecretHeaders_CutScanNeverSplitsAWholeValue(t *testing.T) {
+	for name, tc := range map[string]struct {
+		secrets []string
+		end     string
+	}{
+		// The last prefix, ABCDEFG, starts inside the whole 123456AB.
+		"prefixes reach into a whole value": {[]string{"ABCDEFGZ", "123456AB"}, "123456ABCDEFGABCDABCDABCD"},
+		// What the strip leaves of 12ABCD is too short to be found as a prefix.
+		"short rest of a whole value": {[]string{"ABCDEFGH", "12ABCD"}, "12ABCDEFG"},
+		// 12ABCD is split, and removing it whole would split zyx1 in turn.
+		"two whole values overlap": {[]string{"ABCDEFGH", "12ABCD", "zyx1"}, "zyx12ABCDEFG"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := NewSecretHeaders(map[string][]string{"X-A": tc.secrets})
+			filler := strings.Repeat("x", secretHeaderCutAt-len(tc.end))
+			assert.Equal(t, filler+"[REDACTED]", s.Scrub(filler+tc.end))
+		})
+	}
+}
+
+func TestSecretHeaders_CutScanRunsOutInsideAWholeValue(t *testing.T) {
+	// More prefixes than the scan removes, each one reaching into a whole value
+	// (1234ABCD): wherever it stops, no part of that value may stay.
+	s := NewSecretHeaders(map[string][]string{"X-A": {"ABCDEFGZ", "1234ABCD"}})
+	body := strings.Repeat("1234ABCDEFG", secretHeaderCutAt/11+1)
+	// The two ends make an odd and an even number of prefixes, so one of them
+	// stops the scan between 1234 and ABCDEFG.
+	for _, end := range []string{"", "1234"} {
+		got := s.Scrub(body + end)
+		assert.False(t, strings.Contains(got, "1234"), "end %q", end)
+		assert.False(t, strings.Contains(got, "ABCD"), "end %q", end)
+		assert.Greater(t, strings.Count(got, "[REDACTED]EFG"), 5000, "the text between the values must survive")
+	}
+}
+
+func TestSecretHeaders_CutScanBoundIgnoresTheValueLength(t *testing.T) {
+	// One long value must not let a body made of its first bytes be erased.
+	s := NewSecretHeaders(map[string][]string{"X-A": {"WARN" + strings.Repeat("Z", 32764)}})
+	out := s.Scrub(strings.Repeat("WARN", secretHeaderCutAt/4))
+	assert.Greater(t, len(out), secretHeaderCutAt-1024, "the diagnostic must survive")
+	assert.True(t, strings.HasSuffix(out, "[REDACTED]"))
+}
+
+func BenchmarkSecretHeaders_CutScanOverlappingValues(b *testing.B) {
+	// Every step back splits another AAAA; the long value never matches. The
+	// scan must not search the long value's whole reach again at each step.
+	s := NewSecretHeaders(map[string][]string{"X-A": {"AAAA", "AAB" + strings.Repeat("Z", 32765)}})
+	body := strings.Repeat("A", secretHeaderCutAt)
+	for b.Loop() {
+		s.Scrub(body)
+	}
+}
+
 func TestSecretHeaders_CutScanIsBounded(t *testing.T) {
 	// An upstream controls the body. One made only of a value's first bytes
 	// must not be consumed whole.
