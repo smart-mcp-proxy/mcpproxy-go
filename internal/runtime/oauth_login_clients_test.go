@@ -480,7 +480,7 @@ func TestCommit_TurningTheSwitchOffCancelsSignInRequests(t *testing.T) {
 	svc := rt.OAuthLoginService()
 	require.True(t, svc.Enabled())
 
-	reg, rerr, err := svc.Register(mcpRegistration())
+	reg, rerr, err := svc.Register(context.Background(), mcpRegistration())
 	require.NoError(t, err)
 	require.Nil(t, rerr)
 	regID := reg["client_id"].(string)

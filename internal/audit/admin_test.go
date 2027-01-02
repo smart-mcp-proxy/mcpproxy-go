@@ -1047,3 +1047,30 @@ func TestAuthorizationTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginRegistrationTarget(t *testing.T) {
+	in := tokenRotateInput()
+	in.Changes = nil
+	in.Caller = audit.Caller{Kind: "anonymous"}
+	in.Action, in.Target = audit.ActionLoginRegister, audit.LoginRegistrationTarget("Ab3dEf6hIj9kLmN0pQrStU")
+	_, obj := mustAdmin(t, in)
+	if tgt := obj["target"].(map[string]interface{}); len(tgt) != 2 || tgt["kind"] != "login_registration" ||
+		tgt["name"] != "Ab3dEf6hIj9kLmN0pQrStU" {
+		t.Fatalf("registration target: %v", tgt)
+	}
+	for _, bad := range []struct {
+		action string
+		target audit.AdminTarget
+	}{
+		{audit.ActionLoginRegister, audit.LoginRegistrationTarget("")},
+		{audit.ActionLoginRegister, audit.LoginRegistrationTarget("not a plain id")},
+		{audit.ActionLoginRegister, audit.ClientTarget("dev-laptop", "cli_7q2m9x4kab", true)},
+		{audit.ActionLoginDeny, audit.LoginRegistrationTarget("Ab3dEf6hIj9kLmN0pQrStU")},
+		{audit.ActionSecretSet, audit.LoginRegistrationTarget("Ab3dEf6hIj9kLmN0pQrStU")},
+	} {
+		in.Action, in.Target = bad.action, bad.target
+		if _, err := audit.NewAdminAction(in); err == nil {
+			t.Fatalf("%s with %+v must be rejected", bad.action, bad.target)
+		}
+	}
+}

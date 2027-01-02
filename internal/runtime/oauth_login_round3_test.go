@@ -38,7 +38,7 @@ func rtActor() context.Context {
 func rtApprovedNewClient(t *testing.T, rt *Runtime, client, pin string) (reg, code string) {
 	t.Helper()
 	svc := rt.OAuthLoginService()
-	resp, rerr, err := svc.Register(mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: "App"})
+	resp, rerr, err := svc.Register(context.Background(), mcplogin.RegistrationRequest{RedirectURIs: []string{oauthTestRedirect}, ClientName: "App"})
 	require.NoError(t, err)
 	require.Nil(t, rerr)
 	reg = resp["client_id"].(string)
