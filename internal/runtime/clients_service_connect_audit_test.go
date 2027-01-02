@@ -128,3 +128,24 @@ func TestConnectRollback_AuditsTheRestoredBinding(t *testing.T) {
 	require.NoError(t, m.Abort("cursor", connect.CredentialIntent{}, issued))
 	require.Equal(t, []string{audit.ActionClientKeyRevoke}, takeActions(rec), "the guard refused the restore")
 }
+
+type failForgetStore struct{ ClientCredentialStore }
+
+func (failForgetStore) ForgetClientCredentialRestoringPrior(string) (*auth.AgentToken, error) {
+	return nil, errors.New("disk full")
+}
+
+// An undo cancels approved sign-ins first. They stay cancelled, and recorded,
+// when the key itself could not be revoked.
+func TestConnectUndo_AuditsCancelledSignInsWhenTheRevokeFails(t *testing.T) {
+	h := newSvcHarness(t)
+	h.mint("cursor", "ro", nil)
+	rec := auditedClients(h.svc)
+	h.svc.cancelLogins = func(string) []AdminRecord {
+		return []AdminRecord{{Action: audit.ActionLoginCancel}}
+	}
+	h.svc.store = failForgetStore{h.svc.store}
+	_, err := h.svc.ConnectMinter().ForgetUnheld("cursor", "", connect.CredentialIntent{})
+	require.Error(t, err)
+	require.Equal(t, []string{audit.ActionLoginCancel}, takeActions(rec))
+}

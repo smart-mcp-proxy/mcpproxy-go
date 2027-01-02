@@ -306,10 +306,12 @@ Connect works in steps, and each step that is stored writes its own line, all wi
 `request_id` of the one request: `POST /api/v1/connect/{client}`, its undo,
 `POST /api/v1/clients/{client}/rotate` for a supported client, and
 `POST /api/v1/clients/upgrade-admin-key-holders`. A first connect is one
-`client.create`. A reconnect is `client.rotate_stage`, `client.bind` if the profile or
+`client.create`, plus `client.bind` when it changes the binding of the client's browser
+logins. A reconnect is `client.rotate_stage`, `client.bind` if the profile or
 mode changed, and `client.rotate_finalize`. When a step fails, the lines of the steps
-that were stored stay, and the cleanup adds its own: a connect that could not write the
-client's config file is `client.create` followed by `client.key_revoke`. Changes to the
+that were stored stay, and the cleanup adds its own. If the client's config file cannot be written, a first
+connect is `client.create` followed by `client.key_revoke`, and a reconnect is
+`client.rotate_stage` followed by `client.rotate_rollback`. Changes to the
 client's own config file, and a connect without a key, write no line.
 
 Not recorded yet: everything `mcpproxy connect` and `mcpproxy disconnect` do while the

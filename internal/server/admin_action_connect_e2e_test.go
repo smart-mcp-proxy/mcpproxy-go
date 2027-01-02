@@ -88,7 +88,7 @@ func TestAdminActionDoors_Connect(t *testing.T) {
 	require.Equal(t, staged, auditChanges(lines[0])["/token_prefix"]["before"])
 	require.Equal(t, 1, e.activityRequestIDs("req-k3"))
 
-	// A keyless entry and a refused connect change no access.
+	// A refused connect changes no access.
 	code, _ := e.rest(http.MethodPost, "/api/v1/connect/cursor", "", map[string]any{"profile": "no-such", "force": true})
 	require.GreaterOrEqual(t, code, 400)
 	code, _ = e.rest(http.MethodPost, "/api/v1/connect/cursor", "", map[string]any{"keyless": true, "force": true})
@@ -175,4 +175,14 @@ func TestAdminActionDoors_UpgradeAdminKeyHolders(t *testing.T) {
 	holdAdminKey()
 	upgrade("req-u2")
 	require.Equal(t, []string{"client.rotate_stage", "client.rotate_finalize"}, actionsOf(t, e.adminLines(&seen), "req-u2"))
+}
+
+// An entry without a key changes the client's own file and no access rule.
+func TestAdminActionDoors_ConnectKeyless(t *testing.T) {
+	useTempHome(t)
+	e := newAdminE2E(t, func(c *config.Config) { c.RequireMCPAuth = false })
+	seen := 0
+	code, raw := e.rest(http.MethodPost, "/api/v1/connect/cursor", "", map[string]any{"keyless": true})
+	require.Less(t, code, 300, string(raw))
+	require.Empty(t, e.adminLines(&seen))
 }
