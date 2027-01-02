@@ -642,7 +642,10 @@ func TestStaleDCRClient_RefreshAfterAbandonedSignInOnNewPort(t *testing.T) {
 	rec, err = f.db.GetOAuthToken(f.key)
 	require.NoError(t, err)
 	require.Equal(t, oldID, rec.ClientID)
-	tok, err := c.oauthRefreshOnce(newStaleDCRHelperHandler(f, newID))(context.Background(), rec)
+	// As bindOAuthRefresher does: the handler with the config it works from.
+	handler := newStaleDCRHelperHandler(f, newID)
+	c.issuerSource.Store(&issuerSource{handler: handler, config: c.issuerSource.Load().config})
+	tok, err := c.oauthRefreshOnce(handler)(context.Background(), rec)
 	require.NoError(t, err, "the refresh token was issued to the stored client and must still refresh")
 	assert.NotEmpty(t, tok.AccessToken)
 }
@@ -713,7 +716,10 @@ func TestStaleDCRClient_RefreshAfterFullyAbandonedSignIn(t *testing.T) {
 	// Only now does the access token expire.
 	rec.ExpiresAt = time.Now().Add(-time.Minute)
 	require.NoError(t, f.db.SaveOAuthToken(rec))
-	tok, err := c.oauthRefreshOnce(newStaleDCRHelperHandler(f, newID))(context.Background(), rec)
+	// As bindOAuthRefresher does: the handler with the config it works from.
+	handler := newStaleDCRHelperHandler(f, newID)
+	c.issuerSource.Store(&issuerSource{handler: handler, config: c.issuerSource.Load().config})
+	tok, err := c.oauthRefreshOnce(handler)(context.Background(), rec)
 	require.NoError(t, err, "the refresh token was issued to the stored client and must still refresh")
 	assert.NotEmpty(t, tok.AccessToken)
 	rec, err = f.db.GetOAuthToken(f.key)
