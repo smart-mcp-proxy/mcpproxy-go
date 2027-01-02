@@ -190,6 +190,13 @@ var usedDirs struct {
 }
 
 func rememberDir(dir string) {
+	// A junction or symlink is remembered as the folder it opens. Remembering
+	// the spelling instead leaves that target readable after the link is
+	// removed or pointed elsewhere (#2612). A path that cannot be resolved
+	// (it does not exist yet, or the lookup fails) stays as it was spelled.
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != "" {
+		dir = resolved
+	}
 	usedDirs.Lock()
 	defer usedDirs.Unlock()
 	if !slices.Contains(usedDirs.paths, dir) {

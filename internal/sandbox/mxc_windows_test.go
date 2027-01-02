@@ -287,6 +287,20 @@ func TestMXCCommandLine(t *testing.T) {
 	}
 }
 
+// A relative PATH entry is looked up from mcpproxy's current directory. That
+// probe runs before the sandbox, so it is skipped even when the entry names a
+// program (#2612). An absolute entry on a local drive is still used.
+func TestMXCSkipsRelativePATHEntries(t *testing.T) {
+	root, work, _ := mxcTestFolders(t)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "tool.exe"), nil, 0o600))
+	relative := filepath.Base(root)
+
+	assert.Empty(t, findMXCProgram("tool", work, []string{"PATH=" + relative}))
+	assert.Empty(t, findMXCProgram("tool", work, []string{"PATH=.\\" + relative}))
+	assert.True(t, strings.EqualFold(filepath.Join(root, "tool.exe"),
+		findMXCProgram("tool", work, []string{"PATH=" + relative + ";" + root})))
+}
+
 // mcpproxy looks the program up outside the sandbox, so network_mode does not
 // hold there. It must not contact a server that a path names.
 func TestMXCLooksUpProgramsOnLocalDrivesOnly(t *testing.T) {
