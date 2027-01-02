@@ -5631,6 +5631,7 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 		var connState string
 		var lastError string
 		var isConnected bool
+		var runsInMXC bool
 		var toolCount int
 		var userLoggedOut bool
 		var retryStopped bool
@@ -5660,6 +5661,7 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 				}
 			}
 			isConnected = connInfo.State.String() == "connected"
+			runsInMXC = isConnected && client.RunsInMXC()
 			userLoggedOut = client.IsUserLoggedOut()
 			// Get visible/callable tool count (disabled tools are hidden). The stateview
 			// snapshot may be empty during startup before the supervisor has hydrated it,
@@ -5785,6 +5787,9 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 			isolationManager := p.getIsolationManager()
 			if isolationManager != nil {
 				resolved := isolationManager.ResolveIsolation(server)
+				if runsInMXC {
+					resolved = config.ResolveRunningIsolation(p.config.DockerIsolation, server, true)
+				}
 				// applies_to_server is the EFFECTIVE answer to "is this server
 				// isolated": a sandbox-isolated server used to report false here
 				// because the check was ShouldIsolate (docker-only) (GH #1142).

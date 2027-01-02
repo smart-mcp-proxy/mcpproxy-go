@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 )
@@ -52,6 +54,33 @@ func adminKeySourcePaths(cfg *Config) []string {
 		}
 	}
 	return paths
+}
+
+// PrivateFiles returns the files with mcpproxy's own keys and rules that can
+// lie outside its data directory. They do not have to exist.
+func PrivateFiles(cfg *Config) []string {
+	paths := adminKeySourcePaths(cfg)
+	if path := os.Getenv(EnvOAuthTokenKeyFile); path != "" {
+		paths = append(paths, path)
+	}
+	var security *SecurityConfig
+	if cfg != nil {
+		// Loading replaces a reference in api_key by the key. The file has it.
+		paths = append(paths, adminKeySourcePaths(PersistableConfig(cfg, cfg.loadConfigPath))...)
+		if ref, ok := parseOAuthTokenKeyRef(strings.TrimSpace(cfg.OAuthTokenEncryptionKey)); ok && ref.Type == secret.SecretTypeFile {
+			paths = append(paths, ref.Name)
+		}
+		if cfg.TLS != nil && cfg.TLS.KeyFile != "" {
+			paths = append(paths, cfg.TLS.KeyFile)
+		}
+		paths = append(paths, ResolvePolicyFilePath(cfg, cfg.loadConfigPath))
+		security = cfg.Security
+	}
+	if path := security.EffectiveTPABundlePath(); path != "" {
+		paths = append(paths, path)
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths)
 }
 
 // BuildSecretResolverForKeyringCLI is proxy-scoped with ${file:} disabled.

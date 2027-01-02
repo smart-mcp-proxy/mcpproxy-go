@@ -57,6 +57,9 @@ export function describeIsolation(server: Server | null | undefined): IsolationD
       // non-Linux host, or a Linux kernel without Landlock).
       detail = 'Sandbox mode is set, but this system cannot enforce it — the server runs unconfined'
       break
+    case 'mxc-not-running':
+      detail = 'MXC mode is set, but the server is not running in MXC now - it applies at the next start'
+      break
     case 'unsupported-mode':
       detail = `Isolation mode "${eff.mode}" is not one this version implements — the server runs unconfined`
       break

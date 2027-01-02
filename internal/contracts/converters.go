@@ -103,6 +103,12 @@ func ConvertServerConfig(cfg *config.ServerConfig, globalIsolation *config.Docke
 // an inheriting server rather than the absence that used to read as "off"
 // (GH #1142). Servers with no local command carry neither.
 func BuildIsolationView(globalIsolation *config.DockerIsolationConfig, cfg *config.ServerConfig) (*IsolationConfig, *IsolationEffective) {
+	return BuildRunningIsolationView(globalIsolation, cfg, false)
+}
+
+// BuildRunningIsolationView is BuildIsolationView for a caller that knows
+// whether the server's process runs in MXC now.
+func BuildRunningIsolationView(globalIsolation *config.DockerIsolationConfig, cfg *config.ServerConfig, runsInMXC bool) (*IsolationConfig, *IsolationEffective) {
 	if cfg == nil {
 		return nil, nil
 	}
@@ -113,7 +119,7 @@ func BuildIsolationView(globalIsolation *config.DockerIsolationConfig, cfg *conf
 		return nil, nil
 	}
 
-	resolved := config.ResolveIsolation(globalIsolation, cfg)
+	resolved := config.ResolveRunningIsolation(globalIsolation, cfg, runsInMXC)
 
 	iso := &IsolationConfig{Enabled: resolved.Isolated}
 	if src := cfg.Isolation; src != nil {

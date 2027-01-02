@@ -55,30 +55,41 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	if c.config.URL == "" {
 		return fmt.Errorf("launcher requires url for transport %q", c.transportType)
 	}
+	c.adoptLiveConfig()
 	if c.launcherHandle != nil {
 		// The child kept running for sign-in (DisconnectForReconnect left
 		// it): connect to it. A fresh copy would be a different process,
 		// and one that is its own authorization server would not know the
 		// token the login just obtained from this one.
 		c.launcherKeptForSignIn = false
+		exited := false
 		select {
 		case <-c.launcherHandle.Done():
-			// Its container may still run: remove it before the relaunch's
-			// port check, without holding c.mu (connecting keeps another
-			// connect out meanwhile). A disconnect meanwhile found nothing
-			// to stop, so the relaunch must not start what it tore down.
-			child := c.takeLauncherLocked()
-			gen := c.teardownGen
-			c.mu.Unlock()
-			forgetCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			child.forget(forgetCtx, c.logger, c.config.Name)
-			cancel()
-			c.mu.Lock()
-			if c.teardownGen != gen {
-				return errLaunchAbandoned
-			}
+			exited = true
 		default:
-			return nil
+			if c.usesMXC() == c.RunsInMXC() {
+				return nil
+			}
+			// The isolation mode changed to or from MXC since the child
+			// started, so it has to start again.
+		}
+		// Its container may still run: remove it before the relaunch's
+		// port check, without holding c.mu (connecting keeps another
+		// connect out meanwhile). A disconnect meanwhile found nothing
+		// to stop, so the relaunch must not start what it tore down.
+		child := c.takeLauncherLocked()
+		gen := c.teardownGen
+		c.mu.Unlock()
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if exited {
+			child.forget(stopCtx, c.logger, c.config.Name)
+		} else {
+			child.stop(stopCtx, c.logger, c.config.Name)
+		}
+		cancel()
+		c.mu.Lock()
+		if c.teardownGen != gen {
+			return errLaunchAbandoned
 		}
 	}
 	if err := validateWorkingDir(c.config.WorkingDir); err != nil {
@@ -90,7 +101,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	// (matches connectStdio's behaviour at internal/upstream/core/
 	// connection_stdio.go:97). Otherwise concurrent reconnects could
 	// race to create overlapping containers for the same upstream.
-	willUseDocker := isDockerRunCommand(c.config.Command, c.config.Args)
+	willUseDocker := !c.usesMXC() && isDockerRunCommand(c.config.Command, c.config.Args)
 	if !willUseDocker && c.isolationManager != nil {
 		willUseDocker = c.isolationManager.ShouldIsolate(c.config)
 	}
@@ -116,9 +127,14 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 		return fmt.Errorf("%s already accepts connections from another process; stop that process or give this server a free port", c.launcherAddr())
 	}
 
+	c.runsInMXC.Store(false)
 	cmd, isDocker, cidFile, err := c.buildLauncherCmd(ctx, willUseDocker)
 	if err != nil {
 		return fmt.Errorf("launcher build cmd: %w", err)
+	}
+	if release := c.mxcRelease; release != nil {
+		c.mxcRelease = nil
+		defer release()
 	}
 
 	c.isDockerCommand = isDocker
@@ -156,6 +172,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	// already places the child in its own pgroup via applyProcAttrs.
 	c.launcherHandle = handle
 	c.launcherCIDFile = cidFile
+	c.runsInMXC.Store(c.usesMXC())
 	if cidFile != "" {
 		env := cmd.Env // a DOCKER_HOST or DOCKER_CONTEXT in the server's env reaches the same daemon
 		c.launcherDocker = func(ctx context.Context, args ...string) *exec.Cmd {
@@ -197,6 +214,9 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	err = launcher.WaitForURLWithDial(waitCtx, c.config.URL, waitTimeout, c.Gate().DialContext(launcherProbeDialer.DialContext))
 	if errors.Is(context.Cause(waitCtx), errLauncherChildExited) {
 		err = c.launcherExitError(handle, " before "+c.launcherAddr()+" accepted connections")
+		if c.usesMXC() {
+			err = c.explainMXCFailure(err)
+		}
 	}
 	cancelWait(nil)
 	if err != nil {
@@ -544,8 +564,16 @@ func (c *Client) buildLauncherCmd(ctx context.Context, willUseDocker bool) (*exe
 
 	var finalCommand string
 	var finalArgs []string
+	workingDir := c.config.WorkingDir
 
-	if c.isolationManager != nil && c.isolationManager.ShouldIsolate(c.config) {
+	if c.usesMXC() {
+		mxc, err := c.wrapWithMXC(ctx, envVars, true)
+		if err != nil {
+			return nil, false, "", err
+		}
+		c.mxcRelease = mxc.Release
+		finalCommand, finalArgs, envVars, workingDir = mxc.Path, mxc.Args, mxc.Env, mxc.Dir
+	} else if c.isolationManager != nil && c.isolationManager.ShouldIsolate(c.config) {
 		var dockerShellWrapped bool
 		var dockerDir string
 		c.probeDockerSpawn(ctx, envVars)
@@ -609,8 +637,8 @@ func (c *Client) buildLauncherCmd(ctx context.Context, willUseDocker bool) (*exe
 	cmd := exec.Command(finalCommand, finalArgs...)
 	shellwrap.UseVerbatimCmdLine(cmd)
 	cmd.Env = envVars
-	if c.config.WorkingDir != "" {
-		cmd.Dir = c.config.WorkingDir
+	if workingDir != "" {
+		cmd.Dir = workingDir
 	}
 
 	c.logger.Debug("launcher command prepared",

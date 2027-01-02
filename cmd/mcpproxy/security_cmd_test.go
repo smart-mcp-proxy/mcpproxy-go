@@ -334,6 +334,19 @@ func TestPrintScanContextSection(t *testing.T) {
 	}
 }
 
+func TestPrintScanContextSectionNamesADifferentCopy(t *testing.T) {
+	for _, differs := range []bool{true, false} {
+		out := captureStdout(t, func() {
+			printScanContextSection(map[string]interface{}{
+				"scan_context": map[string]interface{}{"source_method": "npm_pack", "source_may_differ": differs},
+			})
+		})
+		if strings.Contains(out, "may differ") != differs {
+			t.Errorf("source_may_differ %t; got:\n%s", differs, out)
+		}
+	}
+}
+
 // TestPrintScanContextSectionSkipsZero verifies that the renderer omits
 // counts that are zero so we don't emit misleading "0 files scanned" lines
 // for URL-protocol scans that never have a file count.

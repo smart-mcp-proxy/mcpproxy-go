@@ -188,6 +188,17 @@ func WrapWithUserShell(logger *zap.Logger, command string, args []string) (shell
 	return shell, []string{"-l", "-c", commandString}
 }
 
+// CmdString is the command string that WrapWithUserShell builds for cmd.exe,
+// whatever $SHELL names.
+func CmdString(command string, args []string) string {
+	parts := make([]string, 0, len(args)+1)
+	parts = append(parts, shellescapeFor(command, true))
+	for _, a := range args {
+		parts = append(parts, shellescapeFor(a, true))
+	}
+	return strings.Join(parts, " ")
+}
+
 // --- Docker path resolution ---------------------------------------------
 
 // dockerPathNegativeTTL bounds how long a failed lookup is cached. We retry

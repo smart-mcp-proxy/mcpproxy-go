@@ -747,6 +747,15 @@ type OAuthTokenRecord struct {
 	// the exact revision its caller inspected, so a parked clear never
 	// erases a record somebody rewrote meanwhile.
 	Revision uint64 `json:"revision,omitempty"`
+	// Issuer, DiscoveryTarget and IssuerSource are the authorization server
+	// the credentials belong to (Spec 135 FR-013); read them together through
+	// IssuerBinding. All empty on a row written before Spec 135.
+	// MixUpProtected is set when the login that wrote the grant checked the
+	// callback's issuer.
+	Issuer          string `json:"issuer,omitempty"`
+	DiscoveryTarget string `json:"discovery_target,omitempty"`
+	IssuerSource    string `json:"issuer_source,omitempty"`
+	MixUpProtected  bool   `json:"mix_up_protected,omitempty"`
 }
 
 // GetServerName returns the actual server name for RefreshManager lookup.

@@ -218,7 +218,7 @@
                   "null",
                   "string"
                 ],
-                "description": "Isolation mode: \"docker\" | \"sandbox\" | \"none\" (MCP-34.2). Unset per-server inherits the global mode; unset globally falls back to the legacy \"enabled\" flag (true ⇒ docker, false ⇒ none)."
+                "description": "Isolation mode: \"docker\" | \"sandbox\" | \"mxc\" | \"none\" (MCP-34.2). Unset per-server inherits the global mode; unset globally falls back to the legacy \"enabled\" flag (true ⇒ docker, false ⇒ none)."
               },
               "image": {
                 "type": "string",
@@ -1090,7 +1090,7 @@
         },
         "mode": {
           "type": "string",
-          "description": "Isolation mode: \"docker\" | \"sandbox\" | \"none\". Empty falls back to Enabled (MCP-34.2)."
+          "description": "Isolation mode: \"docker\" | \"sandbox\" | \"mxc\" | \"none\". Empty falls back to Enabled (MCP-34.2)."
         },
         "enable_cache_volume": {
           "type": "boolean",

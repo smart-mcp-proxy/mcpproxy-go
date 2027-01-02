@@ -473,7 +473,7 @@ func (s *Service) SetIsolationMode(mode string) {
 		return
 	}
 	s.engine.isolationMode = mode
-	if mode == "sandbox" || mode == "none" {
+	if mode == "sandbox" || mode == "mxc" || mode == "none" {
 		s.logger.Info("Default isolation mode runs no Docker for scanner plugins; Docker-based deep "+
 			"scanners are skipped (per-server isolation.mode:docker overrides). The deterministic "+
 			"in-process baseline still runs and the baseline verdict is unaffected (Spec 077). "+
@@ -893,6 +893,24 @@ func (s *Service) resolveIsolationMode(serverName string) string {
 		return s.engine.isolationMode
 	}
 	return ""
+}
+
+// scannedPackageMayDiffer reports whether the server runs another copy of the
+// package than the scanned one. In MXC a server downloads packages to its own
+// folder. The scanner does not read that folder, because the server can write
+// to it: it reads the user's cache, the published package or, when the cache
+// has no copy, the working_dir.
+func scannedPackageMayDiffer(isolationMode, method string, info *ServerInfo) bool {
+	if isolationMode != string(config.IsolationModeMXC) {
+		return false
+	}
+	switch method {
+	case "npx_cache", "uvx_cache", "npm_pack", "pip_download":
+		return true
+	case "working_dir":
+		return isPackageRunnerCommand(info.Command, info.Args)
+	}
+	return false
 }
 
 // SetFetchPackageSource toggles whether the source resolver may fetch the
@@ -1617,6 +1635,7 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
 			req.SourceDir = resolved.SourceDir
 			resolvedCleanup = resolved.Cleanup
 			scanCtx.SourceMethod = resolved.Method
+			scanCtx.SourceMayDiffer = scannedPackageMayDiffer(req.IsolationMode, resolved.Method, serverInfo)
 			scanCtx.SourcePath = resolved.SourceDir
 			if resolved.ServerURL != "" {
 				scanCtx.SourcePath = resolved.ServerURL
@@ -1900,6 +1919,7 @@ func (s *Service) startPass2(serverName string, serverInfo *ServerInfo, inc int6
 		req.SourceDir = resolved.SourceDir
 		resolvedCleanup = resolved.Cleanup
 		scanCtx.SourceMethod = resolved.Method + "_full"
+		scanCtx.SourceMayDiffer = scannedPackageMayDiffer(req.IsolationMode, resolved.Method, serverInfo)
 		scanCtx.SourcePath = resolved.SourceDir
 		if resolved.ServerURL != "" {
 			scanCtx.SourcePath = resolved.ServerURL
