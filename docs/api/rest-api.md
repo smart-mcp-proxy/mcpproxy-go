@@ -1023,8 +1023,13 @@ discovery, validates and caps them, and returns them on both tool listings.
 Every caller gets `title`, `icons`, `defer_loading`, `task_support` and the
 `title_pending` flag; `title` and `annotations.title` are the approved values.
 The other fields in the table are for administrators only. Each field is
-omitted when the upstream does not set it. The rows of a server that is not
-connected can come from the search index, which does not hold these fields yet.
+omitted when the upstream does not set it.
+
+The results of `GET /api/v1/index/search`, and the rows of a server that is not
+connected, come from the search index. They carry `icons`, `defer_loading` and
+`task_support` (administrators also get `meta`, `meta_dropped` and
+`icons_dropped`), but no titles: the index never stores title text. After an
+upgrade, a server's rows get these fields at its next tool discovery.
 
 | Field | Meaning |
 |-------|---------|

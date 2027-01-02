@@ -4840,6 +4840,7 @@ func (s *Server) SearchTools(query string, limit int) ([]map[string]interface{},
 		return nil, err
 	}
 
+	s.loadSearchListings(results)
 	resultMaps := s.searchResultsToMaps(results)
 	s.logger.Debug("Search completed", zap.String("query", query), zap.Int("results", len(resultMaps)))
 	return resultMaps, nil
@@ -4871,12 +4872,25 @@ func (s *Server) SearchToolsScoped(query string, limit int, inScope func(serverN
 		return nil, err
 	}
 
+	s.loadSearchListings(results)
 	resultMaps := s.searchResultsToMaps(results)
 	if resultMaps == nil {
 		resultMaps = []map[string]interface{}{}
 	}
 	s.logger.Debug("Scoped search completed", zap.String("query", query), zap.Int("results", len(resultMaps)))
 	return resultMaps, nil
+}
+
+// loadSearchListings loads the stored listing extras of REST search hits
+// (Spec 137 FR-020). A failure only leaves them out.
+func (s *Server) loadSearchListings(results []*config.SearchResult) {
+	tools := make([]*config.ToolMetadata, 0, len(results))
+	for _, result := range results {
+		tools = append(tools, result.Tool)
+	}
+	if err := s.runtime.IndexManager().LoadListings(tools); err != nil {
+		s.logger.Warn("Failed to load tool listing fields of search results", zap.Error(err))
+	}
 }
 
 // searchResultsToMaps converts index hits to the /api/v1/index/search map
@@ -4932,6 +4946,11 @@ func (s *Server) searchResultsToMaps(results []*config.SearchResult) []map[strin
 			// Tools list and the search box.
 			if result.Tool.Annotations != nil {
 				toolData["annotations"] = result.Tool.Annotations
+			}
+			// Set only after loadSearchListings; the HTTP layer projects it
+			// per caller, like the tool listings' "listing" key.
+			if result.Tool.Listing != nil {
+				toolData["listing"] = result.Tool.Listing
 			}
 			// Parse params JSON as input schema if available
 			if result.Tool.ParamsJSON != "" {

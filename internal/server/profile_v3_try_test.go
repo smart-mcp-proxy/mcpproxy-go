@@ -28,6 +28,7 @@ func newTryFixture(t *testing.T) *MCPProxyServer {
 	require.NoError(t, proxy.index.IndexTool(&config.ToolMetadata{
 		Name: "a:keep", ServerName: "a", Description: "widget status check", ParamsJSON: "{}",
 		Annotations: &config.ToolAnnotations{ReadOnlyHint: boolPtr(true)},
+		Listing:     &config.ToolListingExtras{DeferLoading: true},
 	}))
 	require.NoError(t, proxy.index.IndexTool(&config.ToolMetadata{
 		Name: "a:many", ServerName: "a", Description: "widget widget widget widget widget widget", ParamsJSON: "{}",
@@ -45,6 +46,7 @@ func TestProfileV3Try_FiltersBeforeTheLimitAndListsWhatItHides(t *testing.T) {
 	tool, _ := res.Results[0]["tool"].(map[string]interface{})
 	require.NotNil(t, tool)
 	assert.Equal(t, "a:keep", tool["name"])
+	assert.NotContains(t, tool, "listing", "these maps go to the wire as they are")
 	assert.GreaterOrEqual(t, res.HiddenByProfile, 1)
 	require.NotEmpty(t, res.Hidden)
 	assert.Equal(t, "a", res.Hidden[0].Server)

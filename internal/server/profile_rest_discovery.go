@@ -47,6 +47,7 @@ func (s *Server) SearchToolsForProfile(ctx context.Context, query string, limit 
 	if err != nil {
 		return nil, true, err
 	}
+	s.loadSearchListings(searchResults)
 	return s.searchResultsToMaps(searchResults), true, nil
 }
 

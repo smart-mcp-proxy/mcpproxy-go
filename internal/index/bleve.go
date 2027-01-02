@@ -21,6 +21,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 )
 
 // defaultSearchPageSize is the page size used when paginating full-coverage
@@ -91,6 +92,13 @@ type ToolDocument struct {
 	// stored annotations at all, so a search hit's tier could not agree with
 	// the same tool's tier on GET /servers/{id}/tools).
 	AnnotationsJSON string `json:"annotations_json,omitempty"`
+	// ListingJSON holds the tool's other listing fields without any title
+	// text (toollisting.ExtrasWithoutTitles, Spec 137 FR-015a); ListingDigest is
+	// toollisting.ListingDigest of them. Both are stored, never searched.
+	// Ordinary reads return the digest only; LoadListings loads the value,
+	// which can be tens of KiB per tool.
+	ListingJSON   string `json:"listing_json,omitempty"`
+	ListingDigest string `json:"listing_digest,omitempty"`
 }
 
 // NewBleveIndex creates (or opens) the shared default Bleve index at
@@ -428,6 +436,8 @@ func documentFromStoredFields(fields map[string]interface{}) *ToolDocument {
 		Hash:             getStringField(fields, "hash"),
 		Tags:             getStringField(fields, "tags"),
 		AnnotationsJSON:  titleFreeAnnotationsJSON(getStringField(fields, "annotations_json")),
+		ListingJSON:      getStringField(fields, "listing_json"),
+		ListingDigest:    getStringField(fields, "listing_digest"),
 	}
 	doc.SearchableText = searchableText(doc.ToolName, doc.FullToolName, doc.Description, doc.ParamsJSON)
 	return doc
@@ -630,6 +640,15 @@ func currentIndexMapping() *mapping.IndexMappingImpl {
 	annotationsField.Index = false
 	toolMapping.AddFieldMappingsAt("annotations_json", annotationsField)
 
+	// Listing extras and their digest: stored only, never searched.
+	for _, name := range []string{"listing_json", "listing_digest"} {
+		f := bleve.NewTextFieldMapping()
+		f.Analyzer = keyword.Name
+		f.Store = true
+		f.Index = false
+		toolMapping.AddFieldMappingsAt(name, f)
+	}
+
 	// Tags field (standard analyzer)
 	tagsField := bleve.NewTextFieldMapping()
 	tagsField.Analyzer = standard.Name
@@ -734,6 +753,13 @@ func toolDocument(toolMeta *config.ToolMetadata) (string, *ToolDocument) {
 		SearchableText:   searchableText(toolName, toolMeta.Name, toolMeta.Description, toolMeta.ParamsJSON),
 		AnnotationsJSON:  annotationsJSON,
 	}
+	// The digest is stored only together with the value it covers. A document
+	// without it is written again by the next discovery that lists extras.
+	if listing := toollisting.ExtrasWithoutTitles(toolMeta.Listing); listing != nil {
+		if b, err := json.Marshal(listing); err == nil {
+			doc.ListingJSON, doc.ListingDigest = string(b), toollisting.ListingDigest(listing)
+		}
+	}
 
 	return docID, doc
 }
@@ -794,7 +820,52 @@ func readToolMetadata(docID string, fields map[string]interface{}) *config.ToolM
 		OutputSchemaJSON: getStringField(fields, "output_schema_json"),
 		Hash:             getStringField(fields, "hash"),
 		Annotations:      annotations,
+		ListingDigest:    getStringField(fields, "listing_digest"),
 	}
+}
+
+// loadListingsPageSize bounds one LoadListings lookup.
+const loadListingsPageSize = 200
+
+// LoadListings sets Listing on each tool read from this index that has stored
+// listing extras (Spec 137 FR-020). Ordinary reads leave it nil. A document
+// that changed since the tool was read (another definition or other extras)
+// gives it none.
+func (b *BleveIndex) LoadListings(tools []*config.ToolMetadata) error {
+	byID := make(map[string][]*config.ToolMetadata)
+	var ids []string
+	for _, tool := range tools {
+		if tool == nil || tool.ListingDigest == "" {
+			continue
+		}
+		id := toolDocID(tool.ServerName, config.RawToolName(tool))
+		if byID[id] == nil {
+			ids = append(ids, id)
+		}
+		byID[id] = append(byID[id], tool)
+	}
+	for page := range slices.Chunk(ids, loadListingsPageSize) {
+		req := bleve.NewSearchRequestOptions(bleve.NewDocIDQuery(page), len(page), 0, false)
+		req.Fields = []string{"hash", "listing_json", "listing_digest"}
+		res, err := b.index.Search(req)
+		if err != nil {
+			return fmt.Errorf("failed to load tool listing fields: %w", err)
+		}
+		for _, hit := range res.Hits {
+			var extras config.ToolListingExtras
+			if json.Unmarshal([]byte(getStringField(hit.Fields, "listing_json")), &extras) != nil {
+				continue
+			}
+			for _, tool := range byID[hit.ID] {
+				if tool.Hash == getStringField(hit.Fields, "hash") && tool.ListingDigest == getStringField(hit.Fields, "listing_digest") {
+					// Titles are never read from the index, whatever wrote
+					// the document (FR-015a).
+					tool.Listing = toollisting.ExtrasWithoutTitles(&extras)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // IndexTool indexes a tool document
@@ -899,7 +970,7 @@ func newToolSearchRequest(q bquery.Query, from, size int) *bleve.SearchRequest {
 	searchReq := bleve.NewSearchRequest(q)
 	searchReq.From = from
 	searchReq.Size = size
-	searchReq.Fields = []string{"tool_name", "full_tool_name", "server_name", "description", "params_json", "output_schema_json", "hash", "annotations_json"}
+	searchReq.Fields = []string{"tool_name", "full_tool_name", "server_name", "description", "params_json", "output_schema_json", "hash", "annotations_json", "listing_digest"}
 	searchReq.Highlight = bleve.NewHighlight()
 
 	// Deterministic tie-break: primary sort by score descending (bleve's
@@ -1442,7 +1513,7 @@ func (b *BleveIndex) GetToolsByServer(serverName string) ([]*config.ToolMetadata
 	query := bleve.NewTermQuery(serverName)
 	query.SetField("server_name")
 
-	fields := []string{"tool_name", "full_tool_name", "server_name", "description", "params_json", "output_schema_json", "hash", "annotations_json"}
+	fields := []string{"tool_name", "full_tool_name", "server_name", "description", "params_json", "output_schema_json", "hash", "annotations_json", "listing_digest"}
 
 	b.logger.Debug("Querying tools by server", zap.String("server", serverName))
 

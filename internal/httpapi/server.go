@@ -4823,7 +4823,7 @@ func (s *Server) handleGetServerLogs(w http.ResponseWriter, r *http.Request) {
 
 // handleSearchTools godoc
 // @Summary Search for tools
-// @Description Search across all upstream MCP server tools using BM25 keyword search
+// @Description Search across all upstream MCP server tools using BM25 keyword search. Results carry the tool listing fields except titles; _meta and the drop diagnostics are for administrators only.
 // @Tags tools
 // @Produce json
 // @Security ApiKeyAuth
@@ -4898,7 +4898,16 @@ func (s *Server) handleSearchTools(w http.ResponseWriter, r *http.Request) {
 	// themselves from server_name + name — a prefixed name double-prefixes (e.g.
 	// the D1 retrieval-regression scorer). Strip the server prefix here so the
 	// REST envelope keeps its historical shape (bare name + separate server_name).
+	// The listing extras follow the tool listings' visibility rule (Spec 137
+	// FR-020). A hit carries no title: an index row is not bound to a server
+	// incarnation, so no reviewed title can be matched to it.
+	tier, _ := disclosureTier(r)
 	for i := range typedResults {
+		if tool, ok := results[i]["tool"].(map[string]interface{}); ok {
+			if extras, ok := tool["listing"].(*config.ToolListingExtras); ok {
+				contracts.ApplyToolListingFields(&typedResults[i].Tool, extras, tier == preflight.TierOperator)
+			}
+		}
 		typedResults[i].Tool.Name = stripServerPrefix(typedResults[i].Tool.ServerName, typedResults[i].Tool.Name)
 	}
 

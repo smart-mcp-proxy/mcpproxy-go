@@ -229,7 +229,16 @@ func (p *MCPProxyServer) buildFullToolEntry(result *config.SearchResult, opts to
 	if opts.describe {
 		listing := result.Tool.Listing
 		if !opts.direct {
-			listing = p.resolveExactToolIdentity(serverName, rawName).Listing
+			if identity := p.resolveExactToolIdentity(serverName, rawName); identity.Found {
+				listing = identity.Listing
+			} else if p.index != nil {
+				// The StateView may be empty after a disconnect while the
+				// index still answers.
+				tool := *result.Tool
+				if err := p.index.LoadListings([]*config.ToolMetadata{&tool}); err == nil {
+					listing = tool.Listing
+				}
+			}
 		}
 		if listing != nil && listing.DeferLoading {
 			mcpTool["defer_loading"] = true
