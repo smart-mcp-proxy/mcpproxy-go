@@ -1,4 +1,5 @@
 import type { ReviewQueueRow } from '@/types'
+import { titlesWaitingText } from '@/utils/toolListing'
 import { REVIEW_KIND_INSTRUCTIONS_REVIEW, instructionsReviewLink } from '@/utils/instructions'
 
 // UX-04: the review queue lists every server that is owed a review, including
@@ -44,13 +45,22 @@ function heldSkillsText(row: ReviewQueueRow): string {
 // Spec 146: held upstream instructions (merged in from the attention list).
 const INSTRUCTIONS_TEXT = 'instructions awaiting review'
 
+// Spec 137: a title waits on its own; a row can hold nothing else.
+function heldToolsText(row: ReviewQueueRow): string {
+  const titles = row.titles_pending ?? 0
+  const waiting = titles > 0 ? `${titlesWaitingText(titles)} awaiting review` : ''
+  const tools = `${row.pending ?? 0} new · ${row.changed ?? 0} changed`
+  if (!waiting) return tools
+  return row.pending || row.changed ? `${tools} · ${waiting}` : waiting
+}
+
 // The one-line summary under a queue row's server name.
 export function reviewQueueRowSubtitle(row: ReviewQueueRow): string {
   const instructions = row.instructions_review ? INSTRUCTIONS_TEXT : ''
   if (row.kind === REVIEW_KIND_INSTRUCTIONS_REVIEW) return 'Instructions awaiting review'
   if (row.kind === 'server_review') return instructions ? `Server awaiting review · ${instructions}` : 'Server awaiting review'
   const skills = heldSkillsText(row)
-  const parts = row.kind === REVIEW_KIND_SKILL_REVIEW ? [skills] : [`${row.pending ?? 0} new · ${row.changed ?? 0} changed`, skills]
+  const parts = row.kind === REVIEW_KIND_SKILL_REVIEW ? [skills] : [heldToolsText(row), skills]
   if (instructions) parts.push(instructions)
   return parts.filter(Boolean).join(' · ')
 }
@@ -75,7 +85,7 @@ export function sortReviewRows(rows: ReviewQueueRow[], sort: ReviewSort): Review
   const out = rows.slice()
   const byName = (a: ReviewQueueRow, b: ReviewQueueRow) => a.server.localeCompare(b.server)
   if (sort === 'impact') {
-    const impact = (r: ReviewQueueRow) => (r.pending ?? 0) + (r.changed ?? 0) + heldSkillCount(r) + (r.instructions_review ? 1 : 0) + (r.kind === 'server_review' ? (r.tools_captured ?? 0) : 0)
+    const impact = (r: ReviewQueueRow) => (r.pending ?? 0) + (r.changed ?? 0) + (r.titles_pending ?? 0) + heldSkillCount(r) + (r.instructions_review ? 1 : 0) + (r.kind === 'server_review' ? (r.tools_captured ?? 0) : 0)
     // Active blockers first, then the most tools and skills waiting.
     out.sort((a, b) => Number(isActiveBlocker(b)) - Number(isActiveBlocker(a)) || impact(b) - impact(a) || byName(a, b))
   } else if (sort === 'age') {

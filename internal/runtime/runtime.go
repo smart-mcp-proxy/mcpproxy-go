@@ -207,6 +207,8 @@ type Runtime struct {
 	// that was listed afresh (SetTitleRepublisher); nil until the MCP layer is
 	// built.
 	titleRepublisher atomic.Pointer[func(server string, changed bool)]
+	// listingRevisions: server name -> *atomic.Int64 (listing_revision.go).
+	listingRevisions sync.Map
 	// truncator is swapped on config hot-reload (tool_response_limit) while the
 	// MCP serving path reads it via Truncator(). An atomic.Pointer makes the
 	// swap/read race-free (#861) and independent of r.mu, so the accessor stays
@@ -3328,6 +3330,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		// client can bind an approval to the server identity it rendered
 		// (expected_incarnation).
 		addServerGenerationFields(serverMap, snapGens, serverStatus.Name)
+		r.addListingRevision(serverMap, serverStatus.Name)
 
 		// MCP-2940: surface the per-server auto-approve intent so the REST GET
 		// payload (and SSE servers.changed embed) can drive the Web UI toggle.
@@ -3624,6 +3627,7 @@ func (r *Runtime) getAllServersLegacy() ([]map[string]interface{}, error) {
 		// Spec 116 FR-017: generation and incarnation in parity with the
 		// StateView path.
 		addServerGenerationFields(serverInfo, snapGens, srv.Name)
+		r.addListingRevision(serverInfo, srv.Name)
 
 		// MCP-2940: per-server auto-approve intent in parity with the
 		// StateView path. Tri-state *bool — only emit when set.

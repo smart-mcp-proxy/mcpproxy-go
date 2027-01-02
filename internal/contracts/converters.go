@@ -302,6 +302,9 @@ func ConvertGenericServersToTyped(genericServers []map[string]interface{}) []Ser
 		if v, ok := genericInt64(generic["incarnation"]); ok {
 			server.Incarnation = v
 		}
+		if v, ok := genericInt64(generic["listing_revision"]); ok {
+			server.ListingRevision = v
+		}
 		// MCP-2940: tri-state *bool — only set the pointer when the key is
 		// present so an unset flag stays nil (the Web UI distinguishes unset
 		// from an explicit false).

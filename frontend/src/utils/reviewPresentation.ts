@@ -1,4 +1,5 @@
 import type { ReviewScan, ReviewTool, ServerReviewResponse } from '@/types'
+import { toolTitle } from '@/utils/toolListing'
 
 // Pure presentation rules for the web review screen. The native app maintains
 // its own presentation and should be updated separately for wording parity.
@@ -118,11 +119,11 @@ export const REVIEW_SORT_OPTIONS: { value: ReviewSortOrder; label: string }[] = 
   { value: 'name', label: 'Name, A to Z' },
   { value: 'server', label: 'Server order' },
 ]
-const reviewRank = (t: ReviewTool) => (t.approval_status === 'changed' ? 0 : t.approval_status === 'pending' ? 1 : 2)
+const reviewRank = (t: ReviewTool) => (t.approval_status === 'changed' ? 0 : t.approval_status === 'pending' ? 1 : t.title_pending ? 2 : 3)
 
 /**
  * The list in the chosen order, as a new array. 'review' puts what the
- * operator has to decide first (changed tools, then pending ones) and keeps
+ * operator has to decide first (changed tools, then pending ones, then waiting titles) and keeps
  * the server's order inside each group; 'server' is the order the core sent.
  */
 export function sortReviewTools(tools: ReviewTool[], order: ReviewSortOrder): ReviewTool[] {
@@ -209,7 +210,7 @@ export const REVIEW_PAGE_SIZES = [25, 50, 100] as const
 export interface ReviewFilters {
   query: string
   tier: string // 'all' or a tier name
-  state: string // 'all' | 'pending' | 'changed' | 'approved'
+  state: string // 'all' | 'pending' | 'changed' | 'approved' | 'title' (a title waits for review)
   selection: string // 'all' | 'allowed' | 'blocked'
 }
 
@@ -223,9 +224,9 @@ export function hasActiveFilters(f: ReviewFilters): boolean {
 export function filterReviewTools(tools: ReviewTool[], f: ReviewFilters, allowed: ReadonlySet<string>): ReviewTool[] {
   const q = f.query.trim().toLowerCase()
   return tools.filter(t => {
-    if (q && !t.name.toLowerCase().includes(q) && !(t.description ?? '').toLowerCase().includes(q)) return false
+    if (q && !t.name.toLowerCase().includes(q) && !(t.description ?? '').toLowerCase().includes(q) && !toolTitle(t).toLowerCase().includes(q)) return false
     if (f.tier !== 'all' && t.tier !== f.tier) return false
-    if (f.state !== 'all' && t.approval_status !== f.state) return false
+    if (f.state === 'title') { if (!t.title_pending) return false } else if (f.state !== 'all' && t.approval_status !== f.state) return false
     if (f.selection === 'allowed' && !allowed.has(t.name)) return false
     if (f.selection === 'blocked' && allowed.has(t.name)) return false
     return true

@@ -640,6 +640,9 @@ func (s *service) ListServers(ctx context.Context) ([]*contracts.Server, *contra
 		if inc, ok := srvRaw["incarnation"].(int64); ok {
 			srv.Incarnation = inc
 		}
+		if rev, ok := srvRaw["listing_revision"].(int64); ok {
+			srv.ListingRevision = rev
+		}
 
 		// Spec 112: project the forward_headers allowlist (names only).
 		if names, ok := srvRaw["forward_headers"].([]string); ok && len(names) > 0 {
