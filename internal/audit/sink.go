@@ -326,11 +326,18 @@ func NewFileSink(path string, maxSizeMB, maxBackups, maxAgeDays int, compress bo
 	return s, nil
 }
 
-// NewAppendSink opens path like NewFileSink but never rotates, compresses or
-// deletes: an offline command only appends its lines and leaves the file's
-// rotation to the core, which applies its limits at its next write.
+// NewAppendSink opens (creating if absent) the file at path for an offline
+// command: it only appends. It never rotates, compresses or deletes, so the
+// file's limits stay the core's, applied at the core's next write. A tail a
+// previous process left mid-record is repaired before the first line.
 func NewAppendSink(path string, opts ...Option) (Sink, error) {
-	return NewFileSink(path, openNoRotateMB, 0, 0, false, opts...)
+	f, torn, _, err := openTail(path)
+	if err != nil {
+		return nil, err
+	}
+	s := newWriterSink(f, opts...)
+	s.torn = torn
+	return s, nil
 }
 
 // openNoRotateMB is the size limit NewFileSink sets while the writer opens

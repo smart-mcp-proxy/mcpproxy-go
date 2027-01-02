@@ -171,3 +171,36 @@ func TestConnectOffline_UnwritableAuditFileWarnsOnce(t *testing.T) {
 	require.Equal(t, 1, bytes.Count(warnings.Bytes(), []byte("\n")), warnings.String())
 	require.False(t, clientCredentialRevoked(t, cfg.DataDir))
 }
+
+// The core resolves a relative path from its own directory. The command does
+// not guess: no stray file where it runs, and a warning that says what to set.
+func TestConnectOffline_RelativeAuditPathIsRefusedOutLoud(t *testing.T) {
+	home, _, warnings := offlineAuditEnv(t, &config.AuditLogConfig{Path: "audit.jsonl"})
+	seedCursor(t, home)
+	work := t.TempDir()
+	t.Chdir(work)
+	out, err := runConnectArgs(t, "cursor", "--profile", "ro")
+	require.NoError(t, err, out)
+	require.NoFileExists(t, filepath.Join(work, "audit.jsonl"))
+	require.Equal(t, 1, bytes.Count(warnings.Bytes(), []byte("\n")), warnings.String())
+	require.Contains(t, warnings.String(), "set an absolute path")
+}
+
+// A write that fails after the file was opened is warned about too.
+func TestConnectOffline_FailedWriteWarnsOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	home, cfg, warnings := offlineAuditEnv(t, &config.AuditLogConfig{Path: path})
+	seedCursor(t, home)
+	backend, err := newOfflineConnectBackend(cfg)
+	require.NoError(t, err)
+	defer backend.close()
+	_, err = backend.connect("cursor", "", false, connect.CredentialIntent{})
+	require.NoError(t, err)
+	require.Len(t, auditFileLines(t, path), 1)
+	require.NoError(t, backend.audit.sink.Close()) // every later write fails
+	res, err := backend.connect("cursor", "", true, connect.CredentialIntent{})
+	require.NoError(t, err)
+	require.True(t, res.Success)
+	require.Equal(t, 1, bytes.Count(warnings.Bytes(), []byte("\n")), warnings.String())
+	require.Contains(t, warnings.String(), "cannot write to")
+}

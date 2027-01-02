@@ -45,3 +45,28 @@ func TestNewAppendSink_NeverRotatesOrDeletes(t *testing.T) {
 		t.Fatalf("want the file and its backup, got %v", files)
 	}
 }
+
+// A line a crashed process left unfinished keeps its own line.
+func TestNewAppendSink_RepairsATornTail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	if err := os.WriteFile(path, []byte(`{"cut`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewAppendSink(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write([]byte(`{"a":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "{\"cut\n{\"a\":1}\n"; string(got) != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

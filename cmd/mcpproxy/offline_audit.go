@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -46,6 +47,13 @@ func newOfflineAuditor(cfg *config.Config) *offlineAuditor {
 // decided keeps that attribution; every other one is the command's.
 func (a *offlineAuditor) AdminAction(ctx context.Context, rec runtime.AdminRecord) {
 	if a.sink == nil {
+		// The core resolves a relative path from its own working directory,
+		// which this command cannot know. A line in some other directory would
+		// be lost without anyone noticing, so it is refused out loud.
+		if !filepath.IsAbs(a.path) {
+			a.warn(fmt.Errorf("audit_log.path %q is relative to the directory the core runs in; set an absolute path", a.path))
+			return
+		}
 		sink, err := audit.NewAppendSink(a.path)
 		if err != nil {
 			a.warn(err)
@@ -76,6 +84,8 @@ func (a *offlineAuditor) warn(err error) {
 
 func (a *offlineAuditor) close() {
 	if a != nil && a.sink != nil {
-		_ = a.sink.Close()
+		if err := a.sink.Close(); err != nil {
+			a.warn(err)
+		}
 	}
 }
