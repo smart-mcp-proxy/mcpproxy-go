@@ -283,6 +283,15 @@ func (m *Manager) GetToolsByServer(serverName string) ([]*config.ToolMetadata, e
 	return m.bleveIndex.GetToolsByServer(serverName)
 }
 
+// LoadListings sets Listing on tools read from this index; see
+// BleveIndex.LoadListings.
+func (m *Manager) LoadListings(tools []*config.ToolMetadata) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	return m.bleveIndex.LoadListings(tools)
+}
+
 // ForProfile returns the index Manager scoped to the named profile, backed by a
 // physically separate index at <dataDir>/index.bleve/profiles/<slug>/. The
 // per-profile index is opened (or created) lazily on first use and cached, so
@@ -387,6 +396,8 @@ func (m *Manager) RebuildProfileFromSharedFiltered(slug string, servers []string
 			return nil, fmt.Errorf("failed to read shared index for server %q: %w", srv, err)
 		}
 		admitted = append(admitted, srv)
+		// The listing extras stay in the shared index only: GetToolsByServer
+		// does not load them, and a profile index only answers searches.
 		tools = append(tools, srvTools...)
 	}
 

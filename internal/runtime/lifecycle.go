@@ -19,6 +19,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/supervisor"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 )
@@ -1987,6 +1988,9 @@ func (r *Runtime) applyInventoryGuarded(ctx context.Context, serverName string, 
 	// or the "Tool schema changed" log line — this is a silent, best-effort
 	// metadata sync, not change detection.
 	var annotationsOnlyTools []*config.ToolMetadata
+	// Tools whose only stale part in the index is the other listing extras
+	// (icons, _meta, flags; Spec 137 FR-006(a)).
+	var listingOnlyTools []*config.ToolMetadata
 
 	// Find added and modified tools
 	for toolName, newTool := range newToolsMap {
@@ -2002,6 +2006,8 @@ func (r *Runtime) applyInventoryGuarded(ctx context.Context, serverName string, 
 			// are stripped on read), so a title-only change never takes the
 			// index write path.
 			annotationsOnlyTools = append(annotationsOnlyTools, newTool)
+		} else if oldTool.ListingDigest != toollisting.ListingDigest(newTool.Listing) {
+			listingOnlyTools = append(listingOnlyTools, newTool)
 		}
 		// else: tool unchanged, no action needed
 	}
@@ -2182,6 +2188,18 @@ func (r *Runtime) applyInventoryGuarded(ctx context.Context, serverName string, 
 
 		if err := r.batchIndexTools(serverName, allowedAnnotationsOnlyTools); err != nil {
 			return incomplete(fmt.Errorf("failed to refresh tool annotations: %w", err))
+		}
+	}
+
+	// 4c. Refresh the stored listing extras (Spec 137 FR-006(a)). No decision
+	// reads them, so a failed write must not make the server uncallable: the
+	// stored digest stays old and the next discovery writes them again.
+	if stale := filterBlockedTools(listingOnlyTools, approvalResult.BlockedTools); len(stale) > 0 {
+		if err := r.batchIndexTools(serverName, stale); err != nil {
+			r.logger.Warn("Failed to store tool listing fields in the search index; the next discovery retries",
+				zap.String("server", serverName),
+				zap.Int("count", len(stale)),
+				zap.Error(err))
 		}
 	}
 

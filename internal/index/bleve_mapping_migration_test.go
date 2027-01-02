@@ -521,7 +521,7 @@ func TestCreateBleveIndex_DynamicMappingDisabled(t *testing.T) {
 func TestCurrentIndexMapping_CoversEveryToolDocumentField(t *testing.T) {
 	im := currentIndexMapping()
 	for _, f := range []string{"tool_name", "full_tool_name", "server_name", "description", "params_json",
-		"output_schema_json", "hash", "tags", "searchable_text", "annotations_json"} {
+		"output_schema_json", "hash", "tags", "searchable_text", "annotations_json", "listing_json", "listing_digest"} {
 		assert.NotEmpty(t, im.FieldMappingForPath(f).Type, "field %q has no explicit mapping", f)
 	}
 }

@@ -607,6 +607,22 @@ type digestView struct {
 	TaskSupport  string          `json:"task_support,omitempty"`
 }
 
+// ExtrasWithoutTitles is e as the search index may keep it: every extra except
+// titles and title diagnostics, whose only authority is the approval record
+// (FR-015a). It is nil when nothing else was captured, i.e. when ListingDigest
+// is "". The result shares e's slices.
+func ExtrasWithoutTitles(e *Extras) *Extras {
+	if e == nil {
+		return nil
+	}
+	c := *e
+	c.Title, c.TitleInvalid, c.AnnotationsTitleInvalid, c.iconIndex = "", nil, nil, nil
+	if c.IsZero() {
+		return nil
+	}
+	return &c
+}
+
 // ListingDigest is the SHA-256 (hex) of the canonical JSON of every stored
 // extra except titles and title diagnostics, including the icon and _meta
 // drop diagnostics; "" when there are none. It is for index change detection

@@ -10940,7 +10940,8 @@ paths:
   /api/v1/index/search:
     get:
       description: Search across all upstream MCP server tools using BM25 keyword
-        search
+        search. Results carry the tool listing fields except titles; _meta and the
+        drop diagnostics are for administrators only.
       parameters:
       - description: Search query
         in: query

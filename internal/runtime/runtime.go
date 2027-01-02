@@ -3762,6 +3762,10 @@ func (r *Runtime) GetServerTools(serverName string) ([]map[string]interface{}, e
 	// an empty list when indexed tools exist.
 	if len(tools) == 0 && r.indexManager != nil {
 		if indexed, err := r.indexManager.GetToolsByServer(serverName); err == nil && len(indexed) > 0 {
+			if err := r.indexManager.LoadListings(indexed); err != nil {
+				r.logger.Warn("Failed to load tool listing fields from the search index",
+					zap.String("server", serverName), zap.Error(err))
+			}
 			tools = make([]map[string]interface{}, 0, len(indexed))
 			for _, tool := range indexed {
 				// Index stores the full tool name; normalize to the bare tool name
@@ -3784,6 +3788,9 @@ func (r *Runtime) GetServerTools(serverName string) ([]map[string]interface{}, e
 				}
 				if tool.Annotations != nil {
 					toolMap["annotations"] = tool.Annotations
+				}
+				if tool.Listing != nil {
+					toolMap["listing"] = tool.Listing
 				}
 				// Spec 137 FR-020: an index row carries no incarnation of its
 				// own, so the REST layer cannot bind its titles to it.
